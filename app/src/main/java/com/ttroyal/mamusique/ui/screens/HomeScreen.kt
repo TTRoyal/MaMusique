@@ -57,6 +57,7 @@ import com.ttroyal.mamusique.api.Album
 import com.ttroyal.mamusique.api.Playlist
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.player.PlaybackSettings
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.ChipRow
@@ -134,6 +135,7 @@ fun HomeScreen(
     var creating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var transition by remember { mutableStateOf(PlaybackSettings.transition(context)) }
 
     // Précharge les premiers albums des nouveautés : leur page s'ouvrira sans attendre.
     LaunchedEffect(data.releases) {
@@ -163,6 +165,10 @@ fun HomeScreen(
                     Box {
                         InitialAvatar(data.name ?: "?", size = 40.dp) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Transitions : " + PlaybackSettings.LABELS[transition]) },
+                                onClick = { transition = PlaybackSettings.cycle(context) },
+                            )
                             DropdownMenuItem(text = { Text("Se déconnecter") }, onClick = { menu = false; onLogout() })
                         }
                     }
