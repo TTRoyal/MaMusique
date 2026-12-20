@@ -162,8 +162,14 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     suspend fun likedTracks(): List<Track> = N.items(call("/me/tracks"), "tracks").map(N::track)
 
-    suspend fun recentlyPlayed(): List<Track> =
-        N.items(call("/me/player/recently-played"), "tracks").map(N::track)
+    /** Écoutes récentes : historique local (le plus fiable) complété par l'API. */
+    suspend fun recentlyPlayed(): List<Track> {
+        val local = com.ttroyal.mamusique.player.PlayHistory.load().map { it.first }
+        val remote = runCatching {
+            N.items(call("/me/player/recently-played?limit=50"), "tracks").map(N::track).filter { it.id.isNotEmpty() }
+        }.getOrDefault(emptyList())
+        return (local + remote).distinctBy { it.id }
+    }
 
     /** Essaie plusieurs formes de requête tant que l'API répond « mauvais format / mauvaise route ». */
     private suspend fun firstWorking(variants: List<suspend () -> Unit>) {

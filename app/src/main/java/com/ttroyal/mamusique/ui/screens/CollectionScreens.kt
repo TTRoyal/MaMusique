@@ -76,6 +76,7 @@ import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 /** Ce que l'en-tête coloré affiche. */
 private class HeaderInfo(
@@ -195,7 +196,14 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
 
 @Composable
 fun RecentScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
-    val load = rememberLoad("recent") { api.recentlyPlayed().distinctBy { it.id } }
+    val load = rememberLoad("recent") { api.recentlyPlayed() }
+    // Un nouveau titre démarre : l'historique se met à jour.
+    val current by player.state.collectAsState()
+    var seen by remember { mutableStateOf(current.current?.id) }
+    LaunchedEffect(current.current?.id, current.isPlaying) {
+        val id = current.current?.id
+        if (id != null && id != seen && current.isPlaying) { seen = id; delay(800); load.reload() }
+    }
     val tracks = load.data.orEmpty()
     val info = HeaderInfo(image = tracks.firstOrNull()?.thumbnail, title = "Récemment écoutés", subtitle = load.data?.let { "${it.size} titres" } ?: "Historique")
     CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "tes écoutes récentes") { list ->

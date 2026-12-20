@@ -29,6 +29,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        com.ttroyal.mamusique.player.PlayHistory.init(this)
         tokenStore = TokenStore(this, http)
         auth = AuthManager(this, tokenStore, http)
         auth.requireCurrentScopes()

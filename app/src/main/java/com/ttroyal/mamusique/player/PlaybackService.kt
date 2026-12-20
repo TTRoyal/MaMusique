@@ -109,6 +109,10 @@ class PlaybackService : MediaSessionService() {
                         Player.EVENT_REPEAT_MODE_CHANGED,
                     )
                 ) saveQueue(p)
+                // Historique local : chaque titre qui commence vraiment à jouer.
+                if (p.isPlaying && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    p.currentMediaItem?.let { PlayHistory.record(it.toTrack()) }
+                }
                 if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
                     memory.savePosition(p.currentPosition)
                     handler.removeCallbacks(savePositionTick)

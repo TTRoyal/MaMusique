@@ -139,6 +139,7 @@ class PlayerConnection(context: Context) {
         tracks = emptyList()
         _state.value = PlayerUiState()
         memory.clear()
+        PlayHistory.clear()
         withController { stop(); clearMediaItems() }
     }
 
