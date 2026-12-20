@@ -39,6 +39,12 @@ import com.ttroyal.mamusique.ui.components.Loading
 import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.TrackRow
 import com.ttroyal.mamusique.ui.components.rememberLoad
+import com.ttroyal.mamusique.ui.components.PageCache
+import com.ttroyal.mamusique.ui.components.SkeletonBox
+import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
+import androidx.compose.foundation.layout.size
+import com.ttroyal.mamusique.ui.components.Previews
+import androidx.compose.runtime.LaunchedEffect
 import com.ttroyal.mamusique.ui.theme.AppColors
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -51,7 +57,7 @@ fun HomeScreen(
     onLogout: () -> Unit,
 ) {
     val state by player.state.collectAsState()
-    val load = rememberLoad {
+    val load = rememberLoad("home") {
         coroutineScope {
             val me = async { runCatching { api.me() }.getOrNull() }
             val releases = async { runCatching { api.newReleases() }.getOrDefault(emptyList()) }
@@ -61,12 +67,17 @@ fun HomeScreen(
     }
     val data = load.data
     when {
-        data == null && load.loading -> return Loading()
+        data == null && load.loading -> return HomeSkeleton()
         load.error != null -> return ErrorView(load.error, load.reload)
         data == null -> return
     }
     val (me, releases, recent) = data
     val recentShown = recent.take(10)
+
+    // Précharge les premiers albums des nouveautés : leur page s'ouvrira sans attendre.
+    LaunchedEffect(releases) {
+        releases.take(4).forEach { a -> PageCache.prefetch("album:${a.id}") { api.album(a.id) } }
+    }
 
     PullToRefreshBox(isRefreshing = load.loading, onRefresh = load.reload, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -110,10 +121,25 @@ fun HomeScreen(
 
 @Composable
 fun AlbumCard(album: Album, onClick: () -> Unit) {
-    Column(Modifier.width(140.dp).clickable(onClick = onClick)) {
+    Column(Modifier.width(140.dp).clickable { Previews.albums[album.id] = album; onClick() }) {
         Artwork(album.image, 140.dp)
         Spacer(Modifier.height(6.dp))
         Text(album.title, color = AppColors.Text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         album.artist?.let { Text(it, color = AppColors.TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    }
+}
+
+@Composable
+private fun HomeSkeleton() {
+    Column(Modifier.fillMaxSize().padding(top = 16.dp)) {
+        SkeletonBox(Modifier.padding(horizontal = 16.dp).width(180.dp).height(28.dp))
+        Spacer(Modifier.height(28.dp))
+        SkeletonBox(Modifier.padding(horizontal = 16.dp).width(120.dp).height(20.dp))
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(3) { SkeletonBox(Modifier.size(140.dp)) }
+        }
+        Spacer(Modifier.height(24.dp))
+        repeat(5) { TrackRowSkeleton() }
     }
 }

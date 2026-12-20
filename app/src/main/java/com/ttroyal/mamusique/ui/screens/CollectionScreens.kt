@@ -40,16 +40,23 @@ import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.EmptyText
 import com.ttroyal.mamusique.ui.components.ErrorView
 import com.ttroyal.mamusique.ui.components.LoadState
-import com.ttroyal.mamusique.ui.components.Loading
 import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.TrackRow
 import com.ttroyal.mamusique.ui.components.rememberLoad
+import com.ttroyal.mamusique.ui.components.Previews
+import com.ttroyal.mamusique.ui.components.SkeletonBox
+import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import com.ttroyal.mamusique.ui.theme.AppColors
 
 @Composable
 fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit, onArtist: (String) -> Unit) {
-    val load = rememberLoad(id) { api.album(id) }
-    CollectionScaffold(load, onBack) { page ->
+    val load = rememberLoad("album:$id") { api.album(id) }
+    val preview = Previews.albums[id]
+    CollectionScaffold(load, onBack, placeholder = {
+        headerPlaceholder(preview?.image, preview?.title, preview?.artist)
+    }) { page ->
         collectionHeader(
             image = page.album.image,
             title = page.album.title,
@@ -63,8 +70,11 @@ fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
 
 @Composable
 fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
-    val load = rememberLoad(id) { api.playlist(id) }
-    CollectionScaffold(load, onBack) { page ->
+    val load = rememberLoad("playlist:$id") { api.playlist(id) }
+    val preview = Previews.playlists[id]
+    CollectionScaffold(load, onBack, placeholder = {
+        headerPlaceholder(preview?.image, preview?.name, preview?.count?.let { "$it titres" })
+    }) { page ->
         collectionHeader(
             image = page.playlist.image ?: page.tracks.firstOrNull()?.thumbnail,
             title = page.playlist.name,
@@ -78,8 +88,11 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
 
 @Composable
 fun ArtistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit, onAlbum: (String) -> Unit) {
-    val load = rememberLoad(id) { api.artist(id) }
-    CollectionScaffold(load, onBack) { page ->
+    val load = rememberLoad("artist:$id") { api.artist(id) }
+    val preview = Previews.artists[id]
+    CollectionScaffold(load, onBack, placeholder = {
+        headerPlaceholder(preview?.image, preview?.name, null, round = true)
+    }) { page ->
         collectionHeader(
             image = page.artist.image,
             title = page.artist.name,
@@ -105,11 +118,20 @@ fun ArtistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () ->
 
 /** Gère chargement / erreur / bouton retour autour d'une page de détail. */
 @Composable
-private fun <T> CollectionScaffold(load: LoadState<T>, onBack: () -> Unit, content: LazyListScope.(T) -> Unit) {
+private fun <T> CollectionScaffold(
+    load: LoadState<T>,
+    onBack: () -> Unit,
+    placeholder: LazyListScope.() -> Unit,
+    content: LazyListScope.(T) -> Unit,
+) {
     Box(Modifier.fillMaxSize()) {
         val data = load.data
         when {
-            data == null && load.loading -> Loading()
+            // Pendant le chargement : l'en-tête déjà connu (titre, pochette) + des lignes fantômes.
+            data == null && load.loading -> LazyColumn(Modifier.fillMaxSize(), userScrollEnabled = false) {
+                placeholder()
+                items(8) { TrackRowSkeleton() }
+            }
             load.error != null -> ErrorView(load.error, load.reload)
             data != null -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 content(data)
@@ -157,6 +179,23 @@ private fun LazyListScope.collectionHeader(
                 }
             }
             Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+private fun LazyListScope.headerPlaceholder(image: String?, title: String?, subtitle: String?, round: Boolean = false) {
+    item {
+        Column(
+            Modifier.fillMaxWidth().padding(top = 48.dp, start = 16.dp, end = 16.dp, bottom = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (image != null) Artwork(image, 220.dp, round = round)
+            else SkeletonBox(Modifier.size(220.dp))
+            Spacer(Modifier.height(16.dp))
+            if (title != null) Text(title, color = AppColors.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            else SkeletonBox(Modifier.width(200.dp).height(26.dp))
+            subtitle?.let { Text(it, color = AppColors.TextMuted, modifier = Modifier.padding(top = 4.dp)) }
+            Spacer(Modifier.height(64.dp)) // place des boutons Lecture / Aléatoire
         }
     }
 }

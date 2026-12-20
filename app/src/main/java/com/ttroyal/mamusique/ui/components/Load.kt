@@ -7,6 +7,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.ttroyal.mamusique.api.Album
+import com.ttroyal.mamusique.api.Artist
+import com.ttroyal.mamusique.api.Playlist
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
 class LoadState<T>(
@@ -16,23 +20,73 @@ class LoadState<T>(
     val reload: () -> Unit,
 )
 
-/** Charge des données au premier affichage (et quand [keys] change), avec « recharger ». */
-@Composable
-fun <T> rememberLoad(vararg keys: Any?, block: suspend () -> T): LoadState<T> {
-    var data by remember(*keys) { mutableStateOf<T?>(null) }
-    var error by remember(*keys) { mutableStateOf<Throwable?>(null) }
-    var loading by remember(*keys) { mutableStateOf(true) }
-    var nonce by remember { mutableIntStateOf(0) }
+/**
+ * Cache mémoire des pages déjà chargées : revenir sur une page l'affiche tout de suite,
+ * puis la met à jour en arrière-plan (stale-while-revalidate).
+ */
+object PageCache {
+    private class Entry(val value: Any?, val at: Long)
+    private val map = ConcurrentHashMap<String, Entry>()
 
-    LaunchedEffect(*keys, nonce) {
+    /** En dessous de cet âge, on ne recharge pas (évite de doubler un préchargement). */
+    const val FRESH_MS = 30_000L
+
+    @Suppress("UNCHECKED_CAST")
+    fun <T> get(key: String): T? = map[key]?.value as T?
+    fun ageMs(key: String): Long = map[key]?.let { System.currentTimeMillis() - it.at } ?: Long.MAX_VALUE
+    fun put(key: String, value: Any?) { map[key] = Entry(value, System.currentTimeMillis()) }
+    fun invalidate(key: String) { map.remove(key) }
+    fun clear() = map.clear()
+
+    /** Précharge une page si elle n'est pas déjà en cache (erreurs ignorées). */
+    suspend fun <T> prefetch(key: String, block: suspend () -> T) {
+        if (ageMs(key) < FRESH_MS * 10) return
+        try {
+            put(key, block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+}
+
+/**
+ * Ce qu'on sait déjà d'un album / artiste / playlist avant d'ouvrir sa page (titre, pochette),
+ * pour afficher l'en-tête immédiatement pendant le chargement.
+ */
+object Previews {
+    val albums = ConcurrentHashMap<String, Album>()
+    val artists = ConcurrentHashMap<String, Artist>()
+    val playlists = ConcurrentHashMap<String, Playlist>()
+}
+
+/**
+ * Charge des données identifiées par [cacheKey]. Si la page est en cache, elle s'affiche
+ * immédiatement et se rafraîchit en arrière-plan ; une erreur n'est montrée que s'il n'y a
+ * rien à afficher.
+ */
+@Composable
+fun <T> rememberLoad(cacheKey: String, block: suspend () -> T): LoadState<T> {
+    var data by remember(cacheKey) { mutableStateOf(PageCache.get<T>(cacheKey)) }
+    var error by remember(cacheKey) { mutableStateOf<Throwable?>(null) }
+    var loading by remember(cacheKey) { mutableStateOf(data == null) }
+    var nonce by remember(cacheKey) { mutableIntStateOf(0) }
+
+    LaunchedEffect(cacheKey, nonce) {
+        if (nonce == 0 && data != null && PageCache.ageMs(cacheKey) < PageCache.FRESH_MS) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         error = null
         try {
-            data = block()
+            val v = block()
+            PageCache.put(cacheKey, v)
+            data = v
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = e
+            if (data == null) error = e
         } finally {
             loading = false
         }

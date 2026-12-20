@@ -36,6 +36,10 @@ import com.ttroyal.mamusique.ui.components.ErrorView
 import com.ttroyal.mamusique.ui.components.Loading
 import com.ttroyal.mamusique.ui.components.TrackRow
 import com.ttroyal.mamusique.ui.components.rememberLoad
+import com.ttroyal.mamusique.ui.components.PageCache
+import com.ttroyal.mamusique.ui.components.Previews
+import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
+import androidx.compose.runtime.LaunchedEffect
 import com.ttroyal.mamusique.ui.theme.AppColors
 
 @Composable
@@ -59,17 +63,20 @@ fun LibraryScreen(api: SbApi, player: PlayerConnection, onPlaylist: (String) -> 
 
 @Composable
 private fun PlaylistsTab(api: SbApi, onPlaylist: (String) -> Unit) {
-    val load = rememberLoad { api.myPlaylists() }
+    val load = rememberLoad("myPlaylists") { api.myPlaylists() }
     val list = load.data
+    LaunchedEffect(list) {
+        list?.take(4)?.forEach { p -> PageCache.prefetch("playlist:${p.id}") { api.playlist(p.id) } }
+    }
     when {
-        list == null && load.loading -> Loading()
+        list == null && load.loading -> SkeletonList()
         load.error != null -> ErrorView(load.error, load.reload)
         list != null -> PullToRefreshBox(isRefreshing = load.loading, onRefresh = load.reload) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
                 if (list.isEmpty()) item { EmptyText("Aucune playlist.") }
                 items(list, key = { it.id }) { p ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { onPlaylist(p.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                        Modifier.fillMaxWidth().clickable { Previews.playlists[p.id] = p; onPlaylist(p.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Artwork(p.image, 56.dp)
@@ -88,10 +95,10 @@ private fun PlaylistsTab(api: SbApi, onPlaylist: (String) -> Unit) {
 @Composable
 private fun LikedTab(api: SbApi, player: PlayerConnection) {
     val state by player.state.collectAsState()
-    val load = rememberLoad { api.likedTracks() }
+    val load = rememberLoad("liked") { api.likedTracks() }
     val list = load.data
     when {
-        list == null && load.loading -> Loading()
+        list == null && load.loading -> SkeletonList()
         load.error != null -> ErrorView(load.error, load.reload)
         list != null -> PullToRefreshBox(isRefreshing = load.loading, onRefresh = load.reload) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
@@ -102,4 +109,9 @@ private fun LikedTab(api: SbApi, player: PlayerConnection) {
             }
         }
     }
+}
+
+@Composable
+private fun SkeletonList() {
+    Column(Modifier.fillMaxSize().padding(vertical = 8.dp)) { repeat(8) { TrackRowSkeleton() } }
 }

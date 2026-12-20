@@ -42,6 +42,14 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.MiniPlayer
+import com.ttroyal.mamusique.ui.components.PageCache
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import com.ttroyal.mamusique.ui.screens.AlbumScreen
 import com.ttroyal.mamusique.ui.screens.ArtistScreen
 import com.ttroyal.mamusique.ui.screens.HomeScreen
@@ -159,8 +167,19 @@ private fun MainApp(app: MaMusiqueApp) {
             navController = nav,
             startDestination = Routes.HOME,
             modifier = Modifier.padding(padding).statusBarsPadding(),
+            // Transitions courtes : la page suivante apparaît tout de suite.
+            enterTransition = {
+                if (targetState.destination.route == Routes.PLAYER) slideInVertically(tween(250)) { it } + fadeIn(tween(150))
+                else fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 12 }
+            },
+            exitTransition = { fadeOut(tween(120)) },
+            popEnterTransition = { fadeIn(tween(180)) },
+            popExitTransition = {
+                if (initialState.destination.route == Routes.PLAYER) slideOutVertically(tween(220)) { it } + fadeOut(tween(200))
+                else fadeOut(tween(150)) + slideOutHorizontally(tween(200)) { it / 12 }
+            },
         ) {
-            composable(Routes.HOME) { HomeScreen(api, player, toAlbum, onLogout = { player.stopAndClear(); app.auth.logout() }) }
+            composable(Routes.HOME) { HomeScreen(api, player, toAlbum, onLogout = { player.stopAndClear(); PageCache.clear(); app.auth.logout() }) }
             composable(Routes.SEARCH) { SearchScreen(api, player, toAlbum, toArtist) }
             composable(Routes.LIBRARY) { LibraryScreen(api, player, toPlaylist) }
             composable(Routes.ALBUM) { AlbumScreen(it.arguments?.getString("id").orEmpty(), api, player, { nav.popBackStack() }, toArtist) }

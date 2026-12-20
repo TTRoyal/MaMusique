@@ -45,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.font.FontFamily
 import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.api.SbApi
+import com.ttroyal.mamusique.ui.components.Previews
 import com.ttroyal.mamusique.api.SearchResults
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.Artwork
@@ -138,7 +139,7 @@ fun SearchScreen(
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             items(r.artists, key = { it.id }) { a ->
                                 Column(
-                                    Modifier.width(96.dp).clickable { onArtist(a.id) },
+                                    Modifier.width(96.dp).clickable { Previews.artists[a.id] = a; onArtist(a.id) },
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
                                     Artwork(a.image, 96.dp, round = true)

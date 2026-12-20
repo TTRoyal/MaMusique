@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -194,5 +195,42 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onOpen: () -> Uni
             trackColor = AppColors.Surface,
             drawStopIndicator = {},
         )
+    }
+}
+
+/** Bloc gris qui pulse doucement, pour les contenus en cours de chargement. */
+@Composable
+fun SkeletonBox(modifier: Modifier) {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.8f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(700),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "alpha",
+    )
+    Box(
+        modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(AppColors.SurfaceAlt.copy(alpha = alpha)),
+    )
+}
+
+/** Ligne de titre fantôme. */
+@Composable
+fun TrackRowSkeleton() {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SkeletonBox(Modifier.size(48.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            SkeletonBox(Modifier.fillMaxWidth(0.6f).height(14.dp))
+            Spacer(Modifier.height(6.dp))
+            SkeletonBox(Modifier.fillMaxWidth(0.35f).height(12.dp))
+        }
     }
 }
