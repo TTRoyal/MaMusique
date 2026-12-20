@@ -36,6 +36,26 @@ téléphone (`expo-secure-store`) et rafraîchis automatiquement.
    - Dans Expo Go elle ressemble à `exp://192.168.x.x:8081/--/callback` (elle change si ton IP change).
    - Dans un build de dev / APK, c'est toujours `mamusique://callback`.
 
+## Ouvrir dans Android Studio
+
+Le dossier `android/` est un vrai projet Android (généré par `npx expo prebuild`).
+
+1. Une fois : `npm install` et crée `.env.local` (voir plus haut).
+2. Dans un terminal à la racine, lance le serveur JS : `npx expo start`
+   (en mode debug, l'app charge le code JavaScript depuis ce serveur).
+3. Dans Android Studio : **File > Open** puis choisis le dossier `android/`
+   (pas la racine du projet). Attends la fin de la synchro Gradle.
+4. Branche ton S24 en USB (débogage USB activé) ou lance un émulateur, puis ▶ **Run 'app'**.
+
+Raccourci sans ouvrir Android Studio : `npm run android` (compile, installe et lance l'app).
+
+Pour un APK autonome (sans serveur JS) : `cd android && ./gradlew assembleRelease`,
+le fichier sort dans `android/app/build/outputs/apk/release/`.
+
+> Si tu modifies `app.json` (nom, icône, plugins…), régénère le dossier natif avec
+> `npx expo prebuild --platform android --clean`. Tes modifs faites à la main dans
+> `android/` seraient alors écrasées.
+
 ## Installer l'app sur ton téléphone (sans store)
 
 Pour avoir une vraie app (icône, redirect URI fixe) :
