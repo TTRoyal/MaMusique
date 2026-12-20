@@ -1,5 +1,6 @@
 package com.ttroyal.mamusique.api
 
+import android.util.Log
 import com.ttroyal.mamusique.Config
 import com.ttroyal.mamusique.auth.TokenStore
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,9 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val N = Normalize
+
+    /** Dernière réponse brute reçue (pour le diagnostic). */
+    @Volatile private var lastRaw: String? = null
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
@@ -51,6 +55,8 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             delay((retryAfter?.toLongOrNull() ?: 5L).coerceIn(1, 30) * 1000)
             return call(path, method, retry = false)
         }
+        Log.d(TAG, "$method $path -> $code ${text.take(2000)}")
+        lastRaw = "HTTP $code\n" + text.take(3000)
         val body = if (text.isBlank()) null else runCatching { json.parseToJsonElement(text) }.getOrNull()
         if (code !in 200..299) {
             val msg = ((body as? JsonObject)?.get("error") as? JsonPrimitive)?.content ?: "Erreur $code"
@@ -62,12 +68,12 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     /* ---------- Recherche & catalogue ---------- */
 
     suspend fun search(q: String, limit: Int = 20): SearchResults {
-        val res = call("/search?q=${enc(q)}&type=track,artist,album&limit=$limit") as? JsonObject
-        return SearchResults(
-            tracks = N.items(res?.get("tracks")).map(N::track),
-            artists = N.items(res?.get("artists")).map(N::artist),
-            albums = N.items(res?.get("albums")).map(N::album),
-        )
+        val path = "/search?q=${enc(q)}&type=track,artist,album&limit=$limit"
+        val res = call(path)
+        val r = N.searchResults(res)
+        Log.d(TAG, "search '$q' -> ${r.tracks.size} titres, ${r.artists.size} artistes, ${r.albums.size} albums")
+        val empty = r.tracks.isEmpty() && r.artists.isEmpty() && r.albums.isEmpty()
+        return if (empty) r.copy(raw = "GET $path\n" + (lastRaw ?: "(réponse vide)")) else r
     }
 
     suspend fun album(id: String): AlbumPage = coroutineScope {
@@ -123,6 +129,8 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     }
 
     companion object {
+        const val TAG = "SbApi"
+
         /** URL du flux audio (Ogg/Opus, Range supporté). À appeler avec le header Authorization. */
         fun streamUrl(trackId: String) =
             "${Config.API_BASE}/streams/${URLEncoder.encode(trackId, "UTF-8").replace("+", "%20")}"

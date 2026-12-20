@@ -39,6 +39,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.font.FontFamily
+import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.SearchResults
 import com.ttroyal.mamusique.player.PlayerConnection
@@ -109,7 +114,23 @@ fun SearchScreen(
         when {
             error != null -> EmptyText(error!!)
             r == null -> EmptyText("Tape au moins 2 lettres pour chercher.")
-            r.tracks.isEmpty() && r.artists.isEmpty() && r.albums.isEmpty() -> EmptyText("Aucun résultat.")
+            r.tracks.isEmpty() && r.artists.isEmpty() && r.albums.isEmpty() -> Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+            ) {
+                EmptyText("Aucun résultat.")
+                // Diagnostic (builds de debug) : la réponse brute de l'API, à copier ou capturer.
+                if (BuildConfig.DEBUG && r.raw != null) {
+                    SelectionContainer {
+                        Text(
+                            r.raw,
+                            color = AppColors.TextMuted,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                }
+            }
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 if (r.artists.isNotEmpty()) {
                     item { SectionTitle("Artistes") }

@@ -61,6 +61,37 @@ internal object Normalize {
         return emptyList()
     }
 
+    /**
+     * Réponse de /search. Formes acceptées :
+     * - `{ tracks, artists, albums }` (chacun en tableau ou `{ items }`)
+     * - la même chose enveloppée dans `data` / `results`
+     * - une liste mélangée (`[...]`, `{ results: [...] }`…) où chaque élément a un champ `type`
+     */
+    fun searchResults(res: JsonElement?): SearchResults {
+        var root: JsonElement? = res
+        for (k in kotlin.collections.listOf("data", "results", "result", "search")) {
+            val inner = root[k]
+            if (inner is JsonObject) root = inner
+        }
+        fun pick(vararg keys: String) = keys.firstNotNullOfOrNull { k -> items(root[k]).takeIf { it.isNotEmpty() } }.orEmpty()
+
+        var tracks = pick("tracks", "track", "songs").map(::track)
+        var artists = pick("artists", "artist").map(::artist)
+        var albums = pick("albums", "album").map(::album)
+
+        if (tracks.isEmpty() && artists.isEmpty() && albums.isEmpty()) {
+            // Liste mélangée : on trie selon le champ type / kind.
+            val mixed = items(root, "hits")
+            val byType = mixed.groupBy { el ->
+                (first(el, "type", "kind", "object", "_type").str() ?: "track").lowercase().removeSuffix("s")
+            }
+            tracks = (byType["track"].orEmpty() + byType["song"].orEmpty()).map(::track)
+            artists = byType["artist"].orEmpty().map(::artist)
+            albums = byType["album"].orEmpty().map(::album)
+        }
+        return SearchResults(tracks.filter { it.id.isNotEmpty() }, artists, albums)
+    }
+
     fun unwrap(res: JsonElement?, key: String): JsonElement? = res[key] ?: res
 
     fun track(raw: JsonElement): Track {
