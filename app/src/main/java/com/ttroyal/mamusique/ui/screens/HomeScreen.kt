@@ -65,7 +65,7 @@ fun HomeScreen(
         load.error != null -> return ErrorView(load.error, load.reload)
         data == null -> return
     }
-    val (me, releases, recent) = data!!
+    val (me, releases, recent) = data
     val recentShown = recent.take(10)
 
     PullToRefreshBox(isRefreshing = load.loading, onRefresh = load.reload, modifier = Modifier.fillMaxSize()) {
