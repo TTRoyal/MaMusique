@@ -11,6 +11,8 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -61,8 +63,21 @@ class PlaybackService : MediaSessionService() {
             }
             .build()
 
+        // Cache disque des flux : un titre déjà écouté (ou préchargé) redémarre sans réseau.
+        val dataSource = CacheDataSource.Factory()
+            .setCache(StreamCache.get(this))
+            .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(streamClient))
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+        // Démarrage rapide : on lance la lecture dès 0,5 s de son en mémoire (2,5 s par défaut).
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 60_000, 500, 1_500)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(streamClient)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -73,6 +88,8 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true) // pause si on débranche le casque
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        // Précharge le début du titre suivant de la file : il démarre instantanément.
+        player.preloadConfiguration = ExoPlayer.PreloadConfiguration(10_000_000L)
 
         // Reprise : on recharge la dernière file, en pause, à la dernière position.
         memory = PlaybackMemory(this)
