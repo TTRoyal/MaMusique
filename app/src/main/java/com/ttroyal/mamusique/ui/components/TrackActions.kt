@@ -93,7 +93,8 @@ fun TrackActionsHost(
     val actions = remember { TrackActions { t, pid -> selected = t to pid; picking = false } }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    fun toast(msg: String, long: Boolean = false) =
+        Toast.makeText(context, msg, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 
     CompositionLocalProvider(LocalTrackActions provides actions) { content() }
 
@@ -145,7 +146,7 @@ fun TrackActionsHost(
                                 scope.launch {
                                     runCatching { api.addToPlaylist(p.id, listOf(track.id)) }
                                         .onSuccess { refreshPlaylists(p.id); toast("Ajouté à « ${p.name} »") }
-                                        .onFailure { toast(it.message ?: "Impossible d’ajouter le titre") }
+                                        .onFailure { toast(it.message ?: "Impossible d’ajouter le titre", long = true) }
                                 }
                             }
                         }
@@ -203,13 +204,19 @@ private fun PlaylistPickRow(p: Playlist, onClick: () -> Unit) {
 
 /** Boîte de dialogue « Nouvelle playlist » (nom). */
 @Composable
-fun CreatePlaylistDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
-    var name by remember { mutableStateOf("") }
+fun CreatePlaylistDialog(
+    onDismiss: () -> Unit,
+    title: String = "Nouvelle playlist",
+    confirm: String = "Créer",
+    initial: String = "",
+    onCreate: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf(initial) }
     val valid = name.isNotBlank()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = AppColors.Surface,
-        title = { Text("Nouvelle playlist", fontWeight = FontWeight.ExtraBold) },
+        title = { Text(title, fontWeight = FontWeight.ExtraBold) },
         text = {
             OutlinedTextField(
                 value = name,
@@ -229,7 +236,7 @@ fun CreatePlaylistDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = { onCreate(name.trim()) }, enabled = valid) {
-                Text("Créer", color = if (valid) AppColors.Accent else AppColors.TextMuted, fontWeight = FontWeight.Bold)
+                Text(confirm, color = if (valid) AppColors.Accent else AppColors.TextMuted, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler", color = AppColors.TextMuted) } },

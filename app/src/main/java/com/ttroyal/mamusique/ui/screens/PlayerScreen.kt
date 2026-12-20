@@ -23,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import com.ttroyal.mamusique.ui.components.LocalTrackActions
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -77,6 +79,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
     val state by player.state.collectAsState()
     val track = state.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val bg by rememberArtworkColor(track?.thumbnail)
 
     if (track == null) {
@@ -102,7 +105,8 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
     // Like : on demande l'état à l'API pour chaque titre.
     var liked by remember(track.id) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(track.id) {
-        liked = runCatching { api.areLiked(listOf(track.id)).firstOrNull() }.getOrNull()
+        // Si l'état ne peut pas être lu, on affiche quand même le cœur (vide).
+        liked = runCatching { api.areLiked(listOf(track.id)).firstOrNull() }.getOrNull() ?: false
     }
     var showQueue by remember { mutableStateOf(false) }
 
@@ -164,8 +168,11 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                     liked = next
                     scope.launch {
                         runCatching { api.setLiked(listOf(track.id), next) }
-                            .onSuccess { PageCache.invalidate("liked") }
-                            .onFailure { liked = isLiked }
+                            .onSuccess { PageCache.refresh("liked") }
+                            .onFailure {
+                                liked = isLiked
+                                Toast.makeText(context, it.message ?: "Impossible d’aimer ce titre", Toast.LENGTH_LONG).show()
+                            }
                     }
                 }) {
                     Icon(

@@ -60,6 +60,7 @@ import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.ChipRow
+import com.ttroyal.mamusique.ui.components.EmptyText
 import com.ttroyal.mamusique.ui.components.ErrorView
 import com.ttroyal.mamusique.ui.components.InitialAvatar
 import com.ttroyal.mamusique.ui.components.PageCache
@@ -192,10 +193,13 @@ fun HomeScreen(
                     }
                 }
             }
-            if (music && data.mix.tracks.size > 1) {
+            if (music) {
                 val picks = data.mix.tracks.take(15)
-                item { SectionTitle("Pour toi", "Tout voir", onMix) }
-                item {
+                item { SectionTitle("Pour toi", if (picks.isEmpty()) null else "Tout voir", onMix) }
+                if (picks.isEmpty()) item {
+                    EmptyText("Écoute ou like quelques titres et tes recommandations apparaîtront ici." +
+                        (data.mix.note?.let { "\n(Recommandations SB'Music indisponibles : $it)" } ?: ""))
+                } else item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         itemsIndexed(picks, key = { i, t -> "r-${t.id}-$i" }) { i, t ->
                             CoverCard(t.thumbnail, t.title, t.artist, active = state.current?.id == t.id) {

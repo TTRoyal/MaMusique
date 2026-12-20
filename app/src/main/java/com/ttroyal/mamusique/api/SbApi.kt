@@ -71,9 +71,12 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         lastRaw = "HTTP $code\n" + text.take(3000)
         val parsed = if (text.isBlank()) null else runCatching { json.parseToJsonElement(text) }.getOrNull()
         if (code !in 200..299) {
-            val msg = ((parsed as? JsonObject)?.get("error") as? JsonPrimitive)?.content ?: "Erreur $code"
-            // En debug, on montre aussi la requête pour aider au diagnostic.
-            throw ApiException(code, if (BuildConfig.DEBUG) "$msg\n($method $path → HTTP $code)" else msg)
+            val o = parsed as? JsonObject
+            fun field(k: String) = (o?.get(k) as? JsonPrimitive)?.content
+            val msg = listOfNotNull(field("error"), field("error_description") ?: field("message") ?: field("detail"))
+                .distinct().joinToString(" : ").ifBlank { text.take(200).ifBlank { "Erreur $code" } }
+            // App perso : on montre toujours la requête, utile pour deviner les formats non documentés.
+            throw ApiException(code, "$msg\n($method ${path.substringBefore('?')} → HTTP $code)")
         }
         return parsed
     }
@@ -162,8 +165,30 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     suspend fun recentlyPlayed(): List<Track> =
         N.items(call("/me/player/recently-played"), "tracks").map(N::track)
 
+    /** Essaie plusieurs formes de requête tant que l'API répond « mauvais format / mauvaise route ». */
+    private suspend fun firstWorking(variants: List<suspend () -> Unit>) {
+        var first: ApiException? = null
+        for (v in variants) {
+            try { v(); return } catch (e: ApiException) {
+                if (e.status !in setOf(400, 404, 405, 415, 422)) throw e
+                if (first == null) first = e
+            }
+        }
+        throw first ?: ApiException(400, "invalid_request")
+    }
+
+    private fun idsBody(ids: List<String>) = JsonObject(mapOf("ids" to JsonArray(ids.map { JsonPrimitive(it) })))
+
+    /** Aimer / ne plus aimer des titres (`PUT|DELETE /me/tracks`). */
     suspend fun setLiked(ids: List<String>, like: Boolean) {
-        call("/me/tracks?ids=${ids.joinToString(",") { enc(it) }}", if (like) "PUT" else "DELETE")
+        val m = if (like) "PUT" else "DELETE"
+        val q = ids.joinToString(",") { enc(it) }
+        firstWorking(listOf(
+            { call("/me/tracks?ids=$q", m, idsBody(ids)) },
+            { call("/me/tracks?ids=$q", m) },
+            { call("/me/tracks", m, idsBody(ids)) },
+            { ids.forEach { call("/me/tracks/${enc(it)}", m) } },
+        ))
     }
 
     suspend fun areLiked(ids: List<String>): List<Boolean> =
@@ -174,7 +199,13 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         N.items(call("/me/albums"), "albums").map { N.album((it as? JsonObject)?.get("album") ?: it) }
 
     suspend fun setAlbumSaved(id: String, save: Boolean) {
-        call("/me/albums?ids=${enc(id)}", if (save) "PUT" else "DELETE")
+        val m = if (save) "PUT" else "DELETE"
+        firstWorking(listOf(
+            { call("/me/albums?ids=${enc(id)}", m, idsBody(listOf(id))) },
+            { call("/me/albums?ids=${enc(id)}", m) },
+            { call("/me/albums", m, idsBody(listOf(id))) },
+            { call("/me/albums/${enc(id)}", m) },
+        ))
     }
 
     /** Artistes suivis (`/me/following`). */
@@ -204,17 +235,60 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         call("/playlists/${enc(id)}", "PUT", buildJsonObject { put("name", name) })
     }
 
+    /** Format du corps qui a marché pour l'ajout de titres (le premier essai réussi est retenu). */
+    @Volatile private var addVariant: Int = -1
+
     /**
-     * Ajoute des titres (`POST /playlists/:id/tracks`). Le format du corps n'est pas documenté :
-     * on envoie les ids en paramètre et dans le corps (`ids` et `tracks`).
+     * Ajoute des titres (`POST /playlists/:id/tracks`). Le corps n'est pas documenté : on essaie
+     * plusieurs formats courants tant que l'API répond 400/422, et on retient celui qui marche.
      */
     suspend fun addToPlaylist(id: String, trackIds: List<String>) {
-        val arr = JsonArray(trackIds.map { JsonPrimitive(it) })
-        call(
-            "/playlists/${enc(id)}/tracks?ids=${trackIds.joinToString(",") { enc(it) }}",
-            "POST",
-            JsonObject(mapOf("ids" to arr, "tracks" to arr)),
+        val path = "/playlists/${enc(id)}/tracks"
+        fun arr(f: (String) -> JsonElement) = JsonArray(trackIds.map(f))
+        val variants: List<suspend () -> Unit> = listOf(
+            { call(path, "POST", JsonObject(mapOf("ids" to arr { JsonPrimitive(it) }))) },
+            { trackIds.forEach { t -> call(path, "POST", buildJsonObject { put("trackId", t) }) } },
+            { trackIds.forEach { t -> call(path, "POST", buildJsonObject { put("track_id", t) }) } },
+            { call(path, "POST", JsonObject(mapOf("trackIds" to arr { JsonPrimitive(it) }))) },
+            { call(path, "POST", JsonObject(mapOf("track_ids" to arr { JsonPrimitive(it) }))) },
+            { call(path, "POST", JsonObject(mapOf("tracks" to arr { JsonPrimitive(it) }))) },
+            { call(path, "POST", JsonObject(mapOf("tracks" to arr { t -> buildJsonObject { put("id", t) } }))) },
+            { trackIds.forEach { t -> call(path, "POST", buildJsonObject { put("id", t) }) } },
+            { call(path, "POST", JsonObject(mapOf("uris" to arr { JsonPrimitive("sbmusic:track:$it") }))) },
+            { call("$path?ids=${trackIds.joinToString(",") { enc(it) }}", "POST") },
+            { trackIds.forEach { t -> call("$path/${enc(t)}", "POST") } },
+            { trackIds.forEach { t -> call("$path/${enc(t)}", "PUT") } },
         )
+        val order = if (addVariant >= 0) listOf(addVariant) + variants.indices.filter { it != addVariant } else variants.indices.toList()
+        var last: ApiException? = null
+        for (i in order) {
+            try {
+                variants[i]()
+                addVariant = i
+                return
+            } catch (e: ApiException) {
+                // 400/404/405/415/422 : mauvais format ou mauvaise route, on essaie le suivant.
+                if (e.status !in setOf(400, 404, 405, 415, 422)) throw e
+                if (last == null) last = e
+            }
+        }
+        throw last ?: ApiException(400, "invalid_request")
+    }
+
+    /** Supprime une playlist (route non documentée : on essaie les plus probables). */
+    suspend fun deletePlaylist(id: String) {
+        val e = enc(id)
+        val routes = listOf("/playlists/$e", "/me/playlists/$e", "/me/playlists?ids=$e", "/playlists/$e/followers")
+        var first: ApiException? = null
+        for (r in routes) {
+            try {
+                call(r, "DELETE"); return
+            } catch (ex: ApiException) {
+                if (ex.status !in setOf(400, 404, 405)) throw ex
+                if (first == null) first = ex
+            }
+        }
+        throw first ?: ApiException(404, "not_found")
     }
 
     suspend fun removeFromPlaylist(id: String, trackId: String) {
@@ -235,6 +309,10 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     /* ---------- Découverte ---------- */
 
+    /** Pourquoi /recommendations n'a rien donné (affiché sous « Pour toi »). */
+    @Volatile var lastRecommendationError: String? = null
+        private set
+
     suspend fun topTracks(): List<Track> = N.items(call("/me/top/tracks"), "tracks").map(N::track)
     suspend fun topArtists(): List<Artist> = N.items(call("/me/top/artists"), "artists").map(N::artist)
 
@@ -251,9 +329,15 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             if (seedArtists.isNotEmpty()) add("seed_artists=" + seedArtists.take(2).joinToString(",") { enc(it) })
             add("limit=$limit")
         }.joinToString("&")
-        val withSeeds = runCatching { N.items(call("/recommendations?$params"), "tracks").map(N::track) }.getOrDefault(emptyList())
-        val list = withSeeds.ifEmpty { N.items(call("/recommendations"), "tracks").map(N::track) }
-        return list.filter { it.id.isNotEmpty() }.distinctBy { it.id }
+        fun parse(res: JsonElement?) =
+            N.items(res, "tracks", "recommendations").map(N::track).filter { it.id.isNotEmpty() }.distinctBy { it.id }
+        val withSeeds = runCatching { parse(call("/recommendations?$params")) }
+        withSeeds.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val plain = runCatching { parse(call("/recommendations?limit=$limit")) }
+        plain.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        lastRecommendationError = (withSeeds.exceptionOrNull() ?: plain.exceptionOrNull())?.message
+            ?: "réponse vide : ${lastRaw?.take(300)}"
+        return emptyList()
     }
 
     companion object {

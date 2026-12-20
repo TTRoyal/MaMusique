@@ -9,7 +9,7 @@ import java.time.LocalDate
 import kotlin.random.Random
 
 /** Mix du jour : recommandations de l'API, ou à défaut un mélange de tes tops et écoutes récentes. */
-class Mix(val tracks: List<Track>, val fromApi: Boolean)
+class Mix(val tracks: List<Track>, val fromApi: Boolean, val note: String? = null)
 
 /**
  * Construit le mix à partir de « graines » (tes titres et artistes les plus écoutés).
@@ -28,8 +28,11 @@ suspend fun loadMix(
     val recs = runCatching { api.recommendations(seedTracks, ta.await()) }.getOrDefault(emptyList())
     val mix = if (recs.isNotEmpty()) Mix(recs, fromApi = true) else {
         // Même mélange toute la journée, nouveau mélange le lendemain.
-        val pool = (tt.await() + rc.await()).filter { it.id.isNotEmpty() }.distinctBy { it.id }
-        Mix(pool.shuffled(Random(LocalDate.now().toEpochDay())).take(30), fromApi = false)
+        var pool = (tt.await() + rc.await()).filter { it.id.isNotEmpty() }.distinctBy { it.id }
+        // Rien dans tes tops ni ton historique : on part de tes titres likés.
+        if (pool.size < 10) pool = (pool + runCatching { api.likedTracks() }.getOrDefault(emptyList()))
+            .filter { it.id.isNotEmpty() }.distinctBy { it.id }
+        Mix(pool.shuffled(Random(LocalDate.now().toEpochDay())).take(30), fromApi = false, note = api.lastRecommendationError)
     }
     PageCache.put("mix", mix)
     mix

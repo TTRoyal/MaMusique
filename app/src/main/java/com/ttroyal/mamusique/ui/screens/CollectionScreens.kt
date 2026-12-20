@@ -31,6 +31,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import android.widget.Toast
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import com.ttroyal.mamusique.ui.components.CreatePlaylistDialog
+import com.ttroyal.mamusique.ui.components.refreshPlaylists
 import androidx.compose.runtime.CompositionLocalProvider
 import com.ttroyal.mamusique.ui.components.LocalPlaylistContext
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +100,7 @@ fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
     val saved = rememberLoad("savedAlbums") { api.savedAlbums() }
     var liked by remember(id) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(saved.data) { saved.data?.let { list -> if (liked == null) liked = list.any { it.id == id } } }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     CollectionPage(load, info, onBack,
@@ -103,8 +113,11 @@ fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
             liked = next
             scope.launch {
                 runCatching { api.setAlbumSaved(id, next) }
-                    .onSuccess { PageCache.invalidate("savedAlbums"); PageCache.invalidate("library") }
-                    .onFailure { liked = !next }
+                    .onSuccess { PageCache.refresh("savedAlbums", "library") }
+                    .onFailure {
+                        liked = !next
+                        Toast.makeText(context, it.message ?: "Impossible d’enregistrer l’album", Toast.LENGTH_LONG).show()
+                    }
             }
         },
     ) { p -> trackList(p.tracks, player, numbered = true, source = info.title?.let { "l’album $it" }) }
@@ -115,16 +128,68 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
     val load = rememberLoad("playlist:$id") { api.playlist(id) }
     val preview = Previews.playlists[id]
     val page = load.data
+    var renamed by remember(id) { mutableStateOf<String?>(null) }
     val info = HeaderInfo(
         image = page?.playlist?.image ?: preview?.image ?: page?.tracks?.firstOrNull()?.thumbnail,
-        title = page?.playlist?.name ?: preview?.name,
+        title = renamed ?: page?.playlist?.name ?: preview?.name,
         subtitle = (page?.tracks?.size ?: preview?.count)?.let { "Playlist · $it titres" } ?: "Playlist",
     )
+    var open by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    fun toast(m: String) = Toast.makeText(context, m, Toast.LENGTH_LONG).show()
+
     CompositionLocalProvider(LocalPlaylistContext provides id) {
-        CollectionPage(load, info, onBack, tracks = page?.tracks.orEmpty(), player = player, source = info.title?.let { "la playlist $it" }) { p ->
+        CollectionPage(
+            load, info, onBack, tracks = page?.tracks.orEmpty(), player = player, source = info.title?.let { "la playlist $it" },
+            menu = {
+                IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "Options de la playlist", tint = AppColors.Text) }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    DropdownMenuItem(text = { Text("Renommer") }, onClick = { open = false; renaming = true })
+                    DropdownMenuItem(text = { Text("Supprimer la playlist", color = AppColors.Danger) }, onClick = { open = false; deleting = true })
+                }
+            },
+        ) { p ->
             if (p.tracks.isEmpty()) item { EmptyText("Playlist vide. Ajoute des titres avec le bouton ⋮ (ou un appui long) sur n’importe quel titre.") }
             else trackList(p.tracks, player, numbered = false, source = info.title?.let { "la playlist $it" })
         }
+    }
+
+    if (renaming) {
+        CreatePlaylistDialog(
+            onDismiss = { renaming = false },
+            title = "Renommer la playlist",
+            confirm = "Renommer",
+            initial = info.title.orEmpty(),
+        ) { name ->
+            renaming = false
+            scope.launch {
+                runCatching { api.renamePlaylist(id, name) }
+                    .onSuccess { renamed = name; refreshPlaylists(id) }
+                    .onFailure { toast(it.message ?: "Impossible de renommer") }
+            }
+        }
+    }
+    if (deleting) {
+        AlertDialog(
+            onDismissRequest = { deleting = false },
+            containerColor = AppColors.Surface,
+            title = { Text("Supprimer « ${info.title ?: "cette playlist"} » ?", fontWeight = FontWeight.ExtraBold) },
+            text = { Text("La playlist sera supprimée de ta bibliothèque.", color = AppColors.TextMuted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = false
+                    scope.launch {
+                        runCatching { api.deletePlaylist(id) }
+                            .onSuccess { refreshPlaylists(id); toast("Playlist supprimée"); onBack() }
+                            .onFailure { toast(it.message ?: "Impossible de supprimer la playlist") }
+                    }
+                }) { Text("Supprimer", color = AppColors.Danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = false }) { Text("Annuler", color = AppColors.TextMuted) } },
+        )
     }
 }
 
@@ -198,6 +263,7 @@ private fun <T> CollectionPage(
     source: String?,
     liked: Boolean? = null,
     onToggleLike: (() -> Unit)? = null,
+    menu: (@Composable () -> Unit)? = null,
     content: LazyListScope.(T) -> Unit,
 ) {
     val headerColor by rememberArtworkColor(info.image)
@@ -211,7 +277,7 @@ private fun <T> CollectionPage(
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), userScrollEnabled = data != null) {
         item {
-            Header(info, headerColor, onBack, tracks, player, source, liked, onToggleLike)
+            Header(info, headerColor, onBack, tracks, player, source, liked, onToggleLike, menu)
         }
         if (data == null) {
             items(8) { TrackRowSkeleton() }
@@ -238,6 +304,7 @@ private fun Header(
     source: String?,
     liked: Boolean?,
     onToggleLike: (() -> Unit)?,
+    menu: (@Composable () -> Unit)?,
 ) {
     Column(
         Modifier
@@ -247,7 +314,10 @@ private fun Header(
             .padding(bottom = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.fillMaxWidth()) { BackButton(onBack) }
+        Box(Modifier.fillMaxWidth()) {
+            BackButton(onBack)
+            if (menu != null) Box(Modifier.align(Alignment.TopEnd).padding(end = 4.dp, top = 4.dp)) { menu() }
+        }
         if (info.image != null || info.title != null) Artwork(info.image, 200.dp, round = info.round)
         else SkeletonBox(Modifier.size(200.dp), radius = AppShapes.Artwork)
         Spacer(Modifier.height(14.dp))
