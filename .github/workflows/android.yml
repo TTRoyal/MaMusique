@@ -16,11 +16,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      # Numéro de build croissant : l'app compare le sien à celui de la dernière release.
-      VERSION_CODE: ${{ 100 + github.run_number }}
     steps:
       - uses: actions/checkout@v4
+      # Numéro de build croissant : l'app compare le sien à celui de la dernière release.
+      - name: Numéro de build
+        run: echo "VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
