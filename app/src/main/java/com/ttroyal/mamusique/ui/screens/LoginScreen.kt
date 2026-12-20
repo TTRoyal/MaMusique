@@ -55,8 +55,8 @@ fun LoginScreen(auth: AuthManager) {
                 colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent),
                 modifier = Modifier.widthIn(min = 240.dp).height(52.dp),
             ) {
-                if (loggingIn) CircularProgressIndicator(color = AppColors.Text, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                else Text("Se connecter avec SB'Music", color = AppColors.Text, fontWeight = FontWeight.Bold)
+                if (loggingIn) CircularProgressIndicator(color = AppColors.OnAccent, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                else Text("Se connecter avec SB'Music", color = AppColors.OnAccent, fontWeight = FontWeight.Bold)
             }
             error?.let { Text(it, color = AppColors.Danger, textAlign = TextAlign.Center) }
         }

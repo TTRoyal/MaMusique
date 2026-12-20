@@ -11,28 +11,38 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,28 +51,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.media3.common.Player
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.Artwork
+import com.ttroyal.mamusique.ui.components.PageCache
+import com.ttroyal.mamusique.ui.components.TrackRow
+import com.ttroyal.mamusique.ui.components.rememberArtworkColor
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.formatDuration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onArtist: (String) -> Unit) {
     val state by player.state.collectAsState()
     val track = state.current
     val scope = rememberCoroutineScope()
+    val bg by rememberArtworkColor(track?.thumbnail)
 
     if (track == null) {
-        Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
-            Text("Rien en lecture.", color = AppColors.TextMuted)
+        Box(Modifier.fillMaxSize().background(AppColors.Header), contentAlignment = Alignment.Center) {
+            Text("Rien en lecture.", color = AppColors.OnHeaderMuted)
         }
         return
     }
@@ -85,25 +102,47 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
     LaunchedEffect(track.id) {
         liked = runCatching { api.areLiked(listOf(track.id)).firstOrNull() }.getOrNull()
     }
+    var showQueue by remember { mutableStateOf(false) }
 
     Column(
-        Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp),
+        Modifier
+            .fillMaxSize()
+            .background(bg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        IconButton(onClick = onClose, modifier = Modifier.padding(top = 4.dp)) {
-            Icon(Icons.Filled.KeyboardArrowDown, "Fermer", tint = AppColors.Text, modifier = Modifier.size(32.dp))
+        // Barre du haut : réduire, provenance, file d'attente.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.KeyboardArrowDown, "Réduire", tint = AppColors.Text, modifier = Modifier.size(30.dp))
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    if (state.source != null) "LECTURE DEPUIS" else "EN LECTURE",
+                    fontSize = 11.sp, letterSpacing = 0.8.sp, color = AppColors.OnHeaderMuted,
+                )
+                state.source?.let {
+                    Text(it.replaceFirstChar { c -> c.uppercase() }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                }
+            }
+            IconButton(onClick = { showQueue = true }) {
+                Icon(Icons.AutoMirrored.Filled.QueueMusic, "File d’attente", tint = AppColors.Text)
+            }
         }
 
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 16.dp), contentAlignment = Alignment.Center) {
-            Artwork(track.thumbnail, minOf(maxWidth, 360.dp))
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Artwork(track.thumbnail, minOf(maxWidth, maxHeight, 340.dp))
         }
 
-        Row(Modifier.fillMaxWidth().padding(top = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                Text(track.title, color = AppColors.Text, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.title, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     track.artist,
-                    color = AppColors.TextMuted,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
+                    color = AppColors.OnHeaderMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -116,71 +155,106 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                     val next = !isLiked
                     liked = next
                     scope.launch {
-                        runCatching { api.setLiked(listOf(track.id), next) }.onFailure { liked = isLiked }
+                        runCatching { api.setLiked(listOf(track.id), next) }
+                            .onSuccess { PageCache.invalidate("liked") }
+                            .onFailure { liked = isLiked }
                     }
                 }) {
                     Icon(
                         if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        if (isLiked) "Retirer des likes" else "Liker",
+                        if (isLiked) "Retirer des likes" else "Aimer",
                         tint = if (isLiked) AppColors.Accent else AppColors.Text,
-                        modifier = Modifier.size(28.dp),
                     )
                 }
             }
         }
 
-        val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-        Slider(
-            value = dragging ?: fraction,
-            onValueChange = { dragging = it },
-            onValueChangeFinished = {
-                dragging?.let { player.seekTo((it * durationMs).toLong()); positionMs = (it * durationMs).toLong() }
-                dragging = null
-            },
-            enabled = durationMs > 0,
-            colors = SliderDefaults.colors(
-                thumbColor = AppColors.Text,
-                activeTrackColor = AppColors.Text,
-                inactiveTrackColor = AppColors.SurfaceAlt,
-            ),
-            modifier = Modifier.padding(top = 20.dp),
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            val shownMs = dragging?.let { (it * durationMs).toLong() } ?: positionMs
-            Text(formatDuration(shownMs / 1000.0), color = AppColors.TextMuted, fontSize = 12.sp)
-            Text(formatDuration(durationMs / 1000.0), color = AppColors.TextMuted, fontSize = 12.sp)
+        Column {
+            val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+            Slider(
+                value = dragging ?: fraction,
+                onValueChange = { dragging = it },
+                onValueChangeFinished = {
+                    dragging?.let { player.seekTo((it * durationMs).toLong()); positionMs = (it * durationMs).toLong() }
+                    dragging = null
+                },
+                enabled = durationMs > 0,
+                colors = SliderDefaults.colors(
+                    thumbColor = AppColors.Text,
+                    activeTrackColor = AppColors.Text,
+                    inactiveTrackColor = AppColors.ProgressTrack,
+                    disabledInactiveTrackColor = AppColors.ProgressTrack,
+                ),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                val shownMs = dragging?.let { (it * durationMs).toLong() } ?: positionMs
+                Text(formatDuration(shownMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp)
+                Text(formatDuration(durationMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp)
+            }
         }
 
-        Row(
-            Modifier.fillMaxWidth().padding(top = 24.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = player::previous, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Filled.SkipPrevious, "Précédent", tint = AppColors.Text, modifier = Modifier.size(40.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = player::toggleShuffle) {
+                Icon(Icons.Filled.Shuffle, if (state.shuffle) "Désactiver l’aléatoire" else "Aléatoire", tint = if (state.shuffle) AppColors.Accent else AppColors.Text)
+            }
+            IconButton(onClick = player::previous, modifier = Modifier.size(52.dp)) {
+                Icon(Icons.Filled.SkipPrevious, "Précédent", tint = AppColors.Text, modifier = Modifier.size(34.dp))
             }
             Box(
-                Modifier.size(72.dp).clip(CircleShape).background(AppColors.Text).clickable(onClick = player::toggle),
+                Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(AppColors.Text)
+                    .clickable(role = Role.Button, onClick = player::toggle),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                     if (state.isPlaying) "Pause" else "Lecture",
-                    tint = AppColors.Bg,
-                    modifier = Modifier.size(40.dp),
+                    tint = AppColors.Header,
+                    modifier = Modifier.size(36.dp),
                 )
             }
-            IconButton(onClick = player::next, enabled = state.hasNext, modifier = Modifier.size(56.dp)) {
-                Icon(
-                    Icons.Filled.SkipNext, "Suivant",
-                    tint = if (state.hasNext) AppColors.Text else AppColors.TextMuted,
-                    modifier = Modifier.size(40.dp),
-                )
+            IconButton(onClick = player::next, enabled = state.hasNext, modifier = Modifier.size(52.dp)) {
+                Icon(Icons.Filled.SkipNext, "Suivant", tint = if (state.hasNext) AppColors.Text else AppColors.OnHeaderMuted, modifier = Modifier.size(34.dp))
+            }
+            IconButton(onClick = player::cycleRepeat) {
+                val (icon, label) = when (state.repeatMode) {
+                    Player.REPEAT_MODE_ONE -> Icons.Filled.RepeatOne to "Répéter le titre"
+                    Player.REPEAT_MODE_ALL -> Icons.Filled.Repeat to "Répéter la file"
+                    else -> Icons.Filled.Repeat to "Répéter"
+                }
+                Icon(icon, label, tint = if (state.repeatMode == Player.REPEAT_MODE_OFF) AppColors.Text else AppColors.Accent)
             }
         }
 
-        Spacer(Modifier.height(16.dp))
-        if (state.isBuffering) Text("Chargement…", color = AppColors.TextMuted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        state.error?.let { Text(it, color = AppColors.Danger, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+        Row(Modifier.fillMaxWidth().clickable { showQueue = true }, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                state.next?.let { "À suivre : ${it.title}" } ?: "Fin de la file",
+                fontSize = 12.sp,
+                color = AppColors.OnHeaderMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (state.isBuffering) Text("Chargement…", color = AppColors.OnHeaderMuted, fontSize = 12.sp)
+        state.error?.let { Text(it, color = AppColors.Danger, fontSize = 13.sp) }
+    }
+
+    if (showQueue) {
+        ModalBottomSheet(
+            onDismissRequest = { showQueue = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+            containerColor = AppColors.Surface,
+        ) {
+            Text("File d’attente", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+            LazyColumn(Modifier.fillMaxWidth().height(480.dp)) {
+                itemsIndexed(state.queue) { i, t ->
+                    TrackRow(t, onClick = { player.playIndex(i) }, active = i == state.index)
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
     }
 }

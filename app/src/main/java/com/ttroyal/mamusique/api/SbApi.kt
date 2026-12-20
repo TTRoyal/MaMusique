@@ -158,6 +158,18 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     suspend fun areLiked(ids: List<String>): List<Boolean> =
         N.booleans(call("/me/tracks/contains?ids=${ids.joinToString(",") { enc(it) }}"), ids)
 
+    /** Albums enregistrés (`/me/albums`, éléments `{ album }` ou albums directs). */
+    suspend fun savedAlbums(): List<Album> =
+        N.items(call("/me/albums"), "albums").map { N.album((it as? JsonObject)?.get("album") ?: it) }
+
+    suspend fun setAlbumSaved(id: String, save: Boolean) {
+        call("/me/albums?ids=${enc(id)}", if (save) "PUT" else "DELETE")
+    }
+
+    /** Artistes suivis (`/me/following`). */
+    suspend fun followedArtists(): List<Artist> =
+        N.items(call("/me/following?type=artist"), "artists").map { N.artist((it as? JsonObject)?.get("artist") ?: it) }
+
     /* ---------- Playlists ---------- */
 
     suspend fun myPlaylists(): List<Playlist> = N.items(call("/me/playlists"), "playlists").map(N::playlist)

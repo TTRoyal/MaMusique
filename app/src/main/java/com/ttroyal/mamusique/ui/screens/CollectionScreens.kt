@@ -1,34 +1,48 @@
 package com.ttroyal.mamusique.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -40,49 +54,82 @@ import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.EmptyText
 import com.ttroyal.mamusique.ui.components.ErrorView
 import com.ttroyal.mamusique.ui.components.LoadState
-import com.ttroyal.mamusique.ui.components.SectionTitle
-import com.ttroyal.mamusique.ui.components.TrackRow
-import com.ttroyal.mamusique.ui.components.rememberLoad
+import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.Previews
+import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.SkeletonBox
+import com.ttroyal.mamusique.ui.components.TrackRow
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import com.ttroyal.mamusique.ui.components.rememberArtworkColor
+import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.theme.AppColors
+import com.ttroyal.mamusique.ui.theme.AppShapes
+import kotlinx.coroutines.launch
+
+/** Ce que l'en-tête coloré affiche. */
+private class HeaderInfo(
+    val image: String?,
+    val title: String?,
+    val subtitle: String?,
+    val round: Boolean = false,
+)
 
 @Composable
 fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit, onArtist: (String) -> Unit) {
     val load = rememberLoad("album:$id") { api.album(id) }
     val preview = Previews.albums[id]
-    CollectionScaffold(load, onBack, placeholder = {
-        headerPlaceholder(preview?.image, preview?.title, preview?.artist)
-    }) { page ->
-        collectionHeader(
-            image = page.album.image,
-            title = page.album.title,
-            subtitle = page.album.artist,
-            tracks = page.tracks,
-            player = player,
-        )
-        trackList(page.tracks, player, numbered = true)
-    }
+    val page = load.data
+    val info = HeaderInfo(
+        image = page?.album?.image ?: preview?.image,
+        title = page?.album?.title ?: preview?.title,
+        subtitle = listOfNotNull(page?.album?.artist ?: preview?.artist, page?.tracks?.size?.let { "$it titres" }).joinToString(" · "),
+    )
+
+    // Aimer l'album = l'enregistrer dans la bibliothèque (/me/albums).
+    val saved = rememberLoad("savedAlbums") { api.savedAlbums() }
+    var liked by remember(id) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(saved.data) { saved.data?.let { list -> if (liked == null) liked = list.any { it.id == id } } }
+    val scope = rememberCoroutineScope()
+
+    CollectionPage(load, info, onBack,
+        tracks = page?.tracks.orEmpty(),
+        player = player,
+        source = info.title?.let { "l’album $it" },
+        liked = liked,
+        onToggleLike = {
+            val next = !(liked ?: false)
+            liked = next
+            scope.launch {
+                runCatching { api.setAlbumSaved(id, next) }
+                    .onSuccess { PageCache.invalidate("savedAlbums"); PageCache.invalidate("library") }
+                    .onFailure { liked = !next }
+            }
+        },
+    ) { p -> trackList(p.tracks, player, numbered = true, source = info.title?.let { "l’album $it" }) }
 }
 
 @Composable
 fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
     val load = rememberLoad("playlist:$id") { api.playlist(id) }
     val preview = Previews.playlists[id]
-    CollectionScaffold(load, onBack, placeholder = {
-        headerPlaceholder(preview?.image, preview?.name, preview?.count?.let { "$it titres" })
-    }) { page ->
-        collectionHeader(
-            image = page.playlist.image ?: page.tracks.firstOrNull()?.thumbnail,
-            title = page.playlist.name,
-            subtitle = "${page.tracks.size} titres",
-            tracks = page.tracks,
-            player = player,
-        )
-        trackList(page.tracks, player, numbered = false)
+    val page = load.data
+    val info = HeaderInfo(
+        image = page?.playlist?.image ?: preview?.image ?: page?.tracks?.firstOrNull()?.thumbnail,
+        title = page?.playlist?.name ?: preview?.name,
+        subtitle = (page?.tracks?.size ?: preview?.count)?.let { "Playlist · $it titres" } ?: "Playlist",
+    )
+    CollectionPage(load, info, onBack, tracks = page?.tracks.orEmpty(), player = player, source = info.title?.let { "la playlist $it" }) { p ->
+        trackList(p.tracks, player, numbered = false, source = info.title?.let { "la playlist $it" })
+    }
+}
+
+@Composable
+fun LikedScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
+    val load = rememberLoad("liked") { api.likedTracks() }
+    val tracks = load.data.orEmpty()
+    val info = HeaderInfo(image = tracks.firstOrNull()?.thumbnail, title = "Titres likés", subtitle = load.data?.let { "Playlist · ${it.size} titres" } ?: "Playlist")
+    CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "tes titres likés") { list ->
+        trackList(list, player, numbered = false, source = "tes titres likés")
     }
 }
 
@@ -90,126 +137,150 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
 fun ArtistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit, onAlbum: (String) -> Unit) {
     val load = rememberLoad("artist:$id") { api.artist(id) }
     val preview = Previews.artists[id]
-    CollectionScaffold(load, onBack, placeholder = {
-        headerPlaceholder(preview?.image, preview?.name, null, round = true)
-    }) { page ->
-        collectionHeader(
-            image = page.artist.image,
-            title = page.artist.name,
-            subtitle = null,
-            tracks = page.topTracks,
-            player = player,
-            round = true,
-        )
-        if (page.topTracks.isNotEmpty()) {
+    val page = load.data
+    val info = HeaderInfo(image = page?.artist?.image ?: preview?.image, title = page?.artist?.name ?: preview?.name, subtitle = "Artiste", round = true)
+    CollectionPage(load, info, onBack, tracks = page?.topTracks.orEmpty(), player = player, source = info.title) { p ->
+        if (p.topTracks.isNotEmpty()) {
             item { SectionTitle("Populaires") }
-            trackList(page.topTracks.take(10), player, numbered = true)
+            trackList(p.topTracks.take(10), player, numbered = true, source = info.title)
         }
-        if (page.albums.isNotEmpty()) {
+        if (p.albums.isNotEmpty()) {
             item { SectionTitle("Albums") }
             item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(page.albums, key = { it.id }) { AlbumCard(it) { onAlbum(it.id) } }
+                LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(p.albums, key = { it.id }) { AlbumCard(it) { onAlbum(it.id) } }
                 }
             }
         }
     }
 }
 
-/** Gère chargement / erreur / bouton retour autour d'une page de détail. */
+/**
+ * Page de détail : en-tête teinté par la pochette (titre, boutons Aimer / Aléatoire / Lire),
+ * puis le contenu. Pendant le chargement, l'en-tête déjà connu + des lignes fantômes.
+ */
 @Composable
-private fun <T> CollectionScaffold(
+private fun <T> CollectionPage(
     load: LoadState<T>,
+    info: HeaderInfo,
     onBack: () -> Unit,
-    placeholder: LazyListScope.() -> Unit,
-    content: LazyListScope.(T) -> Unit,
-) {
-    Box(Modifier.fillMaxSize()) {
-        val data = load.data
-        when {
-            // Pendant le chargement : l'en-tête déjà connu (titre, pochette) + des lignes fantômes.
-            data == null && load.loading -> LazyColumn(Modifier.fillMaxSize(), userScrollEnabled = false) {
-                placeholder()
-                items(8) { TrackRowSkeleton() }
-            }
-            load.error != null -> ErrorView(load.error, load.reload)
-            data != null -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                content(data)
-            }
-        }
-        IconButton(onClick = onBack, modifier = Modifier.padding(4.dp)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = AppColors.Text)
-        }
-    }
-}
-
-private fun LazyListScope.collectionHeader(
-    image: String?,
-    title: String,
-    subtitle: String?,
     tracks: List<Track>,
     player: PlayerConnection,
-    round: Boolean = false,
+    source: String?,
+    liked: Boolean? = null,
+    onToggleLike: (() -> Unit)? = null,
+    content: LazyListScope.(T) -> Unit,
 ) {
-    item {
-        Column(
-            Modifier.fillMaxWidth().padding(top = 48.dp, start = 16.dp, end = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+    val headerColor by rememberArtworkColor(info.image)
+    val data = load.data
+    if (data == null && !load.loading && load.error != null) {
+        Box(Modifier.fillMaxSize().statusBarsPadding()) {
+            ErrorView(load.error, load.reload)
+            BackButton(onBack)
+        }
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), userScrollEnabled = data != null) {
+        item {
+            Header(info, headerColor, onBack, tracks, player, source, liked, onToggleLike)
+        }
+        if (data == null) {
+            items(8) { TrackRowSkeleton() }
+        } else {
+            content(data)
+        }
+    }
+}
+
+@Composable
+private fun BackButton(onBack: () -> Unit) {
+    IconButton(onClick = onBack, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = AppColors.Text)
+    }
+}
+
+@Composable
+private fun Header(
+    info: HeaderInfo,
+    color: Color,
+    onBack: () -> Unit,
+    tracks: List<Track>,
+    player: PlayerConnection,
+    source: String?,
+    liked: Boolean?,
+    onToggleLike: (() -> Unit)?,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(color)
+            .statusBarsPadding()
+            .padding(bottom = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.fillMaxWidth()) { BackButton(onBack) }
+        if (info.image != null || info.title != null) Artwork(info.image, 200.dp, round = info.round)
+        else SkeletonBox(Modifier.size(200.dp), radius = AppShapes.Artwork)
+        Spacer(Modifier.height(14.dp))
+        if (info.title != null) {
+            Text(
+                info.title,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
+                lineHeight = 32.sp,
+                modifier = Modifier.padding(horizontal = 18.dp),
+            )
+        } else {
+            SkeletonBox(Modifier.width(200.dp).height(30.dp))
+        }
+        info.subtitle?.takeIf { it.isNotBlank() }?.let {
+            Text(it, fontSize = 13.sp, color = AppColors.OnHeaderMuted, modifier = Modifier.padding(top = 4.dp, start = 18.dp, end = 18.dp), textAlign = TextAlign.Center)
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Artwork(image, 220.dp, round = round)
-            Spacer(Modifier.height(16.dp))
-            Text(title, color = AppColors.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            subtitle?.let { Text(it, color = AppColors.TextMuted, modifier = Modifier.padding(top = 4.dp)) }
-            if (tracks.isNotEmpty()) {
-                androidx.compose.foundation.layout.Row(
-                    Modifier.padding(top = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Button(
-                        onClick = { player.playQueue(tracks, 0) },
-                        colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, null, tint = AppColors.Text)
-                        Text("Lecture", color = AppColors.Text, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(onClick = { player.playQueue(tracks.shuffled(), 0) }) {
-                        Icon(Icons.Filled.Shuffle, null, tint = AppColors.Text)
-                        Text(" Aléatoire", color = AppColors.Text)
-                    }
+            if (liked != null && onToggleLike != null) {
+                IconButton(onClick = onToggleLike) {
+                    Icon(
+                        if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        if (liked) "Retirer de la bibliothèque" else "Aimer",
+                        tint = if (liked) AppColors.Accent else AppColors.OnHeaderMuted,
+                    )
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            IconButton(onClick = { if (tracks.isNotEmpty()) player.playQueue(tracks, 0, source = source, shuffle = true) }, enabled = tracks.isNotEmpty()) {
+                Icon(Icons.Filled.Shuffle, "Aléatoire", tint = AppColors.OnHeaderMuted)
+            }
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .padding(end = 10.dp)
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (tracks.isNotEmpty()) AppColors.Accent else AppColors.SurfaceAlt)
+                    .clickable(enabled = tracks.isNotEmpty(), role = Role.Button) { player.playQueue(tracks, 0, source = source) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.PlayArrow, "Lire", tint = AppColors.OnAccent, modifier = Modifier.size(28.dp))
+            }
         }
     }
 }
 
-private fun LazyListScope.headerPlaceholder(image: String?, title: String?, subtitle: String?, round: Boolean = false) {
-    item {
-        Column(
-            Modifier.fillMaxWidth().padding(top = 48.dp, start = 16.dp, end = 16.dp, bottom = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (image != null) Artwork(image, 220.dp, round = round)
-            else SkeletonBox(Modifier.size(220.dp))
-            Spacer(Modifier.height(16.dp))
-            if (title != null) Text(title, color = AppColors.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            else SkeletonBox(Modifier.width(200.dp).height(26.dp))
-            subtitle?.let { Text(it, color = AppColors.TextMuted, modifier = Modifier.padding(top = 4.dp)) }
-            Spacer(Modifier.height(64.dp)) // place des boutons Lecture / Aléatoire
-        }
-    }
-}
-
-private fun LazyListScope.trackList(tracks: List<Track>, player: PlayerConnection, numbered: Boolean) {
+private fun LazyListScope.trackList(tracks: List<Track>, player: PlayerConnection, numbered: Boolean, source: String?) {
     if (tracks.isEmpty()) {
         item { EmptyText("Aucun titre.") }
         return
     }
+    item { Spacer(Modifier.height(6.dp)) }
     itemsIndexed(tracks) { i, t ->
         val state by player.state.collectAsState()
         TrackRow(
             t,
-            onClick = { player.playQueue(tracks, i) },
+            onClick = { player.playQueue(tracks, i, source = source) },
             active = state.current?.id == t.id,
             index = if (numbered) i + 1 else null,
         )

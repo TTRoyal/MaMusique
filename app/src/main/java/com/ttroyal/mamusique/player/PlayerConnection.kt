@@ -24,9 +24,17 @@ data class PlayerUiState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val error: String? = null,
+    val hasNext: Boolean = false,
+    val shuffle: Boolean = false,
+    /** Player.REPEAT_MODE_OFF / ALL / ONE */
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    /** Index du titre suivant (tient compte de l'aléatoire), -1 s'il n'y en a pas. */
+    val nextIndex: Int = -1,
+    /** D'où vient la lecture (« l'album X »), affiché en haut du lecteur. */
+    val source: String? = null,
 ) {
     val current: Track? get() = queue.getOrNull(index)
-    val hasNext: Boolean get() = index + 1 < queue.size
+    val next: Track? get() = queue.getOrNull(nextIndex)
 }
 
 /**
@@ -72,6 +80,10 @@ class PlayerConnection(context: Context) {
             index = if (tracks.isEmpty()) -1 else c.currentMediaItemIndex,
             isPlaying = c.isPlaying,
             isBuffering = c.playbackState == Player.STATE_BUFFERING,
+            hasNext = c.hasNextMediaItem(),
+            shuffle = c.shuffleModeEnabled,
+            repeatMode = c.repeatMode,
+            nextIndex = if (tracks.isEmpty()) -1 else c.nextMediaItemIndex,
             error = if (c.playerError == null) null else _state.value.error,
         )
     }
@@ -85,11 +97,13 @@ class PlayerConnection(context: Context) {
     fun positionMs(): Long = controller?.currentPosition ?: 0L
     fun durationMs(): Long = controller?.duration?.takeIf { it > 0 } ?: 0L
 
-    fun playQueue(list: List<Track>, startIndex: Int = 0) {
+    fun playQueue(list: List<Track>, startIndex: Int = 0, source: String? = null, shuffle: Boolean = false) {
         tracks = list
-        _state.value = _state.value.copy(queue = list, index = startIndex, error = null)
+        val start = if (shuffle && list.isNotEmpty()) list.indices.random() else startIndex
+        _state.value = _state.value.copy(queue = list, index = start, error = null, source = source)
         withController {
-            setMediaItems(list.map { it.toMediaItem() }, startIndex, 0L)
+            shuffleModeEnabled = shuffle
+            setMediaItems(list.map { it.toMediaItem() }, start, 0L)
             prepare()
             play()
         }
@@ -101,6 +115,16 @@ class PlayerConnection(context: Context) {
         if (currentPosition > 3000 || !hasPreviousMediaItem()) seekTo(0) else seekToPreviousMediaItem()
     }
     fun seekTo(ms: Long) = withController { seekTo(ms) }
+    fun playIndex(i: Int) = withController { seekTo(i, 0L); play() }
+    fun toggleShuffle() = withController { shuffleModeEnabled = !shuffleModeEnabled }
+    /** Répéter : désactivé → toute la file → le titre en cours → désactivé. */
+    fun cycleRepeat() = withController {
+        repeatMode = when (repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
 
     /** À la déconnexion : on coupe tout et on vide la file. */
     fun stopAndClear() {

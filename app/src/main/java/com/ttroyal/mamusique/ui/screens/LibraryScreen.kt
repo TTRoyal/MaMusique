@@ -1,90 +1,118 @@
 package com.ttroyal.mamusique.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.SecondaryTabRow
-import androidx.compose.material3.Tab
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ttroyal.mamusique.api.Album
+import com.ttroyal.mamusique.api.Artist
+import com.ttroyal.mamusique.api.Playlist
 import com.ttroyal.mamusique.api.SbApi
-import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.Artwork
+import com.ttroyal.mamusique.ui.components.ChipRow
 import com.ttroyal.mamusique.ui.components.EmptyText
 import com.ttroyal.mamusique.ui.components.ErrorView
-import com.ttroyal.mamusique.ui.components.Loading
-import com.ttroyal.mamusique.ui.components.TrackRow
-import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.Previews
+import com.ttroyal.mamusique.ui.components.ScreenTitle
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
-import androidx.compose.runtime.LaunchedEffect
+import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.theme.AppColors
+import com.ttroyal.mamusique.ui.theme.AppShapes
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+
+private class LibraryData(val playlists: List<Playlist>, val albums: List<Album>, val artists: List<Artist>)
 
 @Composable
-fun LibraryScreen(api: SbApi, player: PlayerConnection, onPlaylist: (String) -> Unit) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        Text(
-            "Bibliothèque",
-            color = AppColors.Text,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(16.dp),
-        )
-        SecondaryTabRow(selectedTabIndex = tab, containerColor = AppColors.Bg, contentColor = AppColors.Text) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Playlists") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Titres likés") })
+fun LibraryScreen(
+    api: SbApi,
+    onPlaylist: (String) -> Unit,
+    onAlbum: (String) -> Unit,
+    onArtist: (String) -> Unit,
+    onLiked: () -> Unit,
+) {
+    // Filtre : null = tout, 0 = Playlists, 1 = Albums, 2 = Artistes
+    var filter by rememberSaveable { mutableStateOf<Int?>(null) }
+    val load = rememberLoad("library") {
+        coroutineScope {
+            val p = async { runCatching { api.myPlaylists() }.getOrDefault(emptyList()) }
+            val a = async { runCatching { api.savedAlbums() }.getOrDefault(emptyList()) }
+            val r = async { runCatching { api.followedArtists() }.getOrDefault(emptyList()) }
+            LibraryData(p.await(), a.await(), r.await())
         }
-        if (tab == 0) PlaylistsTab(api, onPlaylist) else LikedTab(api, player)
     }
-}
+    val data = load.data
+    LaunchedEffect(data) {
+        data?.playlists?.take(4)?.forEach { p -> PageCache.prefetch("playlist:${p.id}") { api.playlist(p.id) } }
+    }
 
-@Composable
-private fun PlaylistsTab(api: SbApi, onPlaylist: (String) -> Unit) {
-    val load = rememberLoad("myPlaylists") { api.myPlaylists() }
-    val list = load.data
-    LaunchedEffect(list) {
-        list?.take(4)?.forEach { p -> PageCache.prefetch("playlist:${p.id}") { api.playlist(p.id) } }
-    }
-    when {
-        list == null && load.loading -> SkeletonList()
-        load.error != null -> ErrorView(load.error, load.reload)
-        list != null -> PullToRefreshBox(isRefreshing = load.loading, onRefresh = load.reload) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
-                if (list.isEmpty()) item { EmptyText("Aucune playlist.") }
-                items(list, key = { it.id }) { p ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { Previews.playlists[p.id] = p; onPlaylist(p.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Artwork(p.image, 56.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name, color = AppColors.Text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            p.count?.let { Text("$it titres", color = AppColors.TextMuted, fontSize = 13.sp) }
+    Column(Modifier.fillMaxSize()) {
+        Spacer(Modifier.height(20.dp))
+        ScreenTitle("Bibliothèque")
+        Spacer(Modifier.height(16.dp))
+        ChipRow(listOf("Playlists", "Albums", "Artistes"), filter, { filter = it })
+        when {
+            data == null && load.loading -> Column(Modifier.padding(top = 12.dp)) { repeat(8) { TrackRowSkeleton() } }
+            load.error != null -> ErrorView(load.error, load.reload)
+            data != null -> PullToRefreshBox(isRefreshing = load.loading, onRefresh = load.reload) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+                    item {
+                        Text("Récents", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.TextMuted, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+                    }
+                    if (filter == null || filter == 0) {
+                        item { LikedRow(onLiked) }
+                        items(data.playlists, key = { "p-" + it.id }) { p ->
+                            LibraryRow(p.image, p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
+                                Previews.playlists[p.id] = p; onPlaylist(p.id)
+                            }
                         }
+                    }
+                    if (filter == null || filter == 1) {
+                        items(data.albums, key = { "a-" + it.id }) { a ->
+                            LibraryRow(a.image, a.title, listOfNotNull("Album", a.artist).joinToString(" · ")) {
+                                Previews.albums[a.id] = a; onAlbum(a.id)
+                            }
+                        }
+                        if (filter == 1 && data.albums.isEmpty()) item { EmptyText("Aucun album enregistré. Ouvre un album et touche le cœur.") }
+                    }
+                    if (filter == null || filter == 2) {
+                        items(data.artists, key = { "r-" + it.id }) { a ->
+                            LibraryRow(a.image, a.name, "Artiste", round = true) {
+                                Previews.artists[a.id] = a; onArtist(a.id)
+                            }
+                        }
+                        if (filter == 2 && data.artists.isEmpty()) item { EmptyText("Tu ne suis aucun artiste pour l'instant.") }
                     }
                 }
             }
@@ -93,25 +121,34 @@ private fun PlaylistsTab(api: SbApi, onPlaylist: (String) -> Unit) {
 }
 
 @Composable
-private fun LikedTab(api: SbApi, player: PlayerConnection) {
-    val state by player.state.collectAsState()
-    val load = rememberLoad("liked") { api.likedTracks() }
-    val list = load.data
-    when {
-        list == null && load.loading -> SkeletonList()
-        load.error != null -> ErrorView(load.error, load.reload)
-        list != null -> PullToRefreshBox(isRefreshing = load.loading, onRefresh = load.reload) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
-                if (list.isEmpty()) item { EmptyText("Aucun titre liké pour l'instant.") }
-                itemsIndexed(list) { i, t ->
-                    TrackRow(t, onClick = { player.playQueue(list, i) }, active = state.current?.id == t.id)
-                }
-            }
+private fun LikedRow(onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(56.dp).clip(RoundedCornerShape(AppShapes.ArtworkSmall)).background(AppColors.MiniPlayer),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.Favorite, null, tint = AppColors.Accent) }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text("Titres likés", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("Playlist", fontSize = 12.sp, color = AppColors.TextMuted)
         }
     }
 }
 
 @Composable
-private fun SkeletonList() {
-    Column(Modifier.fillMaxSize().padding(vertical = 8.dp)) { repeat(8) { TrackRowSkeleton() } }
+private fun LibraryRow(image: String?, title: String, subtitle: String, round: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(image, 56.dp, round = round)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 12.sp, color = AppColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }

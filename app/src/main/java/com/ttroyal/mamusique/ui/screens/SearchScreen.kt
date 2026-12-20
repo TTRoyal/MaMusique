@@ -1,60 +1,86 @@
 package com.ttroyal.mamusique.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.text.font.FontFamily
 import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.api.SbApi
-import com.ttroyal.mamusique.ui.components.Previews
 import com.ttroyal.mamusique.api.SearchResults
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.Artwork
+import com.ttroyal.mamusique.ui.components.ChipRow
 import com.ttroyal.mamusique.ui.components.EmptyText
+import com.ttroyal.mamusique.ui.components.PageCache
+import com.ttroyal.mamusique.ui.components.Previews
+import com.ttroyal.mamusique.ui.components.ScreenTitle
 import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.TrackRow
+import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.theme.AppColors
+import com.ttroyal.mamusique.ui.theme.AppShapes
+import com.ttroyal.mamusique.ui.theme.Manrope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+
+/** Le « meilleur résultat » mis en avant en haut de la recherche. */
+private sealed interface Best {
+    data class OfArtist(val a: com.ttroyal.mamusique.api.Artist) : Best
+    data class OfAlbum(val a: com.ttroyal.mamusique.api.Album) : Best
+    data class OfTrack(val index: Int) : Best
+}
+
+private fun bestResult(q: String, r: SearchResults): Best? {
+    val needle = q.trim().lowercase()
+    r.artists.firstOrNull { it.name.lowercase() == needle }?.let { return Best.OfArtist(it) }
+    r.albums.firstOrNull { it.title.lowercase() == needle }?.let { return Best.OfAlbum(it) }
+    if (r.tracks.isNotEmpty()) return Best.OfTrack(0)
+    r.albums.firstOrNull()?.let { return Best.OfAlbum(it) }
+    r.artists.firstOrNull()?.let { return Best.OfArtist(it) }
+    return null
+}
 
 @Composable
 fun SearchScreen(
@@ -65,21 +91,27 @@ fun SearchScreen(
 ) {
     val state by player.state.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf<SearchResults?>(null) }
+    // Filtre : null = tout, 0 = Titres, 1 = Albums, 2 = Artistes
+    var filter by rememberSaveable { mutableStateOf<Int?>(null) }
+    var results by remember { mutableStateOf<SearchResults?>(PageCache.get("search:${query.trim().lowercase()}")) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    // Recherche « debouncée » : on attend 400 ms sans frappe (limite de 40 req / 30 s).
+    // Recherche « debouncée » (limite de 40 req / 30 s) et mise en cache par texte.
     LaunchedEffect(query) {
         val q = query.trim()
+        val key = "search:${q.lowercase()}"
         if (q.length < 2) {
             results = null; error = null; loading = false
             return@LaunchedEffect
         }
-        delay(400)
+        PageCache.get<SearchResults>(key)?.let { results = it; error = null; return@LaunchedEffect }
+        delay(350)
         loading = true
         try {
-            results = api.search(q)
+            val r = api.search(q)
+            PageCache.put(key, r)
+            results = r
             error = null
         } catch (e: CancellationException) {
             throw e
@@ -91,80 +123,138 @@ fun SearchScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Titres, artistes, albums") },
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
-            trailingIcon = {
-                if (loading) CircularProgressIndicator(Modifier.padding(12.dp), strokeWidth = 2.dp, color = AppColors.TextMuted)
-                else if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Effacer") }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(10.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = AppColors.Surface,
-                unfocusedContainerColor = AppColors.Surface,
-                focusedBorderColor = AppColors.Accent,
-                unfocusedBorderColor = AppColors.Surface,
-            ),
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-        )
+        Spacer(Modifier.height(20.dp))
+        ScreenTitle("Recherche")
+        Spacer(Modifier.height(16.dp))
+        Row(
+            Modifier
+                .padding(horizontal = 18.dp)
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(AppColors.Surface)
+                .padding(start = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Search, null, tint = AppColors.TextMuted, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                textStyle = TextStyle(fontFamily = Manrope, fontSize = 15.sp, color = AppColors.Text),
+                cursorBrush = SolidColor(AppColors.Accent),
+                modifier = Modifier.weight(1f),
+                decorationBox = { inner ->
+                    if (query.isEmpty()) Text("Titres, artistes, albums", color = AppColors.TextMuted, fontSize = 15.sp)
+                    inner()
+                },
+            )
+            when {
+                loading -> CircularProgressIndicator(Modifier.padding(14.dp).size(18.dp), strokeWidth = 2.dp, color = AppColors.TextMuted)
+                query.isNotEmpty() -> IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Effacer", tint = AppColors.TextMuted) }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        ChipRow(listOf("Titres", "Albums", "Artistes"), filter, { filter = it })
+        Spacer(Modifier.height(6.dp))
 
         val r = results
         when {
             error != null -> EmptyText(error!!)
+            r == null && loading -> Column { repeat(6) { TrackRowSkeleton() } }
             r == null -> EmptyText("Tape au moins 2 lettres pour chercher.")
             r.tracks.isEmpty() && r.artists.isEmpty() && r.albums.isEmpty() -> Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
             ) {
                 EmptyText("Aucun résultat.")
-                // Diagnostic (builds de debug) : la réponse brute de l'API, à copier ou capturer.
+                // Diagnostic (builds de debug) : la réponse brute de l'API.
                 if (BuildConfig.DEBUG && r.raw != null) {
                     SelectionContainer {
-                        Text(
-                            r.raw,
-                            color = AppColors.TextMuted,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
+                        Text(r.raw, color = AppColors.TextMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(horizontal = 18.dp))
                     }
                 }
             }
-            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                if (r.artists.isNotEmpty()) {
-                    item { SectionTitle("Artistes") }
-                    item {
-                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            items(r.artists, key = { it.id }) { a ->
-                                Column(
-                                    Modifier.width(96.dp).clickable { Previews.artists[a.id] = a; onArtist(a.id) },
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Artwork(a.image, 96.dp, round = true)
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(a.name, color = AppColors.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                                }
+            else -> {
+                val best = if (filter == null) bestResult(query, r) else null
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+                    if (best != null) item {
+                        BestCard(best, r, onPlay = { i -> player.playQueue(r.tracks, i, source = "Recherche « ${query.trim()} »") }, onAlbum = onAlbum, onArtist = onArtist)
+                    }
+                    if ((filter == null || filter == 0) && r.tracks.isNotEmpty()) {
+                        if (filter == null) item { SectionTitle("Titres") }
+                        itemsIndexed(r.tracks) { i, t ->
+                            TrackRow(t, onClick = { player.playQueue(r.tracks, i, source = "Recherche « ${query.trim()} »") }, active = state.current?.id == t.id, subtitlePrefix = "Titre")
+                        }
+                    }
+                    if ((filter == null || filter == 1) && r.albums.isNotEmpty()) {
+                        if (filter == null) item { SectionTitle("Albums") }
+                        items(r.albums, key = { "al-" + it.id }) { a ->
+                            ResultRow(a.image, a.title, listOfNotNull("Album", a.artist).joinToString(" · ")) {
+                                Previews.albums[a.id] = a; onAlbum(a.id)
                             }
                         }
                     }
-                }
-                if (r.albums.isNotEmpty()) {
-                    item { SectionTitle("Albums") }
-                    item {
-                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(r.albums, key = { it.id }) { AlbumCard(it) { onAlbum(it.id) } }
+                    if ((filter == null || filter == 2) && r.artists.isNotEmpty()) {
+                        if (filter == null) item { SectionTitle("Artistes") }
+                        items(r.artists, key = { "ar-" + it.id }) { a ->
+                            ResultRow(a.image, a.name, "Artiste", round = true) {
+                                Previews.artists[a.id] = a; onArtist(a.id)
+                            }
                         }
-                    }
-                }
-                if (r.tracks.isNotEmpty()) {
-                    item { SectionTitle("Titres") }
-                    itemsIndexed(r.tracks) { i, t ->
-                        TrackRow(t, onClick = { player.playQueue(r.tracks, i) }, active = state.current?.id == t.id)
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun ResultRow(image: String?, title: String, subtitle: String, round: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(image, 48.dp, round = round)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 12.sp, color = AppColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun BestCard(best: Best, r: SearchResults, onPlay: (Int) -> Unit, onAlbum: (String) -> Unit, onArtist: (String) -> Unit) {
+    val (image, title, subtitle, round) = when (best) {
+        is Best.OfArtist -> Quad(best.a.image, best.a.name, "Artiste", true)
+        is Best.OfAlbum -> Quad(best.a.image, best.a.title, listOfNotNull("Album", best.a.artist).joinToString(" · "), false)
+        is Best.OfTrack -> r.tracks[best.index].let { Quad(it.thumbnail, it.title, "Titre · ${it.artist}", false) }
+    }
+    Row(
+        Modifier
+            .padding(horizontal = 18.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(AppShapes.Card))
+            .background(AppColors.Surface)
+            .clickable {
+                when (best) {
+                    is Best.OfArtist -> { Previews.artists[best.a.id] = best.a; onArtist(best.a.id) }
+                    is Best.OfAlbum -> { Previews.albums[best.a.id] = best.a; onAlbum(best.a.id) }
+                    is Best.OfTrack -> onPlay(best.index)
+                }
+            }
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(image, 84.dp, round = round, radius = if (round) null else AppShapes.Artwork)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("MEILLEUR RÉSULTAT", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = AppColors.AccentText)
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            Text(subtitle, fontSize = 12.sp, color = AppColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
+}
+
+private data class Quad(val image: String?, val title: String, val subtitle: String, val round: Boolean)
