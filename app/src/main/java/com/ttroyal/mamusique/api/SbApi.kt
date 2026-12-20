@@ -1,6 +1,7 @@
 package com.ttroyal.mamusique.api
 
 import android.util.Log
+import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.Config
 import com.ttroyal.mamusique.auth.TokenStore
 import kotlinx.coroutines.Dispatchers
@@ -60,30 +61,71 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val body = if (text.isBlank()) null else runCatching { json.parseToJsonElement(text) }.getOrNull()
         if (code !in 200..299) {
             val msg = ((body as? JsonObject)?.get("error") as? JsonPrimitive)?.content ?: "Erreur $code"
-            throw ApiException(code, msg)
+            // En debug, on montre aussi la requête pour aider au diagnostic.
+            throw ApiException(code, if (BuildConfig.DEBUG) "$msg\n($method $path → HTTP $code)" else msg)
         }
         return body
     }
 
     /* ---------- Recherche & catalogue ---------- */
 
+    /**
+     * Recherche. Requête de la doc : `type=track,artist,album`. Si l'API renvoie une réponse
+     * vide (`{}` observé), on réessaie type par type, puis sans `type`.
+     */
     suspend fun search(q: String, limit: Int = 20): SearchResults {
-        val path = "/search?q=${enc(q)}&type=track,artist,album&limit=$limit"
-        val res = call(path)
-        val r = N.searchResults(res)
+        val base = "/search?q=${enc(q)}&limit=$limit"
+        val log = StringBuilder()
+        suspend fun attempt(path: String): SearchResults {
+            val r = N.searchResults(call(path))
+            log.append("GET ").append(path).append('\n').append(lastRaw ?: "").append("\n\n")
+            return r
+        }
+        fun SearchResults.isEmpty() = tracks.isEmpty() && artists.isEmpty() && albums.isEmpty()
+
+        var r = attempt("$base&type=track,artist,album")
+        if (r.isEmpty()) {
+            val perType = listOf("track", "artist", "album").map { t ->
+                runCatching { attempt("$base&type=$t") }.getOrNull()
+            }
+            r = SearchResults(
+                tracks = perType.flatMap { it?.tracks.orEmpty() }.distinctBy { it.id },
+                artists = perType.flatMap { it?.artists.orEmpty() }.distinctBy { it.id },
+                albums = perType.flatMap { it?.albums.orEmpty() }.distinctBy { it.id },
+            )
+        }
+        if (r.isEmpty()) r = runCatching { attempt(base) }.getOrDefault(r)
         Log.d(TAG, "search '$q' -> ${r.tracks.size} titres, ${r.artists.size} artistes, ${r.albums.size} albums")
-        val empty = r.tracks.isEmpty() && r.artists.isEmpty() && r.albums.isEmpty()
-        return if (empty) r.copy(raw = "GET $path\n" + (lastRaw ?: "(réponse vide)")) else r
+        return if (r.isEmpty()) r.copy(raw = log.toString().trim()) else r
     }
 
-    suspend fun album(id: String): AlbumPage = coroutineScope {
+    private suspend fun albumById(id: String): AlbumPage = coroutineScope {
         val a = async { call("/albums/${enc(id)}") }
-        val t = async { call("/albums/${enc(id)}/tracks") }
-        val info = N.album(N.unwrap(a.await(), "album") ?: JsonObject(emptyMap()))
-        val tracks = N.items(t.await(), "tracks").map(N::track).map {
-            it.copy(album = it.album ?: info.title, thumbnail = it.thumbnail ?: info.image)
+        val t = async { runCatching { call("/albums/${enc(id)}/tracks") }.getOrNull() }
+        val albumJson = a.await()
+        val info = N.album(N.unwrap(albumJson, "album") ?: JsonObject(emptyMap())).let { if (it.id.isEmpty()) it.copy(id = id) else it }
+        // Les titres peuvent venir de /albums/:id/tracks ou être inclus dans /albums/:id.
+        val list = N.items(t.await(), "tracks").ifEmpty { N.items((N.unwrap(albumJson, "album") as? JsonObject)?.get("tracks"), "tracks") }
+        val tracks = list.map(N::track).map {
+            it.copy(album = it.album ?: info.title, albumId = it.albumId ?: info.id, thumbnail = it.thumbnail ?: info.image)
         }
         AlbumPage(info, tracks)
+    }
+
+    /**
+     * Page album. Si l'id n'est pas un album (404, ex. un single des nouveautés qui est en
+     * fait un titre), on regarde s'il s'agit d'un titre et on ouvre son album, ou le titre seul.
+     */
+    suspend fun album(id: String): AlbumPage = try {
+        albumById(id)
+    } catch (e: ApiException) {
+        if (e.status != 404) throw e
+        val trackJson = runCatching { call("/tracks/${enc(id)}") }.getOrNull() ?: throw e
+        val track = N.track(N.unwrap(trackJson, "track") ?: throw e).let { if (it.id.isEmpty()) it.copy(id = id) else it }
+        val albumId = track.albumId
+        if (albumId != null && albumId != id) runCatching { albumById(albumId) }.getOrNull()
+            ?: AlbumPage(Album(id, track.album ?: track.title, track.artist, track.thumbnail), listOf(track))
+        else AlbumPage(Album(id, track.album ?: track.title, track.artist, track.thumbnail), listOf(track))
     }
 
     suspend fun artist(id: String): ArtistPage = coroutineScope {
