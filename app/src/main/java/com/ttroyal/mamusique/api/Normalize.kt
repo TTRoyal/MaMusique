@@ -1,0 +1,126 @@
+package com.ttroyal.mamusique.api
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+
+/**
+ * La doc SB'Music ne décrit le format de réponse que pour /search. Ces fonctions
+ * acceptent plusieurs formes courantes (tableau direct, `{ items }`, `{ tracks }`,
+ * champs `title`/`name`, etc.). Si un écran reste vide, c'est ici qu'il faut ajuster.
+ */
+internal object Normalize {
+
+    private operator fun JsonElement?.get(key: String): JsonElement? =
+        (this as? JsonObject)?.get(key)?.takeUnless { it is JsonNull }
+
+    private fun JsonElement?.str(): String? = when (this) {
+        null, is JsonNull -> null
+        is JsonPrimitive -> content
+        else -> null
+    }
+
+    private fun first(o: JsonElement?, vararg keys: String): JsonElement? =
+        keys.firstNotNullOfOrNull { o[it] }
+
+    /** Nom lisible d'une valeur : chaîne, objet {name|title} ou liste (jointe par virgules). */
+    private fun nameOf(v: JsonElement?): String? = when (v) {
+        null, is JsonNull -> null
+        is JsonPrimitive -> v.content
+        is JsonArray -> v.mapNotNull(::nameOf).filter { it.isNotBlank() }.joinToString(", ").ifBlank { null }
+        is JsonObject -> first(v, "name", "title").str()
+    }
+
+    private fun imageOf(o: JsonElement?): String? {
+        val img = first(o, "thumbnail", "image", "cover", "artwork", "picture", "avatar")
+            ?: (o["images"] as? JsonArray)?.firstOrNull()
+        return when (img) {
+            is JsonPrimitive -> img.content
+            is JsonObject -> img["url"].str()
+            else -> null
+        }
+    }
+
+    private fun idOf(o: JsonElement?): String = first(o, "id", "_id").str() ?: ""
+
+    /** Extrait un tableau d'une réponse (tableau direct ou enveloppé). */
+    fun items(res: JsonElement?, vararg keys: String): List<JsonElement> {
+        if (res is JsonArray) return res
+        if (res !is JsonObject) return emptyList()
+        for (k in keys.toList() + kotlin.collections.listOf("items", "data", "results")) {
+            when (val v = res[k]) {
+                is JsonArray -> return v
+                is JsonObject -> (v["items"] as? JsonArray)?.let { return it }
+                else -> {}
+            }
+        }
+        return emptyList()
+    }
+
+    fun unwrap(res: JsonElement?, key: String): JsonElement? = res[key] ?: res
+
+    fun track(raw: JsonElement): Track {
+        val o = (raw["track"] as? JsonObject) ?: raw // ex. { added_at, track }
+        var duration = (first(o, "duration", "duration_s") as? JsonPrimitive)?.doubleOrNull
+        if (duration == null) duration = (o["duration_ms"] as? JsonPrimitive)?.doubleOrNull?.div(1000)
+        if (duration != null && duration > 10_000) duration /= 1000 // probablement en ms
+        val album = o["album"]
+        val artists = o["artists"]
+        return Track(
+            id = idOf(o),
+            title = nameOf(first(o, "title", "name")) ?: "Sans titre",
+            artist = nameOf(first(o, "artist", "artists")) ?: "",
+            artistId = o["artistId"].str() ?: o["artist"]["id"].str() ?: (artists as? JsonArray)?.firstOrNull()["id"].str(),
+            album = nameOf(album),
+            albumId = o["albumId"].str() ?: album["id"].str(),
+            duration = duration,
+            thumbnail = imageOf(o) ?: (album as? JsonObject)?.let(::imageOf),
+        )
+    }
+
+    fun artist(o: JsonElement) = Artist(
+        id = idOf(o),
+        name = nameOf(first(o, "name", "title")) ?: "Artiste",
+        image = imageOf(o),
+    )
+
+    fun album(o: JsonElement) = Album(
+        id = idOf(o),
+        title = nameOf(first(o, "title", "name")) ?: "Album",
+        artist = nameOf(first(o, "artist", "artists")),
+        image = imageOf(o),
+    )
+
+    fun playlist(o: JsonElement): Playlist {
+        val tracks = o["tracks"]
+        val count = (first(o, "tracks_count", "trackCount") as? JsonPrimitive)?.doubleOrNull?.toInt()
+            ?: (tracks["total"] as? JsonPrimitive)?.doubleOrNull?.toInt()
+            ?: (tracks as? JsonArray)?.size
+        return Playlist(
+            id = idOf(o),
+            name = nameOf(first(o, "name", "title")) ?: "Playlist",
+            image = imageOf(o),
+            count = count?.takeIf { it > 0 },
+        )
+    }
+
+    fun user(raw: JsonElement?): User {
+        val u = unwrap(raw, "user")
+        return User(
+            id = idOf(u),
+            name = nameOf(first(u, "name", "username", "display_name")) ?: "",
+            image = imageOf(u),
+        )
+    }
+
+    /** Réponse de /me/tracks/contains : `[true,false]` ou `{ "id": true }`. */
+    fun booleans(res: JsonElement?, ids: List<String>): List<Boolean> = when (res) {
+        is JsonArray -> res.map { (it as? JsonPrimitive)?.booleanOrNull ?: false }
+        is JsonObject -> ids.map { (res[it] as? JsonPrimitive)?.booleanOrNull ?: false }
+        else -> ids.map { false }
+    }
+}
