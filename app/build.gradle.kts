@@ -17,7 +17,7 @@ val sbClientId: String = localProps.getProperty("sb.clientId") ?: System.getenv(
 
 android {
     namespace = "com.ttroyal.mamusique"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.ttroyal.mamusique"
