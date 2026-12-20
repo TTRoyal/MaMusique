@@ -17,7 +17,10 @@ val sbClientId: String = localProps.getProperty("sb.clientId") ?: System.getenv(
 
 android {
     namespace = "com.ttroyal.mamusique"
-    compileSdk = 37
+    // Certaines libs (Coil, AndroidX) demandent l'API 37.1 au minimum.
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "com.ttroyal.mamusique"
