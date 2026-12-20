@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.LibraryMusic
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
@@ -107,7 +107,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 private val tabs = listOf(
     Tab(Routes.HOME, "Accueil", Icons.Filled.Home),
     Tab(Routes.SEARCH, "Recherche", Icons.Filled.Search),
-    Tab(Routes.LIBRARY, "Bibliothèque", Icons.AutoMirrored.Filled.LibraryMusic),
+    Tab(Routes.LIBRARY, "Bibliothèque", Icons.Filled.LibraryMusic),
 )
 
 @Composable
