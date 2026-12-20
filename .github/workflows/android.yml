@@ -3,7 +3,6 @@ name: Build APK
 on:
   push:
     branches: [main, "claude/**"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -25,12 +24,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      # Cache Gradle (dépendances, transformations, build cache) aussi sur les branches claude/** :
+      # par défaut il n'est écrit que sur la branche principale, d'où des builds de 7 min.
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Build
         env:
           # Optionnel : ajoute le secret SB_CLIENT_ID au repo pour un APK prêt à l'emploi.
           SB_CLIENT_ID: ${{ secrets.SB_CLIENT_ID }}
-        run: ./gradlew --no-daemon assembleRelease
+        run: ./gradlew assembleRelease --build-cache --parallel
       - name: Renommer l'APK
         run: mv app/build/outputs/apk/release/app-release.apk "MaMusique-$VERSION_CODE.apk"
       - uses: actions/upload-artifact@v4

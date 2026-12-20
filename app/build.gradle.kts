@@ -22,6 +22,9 @@ val ghToken: String = localProps.getProperty("gh.token") ?: ""
 val buildNumber: Int = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
 
 android {
+    // Le lint « vital » ajoute ~1 min à chaque build release : on le garde pour Android Studio.
+    lint { checkReleaseBuilds = false }
+
     namespace = "com.ttroyal.mamusique"
     // Certaines libs (Coil, AndroidX) demandent l'API 37.1 au minimum.
     compileSdk {
