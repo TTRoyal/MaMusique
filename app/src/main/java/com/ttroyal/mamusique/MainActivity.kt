@@ -82,10 +82,10 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
-    /** Retour du navigateur après connexion : mamusique://callback?code=… */
+    /** Retour du navigateur après connexion : com.mamusique.app://callback?code=… */
     private fun handleIntent(intent: Intent?) {
         val uri = intent?.data ?: return
-        if (uri.scheme == "mamusique" && uri.host == "callback") {
+        if (uri.scheme == Config.REDIRECT_SCHEME && uri.host == "callback") {
             intent.data = null
             lifecycleScope.launch { app.auth.handleRedirect(uri) }
         }

@@ -39,7 +39,7 @@ class AuthManager(
         CustomTabsIntent.Builder().build().launchUrl(context, OAuth.authorizeUri(verifier, state))
     }
 
-    /** Appelé par MainActivity quand le navigateur revient sur mamusique://callback. */
+    /** Appelé par MainActivity quand le navigateur revient sur com.mamusique.app://callback. */
     suspend fun handleRedirect(uri: Uri) {
         val verifier = pending.getString("verifier", null)
         val expectedState = pending.getString("state", null)

@@ -17,7 +17,7 @@ App perso, non publiée sur le Play Store.
 ## Ouvrir dans Android Studio
 
 1. **Crée l'app côté SB'Music** sur <https://dev.sb-music.com/dashboard>, récupère son `client_id`
-   et ajoute la Redirect URI **`mamusique://callback`**.
+   et ajoute la Redirect URI **`com.mamusique.app://callback`**.
 2. **File > Open** et choisis le dossier racine du repo. Attends la fin de la synchro Gradle.
 3. Ouvre le fichier `local.properties` (créé par Android Studio à la racine) et ajoute :
    ```properties
@@ -39,7 +39,7 @@ En local : `./gradlew assembleRelease`, l'APK sort dans `app/build/outputs/apk/r
 
 Non. L'API utilise OAuth « Authorization Code + PKCE » : l'app est un client *public*,
 elle n'a pas de `client_secret` à cacher. La connexion s'ouvre dans un onglet Chrome
-(Custom Tab), puis SB'Music renvoie vers `mamusique://callback`. Les tokens sont chiffrés
+(Custom Tab), puis SB'Music renvoie vers `com.mamusique.app://callback`. Les tokens sont chiffrés
 avec une clé de l'Android Keystore et rafraîchis automatiquement.
 
 ## ⚠️ Points à vérifier

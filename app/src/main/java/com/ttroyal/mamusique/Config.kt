@@ -6,8 +6,11 @@ object Config {
     const val AUTHORIZE_URL = "https://sb-music.com/oauth/authorize"
     const val TOKEN_URL = "https://sb-music.com/oauth/token"
 
+    /** Schéma natif en domaine inversé, exigé par le dashboard SB'Music. */
+    const val REDIRECT_SCHEME = "com.mamusique.app"
+
     /** À déclarer telle quelle dans le dashboard dev.sb-music.com. */
-    const val REDIRECT_URI = "mamusique://callback"
+    const val REDIRECT_URI = "com.mamusique.app://callback"
 
     /** client_id de l'app créée sur https://dev.sb-music.com/dashboard (voir local.properties). */
     val CLIENT_ID: String = BuildConfig.SB_CLIENT_ID
