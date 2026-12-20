@@ -230,7 +230,7 @@ class DjMixer(
         aux.volume = 1f
         auxFx.bassDb = 0f
         main.volume = 0f
-        mainFx.reset()
+        mainFx.neutral()
         handoffTarget = aux.currentPosition + 700
         handoffStart = SystemClock.elapsedRealtime()
         internalSeek = true
@@ -270,7 +270,7 @@ class DjMixer(
     fun cancel() {
         stopAux()
         main.volume = 1f
-        mainFx.reset()
+        mainFx.neutral()
         if (main.playbackParameters.speed != 1f) main.playbackParameters = PlaybackParameters.DEFAULT
         plan = null
         phase = Phase.IDLE
@@ -280,7 +280,7 @@ class DjMixer(
         aux.stop()
         aux.clearMediaItems()
         aux.volume = 0f
-        auxFx.reset()
+        auxFx.neutral()
     }
 
     fun release() {

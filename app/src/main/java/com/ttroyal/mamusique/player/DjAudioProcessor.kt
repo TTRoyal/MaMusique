@@ -36,7 +36,7 @@ class DjAudioProcessor : BaseAudioProcessor() {
     private val sz1 = FloatArray(8); private val sz2 = FloatArray(8)
     private val hz1 = FloatArray(8); private val hz2 = FloatArray(8)
 
-    fun reset() { bassDb = 0f; highPassHz = 0f }
+    fun neutral() { bassDb = 0f; highPassHz = 0f }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount > 8) {
