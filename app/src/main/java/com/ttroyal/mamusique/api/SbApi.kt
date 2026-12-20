@@ -13,6 +13,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -37,34 +41,41 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
      * - 401 : rafraîchit le token puis réessaie une fois.
      * - 429 : attend `Retry-After` (max 30 s) puis réessaie une fois.
      */
-    private suspend fun call(path: String, method: String = "GET", retry: Boolean = true): JsonElement? {
+    private suspend fun call(path: String, method: String = "GET", body: JsonElement? = null, retry: Boolean = true): JsonElement? {
         val token = tokens.validAccessToken() ?: throw ApiException(401, "Non connecté")
         val req = Request.Builder()
             .url(Config.API_BASE + path)
             .header("Accept", "application/json")
             .header("Authorization", "Bearer $token")
-            .method(method, if (method == "GET") null else ByteArray(0).toRequestBody())
+            .method(
+                method,
+                when {
+                    method == "GET" -> null
+                    body != null -> body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+                    else -> ByteArray(0).toRequestBody()
+                },
+            )
             .build()
 
         val (code, retryAfter, text) = withContext(Dispatchers.IO) {
             http.newCall(req).execute().use { Triple(it.code, it.header("Retry-After"), it.body.string()) }
         }
         if (code == 401 && retry) {
-            if (tokens.refresh(token) != null) return call(path, method, retry = false)
+            if (tokens.refresh(token) != null) return call(path, method, body, retry = false)
         }
         if (code == 429 && retry) {
             delay((retryAfter?.toLongOrNull() ?: 5L).coerceIn(1, 30) * 1000)
-            return call(path, method, retry = false)
+            return call(path, method, body, retry = false)
         }
         Log.d(TAG, "$method $path -> $code ${text.take(2000)}")
         lastRaw = "HTTP $code\n" + text.take(3000)
-        val body = if (text.isBlank()) null else runCatching { json.parseToJsonElement(text) }.getOrNull()
+        val parsed = if (text.isBlank()) null else runCatching { json.parseToJsonElement(text) }.getOrNull()
         if (code !in 200..299) {
-            val msg = ((body as? JsonObject)?.get("error") as? JsonPrimitive)?.content ?: "Erreur $code"
+            val msg = ((parsed as? JsonObject)?.get("error") as? JsonPrimitive)?.content ?: "Erreur $code"
             // En debug, on montre aussi la requête pour aider au diagnostic.
             throw ApiException(code, if (BuildConfig.DEBUG) "$msg\n($method $path → HTTP $code)" else msg)
         }
-        return body
+        return parsed
     }
 
     /* ---------- Recherche & catalogue ---------- */
@@ -180,6 +191,69 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val tracksEl = (p as? JsonObject)?.get("tracks")
         val list = N.items(tracksEl, "tracks").ifEmpty { N.items(res, "tracks") }
         return PlaylistPage(N.playlist(p), list.map(N::track))
+    }
+
+    /** Crée une playlist (`POST /me/playlists`) et la renvoie. */
+    suspend fun createPlaylist(name: String): Playlist {
+        val res = call("/me/playlists", "POST", buildJsonObject { put("name", name); put("public", false) })
+        val p = N.playlist(N.unwrap(res, "playlist") ?: JsonObject(emptyMap()))
+        return if (p.name == "Playlist") p.copy(name = name) else p
+    }
+
+    suspend fun renamePlaylist(id: String, name: String) {
+        call("/playlists/${enc(id)}", "PUT", buildJsonObject { put("name", name) })
+    }
+
+    /**
+     * Ajoute des titres (`POST /playlists/:id/tracks`). Le format du corps n'est pas documenté :
+     * on envoie les ids en paramètre et dans le corps (`ids` et `tracks`).
+     */
+    suspend fun addToPlaylist(id: String, trackIds: List<String>) {
+        val arr = JsonArray(trackIds.map { JsonPrimitive(it) })
+        call(
+            "/playlists/${enc(id)}/tracks?ids=${trackIds.joinToString(",") { enc(it) }}",
+            "POST",
+            JsonObject(mapOf("ids" to arr, "tracks" to arr)),
+        )
+    }
+
+    suspend fun removeFromPlaylist(id: String, trackId: String) {
+        call("/playlists/${enc(id)}/tracks/${enc(trackId)}", "DELETE")
+    }
+
+    /**
+     * Recherche de playlists. La doc ne prévoit pas `type=playlist` : on essaie quand même,
+     * et on complète avec tes playlists dont le nom correspond.
+     */
+    suspend fun searchPlaylists(q: String, mine: List<Playlist>): List<Playlist> {
+        val local = mine.filter { it.name.contains(q, ignoreCase = true) }
+        val remote = runCatching {
+            N.items(N.unwrap(call("/search?q=${enc(q)}&type=playlist&limit=20"), "playlists"), "playlists").map(N::playlist)
+        }.getOrDefault(emptyList()).filter { it.id.isNotEmpty() }
+        return (local + remote).distinctBy { it.id }
+    }
+
+    /* ---------- Découverte ---------- */
+
+    suspend fun topTracks(): List<Track> = N.items(call("/me/top/tracks"), "tracks").map(N::track)
+    suspend fun topArtists(): List<Artist> = N.items(call("/me/top/artists"), "artists").map(N::artist)
+
+    suspend fun relatedArtists(id: String): List<Artist> =
+        N.items(call("/artists/${enc(id)}/related-artists"), "artists").map(N::artist)
+
+    /**
+     * Recommandations (`GET /recommendations`, paramètres non documentés). On passe des
+     * « graines » façon Spotify ; si l'API refuse, on réessaie sans paramètre.
+     */
+    suspend fun recommendations(seedTracks: List<String>, seedArtists: List<String>, limit: Int = 30): List<Track> {
+        val params = buildList {
+            if (seedTracks.isNotEmpty()) add("seed_tracks=" + seedTracks.take(3).joinToString(",") { enc(it) })
+            if (seedArtists.isNotEmpty()) add("seed_artists=" + seedArtists.take(2).joinToString(",") { enc(it) })
+            add("limit=$limit")
+        }.joinToString("&")
+        val withSeeds = runCatching { N.items(call("/recommendations?$params"), "tracks").map(N::track) }.getOrDefault(emptyList())
+        val list = withSeeds.ifEmpty { N.items(call("/recommendations"), "tracks").map(N::track) }
+        return list.filter { it.id.isNotEmpty() }.distinctBy { it.id }
     }
 
     companion object {

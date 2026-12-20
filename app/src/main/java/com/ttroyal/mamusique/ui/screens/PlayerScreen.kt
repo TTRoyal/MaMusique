@@ -20,7 +20,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import com.ttroyal.mamusique.ui.components.LocalTrackActions
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -149,6 +151,12 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                         .padding(top = 4.dp)
                         .clickable(enabled = track.artistId != null) { track.artistId?.let(onArtist) },
                 )
+            }
+            val actions = LocalTrackActions.current
+            if (actions != null) {
+                IconButton(onClick = { actions.open(track, null) }) {
+                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Ajouter à une playlist", tint = AppColors.Text)
+                }
             }
             liked?.let { isLiked ->
                 IconButton(onClick = {

@@ -2,6 +2,9 @@ package com.ttroyal.mamusique.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.Player
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -24,6 +27,22 @@ import com.google.common.util.concurrent.ListenableFuture
  */
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private lateinit var memory: PlaybackMemory
+    private val handler = Handler(Looper.getMainLooper())
+
+    /** Pendant la lecture, la position est mémorisée toutes les 10 s. */
+    private val savePositionTick: Runnable = object : Runnable {
+        override fun run() {
+            val p = session?.player ?: return
+            memory.savePosition(p.currentPosition)
+            if (p.isPlaying) handler.postDelayed(this, 10_000)
+        }
+    }
+
+    private fun saveQueue(p: Player) {
+        val tracks = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).toTrack() }
+        memory.save(tracks, p.currentMediaItemIndex, p.currentPosition, p.shuffleModeEnabled, p.repeatMode)
+    }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -54,6 +73,32 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true) // pause si on débranche le casque
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        // Reprise : on recharge la dernière file, en pause, à la dernière position.
+        memory = PlaybackMemory(this)
+        if (app.tokenStore.tokens.value != null) {
+            memory.load()?.let { saved ->
+                player.setMediaItems(saved.tracks.map { it.toMediaItem() }, saved.index, saved.positionMs)
+                player.shuffleModeEnabled = saved.shuffle
+                player.repeatMode = saved.repeatMode
+            }
+        }
+        player.addListener(object : Player.Listener {
+            override fun onEvents(p: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_TIMELINE_CHANGED,
+                        Player.EVENT_MEDIA_ITEM_TRANSITION,
+                        Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                        Player.EVENT_REPEAT_MODE_CHANGED,
+                    )
+                ) saveQueue(p)
+                if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
+                    memory.savePosition(p.currentPosition)
+                    handler.removeCallbacks(savePositionTick)
+                    if (p.isPlaying) handler.postDelayed(savePositionTick, 10_000)
+                }
+            }
+        })
 
         val openApp = PendingIntent.getActivity(
             this, 0,
@@ -88,11 +133,14 @@ class PlaybackService : MediaSessionService() {
 
     /** Si l'utilisateur ferme l'app depuis les récents et que rien ne joue, on s'arrête. */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        session?.player?.let(::saveQueue)
         val player = session?.player
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(savePositionTick)
+        session?.player?.let { if (it.mediaItemCount > 0) saveQueue(it) }
         session?.run {
             player.release()
             release()

@@ -1,6 +1,8 @@
 package com.ttroyal.mamusique.ui.screens
 
 import androidx.compose.foundation.background
+import android.widget.Toast
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +22,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -34,6 +39,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
+import com.ttroyal.mamusique.api.Artist
+import com.ttroyal.mamusique.ui.components.CreatePlaylistDialog
+import com.ttroyal.mamusique.ui.components.refreshPlaylists
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,15 +78,28 @@ private class HomeData(
     val releases: List<Album>,
     val recent: List<Track>,
     val playlists: List<Playlist>,
+    val topArtists: List<Artist>,
+    val mix: Mix,
+    val relatedTo: Artist?,
+    val related: List<Artist>,
 )
+
+private fun greeting(): String = when (java.time.LocalTime.now().hour) {
+    in 5..11 -> "Bonjour"
+    in 12..17 -> "Bon après-midi"
+    else -> "Bonsoir"
+}
 
 @Composable
 fun HomeScreen(
     api: SbApi,
     player: PlayerConnection,
     onAlbum: (String) -> Unit,
+    onArtist: (String) -> Unit,
     onPlaylist: (String) -> Unit,
     onLiked: () -> Unit,
+    onRecent: () -> Unit,
+    onMix: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val state by player.state.collectAsState()
@@ -85,7 +109,16 @@ fun HomeScreen(
             val releases = async { runCatching { api.newReleases() }.getOrDefault(emptyList()) }
             val recent = async { runCatching { api.recentlyPlayed() }.getOrDefault(emptyList()) }
             val playlists = async { runCatching { api.myPlaylists() }.getOrDefault(emptyList()) }
-            HomeData(me.await()?.name, releases.await(), recent.await(), playlists.await())
+            val topArtists = async { runCatching { api.topArtists() }.getOrDefault(emptyList()) }
+            val topTracks = async { runCatching { api.topTracks() }.getOrDefault(emptyList()) }
+            val artists = topArtists.await()
+            val mix = async { loadMix(api, topTracks.await(), artists.map { it.id }, recent.await()) }
+            // « Parce que tu écoutes X » : artistes proches de ton artiste n°1 (ou du dernier écouté).
+            val seed = artists.firstOrNull() ?: recent.await().firstOrNull()?.let { t ->
+                t.artistId?.let { Artist(it, t.artist) }
+            }
+            val related = async { seed?.let { s -> runCatching { api.relatedArtists(s.id) }.getOrDefault(emptyList()) }.orEmpty() }
+            HomeData(me.await()?.name, releases.await(), recent.await(), playlists.await(), artists, mix.await(), seed, related.await())
         }
     }
     val data = load.data
@@ -94,32 +127,40 @@ fun HomeScreen(
         load.error != null -> return ErrorView(load.error, load.reload)
         data == null -> return
     }
-    // Filtre : 0 = Tout, 1 = Albums, 2 = Playlists
+    // Filtre : 0 = Tout, 1 = Musique, 2 = Playlists
     var filter by rememberSaveable { mutableStateOf(0) }
     var menu by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     // Précharge les premiers albums des nouveautés : leur page s'ouvrira sans attendre.
     LaunchedEffect(data.releases) {
         data.releases.take(4).forEach { a -> PageCache.prefetch("album:${a.id}") { api.album(a.id) } }
     }
 
-    val recentShown = data.recent.distinctBy { it.id }.take(10)
-    val showAlbums = filter != 2
-    val showPlaylists = filter != 1
+    val recentShown = data.recent.distinctBy { it.id }.take(12)
+    val music = filter != 2
+    val lists = filter != 1
 
-    PullToRefreshBox(isRefreshing = load.loading, onRefresh = load.reload, modifier = Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 20.dp, bottom = 24.dp)) {
+    PullToRefreshBox(isRefreshing = load.loading, onRefresh = { PageCache.invalidate("mix"); load.reload() }, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Salut" + (data.name?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""),
+                        greeting() + (data.name?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""),
                         style = MaterialTheme.typography.headlineMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    Box(
+                        Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(AppColors.Surface).clickable(onClick = onRecent),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Filled.History, "Récemment écoutés", tint = AppColors.Text, modifier = Modifier.size(20.dp)) }
+                    Spacer(Modifier.width(10.dp))
                     Box {
-                        InitialAvatar(data.name ?: "?") { menu = true }
+                        InitialAvatar(data.name ?: "?", size = 40.dp) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("Se déconnecter") }, onClick = { menu = false; onLogout() })
                         }
@@ -127,30 +168,66 @@ fun HomeScreen(
                 }
             }
             item {
-                Spacer(Modifier.height(18.dp))
-                ChipRow(listOf("Tout", "Albums", "Playlists"), filter, { filter = it ?: 0 }, allowNone = false)
+                Spacer(Modifier.height(16.dp))
+                ChipRow(listOf("Tout", "Musique", "Playlists"), filter, { filter = it ?: 0 }, allowNone = false)
             }
-            if (showPlaylists) {
-                item {
-                    ShortcutGrid(data.playlists, onLiked = onLiked, onPlaylist = { p ->
-                        Previews.playlists[p.id] = p
-                        onPlaylist(p.id)
-                    })
-                }
+            item {
+                ShortcutGrid(data.playlists, data.mix, onLiked = onLiked, onRecent = onRecent, onMix = onMix, onPlaylist = { p ->
+                    Previews.playlists[p.id] = p
+                    onPlaylist(p.id)
+                })
             }
-            if (showAlbums && recentShown.isNotEmpty()) {
-                item { SectionTitle("Reprendre l’écoute") }
+            if (music && data.mix.tracks.isNotEmpty()) {
+                item { MixCard(data.mix, onOpen = onMix) { player.playQueue(data.mix.tracks, 0, source = "ton mix du jour") } }
+            }
+            if (music && recentShown.isNotEmpty()) {
+                item { SectionTitle("Récemment écoutés", "Tout voir", onRecent) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         itemsIndexed(recentShown, key = { i, t -> "${t.id}-$i" }) { i, t ->
                             CoverCard(t.thumbnail, t.title, t.artist, active = state.current?.id == t.id, size = 120) {
-                                player.playQueue(recentShown, i, source = "Écouté récemment")
+                                player.playQueue(recentShown, i, source = "tes écoutes récentes")
                             }
                         }
                     }
                 }
             }
-            if (showAlbums && data.releases.isNotEmpty()) {
+            if (music && data.mix.tracks.size > 1) {
+                val picks = data.mix.tracks.take(15)
+                item { SectionTitle("Pour toi", "Tout voir", onMix) }
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        itemsIndexed(picks, key = { i, t -> "r-${t.id}-$i" }) { i, t ->
+                            CoverCard(t.thumbnail, t.title, t.artist, active = state.current?.id == t.id) {
+                                player.playQueue(picks, i, source = "ton mix du jour")
+                            }
+                        }
+                    }
+                }
+            }
+            if (music && data.topArtists.isNotEmpty()) {
+                item { SectionTitle("Tes artistes préférés") }
+                item { ArtistRow(data.topArtists, onArtist) }
+            }
+            if (lists) {
+                item { SectionTitle("Tes playlists") }
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        item { NewPlaylistCard { creating = true } }
+                        items(data.playlists, key = { "p-" + it.id }) { p ->
+                            CoverCard(p.image, p.name, p.count?.let { "$it titres" } ?: "Playlist", size = 120) {
+                                Previews.playlists[p.id] = p
+                                onPlaylist(p.id)
+                            }
+                        }
+                    }
+                }
+            }
+            if (music && data.related.isNotEmpty() && data.relatedTo != null) {
+                item { SectionTitle("Parce que tu écoutes ${data.relatedTo.name}") }
+                item { ArtistRow(data.related, onArtist) }
+            }
+            if (music && data.releases.isNotEmpty()) {
                 item { SectionTitle("Nouveautés") }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -158,47 +235,132 @@ fun HomeScreen(
                     }
                 }
             }
-            if (data.releases.isEmpty() && recentShown.isEmpty() && data.playlists.isEmpty()) {
+            if (data.releases.isEmpty() && recentShown.isEmpty() && data.playlists.isEmpty() && data.mix.tracks.isEmpty()) {
                 item { Text("Rien à afficher pour l'instant. Va voir l'onglet Recherche !", color = AppColors.TextMuted, modifier = Modifier.padding(18.dp)) }
+            }
+        }
+    }
+
+    if (creating) {
+        CreatePlaylistDialog(onDismiss = { creating = false }) { name ->
+            creating = false
+            scope.launch {
+                runCatching { api.createPlaylist(name) }
+                    .onSuccess { p ->
+                        refreshPlaylists()
+                        if (p.id.isNotEmpty()) { Previews.playlists[p.id] = p; onPlaylist(p.id) }
+                    }
+                    .onFailure { Toast.makeText(context, it.message ?: "Impossible de créer la playlist", Toast.LENGTH_SHORT).show() }
             }
         }
     }
 }
 
-/** Grille 2 colonnes de raccourcis : Titres likés + premières playlists. */
+/** Grille 2 colonnes de raccourcis : Titres likés, Récemment écoutés, mix, puis tes playlists. */
 @Composable
-private fun ShortcutGrid(playlists: List<Playlist>, onLiked: () -> Unit, onPlaylist: (Playlist) -> Unit) {
-    val tiles: List<Pair<String, (() -> Unit)>> = buildList {
-        add("Titres likés" to onLiked)
-        playlists.take(5).forEach { p -> add(p.name to { onPlaylist(p) }) }
+private fun ShortcutGrid(
+    playlists: List<Playlist>,
+    mix: Mix,
+    onLiked: () -> Unit,
+    onRecent: () -> Unit,
+    onMix: () -> Unit,
+    onPlaylist: (Playlist) -> Unit,
+) {
+    class Tile(val name: String, val image: String?, val icon: androidx.compose.ui.graphics.vector.ImageVector?, val onClick: () -> Unit)
+    val tiles = buildList {
+        add(Tile("Titres likés", null, Icons.Filled.Favorite, onLiked))
+        add(Tile("Récemment écoutés", null, Icons.Filled.History, onRecent))
+        if (mix.tracks.isNotEmpty()) add(Tile("Ton mix du jour", mix.tracks.first().thumbnail, null, onMix))
+        playlists.take(8 - size).forEach { p -> add(Tile(p.name, p.image, null) { onPlaylist(p) }) }
     }
-    val images = buildList { add(null); playlists.take(5).forEach { add(it.image) } }
     Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        tiles.indices.chunked(2).forEach { row ->
+        tiles.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { i ->
+                row.forEach { t ->
                     Row(
                         Modifier
                             .weight(1f)
+                            .height(56.dp)
                             .clip(RoundedCornerShape(AppShapes.Chip))
                             .background(AppColors.Surface)
-                            .clickable(onClick = tiles[i].second),
+                            .clickable(onClick = t.onClick),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (i == 0) {
-                            Box(Modifier.size(48.dp).background(AppColors.MiniPlayer), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Favorite, null, tint = AppColors.Accent, modifier = Modifier.size(22.dp))
+                        if (t.icon != null) {
+                            Box(Modifier.size(56.dp).background(if (t.icon == Icons.Filled.Favorite) AppColors.MiniPlayer else AppColors.SurfaceAlt), contentAlignment = Alignment.Center) {
+                                Icon(t.icon, null, tint = AppColors.Accent, modifier = Modifier.size(22.dp))
                             }
                         } else {
-                            Artwork(images[i], 48.dp, radius = 0.dp)
+                            Artwork(t.image, 56.dp, radius = 0.dp)
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Text(tiles[i].first, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 6.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(t.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 8.dp))
                     }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
+    }
+}
+
+/** Grande carte « Ton mix du jour » : trois pochettes en éventail et un bouton Lire. */
+@Composable
+private fun MixCard(mix: Mix, onOpen: () -> Unit, onPlay: () -> Unit) {
+    val covers = mix.tracks.mapNotNull { it.thumbnail }.distinct().take(3)
+    Row(
+        Modifier
+            .padding(start = 18.dp, end = 18.dp, top = 22.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(AppShapes.Card))
+            .background(AppColors.Header)
+            .clickable(onClick = onOpen)
+            .padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(112.dp)) {
+            for (i in 2 downTo 0) {
+                val offset = (2 - i) * 12
+                Artwork(covers.getOrNull(i), 88.dp, modifier = Modifier.padding(start = (24 - offset).dp, top = offset.dp), radius = 14.dp)
+            }
+        }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Pour toi", fontSize = 12.sp, color = AppColors.OnHeaderMuted, fontWeight = FontWeight.SemiBold)
+            Text("Ton mix du jour", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 24.sp)
+            Text(
+                "${mix.tracks.size} titres " + if (mix.fromApi) "recommandés pour toi" else "d’après tes écoutes",
+                fontSize = 12.sp, color = AppColors.OnHeaderMuted, modifier = Modifier.padding(top = 6.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Box(
+                Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(AppColors.Accent).clickable(onClick = onPlay),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.PlayArrow, "Lire le mix", tint = AppColors.OnAccent, modifier = Modifier.size(26.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ArtistRow(artists: List<Artist>, onArtist: (String) -> Unit) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        items(artists.filter { it.id.isNotEmpty() }, key = { "a-" + it.id }) { a ->
+            CoverCard(a.image, a.name, null, size = 104, round = true) {
+                Previews.artists[a.id] = a
+                onArtist(a.id)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewPlaylistCard(onClick: () -> Unit) {
+    Column(Modifier.width(120.dp).clickable(onClick = onClick)) {
+        Box(
+            Modifier.size(120.dp).clip(RoundedCornerShape(AppShapes.Artwork)).border(2.dp, AppColors.ProgressTrack, RoundedCornerShape(AppShapes.Artwork)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.Add, null, tint = AppColors.Accent, modifier = Modifier.size(32.dp)) }
+        Spacer(Modifier.height(6.dp))
+        Text("Nouvelle playlist", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

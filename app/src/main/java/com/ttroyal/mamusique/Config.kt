@@ -20,7 +20,12 @@ object Config {
         "user-library-read",
         "user-library-modify",
         "playlist-read-private",
+        "playlist-read-collaborative",
+        "playlist-modify",
+        "playlist-modify-public",
         "user-read-recently-played",
+        "user-top-read",
+        "user-follow-read",
         "streaming",
     )
 }

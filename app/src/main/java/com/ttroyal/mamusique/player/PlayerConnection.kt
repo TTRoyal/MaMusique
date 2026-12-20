@@ -2,14 +2,10 @@ package com.ttroyal.mamusique.player
 
 import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +39,7 @@ data class PlayerUiState(
  */
 class PlayerConnection(context: Context) {
     private val scope = MainScope()
+    private val memory = PlaybackMemory(context)
     private var controller: MediaController? = null
     private var pending: (MediaController.() -> Unit)? = null
 
@@ -66,6 +63,7 @@ class PlayerConnection(context: Context) {
             // Si le service jouait déjà (app rouverte), on reprend sa file.
             if (tracks.isEmpty() && c.mediaItemCount > 0) {
                 tracks = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toTrack() }
+                _state.value = _state.value.copy(source = memory.source)
             }
             pending?.invoke(c)
             pending = null
@@ -101,12 +99,22 @@ class PlayerConnection(context: Context) {
         tracks = list
         val start = if (shuffle && list.isNotEmpty()) list.indices.random() else startIndex
         _state.value = _state.value.copy(queue = list, index = start, error = null, source = source)
+        memory.source = source
         withController {
             shuffleModeEnabled = shuffle
             setMediaItems(list.map { it.toMediaItem() }, start, 0L)
             prepare()
             play()
         }
+    }
+
+    /** Ajoute un titre juste après celui en cours (ou lance la lecture si rien ne joue). */
+    fun playNext(track: Track) {
+        val c = controller
+        if (c == null || tracks.isEmpty()) return playQueue(listOf(track))
+        val at = (c.currentMediaItemIndex + 1).coerceAtMost(tracks.size)
+        tracks = tracks.toMutableList().apply { add(at, track) }
+        c.addMediaItem(at, track.toMediaItem())
     }
 
     fun toggle() = withController { if (isPlaying) pause() else { if (playbackState == Player.STATE_IDLE) prepare(); play() } }
@@ -130,6 +138,7 @@ class PlayerConnection(context: Context) {
     fun stopAndClear() {
         tracks = emptyList()
         _state.value = PlayerUiState()
+        memory.clear()
         withController { stop(); clearMediaItems() }
     }
 
@@ -138,35 +147,3 @@ class PlayerConnection(context: Context) {
         controller = null
     }
 }
-
-private const val EXTRA_ARTIST_ID = "artistId"
-private const val EXTRA_ALBUM_ID = "albumId"
-
-private fun Track.toMediaItem(): MediaItem =
-    MediaItem.Builder()
-        .setMediaId(id)
-        .setUri(SbApi.streamUrl(id))
-        .setMimeType("audio/ogg")
-        .setMediaMetadata(
-            MediaMetadata.Builder()
-                .setTitle(title)
-                .setArtist(artist)
-                .setAlbumTitle(album)
-                .setArtworkUri(thumbnail?.let(Uri::parse))
-                .setExtras(android.os.Bundle().apply {
-                    putString(EXTRA_ARTIST_ID, artistId)
-                    putString(EXTRA_ALBUM_ID, albumId)
-                })
-                .build(),
-        )
-        .build()
-
-private fun MediaItem.toTrack(): Track = Track(
-    id = mediaId,
-    title = mediaMetadata.title?.toString() ?: "",
-    artist = mediaMetadata.artist?.toString() ?: "",
-    artistId = mediaMetadata.extras?.getString(EXTRA_ARTIST_ID),
-    album = mediaMetadata.albumTitle?.toString(),
-    albumId = mediaMetadata.extras?.getString(EXTRA_ALBUM_ID),
-    thumbnail = mediaMetadata.artworkUri?.toString(),
-)

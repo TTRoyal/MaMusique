@@ -48,7 +48,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.api.SbApi
+import com.ttroyal.mamusique.api.Playlist
 import com.ttroyal.mamusique.api.SearchResults
+import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.ChipRow
@@ -88,6 +90,7 @@ fun SearchScreen(
     player: PlayerConnection,
     onAlbum: (String) -> Unit,
     onArtist: (String) -> Unit,
+    onPlaylist: (String) -> Unit,
 ) {
     val state by player.state.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
@@ -96,6 +99,21 @@ fun SearchScreen(
     var results by remember { mutableStateOf<SearchResults?>(PageCache.get("search:${query.trim().lowercase()}")) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var playlists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
+    val mine = rememberLoad("myPlaylists") { api.myPlaylists() }
+
+    // Playlists : les tiennes dont le nom correspond, plus celles que l'API trouve.
+    LaunchedEffect(query, filter, mine.data) {
+        val q = query.trim()
+        if (q.length < 2) { playlists = emptyList(); return@LaunchedEffect }
+        val local = mine.data.orEmpty().filter { it.name.contains(q, ignoreCase = true) }
+        playlists = local
+        if (filter != 3) return@LaunchedEffect
+        val key = "searchPl:${q.lowercase()}"
+        PageCache.get<List<Playlist>>(key)?.let { playlists = it; return@LaunchedEffect }
+        delay(350)
+        runCatching { api.searchPlaylists(q, mine.data.orEmpty()) }.onSuccess { PageCache.put(key, it); playlists = it }
+    }
 
     // Recherche « debouncée » (limite de 40 req / 30 s) et mise en cache par texte.
     LaunchedEffect(query) {
@@ -146,7 +164,7 @@ fun SearchScreen(
                 cursorBrush = SolidColor(AppColors.Accent),
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
-                    if (query.isEmpty()) Text("Titres, artistes, albums", color = AppColors.TextMuted, fontSize = 15.sp)
+                    if (query.isEmpty()) Text("Titres, artistes, albums, playlists", color = AppColors.TextMuted, fontSize = 15.sp)
                     inner()
                 },
             )
@@ -156,7 +174,7 @@ fun SearchScreen(
             }
         }
         Spacer(Modifier.height(14.dp))
-        ChipRow(listOf("Titres", "Albums", "Artistes"), filter, { filter = it })
+        ChipRow(listOf("Titres", "Albums", "Artistes", "Playlists"), filter, { filter = it })
         Spacer(Modifier.height(6.dp))
 
         val r = results
@@ -164,7 +182,15 @@ fun SearchScreen(
             error != null -> EmptyText(error!!)
             r == null && loading -> Column { repeat(6) { TrackRowSkeleton() } }
             r == null -> EmptyText("Tape au moins 2 lettres pour chercher.")
-            r.tracks.isEmpty() && r.artists.isEmpty() && r.albums.isEmpty() -> Column(
+            filter == 3 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+                if (playlists.isEmpty()) item { EmptyText("Aucune playlist trouvée.") }
+                items(playlists, key = { "pl-" + it.id }) { p ->
+                    ResultRow(p.image, p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
+                        Previews.playlists[p.id] = p; onPlaylist(p.id)
+                    }
+                }
+            }
+            r.tracks.isEmpty() && r.artists.isEmpty() && r.albums.isEmpty() && playlists.isEmpty() -> Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
             ) {
                 EmptyText("Aucun résultat.")
@@ -192,6 +218,14 @@ fun SearchScreen(
                         items(r.albums, key = { "al-" + it.id }) { a ->
                             ResultRow(a.image, a.title, listOfNotNull("Album", a.artist).joinToString(" · ")) {
                                 Previews.albums[a.id] = a; onAlbum(a.id)
+                            }
+                        }
+                    }
+                    if (filter == null && playlists.isNotEmpty()) {
+                        item { SectionTitle("Tes playlists") }
+                        items(playlists, key = { "pl-" + it.id }) { p ->
+                            ResultRow(p.image, p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
+                                Previews.playlists[p.id] = p; onPlaylist(p.id)
                             }
                         }
                     }

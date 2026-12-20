@@ -40,6 +40,9 @@ import com.ttroyal.mamusique.update.UpdatePrompt
 import com.ttroyal.mamusique.ui.components.NavTab
 import com.ttroyal.mamusique.ui.components.PillNavBar
 import com.ttroyal.mamusique.ui.screens.LikedScreen
+import com.ttroyal.mamusique.ui.screens.MixScreen
+import com.ttroyal.mamusique.ui.screens.RecentScreen
+import com.ttroyal.mamusique.ui.components.TrackActionsHost
 import androidx.compose.foundation.layout.navigationBarsPadding
 import com.ttroyal.mamusique.ui.components.PageCache
 import androidx.compose.animation.core.tween
@@ -109,6 +112,8 @@ private object Routes {
     const val ARTIST = "artist/{id}"
     const val PLAYLIST = "playlist/{id}"
     const val LIKED = "liked"
+    const val RECENT = "recent"
+    const val MIX = "mix"
 }
 
 private val tabs = listOf(
@@ -139,6 +144,8 @@ private fun MainApp(app: MaMusiqueApp) {
     val toArtist: (String) -> Unit = { nav.navigate("artist/${android.net.Uri.encode(it)}") }
     val toPlaylist: (String) -> Unit = { nav.navigate("playlist/${android.net.Uri.encode(it)}") }
     val toLiked: () -> Unit = { nav.navigate(Routes.LIKED) }
+    val toRecent: () -> Unit = { nav.navigate(Routes.RECENT) }
+    val toMix: () -> Unit = { nav.navigate(Routes.MIX) }
 
     Scaffold(
         containerColor = AppColors.Bg,
@@ -152,6 +159,7 @@ private fun MainApp(app: MaMusiqueApp) {
             }
         },
     ) { padding ->
+      TrackActionsHost(api, player, onAlbum = toAlbum, onArtist = toArtist) {
         NavHost(
             navController = nav,
             startDestination = Routes.HOME,
@@ -170,16 +178,18 @@ private fun MainApp(app: MaMusiqueApp) {
         ) {
             composable(Routes.HOME) {
                 TabRoot {
-                    HomeScreen(api, player, toAlbum, toPlaylist, onLiked = toLiked,
+                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix,
                         onLogout = { player.stopAndClear(); PageCache.clear(); app.auth.logout() })
                 }
             }
-            composable(Routes.SEARCH) { TabRoot { SearchScreen(api, player, toAlbum, toArtist) } }
-            composable(Routes.LIBRARY) { TabRoot { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked) } }
+            composable(Routes.SEARCH) { TabRoot { SearchScreen(api, player, toAlbum, toArtist, toPlaylist) } }
+            composable(Routes.LIBRARY) { TabRoot { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked, onRecent = toRecent) } }
             composable(Routes.ALBUM) { AlbumScreen(it.arguments?.getString("id").orEmpty(), api, player, { nav.popBackStack() }, toArtist) }
             composable(Routes.ARTIST) { ArtistScreen(it.arguments?.getString("id").orEmpty(), api, player, { nav.popBackStack() }, toAlbum) }
             composable(Routes.PLAYLIST) { PlaylistScreen(it.arguments?.getString("id").orEmpty(), api, player, { nav.popBackStack() }) }
             composable(Routes.LIKED) { LikedScreen(api, player, { nav.popBackStack() }) }
+            composable(Routes.RECENT) { RecentScreen(api, player, { nav.popBackStack() }) }
+            composable(Routes.MIX) { MixScreen(api, player, { nav.popBackStack() }) }
             composable(Routes.PLAYER) {
                 PlayerScreen(api, player, onClose = { nav.popBackStack() }, onArtist = {
                     nav.popBackStack()
@@ -187,6 +197,7 @@ private fun MainApp(app: MaMusiqueApp) {
                 })
             }
         }
+      }
     }
 }
 

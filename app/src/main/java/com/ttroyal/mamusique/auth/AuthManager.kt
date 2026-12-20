@@ -20,6 +20,7 @@ class AuthManager(
 ) {
     // Le verifier doit survivre si Android tue l'app pendant qu'on est dans le navigateur.
     private val pending = context.getSharedPreferences("oauth_pending", Context.MODE_PRIVATE)
+    private val authInfo = context.getSharedPreferences("auth_info", Context.MODE_PRIVATE)
 
     private val _loggingIn = MutableStateFlow(false)
     val loggingIn: StateFlow<Boolean> = _loggingIn.asStateFlow()
@@ -70,7 +71,10 @@ class AuthManager(
                 .build()
             val tokens = withContext(Dispatchers.IO) { OAuth.tokenRequest(http, body) }
             if (tokens === OAuth.REJECTED) _error.value = "SB'Music a refusé la connexion."
-            else tokenStore.save(tokens)
+            else {
+                tokenStore.save(tokens)
+                grantedScopes = Config.SCOPES.joinToString(" ")
+            }
         } catch (e: Exception) {
             _error.value = e.message ?: "Erreur réseau"
         } finally {
@@ -79,4 +83,20 @@ class AuthManager(
     }
 
     fun logout() = tokenStore.save(null)
+
+    /** Scopes demandés lors de la dernière connexion. */
+    private var grantedScopes: String?
+        get() = authInfo.getString("granted_scopes", null)
+        set(v) { authInfo.edit().putString("granted_scopes", v).apply() }
+
+    /**
+     * Si l'app demande de nouveaux scopes (ex. créer des playlists) depuis la dernière
+     * connexion, le token actuel ne les a pas : on redemande la connexion une fois.
+     */
+    fun requireCurrentScopes() {
+        if (tokenStore.tokens.value != null && grantedScopes != Config.SCOPES.joinToString(" ")) {
+            _error.value = "MaMusique a besoin de nouvelles autorisations (playlists, recommandations). Reconnecte-toi."
+            logout()
+        }
+    }
 }

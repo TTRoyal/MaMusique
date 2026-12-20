@@ -31,6 +31,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         instance = this
         tokenStore = TokenStore(this, http)
         auth = AuthManager(this, tokenStore, http)
+        auth.requireCurrentScopes()
         api = SbApi(http, tokenStore)
         updater = Updater(this, http)
     }

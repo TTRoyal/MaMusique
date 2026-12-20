@@ -7,6 +7,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -88,11 +91,16 @@ fun TrackRow(
     index: Int? = null,
     subtitlePrefix: String? = null,
 ) {
+    val actions = LocalTrackActions.current
+    val playlistId = LocalPlaylistContext.current
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 6.dp),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = actions?.let { a -> { a.open(track, playlistId) } },
+            )
+            .padding(start = 18.dp, end = if (actions != null) 4.dp else 18.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (index != null) {
@@ -125,6 +133,11 @@ fun TrackRow(
             )
         }
         Text(formatDuration(track.duration), color = AppColors.TextMuted, fontSize = 12.sp)
+        if (actions != null) {
+            IconButton(onClick = { actions.open(track, playlistId) }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Filled.MoreVert, "Plus d’options", tint = AppColors.TextMuted, modifier = Modifier.size(20.dp))
+            }
+        }
     }
 }
 
@@ -134,12 +147,22 @@ fun ScreenTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun SectionTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleLarge,
-        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 12.dp),
-    )
+fun SectionTitle(text: String, action: String? = null, onAction: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(text, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (action != null && onAction != null) {
+            Text(
+                action,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextMuted,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onAction).padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+    }
 }
 
 /** Puce de filtre (Tout / Albums / Playlists…). */

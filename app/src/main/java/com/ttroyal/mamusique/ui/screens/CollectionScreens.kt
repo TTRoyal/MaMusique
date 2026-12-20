@@ -31,6 +31,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import com.ttroyal.mamusique.ui.components.LocalPlaylistContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -118,8 +120,35 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
         title = page?.playlist?.name ?: preview?.name,
         subtitle = (page?.tracks?.size ?: preview?.count)?.let { "Playlist · $it titres" } ?: "Playlist",
     )
-    CollectionPage(load, info, onBack, tracks = page?.tracks.orEmpty(), player = player, source = info.title?.let { "la playlist $it" }) { p ->
-        trackList(p.tracks, player, numbered = false, source = info.title?.let { "la playlist $it" })
+    CompositionLocalProvider(LocalPlaylistContext provides id) {
+        CollectionPage(load, info, onBack, tracks = page?.tracks.orEmpty(), player = player, source = info.title?.let { "la playlist $it" }) { p ->
+            if (p.tracks.isEmpty()) item { EmptyText("Playlist vide. Ajoute des titres avec le bouton ⋮ (ou un appui long) sur n’importe quel titre.") }
+            else trackList(p.tracks, player, numbered = false, source = info.title?.let { "la playlist $it" })
+        }
+    }
+}
+
+@Composable
+fun RecentScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
+    val load = rememberLoad("recent") { api.recentlyPlayed().distinctBy { it.id } }
+    val tracks = load.data.orEmpty()
+    val info = HeaderInfo(image = tracks.firstOrNull()?.thumbnail, title = "Récemment écoutés", subtitle = load.data?.let { "${it.size} titres" } ?: "Historique")
+    CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "tes écoutes récentes") { list ->
+        trackList(list, player, numbered = false, source = "tes écoutes récentes")
+    }
+}
+
+@Composable
+fun MixScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
+    val load = rememberLoad("mix") { loadMix(api) }
+    val tracks = load.data?.tracks.orEmpty()
+    val info = HeaderInfo(
+        image = tracks.firstOrNull()?.thumbnail,
+        title = "Ton mix du jour",
+        subtitle = load.data?.let { m -> "${m.tracks.size} titres · " + if (m.fromApi) "recommandés pour toi" else "tirés de tes écoutes" } ?: "Pour toi",
+    )
+    CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "ton mix du jour") { m ->
+        trackList(m.tracks, player, numbered = false, source = "ton mix du jour")
     }
 }
 

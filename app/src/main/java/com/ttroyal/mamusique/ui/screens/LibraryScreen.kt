@@ -17,7 +17,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import kotlinx.coroutines.launch
+import com.ttroyal.mamusique.ui.components.CreatePlaylistDialog
+import com.ttroyal.mamusique.ui.components.refreshPlaylists
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -61,7 +71,11 @@ fun LibraryScreen(
     onAlbum: (String) -> Unit,
     onArtist: (String) -> Unit,
     onLiked: () -> Unit,
+    onRecent: () -> Unit,
 ) {
+    var creating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     // Filtre : null = tout, 0 = Playlists, 1 = Albums, 2 = Artistes
     var filter by rememberSaveable { mutableStateOf<Int?>(null) }
     val load = rememberLoad("library") {
@@ -79,7 +93,12 @@ fun LibraryScreen(
 
     Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(20.dp))
-        ScreenTitle("Bibliothèque")
+        Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            ScreenTitle("Bibliothèque", Modifier.weight(1f))
+            IconButton(onClick = { creating = true }) {
+                Icon(Icons.Filled.Add, "Nouvelle playlist", tint = AppColors.Text, modifier = Modifier.size(28.dp))
+            }
+        }
         Spacer(Modifier.height(16.dp))
         ChipRow(listOf("Playlists", "Albums", "Artistes"), filter, { filter = it })
         when {
@@ -92,6 +111,7 @@ fun LibraryScreen(
                     }
                     if (filter == null || filter == 0) {
                         item { LikedRow(onLiked) }
+                        item { RecentRow(onRecent) }
                         items(data.playlists, key = { "p-" + it.id }) { p ->
                             LibraryRow(p.image, p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
                                 Previews.playlists[p.id] = p; onPlaylist(p.id)
@@ -116,6 +136,38 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (creating) {
+        CreatePlaylistDialog(onDismiss = { creating = false }) { name ->
+            creating = false
+            scope.launch {
+                runCatching { api.createPlaylist(name) }
+                    .onSuccess { p ->
+                        refreshPlaylists()
+                        if (p.id.isNotEmpty()) { Previews.playlists[p.id] = p; onPlaylist(p.id) }
+                    }
+                    .onFailure { Toast.makeText(context, it.message ?: "Impossible de créer la playlist", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentRow(onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(56.dp).clip(RoundedCornerShape(AppShapes.ArtworkSmall)).background(AppColors.SurfaceAlt),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.History, null, tint = AppColors.Accent) }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text("Récemment écoutés", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("Historique", fontSize = 12.sp, color = AppColors.TextMuted)
         }
     }
 }

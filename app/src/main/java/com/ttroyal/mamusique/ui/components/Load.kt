@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,6 +37,15 @@ object PageCache {
     fun ageMs(key: String): Long = map[key]?.let { System.currentTimeMillis() - it.at } ?: Long.MAX_VALUE
     fun put(key: String, value: Any?) { map[key] = Entry(value, System.currentTimeMillis()) }
     fun invalidate(key: String) { map.remove(key) }
+
+    /** Numéro de version par clé : l'incrémenter force les écrans affichés à recharger. */
+    val versions = mutableStateMapOf<String, Int>()
+
+    /** Vide le cache de ces pages et recharge celles qui sont à l'écran. */
+    fun refresh(vararg keys: String) = keys.forEach { k ->
+        map.remove(k)
+        versions[k] = (versions[k] ?: 0) + 1
+    }
     fun clear() = map.clear()
 
     /** Précharge une page si elle n'est pas déjà en cache (erreurs ignorées). */
@@ -72,7 +82,8 @@ fun <T> rememberLoad(cacheKey: String, block: suspend () -> T): LoadState<T> {
     var loading by remember(cacheKey) { mutableStateOf(data == null) }
     var nonce by remember(cacheKey) { mutableIntStateOf(0) }
 
-    LaunchedEffect(cacheKey, nonce) {
+    val version = PageCache.versions[cacheKey] ?: 0
+    LaunchedEffect(cacheKey, nonce, version) {
         if (nonce == 0 && data != null && PageCache.ageMs(cacheKey) < PageCache.FRESH_MS) {
             loading = false
             return@LaunchedEffect
