@@ -6,9 +6,19 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write # pour publier les releases
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Numéro de build croissant : l'app compare le sien à celui de la dernière release.
+      VERSION_CODE: ${{ 100 + github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -21,7 +31,23 @@ jobs:
           # Optionnel : ajoute le secret SB_CLIENT_ID au repo pour un APK prêt à l'emploi.
           SB_CLIENT_ID: ${{ secrets.SB_CLIENT_ID }}
         run: ./gradlew --no-daemon assembleRelease
+      - name: Renommer l'APK
+        run: mv app/build/outputs/apk/release/app-release.apk "MaMusique-$VERSION_CODE.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: MaMusique-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: MaMusique-*.apk
+
+      # Chaque push publie une release : l'app la détecte et propose la mise à jour.
+      - name: Publier la release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          printf '%s\n\nBranche %s · commit %s' "${COMMIT_MSG:-Mise à jour}" "$GITHUB_REF_NAME" "${GITHUB_SHA::7}" > notes.md
+          gh release create "build-$VERSION_CODE" "MaMusique-$VERSION_CODE.apk" \
+            --target "$GITHUB_SHA" \
+            --title "Build $VERSION_CODE" \
+            --notes-file notes.md \
+            --latest

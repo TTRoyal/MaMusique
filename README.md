@@ -26,14 +26,30 @@ App perso, non publiée sur le Play Store.
    Ce fichier n'est jamais commité.
 4. Branche ton téléphone en USB (débogage USB activé) ou lance un émulateur, puis ▶ **Run 'app'**.
 
-## Installer l'APK sans Android Studio
+## Mises à jour automatiques
 
-Chaque push lance le workflow GitHub Actions **Build APK**, qui produit un APK téléchargeable
-dans l'onglet *Actions* du repo (artefact `MaMusique-apk`).
-Pour que cet APK contienne ton `client_id`, ajoute-le comme secret du repo :
+À chaque push sur le repo, le workflow GitHub Actions **Build APK** compile l'app et publie
+une **release** GitHub (`build-<numéro>`) avec l'APK. Au démarrage (et à chaque retour dans
+l'app), MaMusique regarde la dernière release et propose de l'installer si elle est plus récente.
+
+Le repo est privé, donc l'app a besoin d'un **token GitHub en lecture seule** :
+
+1. Sur <https://github.com/settings/personal-access-tokens/new> : crée un *fine-grained token*,
+   *Repository access* : **Only select repositories → MaMusique**,
+   *Permissions → Repository permissions → Contents* : **Read-only**. Mets une longue expiration.
+2. Ajoute-le dans `local.properties` : `gh.token=github_pat_...`
+3. Lance l'app une fois depuis Android Studio : le token est mémorisé (chiffré) dans l'app, les
+   versions installées ensuite depuis GitHub le gardent.
+
+La première fois, Android demande d'autoriser MaMusique à installer des applications.
+
+Toutes les versions sont signées avec la même clé (`app/mamusique.keystore`, commitée exprès
+car le repo est privé), que ce soit depuis Android Studio ou GitHub Actions : c'est ce qui permet
+d'installer une mise à jour par-dessus l'app existante.
+
+L'APK de chaque build est aussi téléchargeable dans l'onglet *Releases* du repo.
+Pour que les APK compilés par GitHub contiennent ton `client_id`, ajoute-le comme secret du repo :
 *Settings > Secrets and variables > Actions > New repository secret*, nom `SB_CLIENT_ID`.
-
-En local : `./gradlew assembleRelease`, l'APK sort dans `app/build/outputs/apk/release/`.
 
 ## Pas de serveur ?
 

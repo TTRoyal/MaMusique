@@ -36,6 +36,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.MiniPlayer
+import com.ttroyal.mamusique.update.UpdatePrompt
 import com.ttroyal.mamusique.ui.components.NavTab
 import com.ttroyal.mamusique.ui.components.PillNavBar
 import com.ttroyal.mamusique.ui.screens.LikedScreen
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity() {
                 val tokens by app.tokenStore.tokens.collectAsState()
                 Box(Modifier.fillMaxSize().background(AppColors.Bg)) {
                     if (tokens == null) LoginScreen(app.auth) else MainApp(app)
+                    UpdatePrompt(app.updater)
                 }
             }
         }

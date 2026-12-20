@@ -15,6 +15,12 @@ val localProps = Properties().apply {
 }
 val sbClientId: String = localProps.getProperty("sb.clientId") ?: System.getenv("SB_CLIENT_ID") ?: ""
 
+// Token GitHub en lecture seule (repo privé) pour vérifier les mises à jour. Voir README.
+val ghToken: String = localProps.getProperty("gh.token") ?: ""
+
+// Numéro de build : fourni par GitHub Actions (100 + n° de run), 1 en local.
+val buildNumber: Int = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.ttroyal.mamusique"
     // Certaines libs (Coil, AndroidX) demandent l'API 37.1 au minimum.
@@ -26,16 +32,32 @@ android {
         applicationId = "com.ttroyal.mamusique"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = buildNumber
+        versionName = "1.0.$buildNumber"
         buildConfigField("String", "SB_CLIENT_ID", "\"$sbClientId\"")
+        buildConfigField("String", "GH_TOKEN", "\"$ghToken\"")
+        buildConfigField("String", "UPDATE_REPO", "\"TTRoyal/MaMusique\"")
+    }
+
+    // Une seule clé de signature, partagée par Android Studio et GitHub Actions : sans ça,
+    // Android refuserait d'installer une mise à jour par-dessus l'app (signature différente).
+    // App perso dans un repo privé : la clé est commitée exprès.
+    signingConfigs {
+        create("mamusique") {
+            storeFile = file("mamusique.keystore")
+            storePassword = "C6XQIfqNHYqe-G5YwhH5uPt7"
+            keyAlias = "mamusique"
+            keyPassword = "C6XQIfqNHYqe-G5YwhH5uPt7"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("mamusique")
+        }
         release {
             isMinifyEnabled = false
-            // APK perso : signé avec la clé de debug pour pouvoir l'installer directement.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("mamusique")
         }
     }
 

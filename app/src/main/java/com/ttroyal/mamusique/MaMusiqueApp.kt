@@ -8,6 +8,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.auth.AuthManager
 import com.ttroyal.mamusique.auth.TokenStore
+import com.ttroyal.mamusique.update.Updater
 import okhttp3.OkHttpClient
 
 /** Point d'entrée : crée les objets partagés par toute l'app (pas de framework d'injection). */
@@ -19,6 +20,8 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var api: SbApi
         private set
+    lateinit var updater: Updater
+        private set
 
     /** Client HTTP de base, partagé (API, images, flux audio). */
     val http: OkHttpClient by lazy { OkHttpClient() }
@@ -29,6 +32,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         tokenStore = TokenStore(this, http)
         auth = AuthManager(this, tokenStore, http)
         api = SbApi(http, tokenStore)
+        updater = Updater(this, http)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
