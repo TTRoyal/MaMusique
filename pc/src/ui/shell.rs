@@ -620,10 +620,20 @@ impl App {
             let g = galley(ui, &label_src, extrabold(14.0), TEXT, panel.width() * 0.5);
             ui.painter().galley(pos2(cx - g.size().x / 2.0, top + 22.0), g, TEXT);
         }
-        // Volume : icône (couper le son) + curseur, molette de la souris dessus.
+        // Volume : seulement l'icône ; la barre glisse à sa gauche au survol (molette, flèches, clic sur l'icône = couper).
         {
-            let slider = Rect::from_min_size(pos2(panel.right() - 84.0 - 16.0 - 140.0, top), vec2(140.0, 44.0));
-            let ib = Rect::from_min_size(pos2(slider.left() - 48.0, top), Vec2s::sq(44.0));
+            let ib = Rect::from_min_size(pos2(panel.right() - 84.0 - 8.0 - 44.0, top), Vec2s::sq(44.0));
+            let full = Rect::from_min_size(pos2(ib.left() - 140.0, top), vec2(140.0, 44.0));
+            let id_show = ui.id().with("fp_vol_show");
+            let shown_before = ui.data(|d| d.get_temp::<bool>(id_show).unwrap_or(false));
+            let zone = if shown_before { full.union(ib).expand(6.0) } else { ib };
+            let dragging = ui.data(|d| d.get_temp::<bool>(ui.id().with("fp_vol_drag")).unwrap_or(false));
+            let over = ui.rect_contains_pointer(zone);
+            let want = over || dragging;
+            ui.data_mut(|d| d.insert_temp(id_show, want));
+            let show = ease(ui.ctx().animate_bool_with_time(ui.id().with("fp_vol_anim"), want, 0.18));
+            let w = 140.0 * show;
+            let slider = Rect::from_min_max(pos2(ib.left() - w, top), pos2(ib.left(), top + 44.0));
             let ir = ui.interact(ib, ui.id().with("fp_mute"), Sense::click());
             ui.painter().rect_filled(ib, CornerRadius::same(16), hover_bg(&ir));
             let vol = pl.volume();
@@ -631,32 +641,40 @@ impl App {
             if ir.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if vol <= 0.001 { "Remettre le son" } else { "Couper le son" }).clicked() {
                 toggle_mute(ui, &pl);
             }
-            let sr = ui.interact(slider, ui.id().with("fp_vol"), Sense::click_and_drag());
-            if let Some(p) = sr.interact_pointer_pos() {
-                if sr.dragged() || sr.is_pointer_button_down_on() {
-                    pl.set_volume(((p.x - slider.left() - 8.0) / (slider.width() - 16.0)).clamp(0.0, 1.0));
+            wheel_volume(ui, zone, &pl);
+            if show > 0.02 {
+                let sense = if show > 0.6 { Sense::click_and_drag() } else { Sense::hover() };
+                let sr = ui.interact(slider, ui.id().with("fp_vol"), sense);
+                if let Some(p) = sr.interact_pointer_pos() {
+                    if sr.dragged() || sr.is_pointer_button_down_on() {
+                        pl.set_volume(((p.x - full.left() - 8.0) / (full.width() - 16.0)).clamp(0.0, 1.0));
+                    }
                 }
-            }
-            wheel_volume(ui, slider.union(ib), &pl);
-            if sr.has_focus() {
-                let (l, r) = ui.input(|i| (i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight)));
-                if l || r {
-                    pl.set_volume(pl.volume() + if r { 0.05 } else { -0.05 });
+                ui.data_mut(|d| d.insert_temp(ui.id().with("fp_vol_drag"), sr.dragged() || sr.is_pointer_button_down_on()));
+                if sr.has_focus() {
+                    let (l, r) = ui.input(|i| (i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight)));
+                    if l || r {
+                        pl.set_volume(pl.volume() + if r { 0.05 } else { -0.05 });
+                    }
                 }
-            }
-            let v = pl.volume();
-            sr.widget_info(|| egui::WidgetInfo::slider(true, (v * 100.0).round() as f64, "Volume"));
-            // Curseur fin : piste blanche translucide, partie remplie blanche, rond seulement au survol.
-            let tr = Rect::from_min_size(pos2(slider.left() + 8.0, slider.center().y - 2.0), vec2(slider.width() - 16.0, 4.0));
-            ui.painter().rect_filled(tr, CornerRadius::same(2), Color32::from_white_alpha(56));
-            let kx = tr.left() + tr.width() * v;
-            ui.painter().rect_filled(Rect::from_min_max(tr.min, pos2(kx, tr.bottom())), CornerRadius::same(2), TEXT);
-            let grow = ui.ctx().animate_bool_with_time(ui.id().with("fp_vol_k"), sr.hovered() || sr.dragged(), 0.12);
-            if grow > 0.0 {
-                ui.painter().circle_filled(pos2(kx, tr.center().y), 6.0 * grow, TEXT);
-            }
-            if sr.hovered() || sr.dragged() {
-                ui.painter().text(pos2(kx, slider.bottom() + 4.0), Align2::CENTER_TOP, format!("{} %", (v * 100.0).round()), semibold(12.0), ON_HEADER_MUTED);
+                let v = pl.volume();
+                sr.widget_info(|| egui::WidgetInfo::slider(true, (v * 100.0).round() as f64, "Volume"));
+                // Barre fine qui apparaît en fondu en glissant depuis l'icône.
+                let a = |c: u8| (c as f32 * show) as u8;
+                let tr = Rect::from_min_size(pos2(full.left() + 8.0, full.center().y - 2.0), vec2(full.width() - 16.0, 4.0));
+                let clip = ui.painter().with_clip_rect(slider.expand2(vec2(0.0, 30.0)));
+                clip.rect_filled(tr, CornerRadius::same(2), Color32::from_white_alpha(a(56)));
+                let kx = tr.left() + tr.width() * v;
+                clip.rect_filled(Rect::from_min_max(tr.min, pos2(kx, tr.bottom())), CornerRadius::same(2), TEXT.gamma_multiply(show));
+                let grow = ui.ctx().animate_bool_with_time(ui.id().with("fp_vol_k"), sr.hovered() || sr.dragged(), 0.12);
+                if grow > 0.0 {
+                    clip.circle_filled(pos2(kx, tr.center().y), 6.0 * grow, TEXT.gamma_multiply(show));
+                }
+                if sr.hovered() || sr.dragged() {
+                    clip.text(pos2(kx, full.bottom() + 4.0), Align2::CENTER_TOP, format!("{} %", (v * 100.0).round()), semibold(12.0), ON_HEADER_MUTED.gamma_multiply(show));
+                }
+            } else {
+                ui.data_mut(|d| d.insert_temp(ui.id().with("fp_vol_drag"), false));
             }
         }
         let more = Rect::from_min_size(pos2(panel.right() - 84.0, top), Vec2s::sq(44.0));
