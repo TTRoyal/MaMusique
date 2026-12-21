@@ -662,7 +662,7 @@ impl App {
         let quality = pl.audio_info();
         let up_next: Vec<(usize, Track)> = pl.queue.lock().unwrap().up_next().into_iter().map(|(p, t)| (p, t.clone())).collect();
         let head_h = title_g.size().y + 10.0 + 26.0 + if quality.is_some() { 24.0 } else { 0.0 };
-        let fixed = head_h + 28.0 + 32.0 + 28.0 + 84.0 + 28.0;
+        let fixed = head_h + 28.0 + 70.0 + 84.0 + 28.0;
         // Le haut des lettres du titre s'aligne sur le haut de la pochette (la ligne a un peu d'air au-dessus).
         let title_pad = size * 0.2;
         let start = art.top() - title_pad;
@@ -703,16 +703,18 @@ impl App {
         }
         y += 28.0;
 
-        // Progression : piste 6 px, remplissage bleu, pastille blanche.
+        // Progression « Vague douce » : vagues sur la partie lue, pouce creux.
         let pos = pl.position();
         let dur = pl.duration();
-        let bar = Rect::from_min_size(pos2(x, y), vec2(col_w, 16.0));
-        let br = ui.interact(bar, ui.id().with("fp_seek"), Sense::click_and_drag());
+        let zone = Rect::from_min_size(pos2(x, y - 12.0), vec2(col_w, 40.0));
+        let base_y = zone.bottom() - 12.0;
+        let hit = Rect::from_center_size(pos2(zone.center().x, base_y - 4.0), vec2(col_w, 44.0));
+        let br = ui.interact(hit, ui.id().with("fp_seek"), Sense::click_and_drag());
         let drag_id = ui.id().with("fp_seek_drag");
         let mut frac = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
         if let Some(p) = br.interact_pointer_pos() {
             if br.dragged() || br.is_pointer_button_down_on() {
-                frac = ((p.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
+                frac = ((p.x - zone.left()) / zone.width()).clamp(0.0, 1.0);
                 ui.data_mut(|d| d.insert_temp(drag_id, frac));
             }
         }
@@ -723,14 +725,32 @@ impl App {
             }
             ui.data_mut(|d| d.remove::<f32>(drag_id));
         }
-        let track = Rect::from_min_size(pos2(bar.left(), bar.center().y - 3.0), vec2(bar.width(), 6.0));
+        // Clavier : flèches = ±5 s.
+        if br.has_focus() && dur > 0.0 {
+            let (l, r) = ui.input(|i| (i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight)));
+            if l || r {
+                pl.seek((pos + if r { 5.0 } else { -5.0 }).clamp(0.0, dur));
+            }
+        }
+        let shown = if br.dragged() || br.is_pointer_button_down_on() { frac as f64 * dur } else { pos };
+        br.widget_info(|| egui::WidgetInfo::slider(true, shown, format!("Position dans le titre : {} sur {}", format_secs(shown), format_secs(dur))));
+        let px = zone.left() + zone.width() * frac;
+        wave_progress(ui, zone.left(), px, base_y, pl.is_playing());
+        let track = Rect::from_min_size(pos2(zone.left(), base_y - 3.0), vec2(zone.width(), 6.0));
         ui.painter().rect_filled(track, CornerRadius::same(3), TRACK);
-        ui.painter().rect_filled(Rect::from_min_size(track.min, vec2(track.width() * frac, 6.0)), CornerRadius::same(3), ACCENT);
-        ui.painter().circle_filled(pos2(track.left() + track.width() * frac, track.center().y), if br.hovered() || br.dragged() { 9.0 } else { 8.0 }, TEXT);
-        let shown = if br.dragged() { frac as f64 * dur } else { pos };
-        ui.painter().text(pos2(x, bar.bottom() + 6.0), Align2::LEFT_TOP, format_secs(shown), semibold(13.0), ON_HEADER_MUTED);
-        ui.painter().text(pos2(x + col_w, bar.bottom() + 6.0), Align2::RIGHT_TOP, format_secs(dur), semibold(13.0), ON_HEADER_MUTED);
-        y += 32.0 + 28.0;
+        ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(px, track.bottom())), CornerRadius::same(3), ACCENT);
+        let grow = ui.ctx().animate_bool_with_time(ui.id().with("fp_thumb"), br.dragged() || br.is_pointer_button_down_on(), 0.12);
+        let rad = 13.0 + 2.0 * grow;
+        let thumb = Rect::from_center_size(pos2(px, base_y), Vec2s::sq(rad * 2.0));
+        ui.painter().add(egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(102) }.as_shape(thumb, CornerRadius::same(rad as u8)));
+        ui.painter().circle(thumb.center(), rad - 1.5, HEADER, egui::Stroke::new(3.0, TEXT));
+        if br.has_focus() {
+            ui.painter().rect_stroke(hit.expand(2.0), CornerRadius::same(12), egui::Stroke::new(2.0, ACCENT), egui::StrokeKind::Outside);
+        }
+        let time_c = Color32::from_rgb(0xBC, 0xCB, 0xE6);
+        ui.painter().text(pos2(x, zone.bottom() + 10.0), Align2::LEFT_TOP, format_secs(shown), semibold(13.0), time_c);
+        ui.painter().text(pos2(x + col_w, zone.bottom() + 10.0), Align2::RIGHT_TOP, format_secs(dur), semibold(13.0), time_c);
+        y += 70.0;
 
         // Commandes : réparties sur 460 px.
         let (shuffle, repeat) = {
@@ -1090,3 +1110,65 @@ fn lib_item(ui: &mut Ui, images: &Arc<crate::images::Images>, image: Option<&str
 
 #[allow(dead_code)]
 fn unused(_: &Playlist) {}
+
+/// Les 3 couches de vagues de la barre « Vague douce », sur la partie lue (de `x0` à `px`),
+/// posées sur la ligne de base, effacées en fondu sur les 90 derniers px.
+fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool) {
+    if px - x0 < 2.0 {
+        return;
+    }
+    // Horloge des vagues : n'avance que pendant la lecture (et sans réduction des animations).
+    let clock_id = egui::Id::new("fp_wave_clock");
+    let animate = playing && !reduce_motion();
+    let dt = ui.input(|i| i.stable_dt).min(0.1) as f64;
+    let t: f64 = ui.data_mut(|d| {
+        let c = d.get_temp_mut_or(clock_id, 0.0f64);
+        if animate {
+            *c += dt;
+        }
+        *c
+    });
+    if animate {
+        ui.ctx().request_repaint();
+    }
+    const LAYERS: [(f32, f32, [u8; 3], f32, f64); 3] = [
+        (64.0, 7.0, [0x5A, 0xB8, 0xFF], 0.75, 2.2),
+        (96.0, 10.0, [0x9B, 0xE7, 0xFF], 0.45, 3.4),
+        (140.0, 8.0, [0xF2, 0xF6, 0xFF], 0.30, 4.8),
+    ];
+    let fade = 90.0f32;
+    for (l, a, rgb, op, period) in LAYERS {
+        let offset = ((t / period).fract() as f32) * l;
+        let mut mesh = egui::Mesh::default();
+        let step = 2.0f32;
+        let n = ((px - x0) / step).ceil() as usize;
+        for i in 0..=n {
+            let x = (x0 + i as f32 * step).min(px);
+            let u = ((x - x0 + offset) % l) / l;
+            let h = a * 4.0 * u * (1.0 - u);
+            let k = ((px - x) / fade).clamp(0.0, 1.0) * op;
+            let c = Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (k * 255.0) as u8);
+            let idx = mesh.vertices.len() as u32;
+            mesh.colored_vertex(pos2(x, base - h), c);
+            mesh.colored_vertex(pos2(x, base), c);
+            if i > 0 {
+                mesh.add_triangle(idx - 2, idx - 1, idx);
+                mesh.add_triangle(idx - 1, idx, idx + 1);
+            }
+        }
+        ui.painter().add(egui::Shape::mesh(mesh));
+    }
+}
+
+/// Windows : « Afficher les animations » désactivé dans les réglages d'accessibilité.
+fn reduce_motion() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
+        let mut on: i32 = 1;
+        let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut i32 as *mut _, 0) };
+        return ok != 0 && on == 0;
+    }
+    #[allow(unreachable_code)]
+    false
+}
