@@ -387,7 +387,8 @@ impl App {
         }
         std::thread::spawn(move || {
             let msg = match api.delete_playlist(&id) {
-                Ok(()) => "Playlist supprimée".to_string(),
+                Ok(true) => "Playlist supprimée".to_string(),
+                Ok(false) => "Playlist retirée de l'app (SB'Music ne permet pas encore de la supprimer)".to_string(),
                 Err(e) => format!("Suppression impossible : {}", e.message.lines().next().unwrap_or("")),
             };
             d2.store(true, std::sync::atomic::Ordering::Relaxed);

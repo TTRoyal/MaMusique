@@ -324,7 +324,8 @@ impl Api {
     /* ---------- Playlists ---------- */
 
     pub fn my_playlists(&self) -> R<Vec<Playlist>> {
-        Ok(n::items(&self.get("/me/playlists")?, &["playlists"]).iter().map(n::playlist).collect())
+        let hidden = hidden_playlists();
+        Ok(n::items(&self.get("/me/playlists")?, &["playlists"]).iter().map(n::playlist).filter(|p| !hidden.contains(&p.id)).collect())
     }
 
     pub fn playlist(&self, id: &str) -> R<PlaylistPage> {
@@ -407,19 +408,35 @@ impl Api {
         Err(first.unwrap_or(ApiError { status: 400, message: "invalid_request".into() }))
     }
 
-    pub fn delete_playlist(&self, id: &str) -> R<()> {
+    /// Supprime une playlist. Aucune route n'est documentée : on essaie les plus probables.
+    /// Renvoie `true` si SB'Music l'a supprimée, `false` si elle a seulement été vidée et
+    /// masquée dans l'app.
+    pub fn delete_playlist(&self, id: &str) -> R<bool> {
         let e = enc(id);
-        let mut first: Option<ApiError> = None;
-        for r in [format!("/playlists/{e}"), format!("/me/playlists/{e}"), format!("/me/playlists?ids={e}"), format!("/playlists/{e}/followers")] {
-            match self.call(&r, "DELETE", None) {
-                Ok(_) => return Ok(()),
-                Err(x) if matches!(x.status, 400 | 404 | 405) => {
-                    first.get_or_insert(x);
+        let ids = serde_json::json!({ "ids": [id] });
+        let tries: [(String, Option<&Value>); 5] = [
+            (format!("/playlists/{e}"), None),
+            (format!("/me/playlists/{e}"), None),
+            (format!("/me/playlists?ids={e}"), None),
+            ("/me/playlists".to_string(), Some(&ids)),
+            (format!("/playlists/{e}/followers"), None),
+        ];
+        let mut deleted = false;
+        for (route, body) in tries {
+            match self.call(&route, "DELETE", body) {
+                Ok(_) => {
+                    deleted = true;
+                    break;
                 }
-                Err(x) => return Err(x),
+                Err(x) if x.status == 401 || x.status == 429 || (x.status >= 500 && x.status != 501) => return Err(x),
+                Err(_) => {}
             }
         }
-        Err(first.unwrap_or(ApiError { status: 404, message: "not_found".into() }))
+        if !deleted {
+            let _ = self.call(&format!("/playlists/{e}/tracks"), "PUT", Some(&serde_json::json!({ "ids": [] })));
+        }
+        hide_playlist(id);
+        Ok(deleted)
     }
 
     pub fn remove_from_playlist(&self, id: &str, track_id: &str) -> R<()> {
@@ -430,7 +447,8 @@ impl Api {
         let ql = q.to_lowercase();
         let mut out: Vec<Playlist> = mine.iter().filter(|p| p.name.to_lowercase().contains(&ql)).cloned().collect();
         if let Ok(v) = self.get(&format!("/search?q={}&type=playlist&limit=20", enc(q))) {
-            out.extend(n::items(n::unwrap(&v, "playlists"), &["playlists"]).iter().map(n::playlist).filter(|p| !p.id.is_empty()));
+            let hidden = hidden_playlists();
+            out.extend(n::items(n::unwrap(&v, "playlists"), &["playlists"]).iter().map(n::playlist).filter(|p| !p.id.is_empty() && !hidden.contains(&p.id)));
         }
         dedup_by(&mut out, |p| p.id.clone());
         out
@@ -489,4 +507,21 @@ impl Api {
 pub fn dedup_by<T, K: std::hash::Hash + Eq>(v: &mut Vec<T>, key: impl Fn(&T) -> K) {
     let mut seen = std::collections::HashSet::new();
     v.retain(|x| seen.insert(key(x)));
+}
+
+/// Playlists retirées de l'app quand SB'Music ne permet pas de les supprimer.
+pub fn hidden_playlists() -> Vec<String> {
+    crate::store::settings()
+        .get("hidden_playlists")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+fn hide_playlist(id: &str) {
+    let mut list = hidden_playlists();
+    if !list.iter().any(|x| x == id) {
+        list.push(id.to_string());
+    }
+    crate::store::settings().set("hidden_playlists", list);
 }
