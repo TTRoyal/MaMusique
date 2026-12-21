@@ -24,6 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # historique complet : nouveautés depuis la release précédente
       # Numéro de build croissant : l'app compare le sien à celui de la dernière release.
       # Numéro commun aux deux canaux (même compteur de runs) : toujours croissant.
       - name: Numéro de build et canal
@@ -58,9 +60,15 @@ jobs:
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'dev')
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          printf '%s\n\nBranche %s · commit %s' "${COMMIT_MSG:-Mise à jour}" "$GITHUB_REF_NAME" "${GITHUB_SHA::7}" > notes.md
+          # Nouveautés lisibles : titres des commits Android depuis la release précédente du même canal
+          # (sans les fusions ni les commits de l'app PC).
+          if [ "$UPDATE_CHANNEL" = "prod" ]; then PREFIX="build-"; else PREFIX="android-beta-"; fi
+          PREV=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq "[.[] | select(.tag_name | startswith(\"$PREFIX\"))][0].target_commitish // empty")
+          if [ -n "$PREV" ] && git cat-file -e "$PREV" 2>/dev/null; then RANGE="$PREV..$GITHUB_SHA"; else RANGE="-1 $GITHUB_SHA"; fi
+          git log --no-merges --format='%s' $RANGE | grep -viE '^(PC|Merge)' | head -15 | sed 's/^/• /' > notes.md || true
+          [ -s notes.md ] || echo "Améliorations et corrections." > notes.md
           if [ "$UPDATE_CHANNEL" = "prod" ]; then
             gh release create "build-$VERSION_CODE" "MaMusique-$VERSION_CODE.apk" \
               --target "$GITHUB_SHA" \
