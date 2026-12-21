@@ -332,7 +332,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val remote = runCatching {
             N.items(N.unwrap(call("/search?q=${enc(q)}&type=playlist&limit=20"), "playlists"), "playlists").map(N::playlist)
         }.getOrDefault(emptyList()).filter { it.id.isNotEmpty() }
-        return hydrate((local + remote).distinctBy { it.id })
+        return (local + remote).distinctBy { it.id }
     }
 
     /* ---------- Découverte ---------- */
