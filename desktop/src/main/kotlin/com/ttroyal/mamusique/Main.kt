@@ -92,6 +92,7 @@ fun main(args: Array<String>) {
                 Settings.put("height", state.size.height.value.toString())
             }
             player.shutdown()
+            com.ttroyal.mamusique.auth.LoginWindow.shutdown()
             updater.installOnExit(relaunch = false) // mise à jour téléchargée : installée en silence
             exitApplication()
         }

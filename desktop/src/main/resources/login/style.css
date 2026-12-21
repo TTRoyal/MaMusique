@@ -1,0 +1,26 @@
+/* Habillage Bleu nuit des pages SB'Music affichées dans la fenêtre de connexion. */
+@font-face { font-family: 'MMManrope'; font-weight: 400; src: url(data:font/ttf;base64,__F400__); }
+@font-face { font-family: 'MMManrope'; font-weight: 700; src: url(data:font/ttf;base64,__F700__); }
+@font-face { font-family: 'MMManrope'; font-weight: 800; src: url(data:font/ttf;base64,__F800__); }
+html, body { background: #0B1018 !important; color: #F2F6FF !important; }
+body, body * { font-family: 'MMManrope', 'Segoe UI', sans-serif !important; }
+body { margin: 0 !important; }
+a { color: #5AB8FF !important; }
+h1, h2, h3 { color: #F2F6FF !important; font-weight: 800 !important; }
+p, li, label, span, small { color: #A7B4CC; }
+form, main, section, article, .card, [class*="card"], [class*="box"], [class*="container"] {
+  background: transparent !important; border: 0 !important; box-shadow: none !important;
+}
+input[type="text"], input[type="email"], input[type="password"], input:not([type]) {
+  background: #151C28 !important; color: #F2F6FF !important; border: 0 !important; border-radius: 16px !important;
+  height: 50px !important; padding: 0 16px !important; font-size: 15px !important; font-weight: 600 !important;
+  box-sizing: border-box !important; width: 100% !important; outline: none !important;
+}
+input:focus { box-shadow: inset 0 0 0 2px #5AB8FF !important; }
+button, input[type="submit"], .btn, [role="button"] {
+  background: #5AB8FF !important; color: #07111D !important; border: 0 !important; border-radius: 999px !important;
+  min-height: 50px !important; padding: 0 28px !important; font-size: 15px !important; font-weight: 800 !important;
+  cursor: pointer !important; box-shadow: none !important;
+}
+button:hover, input[type="submit"]:hover { filter: brightness(1.08); }
+::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: #22304A; border-radius: 4px; }

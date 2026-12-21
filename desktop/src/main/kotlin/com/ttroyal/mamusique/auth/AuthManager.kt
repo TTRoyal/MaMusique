@@ -2,7 +2,10 @@ package com.ttroyal.mamusique.auth
 
 import com.ttroyal.mamusique.Config
 import com.ttroyal.mamusique.system.Settings
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,7 +15,10 @@ import okhttp3.OkHttpClient
 import java.awt.Desktop
 import java.net.URI
 
-/** Connexion : ouvre le navigateur, puis échange le code reçu via com.mamusique.app://callback. */
+/**
+ * Connexion : ouvre la page SB'Music dans une fenêtre intégrée (ou le navigateur en secours),
+ * puis échange le code reçu via com.mamusique.app://callback.
+ */
 class AuthManager(private val tokenStore: TokenStore, private val http: OkHttpClient) {
     // Gardés sur disque : si MaMusique était fermée, Windows la relance avec l'URL de retour.
     private var verifier: String?
@@ -28,16 +34,42 @@ class AuthManager(private val tokenStore: TokenStore, private val http: OkHttpCl
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    /** true tant que la fenêtre de connexion intégrée est ouverte. */
+    private val _windowOpen = MutableStateFlow(false)
+    val windowOpen: StateFlow<Boolean> = _windowOpen.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Connexion dans la fenêtre intégrée ; bascule sur le navigateur si elle ne peut pas s'ouvrir. */
     fun startLogin() {
+        val url = prepare() ?: return
+        val ok = LoginWindow.open(
+            url,
+            callback = { cb -> _windowOpen.value = false; scope.launch { handleRedirect(cb) } },
+            closed = { _windowOpen.value = false },
+        )
+        if (ok) _windowOpen.value = true else openBrowser(url)
+    }
+
+    /** Connexion dans le navigateur par défaut (retour via le protocole com.mamusique.app). */
+    fun startBrowserLogin() {
+        LoginWindow.close()
+        openBrowser(prepare() ?: return)
+    }
+
+    private fun prepare(): String? {
         if (Config.CLIENT_ID.isBlank()) {
             _error.value = "Renseigne d'abord le client_id de ton app SB'Music."
-            return
+            return null
         }
         _error.value = null
         val v = OAuth.randomString(48)
         val s = OAuth.randomString(16)
         verifier = v; state = s
-        val url = OAuth.authorizeUri(v, s)
+        return OAuth.authorizeUri(v, s)
+    }
+
+    private fun openBrowser(url: String) {
         runCatching { Desktop.getDesktop().browse(URI(url)) }.onFailure {
             runCatching { ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url).start() }
                 .onFailure { _error.value = "Impossible d'ouvrir le navigateur." }

@@ -34,6 +34,14 @@ val ffmpegPlatform: String = (findProperty("ffmpeg.platform") as String?) ?: run
 
 
 
+// JavaFX (fenêtre de connexion intégrée) : mêmes plateformes que FFmpeg.
+val fxPlatform: String = when {
+    ffmpegPlatform.startsWith("windows") -> "win"
+    ffmpegPlatform == "macosx-arm64" -> "mac-aarch64"
+    ffmpegPlatform.startsWith("macosx") -> "mac"
+    else -> "linux"
+}
+
 dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
@@ -50,6 +58,9 @@ dependencies {
     implementation("org.bytedeco:ffmpeg:8.1.2-1.5.14")
     runtimeOnly("org.bytedeco:javacpp:1.5.14:$ffmpegPlatform")
     runtimeOnly("org.bytedeco:ffmpeg:8.1.2-1.5.14:$ffmpegPlatform")
+    for (m in listOf("base", "graphics", "controls", "media", "web")) {
+        implementation("org.openjfx:javafx-$m:21.0.13:$fxPlatform")
+    }
 }
 
 // Constantes de build (client_id, token de mise à jour, n° de build) générées dans BuildInfo.kt.

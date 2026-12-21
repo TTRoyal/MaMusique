@@ -41,7 +41,8 @@ fun LoginScreen(auth: AuthManager) {
     val loggingIn by auth.loggingIn.collectAsState()
     val error by auth.error.collectAsState()
     var clientId by remember { mutableStateOf(Settings.get("client_id").orEmpty()) }
-    var waiting by remember { mutableStateOf(false) }
+    val windowOpen by auth.windowOpen.collectAsState()
+    var browser by remember { mutableStateOf(false) }
     val needsClientId = BuildInfo.SB_CLIENT_ID.isBlank()
 
     Box(Modifier.fillMaxSize().background(AppColors.Window), contentAlignment = Alignment.Center) {
@@ -65,20 +66,31 @@ fun LoginScreen(auth: AuthManager) {
             Spacer(Modifier.height(4.dp))
             Box(
                 Modifier.clip(RoundedCornerShape(18.dp)).background(AppColors.Accent)
-                    .clickable(enabled = !loggingIn) { waiting = true; auth.startLogin() }.hand()
+                    .clickable(enabled = !loggingIn) { browser = false; auth.startLogin() }.hand()
                     .padding(horizontal = 28.dp, vertical = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (loggingIn) CircularProgressIndicator(color = AppColors.OnAccent, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
                 else Text("Se connecter avec SB'Music", style = MaterialTheme.typography.labelLarge, color = AppColors.OnAccent)
             }
-            if (waiting && error == null && !loggingIn) {
+            if (windowOpen && error == null && !loggingIn) {
+                Text(
+                    "Connecte-toi dans la fenêtre SB'Music qui vient de s'ouvrir.",
+                    style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
+                )
+            }
+            if (browser && error == null && !loggingIn) {
                 Text(
                     "Valide la connexion dans ton navigateur. S'il te demande d'ouvrir MaMusique, accepte.",
                     style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
                 )
             }
             error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AppColors.Danger, textAlign = TextAlign.Center) }
+            Text(
+                "Se connecter avec mon navigateur à la place",
+                style = MaterialTheme.typography.labelMedium, color = AppColors.Accent,
+                modifier = Modifier.clickable(enabled = !loggingIn) { browser = true; auth.startBrowserLogin() }.hand(),
+            )
             Text("Adresse de retour à déclarer : ${Config.REDIRECT_URI}", style = MaterialTheme.typography.labelSmall, color = AppColors.TextMuted)
         }
     }
