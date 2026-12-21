@@ -734,8 +734,8 @@ impl App {
         let start = art.top() - title_pad;
         // « À suivre » remplit l'espace restant jusqu'au bas de la pochette.
         let card_h = art.bottom() - (start + fixed);
-        let rows = if up_next.is_empty() { 0 } else { (((card_h - 18.0 - 30.0 - 12.0) / 54.0).floor().max(0.0) as usize).min(up_next.len()) };
-        let aligned = rows > 0;
+        // Assez de place sous les commandes pour « À suivre » : colonne calée sur la pochette.
+        let aligned = card_h >= 18.0 + 30.0 + 54.0 + 12.0;
         let mut y = if aligned { start } else { area.center().y - (fixed - 28.0) / 2.0 };
 
         // Titre, artiste (cliquable), qualité, cœur.
@@ -874,9 +874,13 @@ impl App {
         y += 84.0 + 28.0;
 
         // « À suivre »
-        if aligned {
+        // « À suivre » : hauteur ajustée au nombre de titres (au plus jusqu'au bas de la pochette),
+        // qui change en douceur ; masqué quand la file est vide.
+        let want_h = if up_next.is_empty() { 0.0 } else { (48.0 + up_next.len() as f32 * 54.0 + 12.0).min(art.bottom() - y) };
+        let anim_h = ui.ctx().animate_value_with_time(ui.id().with("fp_queue_h"), if aligned { want_h } else { 0.0 }, 0.25);
+        if aligned && anim_h > 64.0 {
             let qw = col_w;
-            let card = Rect::from_min_max(pos2(x, y), pos2(x + qw, art.bottom()));
+            let card = Rect::from_min_size(pos2(x, y), vec2(qw, anim_h));
             ui.painter().rect_filled(card, CornerRadius::same(24), BG);
             ui.painter().text(pos2(card.left() + 24.0, card.top() + 18.0), Align2::LEFT_TOP, "À suivre", extrabold(15.0), TEXT);
             let n = up_next.len();
@@ -1276,7 +1280,14 @@ fn faded_tint(ui: &Ui, name: &str, target: Color32) -> Color32 {
     let id = egui::Id::new(name);
     let now = ui.input(|i| i.time);
     // (couleur de départ, couleur visée, début du fondu)
-    let (from, to, t0) = ui.data(|d| d.get_temp::<(Color32, Color32, f64)>(id)).unwrap_or((target, target, 0.0));
+    let (from, to, t0) = match ui.data(|d| d.get_temp::<(Color32, Color32, f64)>(id)) {
+        Some(v) => v,
+        None => {
+            // Première fois : on retient la couleur, sinon le prochain changement ne serait pas vu.
+            ui.data_mut(|d| d.insert_temp(id, (target, target, 0.0)));
+            (target, target, 0.0)
+        }
+    };
     let shown = mix(from, to, ease(((now - t0) / SWAP_FADE) as f32));
     if to != target {
         ui.data_mut(|d| d.insert_temp(id, (shown, target, now)));
