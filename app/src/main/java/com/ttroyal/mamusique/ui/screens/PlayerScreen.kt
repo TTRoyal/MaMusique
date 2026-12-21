@@ -139,7 +139,8 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
         }
 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Artwork(track.thumbnail, minOf(maxWidth, maxHeight, 340.dp), seed = track.id)
+            // Pochette sur toute la largeur : alignée avec le titre, la barre et les boutons.
+            Artwork(track.thumbnail, minOf(maxWidth, maxHeight), seed = track.id)
         }
 
         Row(verticalAlignment = Alignment.Bottom) {
