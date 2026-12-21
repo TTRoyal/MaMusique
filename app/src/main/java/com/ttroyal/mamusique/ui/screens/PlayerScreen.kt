@@ -39,8 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import com.ttroyal.mamusique.ui.components.WaveSeekBar
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -187,25 +186,25 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
 
         Column {
             val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-            Slider(
-                value = dragging ?: fraction,
-                onValueChange = { dragging = it },
-                onValueChangeFinished = {
-                    dragging?.let { player.seekTo((it * durationMs).toLong()); positionMs = (it * durationMs).toLong() }
-                    dragging = null
-                },
+            val shownMs = dragging?.let { (it * durationMs).toLong() } ?: positionMs
+            // Barre « Vague douce » (maquette choisie) : vagues sur la partie lue, pouce creux.
+            WaveSeekBar(
+                fraction = fraction,
+                playing = state.isPlaying,
+                background = bg,
+                valueText = "${formatDuration(shownMs / 1000.0)} sur ${formatDuration(durationMs / 1000.0)}",
                 enabled = durationMs > 0,
-                colors = SliderDefaults.colors(
-                    thumbColor = AppColors.Text,
-                    activeTrackColor = AppColors.Text,
-                    inactiveTrackColor = AppColors.ProgressTrack,
-                    disabledInactiveTrackColor = AppColors.ProgressTrack,
-                ),
+                onPreview = { dragging = it },
+                onSeek = { f ->
+                    val ms = (f * durationMs).toLong()
+                    player.seekTo(ms)
+                    positionMs = ms
+                },
             )
+            Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                val shownMs = dragging?.let { (it * durationMs).toLong() } ?: positionMs
-                Text(formatDuration(shownMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp)
-                Text(formatDuration(durationMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp)
+                Text(formatDuration(shownMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+                Text(formatDuration(durationMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
             }
         }
 
