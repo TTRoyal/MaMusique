@@ -1,5 +1,6 @@
 package com.ttroyal.mamusique.ui.screens
 
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -368,10 +369,15 @@ private fun Header(
                     .size(56.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(if (tracks.isNotEmpty()) AppColors.Accent else AppColors.SurfaceAlt)
-                    .clickable(enabled = tracks.isNotEmpty(), role = Role.Button) { player.playQueue(tracks, 0, source = source) },
+                    .clickable(enabled = tracks.isNotEmpty(), role = Role.Button) {
+                        player.playOrToggle(source) { player.playQueue(tracks, 0, source = source) }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.PlayArrow, "Lire", tint = AppColors.OnAccent, modifier = Modifier.size(28.dp))
+                // Cette page est en cours de lecture : le bouton devient pause.
+                val st by player.state.collectAsState()
+                val playingHere = source != null && st.source == source && st.queue.isNotEmpty() && st.isPlaying
+                Icon(if (playingHere) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playingHere) "Pause" else "Lire", tint = AppColors.OnAccent, modifier = Modifier.size(28.dp))
             }
         }
     }

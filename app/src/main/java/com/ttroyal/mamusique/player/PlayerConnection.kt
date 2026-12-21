@@ -117,6 +117,12 @@ class PlayerConnection(context: Context) {
         c.addMediaItem(at, track.toMediaItem())
     }
 
+    /** La file en cours vient-elle de [source] (playlist, album, artiste, mix…) ? */
+    fun isFrom(source: String?): Boolean = source != null && _state.value.source == source && _state.value.queue.isNotEmpty()
+
+    /** Bouton lecture d'une page : pause/reprise si la file vient déjà de cette page, sinon [start]. */
+    fun playOrToggle(source: String?, start: () -> Unit) { if (isFrom(source)) toggle() else start() }
+
     fun toggle() = withController { if (isPlaying) pause() else { if (playbackState == Player.STATE_IDLE) prepare(); play() } }
     fun next() = withController { if (hasNextMediaItem()) seekToNextMediaItem() }
     fun previous() = withController {

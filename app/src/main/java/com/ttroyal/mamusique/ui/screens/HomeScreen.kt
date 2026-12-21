@@ -1,5 +1,6 @@
 package com.ttroyal.mamusique.ui.screens
 
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.foundation.background
 import android.widget.Toast
 import androidx.compose.foundation.border
@@ -255,7 +256,13 @@ fun HomeScreen(
                 })
             }
             if (music && data.mix.tracks.isNotEmpty()) {
-                item { MixCard(data.mix, onOpen = onMix) { player.playQueue(data.mix.tracks, 0, source = "ton mix du jour") } }
+                item {
+                    val st by player.state.collectAsState()
+                    val mixPlaying = st.source == "ton mix du jour" && st.queue.isNotEmpty() && st.isPlaying
+                    MixCard(data.mix, onOpen = onMix, playing = mixPlaying) {
+                        player.playOrToggle("ton mix du jour") { player.playQueue(data.mix.tracks, 0, source = "ton mix du jour") }
+                    }
+                }
             }
             if (music && recentShown.isNotEmpty()) {
                 item { SectionTitle("Récemment écoutés", "Tout voir", onRecent) }
@@ -385,7 +392,7 @@ private fun ShortcutGrid(
 
 /** Grande carte « Ton mix du jour » : trois pochettes en éventail et un bouton Lire. */
 @Composable
-private fun MixCard(mix: Mix, onOpen: () -> Unit, onPlay: () -> Unit) {
+private fun MixCard(mix: Mix, onOpen: () -> Unit, playing: Boolean = false, onPlay: () -> Unit) {
     val covers = mix.tracks.mapNotNull { it.thumbnail }.distinct().take(3)
     Row(
         Modifier
@@ -415,7 +422,7 @@ private fun MixCard(mix: Mix, onOpen: () -> Unit, onPlay: () -> Unit) {
             Box(
                 Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(AppColors.Accent).clickable(onClick = onPlay),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.PlayArrow, "Lire le mix", tint = AppColors.OnAccent, modifier = Modifier.size(26.dp)) }
+            ) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Lire le mix", tint = AppColors.OnAccent, modifier = Modifier.size(26.dp)) }
         }
     }
 }

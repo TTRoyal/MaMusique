@@ -1,6 +1,7 @@
 package com.ttroyal.mamusique.ui.screens
 
 import android.widget.Toast
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -122,7 +123,7 @@ fun ArtistScreen(
                 }
         }
     }
-    val play: () -> Unit = { if (tracks.isNotEmpty()) player.playQueue(tracks, 0, source = source) }
+    val play: () -> Unit = { if (tracks.isNotEmpty()) player.playOrToggle(source) { player.playQueue(tracks, 0, source = source) } }
 
     if (page == null && !load.loading && load.error != null) {
         Box(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -138,6 +139,7 @@ fun ArtistScreen(
     val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     var showAll by remember(id) { mutableStateOf(false) }
     val state by player.state.collectAsState()
+    val playingHere = state.source == source && state.queue.isNotEmpty() && state.isPlaying
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -146,7 +148,7 @@ fun ArtistScreen(
                     id = id, name = name, image = image, color = headerColor,
                     albumCount = page?.albums?.size,
                     following = following, onFollow = toggleFollow,
-                    canPlay = tracks.isNotEmpty(), onPlay = play,
+                    canPlay = tracks.isNotEmpty(), playing = playingHere, onPlay = play,
                     onShuffle = { if (tracks.isNotEmpty()) player.playQueue(tracks, 0, source = source, shuffle = true) },
                     onPlayNext = { tracks.asReversed().forEach(player::playNext) },
                     onBack = onBack,
@@ -207,7 +209,7 @@ fun ArtistScreen(
             ) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = AppColors.Text) }
                 Text(name.orEmpty(), fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                PlayButton(44.dp, 16.dp, tracks.isNotEmpty(), play)
+                PlayButton(44.dp, 16.dp, tracks.isNotEmpty(), play, playingHere)
             }
         }
     }
@@ -223,6 +225,7 @@ private fun ArtistHeader(
     following: Boolean?,
     onFollow: () -> Unit,
     canPlay: Boolean,
+    playing: Boolean,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
     onPlayNext: () -> Unit,
@@ -279,7 +282,7 @@ private fun ArtistHeader(
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Filled.Shuffle, "Aléatoire", tint = AppColors.Text, modifier = Modifier.size(22.dp)) }
             Spacer(Modifier.width(12.dp))
-            PlayButton(56.dp, 20.dp, canPlay, onPlay)
+            PlayButton(56.dp, 20.dp, canPlay, onPlay, playing)
         }
     }
 }
@@ -303,7 +306,7 @@ private fun FollowButton(following: Boolean?, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PlayButton(size: Dp, radius: Dp, enabled: Boolean, onClick: () -> Unit) {
+private fun PlayButton(size: Dp, radius: Dp, enabled: Boolean, onClick: () -> Unit, playing: Boolean = false) {
     Box(
         Modifier
             .size(size)
@@ -311,7 +314,7 @@ private fun PlayButton(size: Dp, radius: Dp, enabled: Boolean, onClick: () -> Un
             .background(if (enabled) AppColors.Accent else AppColors.SurfaceAlt)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Filled.PlayArrow, "Lire", tint = AppColors.OnAccent, modifier = Modifier.size(size / 2)) }
+    ) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Lire", tint = AppColors.OnAccent, modifier = Modifier.size(size / 2)) }
 }
 
 /** Photo ronde, ou rond de couleur avec les initiales. */
