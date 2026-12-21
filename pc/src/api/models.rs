@@ -31,6 +31,10 @@ pub struct Album {
     pub title: String,
     pub artist: Option<String>,
     pub image: Option<String>,
+    /// Année de sortie, seulement si l'API la donne.
+    pub year: Option<String>,
+    /// Type (album, single, ep, compilation) si l'API le donne.
+    pub kind: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,6 +76,7 @@ pub struct ArtistPage {
     pub artist: Artist,
     pub top_tracks: Vec<Track>,
     pub albums: Vec<Album>,
+    pub related: Vec<Artist>,
 }
 
 #[derive(Clone, Debug, Default)]

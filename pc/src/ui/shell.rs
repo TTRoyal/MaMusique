@@ -172,9 +172,9 @@ impl App {
                     }
                 },
             },
-            _ => match self.followed.as_ref().and_then(|l| l.get()) {
+            _ => match self.followed_view() {
                 None => spinner(ui),
-                Some(r) => match r.as_ref() {
+                Some(r) => match &r {
                     Err(e) => {
                         label(ui, &first_line(e), regular(12.0), MUTED);
                     }
@@ -531,12 +531,15 @@ impl App {
             if icon_button(ui, ri, 32.0, 18.0, None, rc, false).on_hover_text("Répéter").clicked() {
                 pl.cycle_repeat();
             }
+            // Erreur de lecture : icône rouge (message complet au survol), la barre ne bouge pas.
+            if let Status::Error(e) = &status {
+                let (r, resp) = ui.allocate_exact_size(Vec2s::sq(32.0), Sense::click());
+                icon_char(ui, r.center(), ph::WARNING_CIRCLE, 20.0, DANGER, false);
+                if resp.on_hover_text(e.as_str()).clicked() {
+                    pl.toggle();
+                }
+            }
         });
-        if let Status::Error(e) = status {
-            ui.vertical_centered(|ui| {
-                label(ui, &first_line(&e), regular(11.0), DANGER);
-            });
-        }
     }
 
     pub fn progress_row(&mut self, ui: &mut Ui) {
@@ -779,10 +782,11 @@ fn lib_item(ui: &mut Ui, images: &Arc<crate::images::Images>, image: Option<&str
             ui.painter().rect_filled(art, CornerRadius::same(10), c);
             icon_char(ui, art.center(), icon, 20.0, TEXT, icon == ph::HEART);
         }
+        None if round => avatar_at(ui, images, art, image, key, title),
         None => artwork_at(ui, images, art, image, key, 10.0, round, icon),
     }
     let tw = r.width() - 70.0;
-    text_at(ui, pos2(art.right() + 12.0, r.top() + 12.0), title, bold(14.0), TEXT, tw);
+    text_at(ui, pos2(art.right() + 12.0, r.top() + 12.0), title, bold(14.0), if active && round { ACCENT } else { TEXT }, tw);
     text_at(ui, pos2(art.right() + 12.0, r.top() + 32.0), sub, regular(12.0), MUTED, tw);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

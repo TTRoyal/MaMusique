@@ -267,7 +267,11 @@ impl App {
                         ui.painter().rect_filled(r, CornerRadius::same(18), SURFACE);
                     }
                     let art = Rect::from_min_size(r.min + vec2(12.0, 12.0), Vec2s::sq(card_w));
-                    artwork_at(ui, &self.images, art, it.image.as_deref(), &it.key, 16.0, it.round, if it.round { ph::USER } else { ph::MUSIC_NOTES });
+                    if it.round {
+                        avatar_at(ui, &self.images, art, it.image.as_deref(), &it.key, &it.title);
+                    } else {
+                        artwork_at(ui, &self.images, art, it.image.as_deref(), &it.key, 16.0, false, ph::MUSIC_NOTES);
+                    }
                     let tr = text_at(ui, pos2(art.left(), art.bottom() + 10.0), &it.title, bold(14.0), TEXT, card_w);
                     text_at(ui, pos2(art.left(), tr.bottom() + 2.0), &it.sub, regular(12.5), MUTED, card_w);
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -519,10 +523,125 @@ impl App {
         }
         let res = self.artists.get(id).and_then(|l| l.get());
         let page = res.as_ref().and_then(|r| r.as_ref().as_ref().ok()).cloned();
-        let artist = page.as_ref().map(|p| p.artist.clone()).or(preview).unwrap_or(Artist { id: id.into(), name: "Artiste".into(), image: None });
-        self.collection_header(ui, &artist.id, artist.image.as_deref(), "Artiste", &artist.name, "", true);
-        let top = page.as_ref().map(|p| p.top_tracks.clone()).unwrap_or_default();
-        self.play_buttons(ui, &top, &artist.name, |_, _| {});
+        let mut artist = page.as_ref().map(|p| p.artist.clone()).or(preview.clone()).unwrap_or(Artist { id: id.into(), name: "Artiste".into(), image: None });
+        if artist.image.is_none() {
+            artist.image = preview.and_then(|p| p.image);
+        }
+        let n_albums = page.as_ref().map(|p| p.albums.len()).unwrap_or(0);
+
+        // En-tête : photo ronde, « Artiste », nom en grand, nombre d'albums.
+        let w = ui.available_width();
+        let (r, _) = ui.allocate_exact_size(vec2(w, 268.0), Sense::hover());
+        let tint = if artist.image.is_some() { self.tint_for(artist.image.as_deref(), &artist.id) } else { mix(HEADER, color_for(&artist.id), 0.5) };
+        ui.painter().rect_filled(r, CornerRadius::same(24), tint);
+        let photo = Rect::from_min_size(pos2(r.left() + 28.0, r.bottom() - 228.0), Vec2s::sq(200.0));
+        ui.painter().circle_filled(photo.center() + vec2(0.0, 8.0), 104.0, Color32::from_black_alpha(60));
+        let hi = artist.image.as_deref().map(crate::api::normalize::hi_res);
+        avatar_at(ui, &self.images, photo, hi.as_deref().or(artist.image.as_deref()), &artist.id, &artist.name);
+        let tx = photo.right() + 28.0;
+        let tw = r.right() - tx - 28.0;
+        let mut size = 64.0;
+        while size > 32.0 && galley(ui, &artist.name, extrabold(size), TEXT, 10_000.0).size().x > tw {
+            size -= 4.0;
+        }
+        let name_g = wrapped(ui, &artist.name, extrabold(size), TEXT, tw, 2);
+        let sub = if n_albums > 0 { format!("{n_albums} album{}", if n_albums > 1 { "s" } else { "" }) } else { String::new() };
+        let bottom = photo.bottom() - if sub.is_empty() { 4.0 } else { 30.0 };
+        let name_top = bottom - name_g.size().y;
+        text_at(ui, pos2(tx, name_top - 24.0), "Artiste", bold(13.0), ON_HEADER_MUTED, tw);
+        ui.painter().galley(pos2(tx, name_top), name_g, TEXT);
+        if !sub.is_empty() {
+            text_at(ui, pos2(tx, bottom + 12.0), &sub, semibold(14.0), ON_HEADER_MUTED, tw);
+        }
+
+        // Boutons : lecture, aléatoire, suivre, options.
+        let top: Vec<Track> = page.as_ref().map(|p| p.top_tracks.clone()).unwrap_or_default();
+        ui.add_space(22.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(60.0), Sense::click());
+            ui.painter().rect_filled(rect, CornerRadius::same(20), if resp.hovered() { mix_c(ACCENT, 0.12) } else { ACCENT });
+            icon_char(ui, rect.center(), egui_phosphor::fill::PLAY, 26.0, ON_ACCENT, true);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Lire les titres phares").clicked() && !top.is_empty() {
+                if self.player.queue.lock().unwrap().shuffle {
+                    self.player.toggle_shuffle();
+                }
+                self.player.play_queue(top.clone(), 0, &artist.name);
+            }
+            let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(48.0), Sense::click());
+            ui.painter().rect_filled(rect, CornerRadius::same(16), if resp.hovered() { SURFACE2 } else { SURFACE });
+            icon_char(ui, rect.center(), ph::SHUFFLE, 20.0, TEXT, false);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Lecture aléatoire").clicked() && !top.is_empty() {
+                if !self.player.queue.lock().unwrap().shuffle {
+                    self.player.toggle_shuffle();
+                }
+                let start = (crate::auth::now() as usize) % top.len();
+                self.player.play_queue(top.clone(), start, &artist.name);
+            }
+            // Suivre / Abonné
+            let following = self.is_following(&artist.id);
+            let label_txt = if following { "Abonné" } else { "Suivre" };
+            let g = galley(ui, label_txt, bold(15.0), TEXT, 300.0);
+            let bw = 20.0 + 18.0 + 8.0 + g.size().x + 20.0;
+            let (rect, resp) = ui.allocate_exact_size(vec2(bw, 48.0), Sense::click());
+            let cr = CornerRadius::same(16);
+            if following {
+                ui.painter().rect_filled(rect, cr, if resp.hovered() { mix(SURFACE2, TEXT, 0.06) } else { SURFACE2 });
+                icon_char(ui, pos2(rect.left() + 29.0, rect.center().y), ph::CHECK, 18.0, ACCENT, false);
+            } else {
+                if resp.hovered() {
+                    ui.painter().rect_filled(rect, cr, SURFACE);
+                }
+                ui.painter().rect_stroke(rect.shrink(0.75), cr, egui::Stroke::new(1.5, if resp.hovered() { TEXT } else { MUTED }), egui::StrokeKind::Inside);
+                icon_char(ui, pos2(rect.left() + 29.0, rect.center().y), ph::PLUS, 18.0, TEXT, false);
+            }
+            ui.painter().galley(pos2(rect.left() + 46.0, rect.center().y - g.size().y / 2.0), g, TEXT);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let a = artist.clone();
+                self.toggle_follow(&a);
+            }
+            // Options
+            let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(48.0), Sense::click());
+            ui.painter().rect_filled(rect, CornerRadius::same(16), if resp.hovered() { SURFACE2 } else { SURFACE });
+            icon_char(ui, rect.center(), ph::DOTS_THREE, 22.0, TEXT, false);
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Plus d'options");
+            let mut act = 0;
+            egui::Popup::menu(&resp).show(|ui| {
+                ui.set_min_width(220.0);
+                if ui.button(if following { "Ne plus suivre" } else { "Suivre" }).clicked() {
+                    act = 1;
+                }
+                ui.add_enabled_ui(!top.is_empty(), |ui| {
+                    if ui.button("Lire ensuite les titres phares").clicked() {
+                        act = 2;
+                    }
+                    if ui.button("Ajouter les titres phares à la file").clicked() {
+                        act = 3;
+                    }
+                });
+            });
+            match act {
+                1 => {
+                    let a = artist.clone();
+                    self.toggle_follow(&a);
+                }
+                2 => {
+                    for t in top.iter().rev() {
+                        self.player.play_next(t.clone());
+                    }
+                    self.toast("Titres phares lus ensuite");
+                }
+                3 => {
+                    for t in &top {
+                        self.player.enqueue(t.clone());
+                    }
+                    self.toast("Titres phares ajoutés à la file d'attente");
+                }
+                _ => {}
+            }
+        });
+        ui.add_space(10.0);
+
         match res.as_deref() {
             None => spinner(ui),
             Some(Err(e)) => {
@@ -531,21 +650,94 @@ impl App {
                 }
             }
             Some(Ok(p)) => {
+                if p.top_tracks.is_empty() && p.albums.is_empty() && p.related.is_empty() {
+                    center_message(ui, "Rien à afficher pour cet artiste pour l'instant.", None);
+                }
                 if !p.top_tracks.is_empty() {
-                    section_title(ui, "Populaires", None);
-                    let t: Vec<Track> = p.top_tracks.iter().take(10).cloned().collect();
-                    self.track_list(ui, &t, &artist.name, false, None, true);
+                    section_title(ui, "Titres phares", None);
+                    let expanded = self.artist_expanded.contains(id);
+                    let n = if expanded { 10 } else { 5 };
+                    let shown: Vec<Track> = p.top_tracks.iter().take(n).cloned().collect();
+                    self.track_list(ui, &shown, &artist.name, true, None, true);
+                    if p.top_tracks.len() > 5 {
+                        ui.add_space(6.0);
+                        let more = p.top_tracks.len().min(10);
+                        let txt = if expanded { "Afficher moins".to_string() } else { format!("Voir les {more} titres") };
+                        let g = galley(ui, &txt, bold(13.0), TEXT, 300.0);
+                        let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 32.0, 40.0), Sense::click());
+                        ui.painter().rect_filled(rect, CornerRadius::same(14), if resp.hovered() { SURFACE2 } else { SURFACE });
+                        ui.painter().galley(rect.center() - g.size() / 2.0, g, TEXT);
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            if expanded {
+                                self.artist_expanded.remove(id);
+                            } else {
+                                self.artist_expanded.insert(id.to_string());
+                            }
+                        }
+                    }
                 }
                 if !p.albums.is_empty() {
                     section_title(ui, "Albums", None);
-                    let items: Vec<CardItem> = p.albums.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.title.clone(), sub: a.artist.clone().unwrap_or_else(|| artist.name.clone()), round: false }).collect();
-                    if let Some(i) = self.card_row(ui, "aalb", &items, 160.0) {
+                    let items: Vec<CardItem> = p.albums.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.title.clone(), sub: album_kind_year(a), round: false }).collect();
+                    if let Some(i) = self.card_grid(ui, &items, 168.0) {
                         let a = p.albums[i].clone();
                         self.open(Screen::Album(a.id.clone(), Some(a)));
                     }
                 }
+                if !p.related.is_empty() {
+                    section_title(ui, "Artistes similaires", None);
+                    let items: Vec<CardItem> = p.related.iter().take(12).map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.name.clone(), sub: "Artiste".into(), round: true }).collect();
+                    if let Some(i) = self.card_grid(ui, &items, 150.0) {
+                        let a = p.related[i].clone();
+                        self.open(Screen::Artist(a.id.clone(), Some(a)));
+                    }
+                }
+                ui.add_space(24.0);
             }
         }
+    }
+
+    /// Grille de cartes qui remplit la largeur (colonnes d'au moins `min_w`).
+    fn card_grid(&mut self, ui: &mut Ui, items: &[CardItem], min_w: f32) -> Option<usize> {
+        let gap = 16.0;
+        let w = ui.available_width();
+        let cols = (((w + gap) / (min_w + gap)).floor() as usize).max(1);
+        let cell = (w - gap * (cols as f32 - 1.0)) / cols as f32;
+        let art_w = cell - 24.0;
+        let h = art_w + 24.0 + 50.0;
+        let mut clicked = None;
+        for (row, chunk) in items.chunks(cols).enumerate() {
+            if row > 0 {
+                ui.add_space(gap);
+            }
+            let (row_rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            for (j, it) in chunk.iter().enumerate() {
+                let i = row * cols + j;
+                let r = Rect::from_min_size(pos2(row_rect.left() + j as f32 * (cell + gap), row_rect.top()), vec2(cell, h));
+                let resp = ui.interact(r, ui.id().with(("grid", &it.key, i)), Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, CornerRadius::same(24), SURFACE);
+                }
+                let art = Rect::from_min_size(r.min + vec2(12.0, 12.0), Vec2s::sq(art_w));
+                if it.round {
+                    avatar_at(ui, &self.images, art, it.image.as_deref(), &it.key, &it.title);
+                    let g = galley(ui, &it.title, bold(14.0), TEXT, art_w);
+                    let gw = g.size().x;
+                    ui.painter().galley(pos2(art.center().x - gw / 2.0, art.bottom() + 10.0), g, TEXT);
+                    let g2 = galley(ui, &it.sub, regular(12.0), MUTED, art_w);
+                    let gw2 = g2.size().x;
+                    ui.painter().galley(pos2(art.center().x - gw2 / 2.0, art.bottom() + 30.0), g2, MUTED);
+                } else {
+                    artwork_at(ui, &self.images, art, it.image.as_deref(), &it.key, 18.0, false, ph::VINYL_RECORD);
+                    let tr = text_at(ui, pos2(art.left(), art.bottom() + 10.0), &it.title, bold(14.0), TEXT, art_w);
+                    text_at(ui, pos2(art.left(), tr.bottom() + 2.0), &it.sub, regular(12.0), MUTED, art_w);
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    clicked = Some(i);
+                }
+            }
+        }
+        clicked
     }
 
     fn playlist_page(&mut self, ui: &mut Ui, id: &str, preview: Option<Playlist>) {
@@ -686,13 +878,47 @@ impl App {
             let album_w = if show_album && r.width() > 700.0 { (r.width() * 0.28).min(280.0) } else { 0.0 };
             let tw = r.right() - x - right_w - album_w - 12.0;
             text_at(ui, pos2(x, r.top() + 11.0), &t.title, bold(14.5), if is_cur { ACCENT } else { TEXT }, tw);
-            let ar = text_at(ui, pos2(x, r.top() + 32.0), &t.artist, regular(13.0), MUTED, tw);
+            // Nom d'artiste et d'album cliquables (comme des liens).
+            let ag = galley(ui, &t.artist, regular(13.0), MUTED, tw);
+            let ar = Rect::from_min_size(pos2(x, r.top() + 32.0), ag.size());
+            let mut link_hit = false;
+            if let Some(aid) = &t.artist_id {
+                let lr = ui.interact(ar, ui.id().with(("artist-link", label_src, i)), Sense::click());
+                let hot = lr.hovered();
+                ui.painter().galley(ar.min, galley(ui, &t.artist, regular(13.0), if hot { TEXT } else { MUTED }, tw), if hot { TEXT } else { MUTED });
+                if hot {
+                    ui.painter().hline(ar.x_range(), ar.bottom(), egui::Stroke::new(1.0, TEXT));
+                }
+                if lr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    action = Some((i, RowAction::GoArtist(aid.clone())));
+                    link_hit = true;
+                }
+            } else {
+                ui.painter().galley(ar.min, ag, MUTED);
+            }
             if album_w > 0.0 {
                 if let Some(al) = &t.album {
-                    text_at(ui, pos2(r.right() - right_w - album_w, r.center().y - 9.0), al, regular(13.5), MUTED, album_w - 16.0);
+                    let g = galley(ui, al, regular(13.5), MUTED, album_w - 16.0);
+                    let alr = Rect::from_min_size(pos2(r.right() - right_w - album_w, r.center().y - 9.0), g.size());
+                    match &t.album_id {
+                        Some(alid) => {
+                            let lr = ui.interact(alr, ui.id().with(("album-link", label_src, i)), Sense::click());
+                            let hot = lr.hovered();
+                            ui.painter().galley(alr.min, galley(ui, al, regular(13.5), if hot { TEXT } else { MUTED }, album_w - 16.0), MUTED);
+                            if hot {
+                                ui.painter().hline(alr.x_range(), alr.bottom(), egui::Stroke::new(1.0, TEXT));
+                            }
+                            if lr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                action = Some((i, RowAction::GoAlbum(alid.clone())));
+                                link_hit = true;
+                            }
+                        }
+                        None => {
+                            ui.painter().galley(alr.min, g, MUTED);
+                        }
+                    }
                 }
             }
-            let _ = ar;
             // Cœur + durée + menu
             let liked = self.is_liked(&t.id);
             let heart = Rect::from_center_size(pos2(r.right() - 120.0, r.center().y), Vec2s::sq(32.0));
@@ -757,7 +983,7 @@ impl App {
             };
             egui::Popup::menu(&mr).show(|ui| menu(ui, &mut action));
             resp.context_menu(|ui| menu(ui, &mut action));
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && action.is_none() && !mr.clicked() {
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && action.is_none() && !mr.clicked() && !link_hit {
                 action = Some((i, RowAction::Play));
             }
         }
@@ -824,4 +1050,18 @@ fn build_mix(api: &crate::api::Api, top_tracks: &[Track], top_artists: &[Artist]
     }
     pool.truncate(30);
     (pool, false)
+}
+
+/// « Album · 2024 », « Single · 2023 », « EP » : l'année seulement si l'API la donne.
+fn album_kind_year(a: &Album) -> String {
+    let kind = match a.kind.as_deref().map(|k| k.to_lowercase()) {
+        Some(k) if k == "single" => "Single",
+        Some(k) if k == "ep" => "EP",
+        Some(k) if k == "compilation" => "Compilation",
+        _ => "Album",
+    };
+    match &a.year {
+        Some(y) => format!("{kind} · {y}"),
+        None => kind.to_string(),
+    }
 }

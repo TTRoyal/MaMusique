@@ -94,6 +94,38 @@ pub fn artwork_at(ui: &Ui, images: &Images, rect: Rect, url: Option<&str>, key: 
     }
 }
 
+/// Initiales d'un nom d'artiste (« Les Paraboles » → « LP »).
+pub fn initials(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().filter(|w| w.chars().next().is_some_and(|c| c.is_alphanumeric())).collect();
+    let mut out: String = words.iter().take(2).filter_map(|w| w.chars().next()).flat_map(|c| c.to_uppercase()).collect();
+    if out.is_empty() {
+        out = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    }
+    out
+}
+
+/// Photo ronde d'artiste ; sans photo, rond de couleur avec ses initiales.
+pub fn avatar_at(ui: &Ui, images: &Images, rect: Rect, url: Option<&str>, key: &str, name: &str) {
+    let max = if rect.width() > 260.0 { 1024 } else if rect.width() > 120.0 { 512 } else { 256 };
+    match url.filter(|u| !u.is_empty()).and_then(|u| images.get(ui.ctx(), u, max)) {
+        Some(t) => {
+            let cr = CornerRadius::same((rect.width() / 2.0).min(255.0) as u8);
+            egui::Image::new((t.id(), rect.size())).corner_radius(cr).paint_at(ui, rect);
+        }
+        None => {
+            ui.painter().circle_filled(rect.center(), rect.width() / 2.0, color_for(key));
+            let ini = initials(name);
+            if ini.is_empty() {
+                icon_char(ui, rect.center(), ph::USER, rect.width() * 0.36, TEXT, false);
+            } else {
+                let g = galley(ui, &ini, extrabold((rect.width() * 0.3).clamp(12.0, 72.0)), TEXT, rect.width());
+                let p = rect.center() - g.size() / 2.0;
+                ui.painter().galley(p, g, TEXT);
+            }
+        }
+    }
+}
+
 pub fn artwork(ui: &mut Ui, images: &Images, size: f32, url: Option<&str>, key: &str, radius: f32, round: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     artwork_at(ui, images, rect, url, key, radius, round, if round { ph::USER } else { ph::MUSIC_NOTES });

@@ -170,7 +170,7 @@ impl Api {
                         return Ok(p);
                     }
                 }
-                let album = Album { id: id.into(), title: t.album.clone().unwrap_or_else(|| t.title.clone()), artist: Some(t.artist.clone()), image: t.thumbnail.clone() };
+                let album = Album { id: id.into(), title: t.album.clone().unwrap_or_else(|| t.title.clone()), artist: Some(t.artist.clone()), image: t.thumbnail.clone(), ..Default::default() };
                 Ok(AlbumPage { album, tracks: vec![t] })
             }
             Err(e) => Err(e),
@@ -182,6 +182,7 @@ impl Api {
         std::thread::scope(|s| {
             let top = s.spawn(|| self.get(&format!("/artists/{e}/top-tracks")).ok());
             let albums = s.spawn(|| self.get(&format!("/artists/{e}/albums")).ok());
+            let related = s.spawn(|| self.related_artists(id).ok());
             let a = self.get(&format!("/artists/{e}"))?;
             let mut artist = n::artist(n::unwrap(&a, "artist"));
             if artist.id.is_empty() {
@@ -191,6 +192,7 @@ impl Api {
                 artist,
                 top_tracks: top.join().ok().flatten().map(|v| n::items(&v, &["tracks"]).iter().map(n::track).collect()).unwrap_or_default(),
                 albums: albums.join().ok().flatten().map(|v| n::items(&v, &["albums"]).iter().map(n::album).collect()).unwrap_or_default(),
+                related: related.join().ok().flatten().unwrap_or_default().into_iter().filter(|a| !a.id.is_empty() && a.id != id).collect(),
             })
         })
     }
@@ -319,6 +321,19 @@ impl Api {
 
     pub fn followed_artists(&self) -> R<Vec<Artist>> {
         Ok(n::items(&self.get("/me/following?type=artist")?, &["artists"]).iter().map(|v| n::artist(v.get("artist").unwrap_or(v))).collect())
+    }
+
+    /// Suivre / ne plus suivre un artiste (scope user-follow-modify).
+    pub fn set_following(&self, id: &str, on: bool) -> R<()> {
+        let method = if on { "PUT" } else { "DELETE" };
+        let e = enc(id);
+        match self.call(&format!("/me/following?type=artist&ids={e}"), method, None) {
+            Ok(_) => Ok(()),
+            Err(x) if matches!(x.status, 400 | 404 | 405 | 415 | 422) => {
+                self.call("/me/following?type=artist", method, Some(&serde_json::json!({ "ids": [id] }))).map(|_| ())
+            }
+            Err(x) => Err(x),
+        }
     }
 
     /* ---------- Playlists ---------- */

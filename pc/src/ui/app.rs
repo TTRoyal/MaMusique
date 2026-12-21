@@ -92,6 +92,11 @@ pub struct App {
     pub ctx: egui::Context,
     pub pending_playlists_reload: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub pending_album_reload: Option<Arc<Mutex<Option<Load<Vec<Album>>>>>>,
+    /// Abonnements changés localement (affichage immédiat) ; annulés si l'API refuse.
+    pub follow_override: HashMap<String, (bool, Artist)>,
+    pub follow_failed: Arc<Mutex<Vec<String>>>,
+    /// Artistes dont on affiche les 10 titres phares au lieu de 5.
+    pub artist_expanded: HashSet<String>,
     pub go_back_later: bool,
     pub go_forward_later: bool,
     pub search_later: bool,
@@ -144,6 +149,9 @@ impl App {
             ctx: ctx.clone(),
             pending_playlists_reload: None,
             pending_album_reload: None,
+            follow_override: HashMap::new(),
+            follow_failed: Arc::new(Mutex::new(Vec::new())),
+            artist_expanded: HashSet::new(),
             go_back_later: false,
             go_forward_later: false,
             search_later: false,
@@ -320,6 +328,52 @@ impl App {
         self.pending_album_reload = Some(reload);
     }
 
+    pub fn is_following(&self, id: &str) -> bool {
+        if let Some((on, _)) = self.follow_override.get(id) {
+            return *on;
+        }
+        self.followed.as_ref().and_then(|l| l.ok()).map(|l| l.iter().any(|a| a.id == id)).unwrap_or(false)
+    }
+
+    /// Artistes suivis, avec les changements locaux pas encore rechargés.
+    pub fn followed_view(&self) -> Option<Result<Vec<Artist>, String>> {
+        let base = self.followed.as_ref()?.get()?;
+        let mut list = match base.as_ref() {
+            Ok(l) => l.clone(),
+            Err(e) => return Some(Err(e.clone())),
+        };
+        for (id, (on, a)) in &self.follow_override {
+            let present = list.iter().any(|x| &x.id == id);
+            if *on && !present {
+                list.insert(0, a.clone());
+            } else if !*on && present {
+                list.retain(|x| &x.id != id);
+            }
+        }
+        Some(Ok(list))
+    }
+
+    pub fn toggle_follow(&mut self, a: &Artist) {
+        let on = !self.is_following(&a.id);
+        self.follow_override.insert(a.id.clone(), (on, a.clone()));
+        let api = self.api.clone();
+        let id = a.id.clone();
+        let name = a.name.clone();
+        let failed = self.follow_failed.clone();
+        let (toast, ctx) = self.toast_handle();
+        std::thread::spawn(move || {
+            let msg = match api.set_following(&id, on) {
+                Ok(()) => if on { format!("Tu suis {name}") } else { format!("Tu ne suis plus {name}") },
+                Err(e) => {
+                    failed.lock().unwrap().push(id);
+                    format!("Impossible : {}", e.message.lines().next().unwrap_or(""))
+                }
+            };
+            *toast.lock().unwrap() = Some((msg, Instant::now()));
+            ctx.request_repaint();
+        });
+    }
+
     pub fn add_to_playlist(&mut self, playlist: &Playlist, ids: Vec<String>) {
         let api = self.api.clone();
         let pid = playlist.id.clone();
@@ -422,6 +476,9 @@ impl App {
 
     /// Traite les rechargements demandés par les actions terminées.
     pub fn poll_pending(&mut self) {
+        for id in std::mem::take(&mut *self.follow_failed.lock().unwrap()) {
+            self.follow_override.remove(&id);
+        }
         if let Some(d) = &self.pending_playlists_reload {
             if d.load(std::sync::atomic::Ordering::Relaxed) {
                 self.pending_playlists_reload = None;

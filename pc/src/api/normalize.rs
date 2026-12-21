@@ -176,6 +176,12 @@ pub fn album(o: &Value) -> Album {
         title: name_of(first(o, &["title", "name"])).unwrap_or_else(|| "Album".into()),
         artist: name_of(first(o, &["artist", "artists"])),
         image: image_of(o),
+        year: first(o, &["year", "release_date", "releaseDate", "released_at", "date"]).and_then(|v| match v {
+            Value::Number(n) => Some(n.to_string()),
+            Value::String(s) => Some(s.chars().take(4).collect::<String>()),
+            _ => None,
+        }).filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit())),
+        kind: str_of(first(o, &["album_type", "albumType", "type"])).filter(|k| !k.is_empty()),
     }
 }
 
