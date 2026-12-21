@@ -44,6 +44,15 @@ object AppColors {
         Color(0xFF6B4E8A), // violet
     )
 
+    /** Variante sans rose ni violet (refusés dans la DA), pour les grands aplats : avatar et en-tête d'artiste. */
+    fun tileCalm(key: String?): Color {
+        val calm = listOf(Tiles[1], Tiles[2], Tiles[3], Tiles[4])
+        if (key.isNullOrEmpty()) return SurfaceAlt
+        var h = 0x811C9DC5.toInt()
+        for (b in key.encodeToByteArray()) { h = (h xor (b.toInt() and 0xFF)) * 0x01000193 }
+        return calm[((h.toLong() and 0xFFFFFFFFL) % calm.size).toInt()]
+    }
+
     /** Couleur fixe d'un élément, tirée d'un hash de son identifiant (FNV-1a). */
     fun tile(key: String?): Color {
         if (key.isNullOrEmpty()) return SurfaceAlt

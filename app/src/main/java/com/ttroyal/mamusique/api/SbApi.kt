@@ -225,16 +225,42 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             .distinctBy { it.lowercase() }
             .take(12)
             .map { Artist(ArtistNames.id(it), it) }
-        return ArtistPage(Artist(ArtistNames.id(name), name), mine.take(10), albums, related)
+        // Photo : un artiste SB'Music du même nom, sinon Deezer (API publique), sinon la
+        // pochette d'un titre de l'artiste seul (ou du premier titre). Même ordre que sur PC.
+        val photo = r.artists.firstOrNull { ArtistNames.same(it.name, name) && !it.image.isNullOrBlank() }?.image
+            ?: deezerPhoto(name)
+            ?: mine.firstOrNull { ArtistNames.same(it.artist, name) && !it.thumbnail.isNullOrBlank() }?.thumbnail
+            ?: mine.firstNotNullOfOrNull { it.thumbnail }
+        return ArtistPage(Artist(ArtistNames.id(name), name, photo), mine.take(10), albums, related)
+    }
+
+    /** Photo d'artiste via l'API publique Deezer (sans clé), si le nom correspond exactement. */
+    private suspend fun deezerPhoto(name: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val req = okhttp3.Request.Builder().url("https://api.deezer.com/search/artist?q=${enc(name)}&limit=5").build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val data = (Json.parseToJsonElement(res.body.string()) as? JsonObject)?.get("data") as? JsonArray
+                data?.firstNotNullOfOrNull { el ->
+                    val o = el as? JsonObject ?: return@firstNotNullOfOrNull null
+                    val n = (o["name"] as? JsonPrimitive)?.content ?: return@firstNotNullOfOrNull null
+                    if (ArtistNames.same(n, name)) (o["picture_xl"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() } else null
+                }
+            }
+        }.getOrNull()
     }
 
     /** L'artiste est-il suivi ? (`GET /me/following/contains`, sinon la liste des suivis). */
-    suspend fun isFollowing(id: String): Boolean = if (ArtistNames.isByName(id)) false else
+    suspend fun isFollowing(id: String): Boolean = if (ArtistNames.isByName(id)) LocalFollows.contains(id) else
         runCatching { N.booleans(call("/me/following/contains?type=artist&ids=${enc(id)}"), listOf(id)).firstOrNull() }
             .getOrNull() ?: followedArtists().any { it.id == id }
 
     /** Suivre / ne plus suivre un artiste (`PUT|DELETE /me/following`). */
-    suspend fun setFollowing(id: String, follow: Boolean) {
+    suspend fun setFollowing(id: String, follow: Boolean, artist: Artist? = null) {
+        if (ArtistNames.isByName(id)) {
+            LocalFollows.set(artist ?: Artist(id, ArtistNames.nameOf(id)), follow)
+            return
+        }
         val m = if (follow) "PUT" else "DELETE"
         val e = enc(id)
         firstWorking(listOf(
@@ -328,8 +354,14 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     }
 
     /** Artistes suivis (`/me/following`). */
-    suspend fun followedArtists(): List<Artist> =
-        N.items(call("/me/following?type=artist"), "artists").map { N.artist((it as? JsonObject)?.get("artist") ?: it) }
+    suspend fun followedArtists(): List<Artist> {
+        val remote = runCatching {
+            N.items(call("/me/following?type=artist"), "artists").map { N.artist((it as? JsonObject)?.get("artist") ?: it) }
+        }
+        val local = LocalFollows.all()
+        if (remote.isFailure && local.isEmpty()) throw remote.exceptionOrNull()!!
+        return (remote.getOrDefault(emptyList()) + local).distinctBy { it.id }
+    }
 
     /* ---------- Playlists ---------- */
 

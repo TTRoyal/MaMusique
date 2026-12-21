@@ -103,7 +103,7 @@ fun ArtistScreen(
     val tracks = page?.topTracks.orEmpty()
 
     // En-tête : couleur tirée de la photo, sinon couleur de l'artiste mêlée à moitié au bleu nuit.
-    val noPhoto = lerp(AppColors.tile(id), AppColors.Header, 0.5f)
+    val noPhoto = lerp(AppColors.tileCalm(id), AppColors.Header, 0.5f)
     val headerColor by rememberArtworkColor(image, fallback = if (image.isNullOrBlank()) noPhoto else AppColors.Header)
 
     val context = LocalContext.current
@@ -114,7 +114,7 @@ fun ArtistScreen(
         val next = !(following ?: false)
         following = next
         scope.launch {
-            runCatching { api.setFollowing(id, next) }
+            runCatching { api.setFollowing(id, next, artist) }
                 .onSuccess { PageCache.refresh("library") }
                 .onFailure {
                     following = !next
@@ -253,7 +253,7 @@ private fun ArtistHeader(
         }
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            val canFollow = !com.ttroyal.mamusique.api.ArtistNames.isByName(id)
+            val canFollow = true
             if (canFollow) {
                 FollowButton(following, onFollow)
                 Spacer(Modifier.width(6.dp))
@@ -323,7 +323,7 @@ fun ArtistAvatar(id: String, name: String?, image: String?, size: Dp) {
     }
     val initials = name.orEmpty().split(Regex("\\s+")).filter { it.isNotBlank() }.take(2)
         .joinToString("") { it.first().uppercase() }
-    Box(Modifier.size(size).clip(CircleShape).background(AppColors.tile(id)), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).clip(CircleShape).background(AppColors.tileCalm(id)), contentAlignment = Alignment.Center) {
         Text(initials, fontSize = (size.value * 0.32f).sp, fontWeight = FontWeight.ExtraBold, color = AppColors.Text)
     }
 }
