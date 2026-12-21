@@ -84,6 +84,8 @@ private class HeaderInfo(
     val title: String?,
     val subtitle: String?,
     val round: Boolean = false,
+    /** Toucher le sous-titre (ex. : nom de l'artiste d'un album). */
+    val onSubtitle: (() -> Unit)? = null,
 )
 
 @Composable
@@ -95,6 +97,7 @@ fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
         image = page?.album?.image ?: preview?.image,
         title = page?.album?.title ?: preview?.title,
         subtitle = listOfNotNull(page?.album?.artist ?: preview?.artist, page?.tracks?.size?.let { "$it titres" }).joinToString(" · "),
+        onSubtitle = (page?.album?.artistId ?: preview?.artistId ?: page?.tracks?.firstNotNullOfOrNull { it.artistId })?.let { aid -> { onArtist(aid) } },
     )
 
     // Aimer l'album = l'enregistrer dans la bibliothèque (/me/albums).
@@ -239,28 +242,6 @@ fun LikedScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
     }
 }
 
-@Composable
-fun ArtistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit, onAlbum: (String) -> Unit) {
-    val load = rememberLoad("artist:$id") { api.artist(id) }
-    val preview = Previews.artists[id]
-    val page = load.data
-    val info = HeaderInfo(image = page?.artist?.image ?: preview?.image, title = page?.artist?.name ?: preview?.name, subtitle = "Artiste", round = true)
-    CollectionPage(load, info, onBack, tracks = page?.topTracks.orEmpty(), player = player, source = info.title) { p ->
-        if (p.topTracks.isNotEmpty()) {
-            item { SectionTitle("Populaires") }
-            trackList(p.topTracks.take(10), player, numbered = true, source = info.title)
-        }
-        if (p.albums.isNotEmpty()) {
-            item { SectionTitle("Albums") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(p.albums, key = { it.id }) { AlbumCard(it) { onAlbum(it.id) } }
-                }
-            }
-        }
-    }
-}
-
 /**
  * Page de détail : en-tête teinté par la pochette (titre, boutons Aimer / Aléatoire / Lire),
  * puis le contenu. Pendant le chargement, l'en-tête déjà connu + des lignes fantômes.
@@ -346,7 +327,13 @@ private fun Header(
             SkeletonBox(Modifier.width(200.dp).height(30.dp))
         }
         info.subtitle?.takeIf { it.isNotBlank() }?.let {
-            Text(it, fontSize = 13.sp, color = AppColors.OnHeaderMuted, modifier = Modifier.padding(top = 4.dp, start = 18.dp, end = 18.dp), textAlign = TextAlign.Center)
+            Text(
+                it, fontSize = 13.sp, color = AppColors.OnHeaderMuted, textAlign = TextAlign.Center,
+                fontWeight = if (info.onSubtitle != null) FontWeight.Bold else null,
+                modifier = Modifier
+                    .padding(top = 4.dp, start = 18.dp, end = 18.dp)
+                    .then(if (info.onSubtitle != null) Modifier.clickable(onClick = info.onSubtitle) else Modifier),
+            )
         }
         Spacer(Modifier.height(14.dp))
         Row(

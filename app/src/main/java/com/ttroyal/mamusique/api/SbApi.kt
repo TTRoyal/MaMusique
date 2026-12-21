@@ -147,11 +147,31 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val a = async { call("/artists/$e") }
         val top = async { runCatching { call("/artists/$e/top-tracks") }.getOrNull() }
         val albums = async { runCatching { call("/artists/$e/albums") }.getOrNull() }
+        val related = async { runCatching { call("/artists/$e/related-artists") }.getOrNull() }
+        val artist = N.artist(N.unwrap(a.await(), "artist") ?: JsonObject(emptyMap()))
         ArtistPage(
-            artist = N.artist(N.unwrap(a.await(), "artist") ?: JsonObject(emptyMap())),
-            topTracks = N.items(top.await(), "tracks").map(N::track),
-            albums = N.items(albums.await(), "albums").map(N::album),
+            artist = artist.copy(id = artist.id.ifBlank { id }),
+            topTracks = hydrate(N.items(top.await(), "tracks").map(N::track)),
+            albums = N.items(albums.await(), "albums").map(N::album).distinctBy { it.id },
+            related = N.items(related.await(), "artists").map(N::artist).filter { it.id.isNotBlank() && it.id != id },
         )
+    }
+
+    /** L'artiste est-il suivi ? (`GET /me/following/contains`, sinon la liste des suivis). */
+    suspend fun isFollowing(id: String): Boolean =
+        runCatching { N.booleans(call("/me/following/contains?type=artist&ids=${enc(id)}"), listOf(id)).firstOrNull() }
+            .getOrNull() ?: followedArtists().any { it.id == id }
+
+    /** Suivre / ne plus suivre un artiste (`PUT|DELETE /me/following`). */
+    suspend fun setFollowing(id: String, follow: Boolean) {
+        val m = if (follow) "PUT" else "DELETE"
+        val e = enc(id)
+        firstWorking(listOf(
+            { call("/me/following?type=artist&ids=$e", m, idsBody(listOf(id))) },
+            { call("/me/following?type=artist&ids=$e", m) },
+            { call("/me/following", m, buildJsonObject { put("type", "artist"); put("ids", JsonArray(listOf(JsonPrimitive(id)))) }) },
+            { call("/me/following/$e", m) },
+        ))
     }
 
     suspend fun newReleases(): List<Album> = N.items(call("/browse/new-releases"), "albums").map(N::album)

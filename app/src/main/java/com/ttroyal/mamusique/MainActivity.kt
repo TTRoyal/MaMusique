@@ -147,6 +147,7 @@ private fun MainApp(app: MaMusiqueApp) {
     val toRecent: () -> Unit = { nav.navigate(Routes.RECENT) }
     val toMix: () -> Unit = { nav.navigate(Routes.MIX) }
 
+    androidx.compose.runtime.CompositionLocalProvider(com.ttroyal.mamusique.ui.components.LocalOpenArtist provides toArtist) {
     Scaffold(
         containerColor = AppColors.Bg,
         contentWindowInsets = WindowInsets(0),
@@ -185,7 +186,7 @@ private fun MainApp(app: MaMusiqueApp) {
             composable(Routes.SEARCH) { TabRoot { SearchScreen(api, player, toAlbum, toArtist, toPlaylist) } }
             composable(Routes.LIBRARY) { TabRoot { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked, onRecent = toRecent) } }
             composable(Routes.ALBUM) { AlbumScreen(it.arguments?.getString("id").orEmpty(), api, player, { nav.popBackStack() }, toArtist) }
-            composable(Routes.ARTIST) { ArtistScreen(it.arguments?.getString("id").orEmpty(), api, player, { nav.popBackStack() }, toAlbum) }
+            composable(Routes.ARTIST) { ArtistScreen(it.arguments?.getString("id").orEmpty(), api, player, { nav.popBackStack() }, toAlbum, toArtist) }
             composable(Routes.PLAYLIST) { PlaylistScreen(it.arguments?.getString("id").orEmpty(), api, player, { nav.popBackStack() }) }
             composable(Routes.LIKED) { LikedScreen(api, player, { nav.popBackStack() }) }
             composable(Routes.RECENT) { RecentScreen(api, player, { nav.popBackStack() }) }
@@ -198,6 +199,7 @@ private fun MainApp(app: MaMusiqueApp) {
             }
         }
       }
+    }
     }
 }
 

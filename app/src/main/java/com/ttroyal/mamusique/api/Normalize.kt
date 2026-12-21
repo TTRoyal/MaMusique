@@ -124,7 +124,7 @@ internal object Normalize {
             id = trackId ?: idOf(o),
             title = nameOf(first(o, "title", "name", "track_name", "trackName")) ?: UNTITLED,
             artist = nameOf(first(o, "artist", "artists", "artist_name", "artistName")) ?: "",
-            artistId = o["artistId"].str() ?: o["artist"]["id"].str() ?: (artists as? JsonArray)?.firstOrNull()["id"].str(),
+            artistId = first(o, "artistId", "artist_id").str() ?: o["artist"]["id"].str() ?: (artists as? JsonArray)?.firstOrNull()["id"].str(),
             album = nameOf(album),
             albumId = o["albumId"].str() ?: album["id"].str(),
             duration = duration,
@@ -143,6 +143,10 @@ internal object Normalize {
         title = nameOf(first(o, "title", "name")) ?: "Album",
         artist = nameOf(first(o, "artist", "artists")),
         image = imageOf(o),
+        artistId = first(o, "artist_id", "artistId").str() ?: o["artist"]["id"].str()
+            ?: (o["artists"] as? JsonArray)?.firstOrNull()["id"].str(),
+        year = first(o, "year", "release_year", "releaseYear", "release_date", "releaseDate").str()
+            ?.let { Regex("\\d{4}").find(it)?.value },
     )
 
     fun playlist(o: JsonElement): Playlist {
