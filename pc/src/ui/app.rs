@@ -97,7 +97,9 @@ pub struct App {
     pub follow_failed: Arc<Mutex<Vec<String>>>,
     /// Artistes dont on affiche les 10 titres phares au lieu de 5.
     pub artist_expanded: HashSet<String>,
-    pub artist_lookup: Option<Load<Option<Artist>>>,
+    pub artist_lookup: Option<Load<Artist>>,
+    /// Texte copiable (diagnostic quand un artiste est introuvable).
+    pub debug_text: Option<String>,
     pub go_back_later: bool,
     pub go_forward_later: bool,
     pub search_later: bool,
@@ -154,6 +156,7 @@ impl App {
             follow_failed: Arc::new(Mutex::new(Vec::new())),
             artist_expanded: HashSet::new(),
             artist_lookup: None,
+            debug_text: None,
             go_back_later: false,
             go_forward_later: false,
             search_later: false,
@@ -336,8 +339,8 @@ impl App {
             Some(id) if !id.is_empty() => self.open(Screen::Artist(id.clone(), None)),
             _ => {
                 let api = self.api.clone();
-                let name = t.artist.clone();
-                self.artist_lookup = Some(Load::spawn(&self.ctx, move || Ok(api.find_artist(&name))));
+                let t = t.clone();
+                self.artist_lookup = Some(Load::spawn(&self.ctx, move || api.find_artist(&t)));
             }
         }
     }
@@ -493,8 +496,8 @@ impl App {
         if let Some(r) = self.artist_lookup.as_ref().and_then(|l| l.get()) {
             self.artist_lookup = None;
             match r.as_ref() {
-                Ok(Some(a)) => self.open(Screen::Artist(a.id.clone(), Some(a.clone()))),
-                _ => self.toast("Artiste introuvable sur SB'Music"),
+                Ok(a) => self.open(Screen::Artist(a.id.clone(), Some(a.clone()))),
+                Err(e) => self.debug_text = Some(e.clone()),
             }
         }
         for id in std::mem::take(&mut *self.follow_failed.lock().unwrap()) {
