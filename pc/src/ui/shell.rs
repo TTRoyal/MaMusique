@@ -45,8 +45,7 @@ impl App {
         let p = ui.painter().clone();
         // Logo
         let logo = Rect::from_min_size(nav.min + vec2(24.0, 20.0), vec2(32.0, 32.0));
-        p.rect_filled(logo, CornerRadius::same(10), ACCENT);
-        icon_char(ui, logo.center(), ph::MUSIC_NOTES, 18.0, ON_ACCENT, false);
+        app_logo_at(&p, logo);
         text_at(ui, pos2(logo.right() + 10.0, logo.top() + 4.0), "MaMusique", extrabold(18.0), TEXT, 200.0);
         let items = [(ph::HOUSE, "Accueil", Screen::Home), (ph::MAGNIFYING_GLASS, "Recherche", Screen::Search)];
         for (i, (icon, name, target)) in items.into_iter().enumerate() {
@@ -562,60 +561,242 @@ impl App {
 
     /* ---------- Lecteur plein écran ---------- */
 
+    /// Lecteur plein écran (maquette « Lecteur ») : pochette à gauche ; titre, progression,
+    /// grandes commandes et « À suivre » à droite.
     pub fn full_player_ui(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect();
         let Some(cur) = self.player.current() else {
             self.full_player = false;
             return;
         };
+        let pl = self.player.clone();
         let key = cur.album_id.clone().unwrap_or(cur.id.clone());
         let tint = self.tint_for(cur.thumbnail.as_deref(), &key);
         ui.painter().rect_filled(rect, CornerRadius::ZERO, WINDOW);
         let panel = rect.shrink(GAP);
-        ui.painter().rect_filled(panel, CornerRadius::same(24), mix(tint, BG, 0.35));
-        ui.scope_builder(UiBuilder::new().max_rect(Rect::from_min_size(panel.min + vec2(24.0, 20.0), vec2(panel.width() - 48.0, 40.0))), |ui| {
-            ui.horizontal(|ui| {
-                if icon_button(ui, ph::CARET_DOWN, 40.0, 18.0, Some(Color32::from_white_alpha(18)), TEXT, false).clicked() {
-                    self.full_player = false;
-                }
-                let label_src = self.player.queue.lock().unwrap().label.clone();
-                if !label_src.is_empty() {
-                    ui.add_space(8.0);
-                    ui.vertical(|ui| {
-                        label(ui, "EN LECTURE DEPUIS", bold(10.5), ON_HEADER_MUTED);
-                        label(ui, &label_src, bold(14.0), TEXT);
-                    });
-                }
-            });
+        ui.painter().rect_filled(panel, CornerRadius::same(24), tint);
+        let hover_bg = |r: &egui::Response| if r.hovered() { mix(MINI, TEXT, 0.08) } else { MINI };
+
+        // Barre du haut : réduire, « Lecture depuis », options.
+        let top = panel.top() + 24.0;
+        let down = Rect::from_min_size(pos2(panel.left() + 40.0, top), Vec2s::sq(44.0));
+        let r = ui.interact(down, ui.id().with("fp_down"), Sense::click());
+        ui.painter().rect_filled(down, CornerRadius::same(16), hover_bg(&r));
+        icon_char(ui, down.center(), ph::CARET_DOWN, 20.0, TEXT, false);
+        if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Réduire le lecteur (Échap)").clicked() {
+            self.full_player = false;
+        }
+        let label_src = pl.queue.lock().unwrap().label.clone();
+        if !label_src.is_empty() {
+            let cx = panel.center().x;
+            ui.painter().text(pos2(cx, top + 12.0), Align2::CENTER_CENTER, "Lecture depuis", bold(12.0), ON_HEADER_MUTED);
+            let g = galley(ui, &label_src, extrabold(14.0), TEXT, panel.width() * 0.5);
+            ui.painter().galley(pos2(cx - g.size().x / 2.0, top + 22.0), g, TEXT);
+        }
+        let more = Rect::from_min_size(pos2(panel.right() - 84.0, top), Vec2s::sq(44.0));
+        let mr = ui.interact(more, ui.id().with("fp_more"), Sense::click());
+        ui.painter().rect_filled(more, CornerRadius::same(16), hover_bg(&mr));
+        icon_char(ui, more.center(), ph::DOTS_THREE, 22.0, TEXT, false);
+        let mr = mr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Plus d'options");
+        let mut go: Option<u8> = None;
+        egui::Popup::menu(&mr).show(|ui| {
+            ui.set_min_width(200.0);
+            if cur.album_id.is_some() && ui.button("Aller à l'album").clicked() {
+                go = Some(1);
+            }
+            if ui.button("Aller à l'artiste").clicked() {
+                go = Some(2);
+            }
         });
-        let art_size = (panel.height() - 340.0).min(panel.width() * 0.42).max(160.0);
-        let art = Rect::from_center_size(pos2(panel.center().x, panel.top() + 80.0 + art_size / 2.0), Vec2s::sq(art_size));
-        // Ombre douce centrée sous la pochette (aucun bord visible qui dépasse).
-        ui.painter().add(egui::epaint::Shadow { offset: [0, 14], blur: 48, spread: 0, color: Color32::from_black_alpha(110) }.as_shape(art, CornerRadius::same(24)));
-        artwork_at(ui, &self.images, art, cur.thumbnail.as_deref().map(crate::api::normalize::hi_res).as_deref().or(cur.thumbnail.as_deref()), &key, 24.0, false, ph::MUSIC_NOTES);
-        let cw = (panel.width() * 0.5).clamp(420.0, 680.0);
-        let info = Rect::from_min_size(pos2(panel.center().x - cw / 2.0, art.bottom() + 28.0), vec2(cw, 200.0));
-        ui.scope_builder(UiBuilder::new().max_rect(info), |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(cw - 56.0);
-                    label(ui, &cur.title, extrabold(28.0), TEXT);
-                    label(ui, &cur.artist, semibold(16.0), ON_HEADER_MUTED);
-                    if let Some(q) = self.player.audio_info() {
-                        ui.add_space(6.0);
-                        label(ui, &q, semibold(12.0), ON_HEADER_MUTED).on_hover_text("Qualité du flux SB'Music");
-                    }
-                });
-                let liked = self.is_liked(&cur.id);
-                if icon_button(ui, ph::HEART, 44.0, 22.0, Some(Color32::from_white_alpha(18)), if liked { ACCENT } else { TEXT }, liked).clicked() {
-                    self.toggle_like(&cur);
+        match go {
+            Some(1) => {
+                self.full_player = false;
+                self.open(Screen::Album(cur.album_id.clone().unwrap_or_default(), None));
+            }
+            Some(2) => {
+                self.full_player = false;
+                self.open_track_artist(&cur);
+            }
+            _ => {}
+        }
+
+        // Zone principale.
+        let area = Rect::from_min_max(pos2(panel.left() + 40.0, top + 44.0 + 24.0), pos2(panel.right() - 40.0, panel.bottom() - 36.0));
+        let art_size = (area.width() * 0.42).min(area.height()).min(560.0).max(200.0);
+        let gap = 48.0;
+        let col_w = (area.width() - art_size - gap).min(620.0).max(320.0);
+        let total_w = art_size + gap + col_w;
+        let left = area.center().x - total_w / 2.0;
+        let art = Rect::from_min_size(pos2(left, area.center().y - art_size / 2.0), Vec2s::sq(art_size));
+        ui.painter().add(egui::epaint::Shadow { offset: [0, 24], blur: 64, spread: 0, color: Color32::from_black_alpha(100) }.as_shape(art, CornerRadius::same(24)));
+        let hi = cur.thumbnail.as_deref().map(crate::api::normalize::hi_res);
+        artwork_at(ui, &self.images, art, hi.as_deref().or(cur.thumbnail.as_deref()), &key, 24.0, false, ph::MUSIC_NOTES);
+
+        // Colonne de droite : on mesure d'abord pour la centrer verticalement.
+        let x = art.right() + gap;
+        let text_w = col_w - 68.0;
+        let mut size = 56.0;
+        while size > 30.0 && galley(ui, &cur.title, extrabold(size), TEXT, 10_000.0).size().x > text_w * 1.6 {
+            size -= 4.0;
+        }
+        let title_g = wrapped(ui, &cur.title, extrabold(size), TEXT, text_w, 2);
+        let quality = pl.audio_info();
+        let up_next: Vec<(usize, Track)> = pl.queue.lock().unwrap().up_next().into_iter().map(|(p, t)| (p, t.clone())).collect();
+        let head_h = title_g.size().y + 10.0 + 26.0 + if quality.is_some() { 24.0 } else { 0.0 };
+        let fixed = head_h + 28.0 + 32.0 + 28.0 + 84.0;
+        let avail_q = area.height() - fixed - 28.0 - 18.0 - 30.0 - 18.0;
+        let rows = if up_next.is_empty() { 0 } else { ((avail_q / 54.0).floor().max(0.0) as usize).min(5).min(up_next.len()) };
+        let queue_h = if rows > 0 { 28.0 + 18.0 + 30.0 + rows as f32 * 54.0 + 18.0 } else { 0.0 };
+        let mut y = area.center().y - (fixed + queue_h) / 2.0;
+
+        // Titre, artiste (cliquable), qualité, cœur.
+        let tg_h = title_g.size().y;
+        ui.painter().galley(pos2(x, y), title_g, TEXT);
+        y += tg_h + 10.0;
+        let ag = galley(ui, &cur.artist, semibold(20.0), ON_HEADER_MUTED, text_w);
+        let ar = Rect::from_min_size(pos2(x, y), ag.size());
+        let arr = ui.interact(ar, ui.id().with("fp_artist"), Sense::click());
+        ui.painter().galley(ar.min, ag, ON_HEADER_MUTED);
+        if arr.hovered() {
+            ui.painter().hline(ar.x_range(), ar.bottom(), egui::Stroke::new(1.0, ON_HEADER_MUTED));
+        }
+        if arr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.full_player = false;
+            self.open_track_artist(&cur);
+        }
+        y += 26.0;
+        if let Some(q) = &quality {
+            let qr = text_at(ui, pos2(x, y + 6.0), q, semibold(13.0), ON_HEADER_MUTED, text_w);
+            ui.interact(qr, ui.id().with("fp_q"), Sense::hover()).on_hover_text("Qualité du flux SB'Music");
+            y += 24.0;
+        }
+        let heart = Rect::from_min_size(pos2(x + col_w - 52.0, y - 52.0), Vec2s::sq(52.0));
+        let hr = ui.interact(heart, ui.id().with("fp_heart"), Sense::click());
+        ui.painter().rect_filled(heart, CornerRadius::same(18), hover_bg(&hr));
+        let liked = self.is_liked(&cur.id);
+        icon_char(ui, heart.center(), ph::HEART, 24.0, ACCENT, liked);
+        if hr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if liked { "Retirer des titres likés" } else { "Ajouter aux titres likés" }).clicked() {
+            self.toggle_like(&cur);
+        }
+        y += 28.0;
+
+        // Progression : piste 6 px, remplissage bleu, pastille blanche.
+        let pos = pl.position();
+        let dur = pl.duration();
+        let bar = Rect::from_min_size(pos2(x, y), vec2(col_w, 16.0));
+        let br = ui.interact(bar, ui.id().with("fp_seek"), Sense::click_and_drag());
+        let drag_id = ui.id().with("fp_seek_drag");
+        let mut frac = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        if let Some(p) = br.interact_pointer_pos() {
+            if br.dragged() || br.is_pointer_button_down_on() {
+                frac = ((p.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
+                ui.data_mut(|d| d.insert_temp(drag_id, frac));
+            }
+        }
+        if br.drag_stopped() || br.clicked() {
+            let f: f32 = ui.data(|d| d.get_temp(drag_id)).unwrap_or(frac);
+            if dur > 0.0 {
+                pl.seek(f as f64 * dur);
+            }
+            ui.data_mut(|d| d.remove::<f32>(drag_id));
+        }
+        let track = Rect::from_min_size(pos2(bar.left(), bar.center().y - 3.0), vec2(bar.width(), 6.0));
+        ui.painter().rect_filled(track, CornerRadius::same(3), TRACK);
+        ui.painter().rect_filled(Rect::from_min_size(track.min, vec2(track.width() * frac, 6.0)), CornerRadius::same(3), ACCENT);
+        ui.painter().circle_filled(pos2(track.left() + track.width() * frac, track.center().y), if br.hovered() || br.dragged() { 9.0 } else { 8.0 }, TEXT);
+        let shown = if br.dragged() { frac as f64 * dur } else { pos };
+        ui.painter().text(pos2(x, bar.bottom() + 6.0), Align2::LEFT_TOP, format_secs(shown), semibold(13.0), ON_HEADER_MUTED);
+        ui.painter().text(pos2(x + col_w, bar.bottom() + 6.0), Align2::RIGHT_TOP, format_secs(dur), semibold(13.0), ON_HEADER_MUTED);
+        y += 32.0 + 28.0;
+
+        // Commandes : réparties sur 460 px.
+        let (shuffle, repeat) = {
+            let q = pl.queue.lock().unwrap();
+            (q.shuffle, q.repeat)
+        };
+        let status = pl.status.lock().unwrap().clone();
+        let cw = col_w.min(460.0);
+        let cy = y + 42.0;
+        let slots = [x + 24.0, x + cw * 0.28, x + cw / 2.0, x + cw * 0.72, x + cw - 24.0];
+        // Aléatoire
+        let sr = Rect::from_center_size(pos2(slots[0], cy), Vec2s::sq(48.0));
+        let resp = ui.interact(sr, ui.id().with("fp_shuffle"), Sense::click());
+        ui.painter().rect_filled(sr, CornerRadius::same(16), if shuffle { ACCENT } else { hover_bg(&resp) });
+        icon_char(ui, sr.center(), ph::SHUFFLE, 22.0, if shuffle { ON_ACCENT } else { TEXT }, false);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Aléatoire").clicked() {
+            pl.toggle_shuffle();
+        }
+        // Précédent / suivant
+        for (i, (icon, tip)) in [(ph::SKIP_BACK, "Titre précédent"), (ph::SKIP_FORWARD, "Titre suivant")].into_iter().enumerate() {
+            let r = Rect::from_center_size(pos2(slots[if i == 0 { 1 } else { 3 }], cy), Vec2s::sq(56.0));
+            let resp = ui.interact(r, ui.id().with(("fp_skip", i)), Sense::click());
+            icon_char(ui, r.center(), icon, if resp.hovered() { 32.0 } else { 30.0 }, TEXT, true);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
+                if i == 0 {
+                    pl.previous();
+                } else {
+                    pl.next();
                 }
-            });
-            ui.add_space(12.0);
-            self.progress_row(ui);
-            ui.add_space(6.0);
-            self.controls(ui, 64.0);
-        });
+            }
+        }
+        // Lecture / pause
+        let prr = Rect::from_center_size(pos2(slots[2], cy), Vec2s::sq(84.0));
+        let resp = ui.interact(prr, ui.id().with("fp_play"), Sense::click());
+        ui.painter().rect_filled(prr, CornerRadius::same(28), if resp.hovered() { mix(ACCENT, Color32::WHITE, 0.12) } else { ACCENT });
+        if status == Status::Loading {
+            egui::Spinner::new().size(34.0).color(ON_ACCENT).paint_at(ui, Rect::from_center_size(prr.center(), Vec2s::sq(34.0)));
+        } else {
+            let icon = if pl.is_playing() { egui_phosphor::fill::PAUSE } else { egui_phosphor::fill::PLAY };
+            icon_char(ui, prr.center(), icon, 34.0, ON_ACCENT, true);
+        }
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            pl.toggle();
+        }
+        // Répéter
+        let rr = Rect::from_center_size(pos2(slots[4], cy), Vec2s::sq(48.0));
+        let resp = ui.interact(rr, ui.id().with("fp_repeat"), Sense::click());
+        let on = repeat != Repeat::Off;
+        ui.painter().rect_filled(rr, CornerRadius::same(16), if on { ACCENT } else { hover_bg(&resp) });
+        icon_char(ui, rr.center(), if repeat == Repeat::One { ph::REPEAT_ONCE } else { ph::REPEAT }, 22.0, if on { ON_ACCENT } else { TEXT }, false);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Répéter").clicked() {
+            pl.cycle_repeat();
+        }
+        if let Status::Error(e) = &status {
+            let er = Rect::from_center_size(pos2(x + cw + 36.0, cy), Vec2s::sq(32.0));
+            icon_char(ui, er.center(), ph::WARNING_CIRCLE, 22.0, DANGER, false);
+            ui.interact(er, ui.id().with("fp_err"), Sense::hover()).on_hover_text(e.as_str());
+        }
+        y += 84.0 + 28.0;
+
+        // « À suivre »
+        if rows > 0 {
+            let qw = col_w.min(560.0);
+            let card = Rect::from_min_size(pos2(x, y), vec2(qw, queue_h - 28.0));
+            ui.painter().rect_filled(card, CornerRadius::same(24), BG);
+            ui.painter().text(pos2(card.left() + 24.0, card.top() + 18.0), Align2::LEFT_TOP, "À suivre", extrabold(15.0), TEXT);
+            let n = up_next.len();
+            ui.painter().text(pos2(card.right() - 24.0, card.top() + 20.0), Align2::RIGHT_TOP, format!("{n} titre{}", if n > 1 { "s" } else { "" }), regular(12.0), MUTED);
+            let mut ry = card.top() + 18.0 + 30.0;
+            for (order_pos, t) in up_next.iter().take(rows) {
+                let row = Rect::from_min_size(pos2(card.left() + 12.0, ry), vec2(qw - 24.0, 54.0));
+                let resp = ui.interact(row, ui.id().with(("fp_q", *order_pos)), Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(row, CornerRadius::same(14), MINI);
+                }
+                let a = Rect::from_min_size(pos2(row.left() + 6.0, row.top() + 7.0), Vec2s::sq(40.0));
+                artwork_at(ui, &self.images, a, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 10.0, false, ph::MUSIC_NOTES);
+                let tw = row.width() - 120.0;
+                text_at(ui, pos2(a.right() + 12.0, row.top() + 9.0), &t.title, bold(14.0), TEXT, tw);
+                text_at(ui, pos2(a.right() + 12.0, row.top() + 28.0), &t.artist, regular(12.0), MUTED, tw);
+                if let Some(d) = t.duration {
+                    ui.painter().text(pos2(row.right() - 8.0, row.center().y), Align2::RIGHT_CENTER, format_secs(d), regular(12.0), MUTED);
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Lire maintenant").clicked() {
+                    pl.jump_to(*order_pos);
+                }
+                ry += 54.0;
+            }
+        }
     }
 
     /* ---------- Dialogues ---------- */

@@ -11,8 +11,7 @@ use std::sync::{Arc, Mutex};
 
 fn logo(ui: &mut Ui, size: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::same((size * 0.31) as u8), ACCENT);
-    icon_char(ui, r.center(), ph::MUSIC_NOTES, size * 0.53, ON_ACCENT, false);
+    app_logo_at(ui.painter(), r);
 }
 
 impl App {

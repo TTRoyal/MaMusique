@@ -226,3 +226,17 @@ pub fn card_frame(fill: Color32, radius: u8, margin: i8) -> egui::Frame {
 pub fn stroke_none() -> Stroke {
     Stroke::NONE
 }
+
+/// Le logo MaMusique (le seul, partout) : carré arrondi #5AB8FF et note Material « music_note »
+/// en #07111D — même dessin que l'icône de l'exe et que l'app Android.
+pub fn app_logo_at(painter: &egui::Painter, r: Rect) {
+    let size = r.width();
+    painter.rect_filled(r, CornerRadius::same((size * 0.28).min(255.0) as u8), ACCENT);
+    // Note dans un repère 24×24 (x 6..18, y 3..21), mise à l'échelle sur 56 % de la hauteur.
+    let k = size * 0.56 / 18.0;
+    let o = r.center() - egui::vec2(12.0 * k, 12.0 * k);
+    let p = |x: f32, y: f32| o + egui::vec2(x * k, y * k);
+    painter.rect_filled(Rect::from_min_max(p(12.0, 3.0), p(14.0, 17.0)), CornerRadius::ZERO, ON_ACCENT);
+    painter.rect_filled(Rect::from_min_max(p(14.0, 3.0), p(18.0, 7.0)), CornerRadius::ZERO, ON_ACCENT);
+    painter.circle_filled(p(10.0, 17.0), 4.0 * k, ON_ACCENT);
+}
