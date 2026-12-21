@@ -44,9 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -140,37 +140,57 @@ fun ArtistLinks(
     val local = LocalOpenArtist.current
     val open: ((String?, String) -> Unit)? = onOpen ?: local?.let { o -> { id, name -> o(id, name, trackId) } }
     val names = com.ttroyal.mamusique.api.ArtistNames.split(artist)
-    val text = androidx.compose.ui.text.buildAnnotatedString {
-        if (!prefix.isNullOrBlank()) append(prefix).also { if (artist.isNotBlank()) append(" · ") }
-        if (open == null) { append(artist); return@buildAnnotatedString }
+    if (open == null) {
+        val plain = listOfNotNull(prefix?.takeIf { it.isNotBlank() }, artist.takeIf { it.isNotBlank() }).joinToString(" · ")
+        Text(plain, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+        return
+    }
+    // Morceaux : préfixe, puis noms (touchables) et séparateurs (texte simple).
+    val parts = buildList {
         var i = 0
         for (m in com.ttroyal.mamusique.api.ArtistNames.SEPARATOR.findAll(artist)) {
-            appendName(artist.substring(i, m.range.first), names.size, artistId, color, open)
-            append(m.value)
+            add(artist.substring(i, m.range.first) to true)
+            add(m.value to false)
             i = m.range.last + 1
         }
-        appendName(artist.substring(i), names.size, artistId, color, open)
+        add(artist.substring(i) to true)
+    }.filter { it.first.isNotEmpty() }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (!prefix.isNullOrBlank()) {
+            Text(if (artist.isNotBlank()) "$prefix · " else prefix, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1, softWrap = false)
+        }
+        for ((piece, isName) in parts) {
+            val name = piece.trim()
+            if (!isName || name.isEmpty()) {
+                Text(piece, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1, softWrap = false)
+                continue
+            }
+            // L'id fourni par l'API ne vaut que s'il n'y a qu'un artiste.
+            val id = if (names.size == 1) artistId else null
+            Text(
+                name,
+                color = color, fontSize = fontSize, fontWeight = fontWeight,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .tallTouch(10.dp) { open(id, name) },
+            )
+        }
     }
-    Text(text, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
 }
 
-private fun androidx.compose.ui.text.AnnotatedString.Builder.appendName(
-    raw: String, count: Int, artistId: String?, color: androidx.compose.ui.graphics.Color, open: (String?, String) -> Unit,
-) {
-    val name = raw.trim()
-    if (name.isEmpty()) { append(raw); return }
-    val lead = raw.substring(0, raw.indexOf(name))
-    append(lead)
-    // L'id fourni par l'API ne vaut que s'il n'y a qu'un artiste.
-    val id = if (count == 1) artistId else null
-    // Même apparence que le texte autour (pas de soulignement ni de bleu « lien ») ; léger fondu à l'appui.
-    val styles = androidx.compose.ui.text.TextLinkStyles(
-        style = androidx.compose.ui.text.SpanStyle(color = color, textDecoration = androidx.compose.ui.text.style.TextDecoration.None),
-        pressedStyle = androidx.compose.ui.text.SpanStyle(color = color.copy(alpha = 0.6f), textDecoration = androidx.compose.ui.text.style.TextDecoration.None),
-    )
-    withLink(androidx.compose.ui.text.LinkAnnotation.Clickable(name, styles) { open(id, name) }) { append(name) }
-    append(raw.substring(lead.length + name.length))
-}
+/**
+ * Agrandit la zone de toucher de [extra] au-dessus et au-dessous sans changer la mise en page :
+ * on mesure avec la marge, puis on se déclare à la taille d'origine.
+ */
+private fun Modifier.tallTouch(extra: androidx.compose.ui.unit.Dp, onClick: () -> Unit): Modifier = this
+    .layout { measurable, constraints ->
+        val e = extra.roundToPx()
+        val p = measurable.measure(constraints.copy(maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + 2 * e else constraints.maxHeight))
+        layout(p.width, (p.height - 2 * e).coerceAtLeast(0)) { p.place(0, -e) }
+    }
+    .clickable(role = Role.Button, onClickLabel = "Voir l'artiste", onClick = onClick)
+    .padding(vertical = extra)
 
 @Composable
 fun TrackRow(
