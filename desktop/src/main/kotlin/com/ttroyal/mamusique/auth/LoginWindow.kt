@@ -85,7 +85,7 @@ object LoginWindow {
                     Worker.State.SCHEDULED, Worker.State.RUNNING -> web.opacity = 0.0
                     Worker.State.SUCCEEDED -> {
                         // Seules les pages SB'Music sont habillées : Google et les autres fournisseurs restent intacts.
-                        if (isSbMusic(engine.location)) runCatching { engine.executeScript(script) }
+                        if (isSbMusic(engine.location)) runCatching { engine.executeScript(script.replace("__AUTH_URL__", jsString(url))) }
                         web.opacity = 1.0
                     }
                     else -> web.opacity = 1.0

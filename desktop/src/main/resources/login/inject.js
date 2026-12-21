@@ -1,6 +1,22 @@
 // Remplace la page d'autorisation SB'Music par la version Bleu nuit (maquette « autorisation »).
 // Les boutons de la maquette cliquent sur les vrais boutons de la page : le formulaire reste celui de SB'Music.
 (function () {
+  // Pages de connexion / autorisation seulement : le reste du site SB'Music garde son style.
+  var AUTH_PATH = /(oauth|login|signin|sign-in|connexion|auth|register|signup|callback|password|verify|2fa|mfa|consent)/;
+  var MM_AUTH_URL = __AUTH_URL__;
+  // Après une connexion (Google…), le site peut basculer sur son accueil sans recharger la page :
+  // on surveille l'adresse et on revient sur la page d'autorisation (3 fois au plus).
+  if (!window.__mmWatch) {
+    window.__mmWatch = setInterval(function () {
+      if (AUTH_PATH.test(location.pathname.toLowerCase())) return;
+      var n = +(sessionStorage.getItem('mmBack') || 0);
+      if (n >= 3) { clearInterval(window.__mmWatch); return; }
+      sessionStorage.setItem('mmBack', n + 1);
+      clearInterval(window.__mmWatch);
+      location.replace(MM_AUTH_URL);
+    }, 400);
+  }
+  if (!AUTH_PATH.test(location.pathname.toLowerCase())) return;
   if (document.getElementById('mm-root')) return;
   var css = document.createElement('style');
   css.id = 'mm-style';
