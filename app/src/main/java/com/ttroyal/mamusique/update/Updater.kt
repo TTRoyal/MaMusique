@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.io.IOException
 
 data class UpdateInfo(
@@ -94,14 +95,34 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
         )
     }
 
-    /** Télécharge l'APK et lance l'installation (Android affiche sa confirmation). */
-    suspend fun downloadAndInstall(info: UpdateInfo, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+    private fun apkFile(info: UpdateInfo) = File(File(context.cacheDir, "updates"), "MaMusique-${info.build}.apk")
+
+    /**
+     * Télécharge l'APK en arrière-plan (la musique continue). Renvoie le fichier prêt à
+     * installer ; un téléchargement déjà complet n'est pas refait.
+     */
+    suspend fun download(info: UpdateInfo): File = withContext(Dispatchers.IO) {
+        val file = apkFile(info)
+        if (file.exists() && (info.size <= 0 || file.length() == info.size)) return@withContext file
+        file.parentFile?.let { dir -> dir.mkdirs(); dir.listFiles()?.forEach { it.delete() } }
         val token = token() ?: throw IOException("Token GitHub manquant")
         val req = Request.Builder()
             .url("$api/releases/assets/${info.assetId}")
             .header("Accept", "application/octet-stream")
             .header("Authorization", "Bearer $token")
             .build()
+        val part = File(file.parentFile, file.name + ".part")
+        // OkHttp suit la redirection vers le stockage GitHub et y retire le header Authorization.
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw IOException("Téléchargement impossible (${res.code})")
+            res.body.byteStream().use { input -> part.outputStream().use { input.copyTo(it, 64 * 1024) } }
+        }
+        if (!part.renameTo(file)) throw IOException("Écriture de la mise à jour impossible")
+        file
+    }
+
+    /** Installe l'APK téléchargé (Android ferme puis met à jour l'app). */
+    suspend fun install(file: File) = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -110,24 +131,9 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
         val sessionId = installer.createSession(params)
         try {
             installer.openSession(sessionId).use { session ->
-                // OkHttp suit la redirection vers le stockage GitHub et y retire le header Authorization.
-                http.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) throw IOException("Téléchargement impossible (${res.code})")
-                    val total = res.body.contentLength().takeIf { it > 0 } ?: info.size
-                    session.openWrite("MaMusique.apk", 0, if (total > 0) total else -1).use { out ->
-                        res.body.byteStream().use { input ->
-                            val buf = ByteArray(64 * 1024)
-                            var done = 0L
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                out.write(buf, 0, n)
-                                done += n
-                                if (total > 0) onProgress(done.toFloat() / total)
-                            }
-                        }
-                        session.fsync(out)
-                    }
+                session.openWrite("MaMusique.apk", 0, file.length()).use { out ->
+                    file.inputStream().use { it.copyTo(out, 64 * 1024) }
+                    session.fsync(out)
                 }
                 val intent = Intent(context, InstallResultReceiver::class.java)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
