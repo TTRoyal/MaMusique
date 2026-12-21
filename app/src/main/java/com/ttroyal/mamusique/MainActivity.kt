@@ -144,12 +144,18 @@ private fun MainApp(app: MaMusiqueApp) {
     val playerState by player.state.collectAsState()
 
     val api = app.api
-    val toAlbum: (String) -> Unit = { nav.navigate("album/${android.net.Uri.encode(it)}") }
-    val toArtist: (String) -> Unit = { nav.navigate("artist/${android.net.Uri.encode(it)}") }
-    val toPlaylist: (String) -> Unit = { nav.navigate("playlist/${android.net.Uri.encode(it)}") }
-    val toLiked: () -> Unit = { nav.navigate(Routes.LIKED) }
-    val toRecent: () -> Unit = { nav.navigate(Routes.RECENT) }
-    val toMix: () -> Unit = { nav.navigate(Routes.MIX) }
+    // Pages (album, artiste, playlist, likés, récents, mix) : empilées par-dessus les onglets,
+    // pour qu'on voie la page d'en dessous quand on les ferme en glissant vers le bas.
+    val pages = remember { androidx.compose.runtime.mutableStateListOf<com.ttroyal.mamusique.ui.components.PageEntry>() }
+    val push: (String) -> Unit = { pages.add(com.ttroyal.mamusique.ui.components.PageEntry(it)) }
+    val popPage: () -> Unit = { pages.lastOrNull { !it.closing }?.closing = true }
+    val toAlbum: (String) -> Unit = { push("album:$it") }
+    val toArtist: (String) -> Unit = { push("artist:$it") }
+    val toPlaylist: (String) -> Unit = { push("playlist:$it") }
+    val toLiked: () -> Unit = { push("liked") }
+    val toRecent: () -> Unit = { push("recent") }
+    val toMix: () -> Unit = { push("mix") }
+    androidx.activity.compose.BackHandler(pages.any { !it.closing }) { popPage() }
 
     // Lecteur plein écran : panneau par-dessus l'app (pas une page de navigation), pour que
     // la page d'en dessous reste visible quand on le fait glisser vers le bas.
@@ -182,25 +188,19 @@ private fun MainApp(app: MaMusiqueApp) {
                 // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
                 com.ttroyal.mamusique.update.UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
                 MiniPlayer(playerState, player) { playerOpen = true }
-                PillNavBar(tabs, current = route, onSelect = { nav.switchTab(it.route) })
+                PillNavBar(tabs, current = route, onSelect = { pages.clear(); nav.switchTab(it.route) })
             }
         },
     ) { padding ->
+      Box(Modifier.fillMaxSize().padding(padding)) {
         NavHost(
             navController = nav,
             startDestination = Routes.HOME,
-            modifier = Modifier.padding(padding),
-            // Transitions courtes : la page suivante apparaît tout de suite.
-            enterTransition = {
-                if (targetState.destination.route == Routes.PLAYER) slideInVertically(tween(250)) { it } + fadeIn(tween(150))
-                else fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 12 }
-            },
+            // Transitions courtes entre onglets.
+            enterTransition = { fadeIn(tween(180)) },
             exitTransition = { fadeOut(tween(120)) },
             popEnterTransition = { fadeIn(tween(180)) },
-            popExitTransition = {
-                if (initialState.destination.route == Routes.PLAYER) slideOutVertically(tween(220)) { it } + fadeOut(tween(200))
-                else fadeOut(tween(150)) + slideOutHorizontally(tween(200)) { it / 12 }
-            },
+            popExitTransition = { fadeOut(tween(150)) },
         ) {
             composable(Routes.HOME) {
                 TabRoot {
@@ -208,15 +208,38 @@ private fun MainApp(app: MaMusiqueApp) {
                         onLogout = { player.stopAndClear(); PageCache.clear(); app.auth.logout() })
                 }
             }
-            composable(Routes.SEARCH) { TabRoot { SearchScreen(api, player, toAlbum, toArtist, toPlaylist) } }
+            composable(Routes.SEARCH) {
+                // Onglet Recherche : glisser vers le bas ramène à l'accueil.
+                var leaving by remember { androidx.compose.runtime.mutableStateOf(false) }
+                com.ttroyal.mamusique.ui.components.SwipeDownPage(
+                    closing = leaving, onRequestClose = { leaving = true },
+                    onClosed = { nav.switchTab(Routes.HOME) }, animateIn = false,
+                ) { TabRoot { SearchScreen(api, player, toAlbum, toArtist, toPlaylist) } }
+            }
             composable(Routes.LIBRARY) { TabRoot { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked, onRecent = toRecent) } }
-            composable(Routes.ALBUM) { AlbumScreen(it.arguments?.getString("id").orEmpty(), api, player, { nav.popBackStack() }, toArtist) }
-            composable(Routes.ARTIST) { ArtistScreen(it.arguments?.getString("id").orEmpty(), api, player, { nav.popBackStack() }, toAlbum, toArtist) }
-            composable(Routes.PLAYLIST) { PlaylistScreen(it.arguments?.getString("id").orEmpty(), api, player, { nav.popBackStack() }) }
-            composable(Routes.LIKED) { LikedScreen(api, player, { nav.popBackStack() }) }
-            composable(Routes.RECENT) { RecentScreen(api, player, { nav.popBackStack() }) }
-            composable(Routes.MIX) { MixScreen(api, player, { nav.popBackStack() }) }
         }
+        // Pile des pages ouvertes, la dernière au-dessus.
+        for (page in pages) {
+            androidx.compose.runtime.key(page.key) {
+                com.ttroyal.mamusique.ui.components.SwipeDownPage(
+                    closing = page.closing,
+                    onRequestClose = { page.closing = true },
+                    onClosed = { pages.remove(page) },
+                ) {
+                    val back: () -> Unit = { page.closing = true }
+                    val r = page.route
+                    when {
+                        r.startsWith("album:") -> AlbumScreen(r.removePrefix("album:"), api, player, back, toArtist)
+                        r.startsWith("artist:") -> ArtistScreen(r.removePrefix("artist:"), api, player, back, toAlbum, toArtist)
+                        r.startsWith("playlist:") -> PlaylistScreen(r.removePrefix("playlist:"), api, player, back)
+                        r == "liked" -> LikedScreen(api, player, back)
+                        r == "recent" -> RecentScreen(api, player, back)
+                        r == "mix" -> MixScreen(api, player, back)
+                    }
+                }
+            }
+        }
+      }
     }
     androidx.compose.animation.AnimatedVisibility(
         visible = playerOpen,
