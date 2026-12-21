@@ -297,6 +297,21 @@ impl App {
                 ui.label(egui::RichText::new(&name).font(bold(14.0)));
                 ui.separator();
             }
+            // Transitions entre les titres : DJ → Fondu → Aucune (comme sur le téléphone).
+            {
+                use crate::player::mixer::Transition;
+                let t = Transition::get();
+                let resp = ui.button(format!("{}  Transitions : {}", ph::VINYL_RECORD, t.label()));
+                let resp = resp.on_hover_text("DJ : mix calé sur le tempo. Fondu : fondu enchaîné de 6 s. Aucune : enchaînement simple.");
+                if resp.clicked() {
+                    Transition::set(match t {
+                        Transition::Dj => Transition::Fade,
+                        Transition::Fade => Transition::Off,
+                        Transition::Off => Transition::Dj,
+                    });
+                    self.toast(&format!("Transitions : {}", Transition::get().label()));
+                }
+            }
             if ui.button(format!("{}  Réglages", ph::GEAR)).clicked() {
                 self.settings_open = true;
                 self.gh_token_input.clear();

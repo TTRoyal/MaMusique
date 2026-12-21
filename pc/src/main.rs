@@ -142,7 +142,7 @@ fn main() {
         let p = player.clone();
         std::thread::spawn(move || loop {
             p.tick();
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            std::thread::sleep(std::time::Duration::from_millis(40));
         });
     }
 

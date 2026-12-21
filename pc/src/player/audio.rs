@@ -25,12 +25,103 @@ impl Source {
     }
 }
 
+/// Effets d'une voix (transitions DJ) : gain, basses coupées, passe-haut, vitesse.
+#[derive(Clone, Copy)]
+struct Fx {
+    gain_t: f32,
+    gain: f32,
+    bass_t: f32,
+    bass: f32,
+    hp_hz: f32,
+    rate: f64,
+    lp_bass: [f32; 2],
+    lp_hp: [f32; 2],
+}
+
+impl Default for Fx {
+    fn default() -> Self {
+        Fx { gain_t: 1.0, gain: 1.0, bass_t: 0.0, bass: 0.0, hp_hz: 0.0, rate: 1.0, lp_bass: [0.0; 2], lp_hp: [0.0; 2] }
+    }
+}
+
+impl Fx {
+    /// Applique les effets à une trame (gain lissé pour éviter les clics).
+    fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+        self.gain += (self.gain_t - self.gain) * 0.0015;
+        self.bass += (self.bass_t - self.bass) * 0.0015;
+        let mut x = [l, r];
+        if self.bass > 0.001 {
+            // Coupe les basses (~200 Hz, jusqu'à -26 dB).
+            let a = 0.0258; // 1 - exp(-2π·200/48000)
+            for c in 0..2 {
+                self.lp_bass[c] += a * (x[c] - self.lp_bass[c]);
+                x[c] -= self.bass * 0.95 * self.lp_bass[c];
+            }
+        } else {
+            self.lp_bass = [0.0; 2];
+        }
+        if self.hp_hz > 1.0 {
+            let a = 1.0 - (-2.0 * std::f32::consts::PI * self.hp_hz / 48_000.0).exp();
+            for c in 0..2 {
+                self.lp_hp[c] += a * (x[c] - self.lp_hp[c]);
+                x[c] -= self.lp_hp[c];
+            }
+        } else {
+            self.lp_hp = [0.0; 2];
+        }
+        (x[0] * self.gain, x[1] * self.gain)
+    }
+}
+
+/// Second lecteur, utilisé pendant une transition.
+struct Aux {
+    source: Arc<Source>,
+    pos: f64,
+    playing: bool,
+    fx: Fx,
+}
+
 struct Play {
     source: Option<Arc<Source>>,
     /// Position en trames 48 kHz.
     pos: f64,
     playing: bool,
     volume: f32,
+    fx: Fx,
+    aux: Option<Aux>,
+}
+
+/// Réglages d'effets envoyés par le mixeur.
+#[derive(Clone, Copy, Debug)]
+pub struct FxSet {
+    pub gain: f32,
+    pub bass_cut: f32,
+    pub hp_hz: f32,
+    pub rate: f64,
+}
+
+impl FxSet {
+    pub const NEUTRAL: FxSet = FxSet { gain: 1.0, bass_cut: 0.0, hp_hz: 0.0, rate: 1.0 };
+}
+
+fn apply_set(fx: &mut Fx, s: FxSet) {
+    fx.gain_t = s.gain;
+    fx.bass_t = s.bass_cut;
+    fx.hp_hz = s.hp_hz;
+    fx.rate = s.rate;
+}
+
+/// Lit une trame interpolée d'un PCM stéréo i16.
+#[inline]
+fn sample(pcm: &[i16], pos: f64) -> Option<(f32, f32)> {
+    let i = pos as usize;
+    if (i + 1) * 2 + 1 >= pcm.len() {
+        return None;
+    }
+    let t = (pos - i as f64) as f32;
+    let l = pcm[i * 2] as f32 * (1.0 - t) + pcm[i * 2 + 2] as f32 * t;
+    let r = pcm[i * 2 + 1] as f32 * (1.0 - t) + pcm[i * 2 + 3] as f32 * t;
+    Some((l / 32768.0, r / 32768.0))
 }
 
 pub struct Engine {
@@ -49,7 +140,7 @@ unsafe impl Sync for Engine {}
 impl Engine {
     pub fn new(volume: f32) -> Arc<Self> {
         let e = Arc::new(Engine {
-            play: Arc::new(Mutex::new(Play { source: None, pos: 0.0, playing: false, volume })),
+            play: Arc::new(Mutex::new(Play { source: None, pos: 0.0, playing: false, volume, fx: Fx::default(), aux: None })),
             ended: Arc::new(AtomicBool::new(false)),
             stream_ok: Arc::new(AtomicBool::new(false)),
             stream: Mutex::new(None),
@@ -88,10 +179,111 @@ impl Engine {
             p.source = Some(src.clone());
             p.pos = (start.max(0.0) * RATE).floor();
             p.playing = autoplay;
+            p.fx = Fx::default();
+            if let Some(a) = p.aux.take() {
+                a.source.cancel.store(true, Ordering::Relaxed);
+            }
         }
         self.ended.store(false, Ordering::Relaxed);
         self.generation.fetch_add(1, Ordering::Relaxed);
-        let s2 = src.clone();
+        spawn_decode(file, src.clone());
+        src
+    }
+
+    /* ---------- Transitions (second lecteur) ---------- */
+
+    /// Prépare le titre suivant dans le second lecteur, à `entry` secondes, sans le lancer.
+    pub fn aux_prepare(&self, file: PathBuf, entry: f64) {
+        let src = Arc::new(Source { pcm: RwLock::new(Vec::new()), done: AtomicBool::new(false), error: Mutex::new(None), info: Mutex::new(None), cancel: AtomicBool::new(false) });
+        spawn_decode(file, src.clone());
+        let mut p = self.play.lock().unwrap();
+        if let Some(a) = p.aux.take() {
+            a.source.cancel.store(true, Ordering::Relaxed);
+        }
+        let mut fx = Fx::default();
+        fx.gain = 0.0;
+        fx.gain_t = 0.0;
+        p.aux = Some(Aux { source: src, pos: (entry.max(0.0) * RATE).floor(), playing: false, fx });
+    }
+
+    /// Vrai quand le second lecteur a assez de son décodé pour démarrer.
+    pub fn aux_ready(&self) -> bool {
+        let p = self.play.lock().unwrap();
+        p.aux.as_ref().is_some_and(|a| a.source.frames() as f64 > a.pos + RATE * 3.0 || (a.source.done.load(Ordering::Relaxed) && a.source.frames() as f64 > a.pos))
+    }
+
+    pub fn aux_active(&self) -> bool {
+        self.play.lock().unwrap().aux.is_some()
+    }
+
+    pub fn aux_start(&self) {
+        if let Some(a) = self.play.lock().unwrap().aux.as_mut() {
+            a.playing = true;
+        }
+    }
+
+    /// Position du second lecteur (secondes).
+    pub fn aux_position(&self) -> Option<f64> {
+        self.play.lock().unwrap().aux.as_ref().map(|a| a.pos / RATE)
+    }
+
+    pub fn set_fx(&self, main: FxSet, aux: Option<FxSet>) {
+        let mut p = self.play.lock().unwrap();
+        apply_set(&mut p.fx, main);
+        if let (Some(a), Some(s)) = (p.aux.as_mut(), aux) {
+            apply_set(&mut a.fx, s);
+        }
+    }
+
+    pub fn set_rate(&self, rate: f64) {
+        self.play.lock().unwrap().fx.rate = rate;
+    }
+
+    /// Le second lecteur devient le lecteur principal (fin du mix), sans coupure.
+    pub fn promote_aux(&self) -> bool {
+        let mut p = self.play.lock().unwrap();
+        let Some(a) = p.aux.take() else { return false };
+        if let Some(old) = p.source.take() {
+            old.cancel.store(true, Ordering::Relaxed);
+        }
+        p.source = Some(a.source);
+        p.pos = a.pos;
+        let rate = a.fx.rate;
+        p.fx = Fx::default();
+        p.fx.rate = rate;
+        p.fx.gain = a.fx.gain;
+        p.playing = true;
+        self.ended.store(false, Ordering::Relaxed);
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    /// Abandonne la transition : coupe le second lecteur, effets neutres.
+    pub fn aux_cancel(&self) {
+        let mut p = self.play.lock().unwrap();
+        if let Some(a) = p.aux.take() {
+            a.source.cancel.store(true, Ordering::Relaxed);
+        }
+        let rate = p.fx.rate;
+        p.fx.gain_t = 1.0;
+        p.fx.bass_t = 0.0;
+        p.fx.hp_hz = 0.0;
+        p.fx.rate = rate;
+    }
+
+    /// Copie du PCM du titre en cours (pour l'analyse du tempo), une fois décodé en entier.
+    pub fn current_pcm(&self) -> Option<Arc<Source>> {
+        let p = self.play.lock().unwrap();
+        p.source.clone().filter(|s| s.done.load(Ordering::Relaxed) && s.error.lock().unwrap().is_none())
+    }
+
+    pub fn duration_decoded(&self) -> Option<f64> {
+        let p = self.play.lock().unwrap();
+        p.source.as_ref().filter(|s| s.done.load(Ordering::Relaxed)).map(|s| s.frames() as f64 / RATE)
+    }
+}
+
+fn spawn_decode(file: PathBuf, s2: Arc<Source>) {
         std::thread::spawn(move || {
             match decode(&file, &s2) {
                 Err(e) => *s2.error.lock().unwrap() = Some(e),
@@ -109,9 +301,9 @@ impl Engine {
             }
             s2.done.store(true, Ordering::Relaxed);
         });
-        src
-    }
+}
 
+impl Engine {
     pub fn stop(&self) {
         let mut p = self.play.lock().unwrap();
         if let Some(old) = p.source.take() {
@@ -119,6 +311,10 @@ impl Engine {
         }
         p.playing = false;
         p.pos = 0.0;
+        if let Some(a) = p.aux.take() {
+            a.source.cancel.store(true, Ordering::Relaxed);
+        }
+        p.fx = Fx::default();
     }
 
     pub fn set_playing(&self, on: bool) {
@@ -135,6 +331,11 @@ impl Engine {
     pub fn seek(&self, secs: f64) {
         let mut p = self.play.lock().unwrap();
         p.pos = (secs.max(0.0) * RATE).floor();
+        // Un déplacement manuel annule une transition en cours.
+        if let Some(a) = p.aux.take() {
+            a.source.cancel.store(true, Ordering::Relaxed);
+        }
+        p.fx = Fx::default();
         self.ended.store(false, Ordering::Relaxed);
     }
 
@@ -169,6 +370,13 @@ impl Engine {
     pub fn take_ended(&self) -> bool {
         self.ended.swap(false, Ordering::Relaxed)
     }
+}
+
+/// Décode un fichier entier en PCM 48 kHz stéréo (analyse du tempo).
+pub fn decode_file_pcm(file: &PathBuf) -> Result<Vec<i16>, String> {
+    let src = Source { pcm: RwLock::new(Vec::new()), done: AtomicBool::new(false), error: Mutex::new(None), info: Mutex::new(None), cancel: AtomicBool::new(false) };
+    decode(file, &src)?;
+    Ok(src.pcm.into_inner().unwrap_or_default())
 }
 
 /// Décode n'importe quel format reçu : Ogg/Opus en direct, sinon WebM, MP4/M4A, MP3, FLAC…
@@ -405,6 +613,61 @@ fn decode_ogg_opus(file: &PathBuf, src: &Source) -> Result<(), String> {
     Ok(())
 }
 
+/// Mélange le lecteur principal et le second lecteur (transitions) dans `out`.
+fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, ended: &AtomicBool) {
+    if !p.playing {
+        return;
+    }
+    let Some(src) = p.source.clone() else { return };
+    let Ok(pcm) = src.pcm.try_read() else { return };
+    let done = src.done.load(Ordering::Relaxed);
+    let vol = p.volume * p.volume; // courbe plus naturelle
+    let aux_src = p.aux.as_ref().filter(|a| a.playing).map(|a| a.source.clone());
+    let aux_pcm = aux_src.as_ref().and_then(|s| s.pcm.try_read().ok());
+    let mut main_alive = true;
+    for frame in out.chunks_mut(out_channels) {
+        let (mut l, mut r) = (0.0f32, 0.0f32);
+        if main_alive {
+            match sample(&pcm, p.pos) {
+                Some((a, b)) => {
+                    let (a, b) = p.fx.process(a, b);
+                    l += a;
+                    r += b;
+                    p.pos += step * p.fx.rate;
+                }
+                None => {
+                    main_alive = false;
+                    // Pendant un mix, c'est le mixeur qui enchaîne (le second lecteur continue).
+                    if done && aux_pcm.is_none() {
+                        ended.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+        if let (Some(apcm), Some(a)) = (aux_pcm.as_ref(), p.aux.as_mut()) {
+            if let Some((x, y)) = sample(apcm, a.pos) {
+                let (x, y) = a.fx.process(x, y);
+                l += x;
+                r += y;
+                a.pos += step * a.fx.rate;
+            }
+        }
+        if !main_alive && aux_pcm.is_none() {
+            break; // fin du titre ou en attente du décodage
+        }
+        let (l, r) = (l * vol, r * vol);
+        if out_channels == 1 {
+            frame[0] = (l + r) * 0.5;
+        } else {
+            frame[0] = l;
+            frame[1] = r;
+        }
+    }
+    if !main_alive && done && aux_pcm.is_none() && ended.load(Ordering::Relaxed) {
+        p.playing = false;
+    }
+}
+
 fn build_stream(play: Arc<Mutex<Play>>, ended: Arc<AtomicBool>, ok: Arc<AtomicBool>) -> Result<cpal::Stream, String> {
     let host = cpal::default_host();
     let device = host.default_output_device().ok_or("aucune sortie audio")?;
@@ -422,40 +685,8 @@ fn build_stream(play: Arc<Mutex<Play>>, ended: Arc<AtomicBool>, ok: Arc<AtomicBo
     // Remplit `out` (f32 entrelacé, out_channels) ; renvoyé à chaque format de sortie.
     let render = move |out: &mut [f32]| {
         out.fill(0.0);
-        let Ok(mut p) = play.try_lock() else { return };
-        if !p.playing {
-            return;
-        }
-        let Some(src) = p.source.clone() else { return };
-        let Ok(pcm) = src.pcm.try_read() else { return };
-        let frames = pcm.len() / 2;
-        let done = src.done.load(Ordering::Relaxed);
-        let vol = p.volume * p.volume; // courbe plus naturelle
-        let mut pos = p.pos;
-        for frame in out.chunks_mut(out_channels) {
-            let i = pos as usize;
-            if i + 1 >= frames {
-                if done {
-                    if i >= frames.saturating_sub(1) {
-                        p.playing = false;
-                        ended.store(true, Ordering::Relaxed);
-                    }
-                }
-                break; // en attente du décodage
-            }
-            let t = (pos - i as f64) as f32;
-            let l = pcm[i * 2] as f32 * (1.0 - t) + pcm[i * 2 + 2] as f32 * t;
-            let r = pcm[i * 2 + 1] as f32 * (1.0 - t) + pcm[i * 2 + 3] as f32 * t;
-            let (l, r) = (l / 32768.0 * vol, r / 32768.0 * vol);
-            if out_channels == 1 {
-                frame[0] = (l + r) * 0.5;
-            } else {
-                frame[0] = l;
-                frame[1] = r;
-            }
-            pos += step;
-        }
-        p.pos = pos;
+        let Ok(mut guard) = play.try_lock() else { return };
+        render_into(&mut guard, out, out_channels, step, &ended);
     };
 
     let stream = match format {
@@ -498,6 +729,71 @@ fn build_stream(play: Arc<Mutex<Play>>, ended: Arc<AtomicBool>, ok: Arc<AtomicBo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn src_of(frames: usize, value: i16) -> Arc<Source> {
+        let s = Source { pcm: RwLock::new(vec![value; frames * 2]), done: AtomicBool::new(true), error: Mutex::new(None), info: Mutex::new(None), cancel: AtomicBool::new(false) };
+        Arc::new(s)
+    }
+
+    #[test]
+    fn mix_and_handoff() {
+        let ended = AtomicBool::new(false);
+        let mut p = Play { source: Some(src_of(48_000, 8_000)), pos: 0.0, playing: true, volume: 1.0, fx: Fx::default(), aux: None };
+        let mut out = vec![0f32; 2 * 4800];
+        render_into(&mut p, &mut out, 2, 1.0, &ended);
+        assert!((out[2 * 4799] - 8000.0 / 32768.0).abs() < 1e-3);
+        // Second lecteur à mi-volume, vitesse 1,05 ; principal coupé.
+        let mut fx = Fx::default();
+        fx.gain = 0.5;
+        fx.gain_t = 0.5;
+        fx.rate = 1.05;
+        p.aux = Some(Aux { source: src_of(96_000, 16_000), pos: 100.0, playing: true, fx });
+        apply_set(&mut p.fx, FxSet { gain: 0.0, ..FxSet::NEUTRAL });
+        let mut out = vec![0f32; 2 * 48_000];
+        render_into(&mut p, &mut out, 2, 1.0, &ended);
+        // Le principal finit pendant le mix : pas de « fin » signalée, le second continue.
+        assert!(!ended.load(Ordering::Relaxed));
+        let last = out[2 * 47_999];
+        assert!((last - 0.5 * 16000.0 / 32768.0).abs() < 1e-2, "{last}");
+        let aux_pos = p.aux.as_ref().unwrap().pos;
+        assert!((aux_pos - (100.0 + 48_000.0 * 1.05)).abs() < 2.0, "{aux_pos}");
+        // Bascule : même position, même vitesse.
+        let a = p.aux.take().unwrap();
+        p.source = Some(a.source);
+        p.pos = a.pos;
+        p.fx = Fx::default();
+        p.fx.rate = a.fx.rate;
+        let before = p.pos;
+        let mut out = vec![0f32; 2 * 100];
+        render_into(&mut p, &mut out, 2, 1.0, &ended);
+        assert!((p.pos - before - 105.0).abs() < 0.01);
+        assert!(out[0] > 0.4);
+    }
+
+    #[test]
+    fn bass_cut_and_highpass() {
+        // 50 Hz : fortement atténué par la coupe des basses ; 5 kHz : presque intact.
+        let gain_at = |hz: f64, set: FxSet| {
+            let mut fx = Fx::default();
+            apply_set(&mut fx, set);
+            fx.bass = fx.bass_t;
+            let mut peak = 0f32;
+            for i in 0..48_000 {
+                let x = (2.0 * std::f64::consts::PI * hz * i as f64 / 48_000.0).sin() as f32;
+                let (y, _) = fx.process(x, x);
+                if i > 24_000 {
+                    peak = peak.max(y.abs());
+                }
+            }
+            peak
+        };
+        let cut = FxSet { bass_cut: 1.0, ..FxSet::NEUTRAL };
+        assert!(gain_at(50.0, cut) < 0.25, "{}", gain_at(50.0, cut));
+        assert!(gain_at(5000.0, cut) > 0.9);
+        let hp = FxSet { hp_hz: 900.0, ..FxSet::NEUTRAL };
+        assert!(gain_at(100.0, hp) < 0.2);
+        assert!(gain_at(8000.0, hp) > 0.8, "{}", gain_at(8000.0, hp));
+    }
 
     #[test]
     fn decode_formats() {

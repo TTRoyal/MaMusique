@@ -1,7 +1,9 @@
 //! File de lecture : ordre, aléatoire, répétition, préchargement, reprise au redémarrage.
 
 pub mod audio;
+pub mod beats;
 pub mod cache;
+pub mod mixer;
 
 use crate::api::Api;
 use crate::api::models::Track;
@@ -66,6 +68,8 @@ pub struct Player {
     load_gen: AtomicU64,
     last_save: Mutex<Instant>,
     history: Mutex<Vec<Track>>,
+    beats: Arc<beats::Beats>,
+    mix: Mutex<mixer::MixState>,
 }
 
 fn shuffled_order(n: usize, first: usize) -> Vec<usize> {
@@ -96,6 +100,8 @@ impl Player {
             load_gen: AtomicU64::new(0),
             last_save: Mutex::new(Instant::now()),
             history: Mutex::new(crate::store::read_json("history.json").unwrap_or_default()),
+            beats: beats::Beats::new(),
+            mix: Mutex::new(mixer::MixState::default()),
         });
         // Reprend le dernier titre (en pause) là où il en était.
         if let Some(s) = saved {
@@ -228,6 +234,7 @@ impl Player {
     }
 
     pub fn seek(&self, secs: f64) {
+        self.mix_reset();
         self.engine.seek(secs);
     }
 
@@ -318,6 +325,7 @@ impl Player {
     fn load_current(self: &Arc<Self>, start: f64, autoplay: bool) {
         let Some(track) = self.current() else { return };
         let generation = self.load_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.mix_reset();
         *self.status.lock().unwrap() = Status::Loading;
         self.engine.stop();
         if autoplay {
@@ -366,6 +374,7 @@ impl Player {
 
     /// À appeler à chaque image : enchaîne les titres, signale les erreurs, sauvegarde.
     pub fn tick(self: &Arc<Self>) {
+        self.mix_step();
         if self.engine.take_ended() {
             self.advance(false);
         }
