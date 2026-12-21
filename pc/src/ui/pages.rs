@@ -906,9 +906,6 @@ impl App {
                             let lr = ui.interact(alr, ui.id().with(("album-link", label_src, i)), Sense::click());
                             let hot = lr.hovered();
                             ui.painter().galley(alr.min, galley(ui, al, regular(13.5), if hot { TEXT } else { MUTED }, album_w - 16.0), MUTED);
-                            if hot {
-                                ui.painter().hline(alr.x_range(), alr.bottom(), egui::Stroke::new(1.0, TEXT));
-                            }
                             if lr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                 action = Some((i, RowAction::GoAlbum(alid.clone())));
                                 link_hit = true;

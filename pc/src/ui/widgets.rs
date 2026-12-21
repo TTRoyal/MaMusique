@@ -279,9 +279,6 @@ pub fn artist_links(ui: &Ui, id: egui::Id, pos: Pos2, text: &str, font: FontId, 
             let resp = ui.interact(r, id.with(i), Sense::click());
             let c = if resp.hovered() { hot } else { color };
             ui.painter().galley(r.min, galley(ui, &piece, font.clone(), c, room), c);
-            if resp.hovered() {
-                ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, c));
-            }
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 clicked = Some(piece.clone());
             }
