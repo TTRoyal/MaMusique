@@ -29,6 +29,16 @@ object PlaybackSettings {
     fun setTransition(c: Context, v: Int) = prefs(c).edit().putInt("transition", v).apply()
     /** DJ → Fondu → Aucune → DJ */
     fun cycle(c: Context): Int = when (transition(c)) { DJ -> FADE; FADE -> OFF; else -> DJ }.also { setTransition(c, it) }
+
+    /** Durée de la transition (DJ et Fondu), en secondes. */
+    val DURATIONS = listOf(3, 6, 8, 10, 12, 15)
+    fun durationSec(c: Context): Int = prefs(c).getInt("transitionSec", 6)
+    fun cycleDuration(c: Context): Int {
+        val cur = durationSec(c)
+        val next = DURATIONS.firstOrNull { it > cur } ?: DURATIONS.first()
+        prefs(c).edit().putInt("transitionSec", next).apply()
+        return next
+    }
 }
 
 /**
@@ -37,7 +47,8 @@ object PlaybackSettings {
  *   ralenti jusqu'à ±8 %), basses coupées ; à mi-parcours on échange les basses, puis le titre
  *   sortant part dans un filtre passe-haut. Les temps restent alignés en continu (petites
  *   corrections de vitesse), et le tempo revient doucement à la normale après la bascule.
- * - Fondu : simple fondu enchaîné de 6 s (utilisé aussi quand le tempo n'est pas connu).
+ * - Fondu : simple fondu enchaîné (utilisé aussi quand le tempo n'est pas connu).
+ * La durée des deux se règle dans le menu de l'avatar (3 à 15 s).
  *
  * Le lecteur principal (celui de la MediaSession) reprend le titre suivant à la fin du mix,
  * exactement là où le second lecteur en est.
@@ -131,13 +142,15 @@ class DjMixer(
         if (duration == C.TIME_UNSET || next == C.INDEX_UNSET || duration < 30_000) return
         val pos = main.currentPosition
         if (duration - pos > 25_000) { if (mode == PlaybackSettings.DJ) requestAnalysis(); return }
+        // Durée choisie, limitée au tiers du titre.
+        val wanted = (PlaybackSettings.durationSec(context) * 1000L).coerceAtMost(duration / 3)
 
         val a = if (mode == PlaybackSettings.DJ) mediaId(main.currentMediaItemIndex)?.let(analyzer::get) else null
         val b = if (mode == PlaybackSettings.DJ) mediaId(next)?.let(analyzer::get) else null
         val rate = if (a != null && b != null) (a.bpm / b.bpm).toFloat() else 1f
         val p = if (a != null && b != null && abs(1 - rate) <= 0.08f) {
-            // Mix de 16 temps (entre 6 et 16 s), commencé sur un début de mesure.
-            val beats = if (a.periodMs * 16 > 16_000) 8 else 16
+            // Mix d'un nombre entier de mesures (4 temps) proche de la durée choisie, commencé sur un début de mesure.
+            val beats = (Math.round(wanted / (a.periodMs * 4)).toInt() * 4).coerceAtLeast(4)
             val length = (a.periodMs * beats).toLong()
             val latest = duration - length - 400
             var k = floor((latest - a.offsetMs) / a.periodMs).toInt()
@@ -145,7 +158,7 @@ class DjMixer(
             val start = (a.offsetMs + k * a.periodMs).toLong()
             Plan(next, start, length, b.offsetMs.toLong(), rate, a, b)
         } else {
-            Plan(next, duration - 6_400, 6_000, 0L, 1f, null, null)
+            Plan(next, duration - wanted - 400, wanted, 0L, 1f, null, null)
         }
         if (p.start <= pos + 300) return // trop tard pour ce titre
         if (p.start - pos > 3_000) return // on préparera plus tard

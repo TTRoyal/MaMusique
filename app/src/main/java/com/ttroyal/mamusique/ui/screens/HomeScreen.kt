@@ -136,6 +136,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var transition by remember { mutableStateOf(PlaybackSettings.transition(context)) }
+    var transitionSec by remember { mutableStateOf(PlaybackSettings.durationSec(context)) }
 
     // Précharge les premiers albums des nouveautés : leur page s'ouvrira sans attendre.
     LaunchedEffect(data.releases) {
@@ -170,6 +171,12 @@ fun HomeScreen(
                                 text = { Text("Transitions : " + PlaybackSettings.LABELS[transition]) },
                                 onClick = { transition = PlaybackSettings.cycle(context) },
                             )
+                            if (transition != PlaybackSettings.OFF) {
+                                DropdownMenuItem(
+                                    text = { Text("Durée des transitions : ${transitionSec} s") },
+                                    onClick = { transitionSec = PlaybackSettings.cycleDuration(context) },
+                                )
+                            }
                             val updater = com.ttroyal.mamusique.MaMusiqueApp.instance.updater
                             val channel by updater.channel.collectAsState()
                             DropdownMenuItem(
