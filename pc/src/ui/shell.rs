@@ -626,7 +626,7 @@ impl App {
         }
         // Volume : seulement l'icône ; la barre glisse à sa gauche au survol (molette, flèches, clic sur l'icône = couper).
         {
-            let ib = Rect::from_min_size(pos2(panel.right() - 84.0 - 8.0 - 44.0, top), Vec2s::sq(44.0));
+            let ib = Rect::from_min_size(pos2(panel.right() - 84.0, top), Vec2s::sq(44.0));
             let full = Rect::from_min_size(pos2(ib.left() - 140.0, top), vec2(140.0, 44.0));
             let id_show = ui.id().with("fp_vol_show");
             let shown_before = ui.data(|d| d.get_temp::<bool>(id_show).unwrap_or(false));
@@ -681,42 +681,6 @@ impl App {
                 ui.data_mut(|d| d.insert_temp(ui.id().with("fp_vol_drag"), false));
             }
         }
-        let more = Rect::from_min_size(pos2(panel.right() - 84.0, top), Vec2s::sq(44.0));
-        let mr = ui.interact(more, ui.id().with("fp_more"), Sense::click());
-        ui.painter().rect_filled(more, CornerRadius::same(16), hover_bg(&mr));
-        icon_char(ui, more.center(), ph::DOTS_THREE, 22.0, TEXT, false);
-        let mr = mr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Plus d'options");
-        let mut go: Option<u8> = None;
-        let mut go_name: Option<String> = None;
-        egui::Popup::menu(&mr).show(|ui| {
-            ui.set_min_width(200.0);
-            if cur.album_id.is_some() && ui.button("Aller à l'album").clicked() {
-                go = Some(1);
-            }
-            let names = crate::api::split_artists(&cur.artist);
-            for n in &names {
-                let label = if names.len() > 1 { format!("Aller à {n}") } else { "Aller à l'artiste".to_string() };
-                if ui.button(label).clicked() {
-                    go_name = Some(n.clone());
-                }
-            }
-        });
-        if let Some(n) = go_name {
-            self.full_player = false;
-            self.open_artist_of(&cur, &n);
-        }
-        match go {
-            Some(1) => {
-                self.full_player = false;
-                self.open(Screen::Album(cur.album_id.clone().unwrap_or_default(), None));
-            }
-            Some(2) => {
-                self.full_player = false;
-                self.open_track_artist(&cur);
-            }
-            _ => {}
-        }
-
         // Zone principale.
         let area = Rect::from_min_max(pos2(panel.left() + 40.0, top + 44.0 + 24.0), pos2(panel.right() - 40.0, panel.bottom() - 36.0));
         let art_size = (area.width() * 0.42).min(area.height()).min(560.0).max(200.0);

@@ -337,20 +337,6 @@ impl App {
         self.pending_album_reload = Some(reload);
     }
 
-    /// Ouvre la page de l'artiste d'un titre ; sans id, page construite à partir du nom
-    /// (« A & B » : on demande lequel).
-    pub fn open_track_artist(&mut self, t: &Track) {
-        match &t.artist_id {
-            Some(id) if !id.is_empty() => self.open(Screen::Artist(id.clone(), None)),
-            _ => {
-                let names = crate::api::split_artists(&t.artist);
-                if let Some(n) = names.first() {
-                    self.open_artist_name(n);
-                }
-            }
-        }
-    }
-
     /// Plein écran de la fenêtre (sans bordure ni barre des tâches), comme F11.
     pub fn set_os_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
         if self.os_fullscreen == on {
