@@ -60,3 +60,23 @@ jobs:
             --title "PC $PC_BUILD" \
             --notes-file notes.md \
             --latest=false
+
+  # Version Linux pour les tests automatiques (seulement si le message de commit contient [linux]).
+  linux-preview:
+    if: contains(github.event.head_commit.message, '[linux]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - run: ./gradlew -p desktop packageUberJarForCurrentOS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaMusique-PC-linux-jar
+          path: desktop/build/compose/jars/*.jar
+          retention-days: 3
