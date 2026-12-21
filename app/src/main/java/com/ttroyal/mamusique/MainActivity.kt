@@ -63,6 +63,8 @@ import com.ttroyal.mamusique.ui.screens.SearchScreen
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.MaMusiqueTheme
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as MaMusiqueApp
@@ -224,18 +226,50 @@ private fun NavHostController.switchTab(route: String) {
     }
 }
 
+/** Erreur de recherche d'artiste, affichée en entier (copiable) pour diagnostiquer. */
+private val artistError = androidx.compose.runtime.mutableStateOf<String?>(null)
+
 /** Ouvre un artiste par son id ; sans id, le cherche d'abord par son nom. */
 @Composable
 private fun rememberArtistOpener(api: com.ttroyal.mamusique.api.SbApi, toArtist: (String) -> Unit): (String?, String) -> Unit {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val error = artistError.value
+    if (error != null) {
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { artistError.value = null },
+            containerColor = AppColors.Surface,
+            title = { androidx.compose.material3.Text("Artiste introuvable") },
+            text = {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    androidx.compose.material3.Text(
+                        error,
+                        fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp),
+                        color = AppColors.TextMuted,
+                        modifier = Modifier.heightIn(max = androidx.compose.ui.unit.Dp(360f)).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(error))
+                    artistError.value = null
+                }) { androidx.compose.material3.Text("Copier", color = AppColors.Accent) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { artistError.value = null }) {
+                    androidx.compose.material3.Text("Fermer", color = AppColors.TextMuted)
+                }
+            },
+        )
+    }
     return remember(api) {
         { id, name ->
             if (id != null) toArtist(id)
             else scope.launch {
                 runCatching { api.findArtist(name) }
                     .onSuccess { a -> com.ttroyal.mamusique.ui.components.Previews.artists[a.id] = a; toArtist(a.id) }
-                    .onFailure { android.widget.Toast.makeText(context, it.message ?: "Artiste introuvable : $name", android.widget.Toast.LENGTH_LONG).show() }
+                    .onFailure { artistError.value = it.message ?: "Artiste introuvable : $name" }
             }
         }
     }

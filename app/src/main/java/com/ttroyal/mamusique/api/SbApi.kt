@@ -168,7 +168,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val raw = StringBuilder()
         for (q in queries) {
             val res = runCatching { call("/search?q=${enc(q)}&type=artist&limit=10") }.getOrNull()
-            raw.append(lastRaw?.take(300) ?: "").append('\n')
+            raw.append("GET /search?q=$q&type=artist\n").append(lastRaw?.take(2500) ?: "").append("\n\n")
             val artists = (N.searchResults(res).artists + N.items(N.unwrap(res, "artists"), "artists").map(N::artist))
                 .filter { it.id.isNotBlank() }
             artists.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let { return it }
@@ -177,8 +177,13 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             tracks.firstOrNull { it.artistId != null && it.artist.split(",").any { a -> a.trim().equals(q, ignoreCase = true) } }
                 ?.let { return Artist(it.artistId!!, q, null) }
             if (q == queries.last()) artists.firstOrNull()?.let { return it }
+            // Dernier essai : l'API accepte peut-être le nom comme identifiant.
+            runCatching { call("/artists/${enc(q)}") }.getOrNull()?.let { res ->
+                val a = N.artist(N.unwrap(res, "artist") ?: res)
+                if (a.name.isNotBlank() && a.name != "Artiste") return a.copy(id = a.id.ifBlank { q })
+            }
         }
-        throw ApiException(404, "Artiste introuvable : $name\n" + raw.toString().trim().take(400))
+        throw ApiException(404, "Artiste introuvable : $name\n\n" + raw.toString().trim().take(6000))
     }
 
     /** L'artiste est-il suivi ? (`GET /me/following/contains`, sinon la liste des suivis). */
