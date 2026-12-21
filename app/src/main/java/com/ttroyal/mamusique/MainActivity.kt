@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -169,6 +170,8 @@ private fun MainApp(app: MaMusiqueApp) {
         bottomBar = {
             if (route != Routes.PLAYER) {
                 Column(Modifier.background(AppColors.Bg).navigationBarsPadding()) {
+                    // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
+                    com.ttroyal.mamusique.update.UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
                     MiniPlayer(playerState, player) { nav.navigate(Routes.PLAYER) }
                     PillNavBar(tabs, current = route, onSelect = { nav.switchTab(it.route) })
                 }

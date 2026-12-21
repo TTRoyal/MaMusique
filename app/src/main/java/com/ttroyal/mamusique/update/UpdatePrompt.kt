@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -123,16 +124,32 @@ fun UpdatePrompt(updater: Updater) {
  * sans recherche manuelle.
  */
 @Composable
-fun UpdateBanner() {
+fun UpdateBanner(modifier: Modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 14.dp)) {
     val updater = com.ttroyal.mamusique.MaMusiqueApp.instance.updater
     val ready by updater.ready.collectAsState()
+    val status by updater.status.collectAsState()
+    // Dès qu'une version sort, on l'annonce pendant son téléchargement, puis bouton Installer.
+    val downloading = ready == null && status?.startsWith("Téléchargement du build") == true
+    if (downloading) {
+        androidx.compose.foundation.layout.Row(
+            modifier
+                .fillMaxWidth()
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                .background(AppColors.MiniPlayer)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            androidx.compose.material3.CircularProgressIndicator(color = AppColors.Accent, strokeWidth = 2.5.dp, modifier = Modifier.padding(end = 12.dp).size(20.dp))
+            Text("Nouvelle version : " + status.orEmpty().removePrefix("Téléchargement du ").replaceFirstChar { it.lowercase() }, fontSize = 13.sp, color = AppColors.Text)
+        }
+        return
+    }
     val (update, file) = ready ?: return
     var installing by remember(update.build) { mutableStateOf(false) }
     var error by remember(update.build) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     androidx.compose.foundation.layout.Row(
-        Modifier
-            .padding(start = 18.dp, end = 18.dp, bottom = 14.dp)
+        modifier
             .fillMaxWidth()
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
             .background(AppColors.MiniPlayer)

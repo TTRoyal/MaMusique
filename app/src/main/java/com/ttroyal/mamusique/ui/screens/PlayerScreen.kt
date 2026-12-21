@@ -172,6 +172,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             }
         }
 
+        com.ttroyal.mamusique.update.UpdateBanner(Modifier)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             // Pochette sur toute la largeur : alignée avec le titre, la barre et les boutons.
             // Changement de titre : l'ancienne pochette s'efface en fondu pendant que la nouvelle apparaît.

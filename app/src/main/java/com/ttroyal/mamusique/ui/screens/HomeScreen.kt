@@ -187,7 +187,6 @@ fun HomeScreen(
 
     PullToRefreshBox(isRefreshing = load.loading, onRefresh = { PageCache.invalidate("mix"); load.reload() }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp)) {
-            item { com.ttroyal.mamusique.update.UpdateBanner() }
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
