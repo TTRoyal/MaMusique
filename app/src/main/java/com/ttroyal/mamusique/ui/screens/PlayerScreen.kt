@@ -301,7 +301,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             containerColor = AppColors.Surface,
         ) {
             Text("File d’attente", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) // s'ajuste au nombre de titres {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) { // s'ajuste au nombre de titres
                 itemsIndexed(state.queue) { i, t ->
                     TrackRow(t, onClick = { player.playIndex(i) }, active = i == state.index)
                 }
