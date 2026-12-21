@@ -52,7 +52,30 @@ pub fn install(desktop_shortcut: bool, autostart: bool, progress: impl Fn(Step))
     platform::shortcuts(&dst, desktop_shortcut)?;
     progress(Step::Register);
     platform::register(&dst, autostart)?;
+    platform::flush_icon_cache();
+    let _ = std::fs::write(dir.join(format!("icon-v{ICON_VERSION}")), b"");
     Ok(())
+}
+
+/// Version du logo : à augmenter quand l'icône change, pour que Windows oublie l'ancienne.
+const ICON_VERSION: u32 = 2;
+
+/// Après une mise à jour, Windows garde l'ancienne icône en cache (raccourcis, barre des tâches).
+/// Une fois par version du logo : on recrée les raccourcis et on vide le cache d'icônes.
+pub fn refresh_icons_once() {
+    if !cfg!(windows) || needs_install() || crate::config::build_number() == 0 {
+        return;
+    }
+    let marker = install_dir().join(format!("icon-v{ICON_VERSION}"));
+    if marker.exists() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let had_desktop = dirs::desktop_dir().map(|d| d.join("MaMusique.lnk").exists()).unwrap_or(false);
+        let _ = platform::shortcuts(&installed_exe(), had_desktop);
+        platform::flush_icon_cache();
+        let _ = std::fs::write(&marker, b"");
+    });
 }
 
 pub fn launch_installed() {
@@ -159,6 +182,19 @@ mod platform {
         v
     }
 
+    pub fn flush_icon_cache() {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("ie4uinit.exe").arg("-show").creation_flags(0x08000000).status();
+        unsafe {
+            windows_sys::Win32::UI::Shell::SHChangeNotify(
+                windows_sys::Win32::UI::Shell::SHCNE_ASSOCCHANGED as i32,
+                windows_sys::Win32::UI::Shell::SHCNF_IDLIST,
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+        }
+    }
+
     /// Raccourcis .lnk via PowerShell (WScript.Shell), sans fenêtre.
     pub fn shortcuts(exe: &Path, desktop: bool) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
@@ -189,6 +225,7 @@ mod platform {
         Ok(())
     }
     pub fn unregister() {}
+    pub fn flush_icon_cache() {}
     pub fn shortcuts(_: &Path, _: bool) -> Result<(), String> {
         Ok(())
     }

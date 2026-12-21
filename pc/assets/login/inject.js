@@ -68,7 +68,7 @@
   var root = document.createElement('div');
   root.id = 'mm-root';
   root.innerHTML =
-    '<div class="mm-logos"><span class="mm-app"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#07111D" stroke-width="2.4"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>'
+    '<div class="mm-logos"><span class="mm-app"><svg width="32" height="32" viewBox="0 0 24 24" fill="#07111D"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg></span>'
     + '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2B4A7A" stroke-width="2.4"><path d="M7 7h12l-3-3M17 17H5l3 3"/></svg><span class="mm-sb">SB\'M</span></div>'
     + '<h1>Autoriser MaMusique ?</h1>'
     + '<p class="mm-lead">MaMusique veut accéder à ton compte SB\'Music. Tu ne verras cette page qu\'une fois : l\'app garde ta connexion.</p>'

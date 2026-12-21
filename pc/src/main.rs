@@ -128,6 +128,7 @@ fn main() {
     if tray::another_instance(resume) {
         return;
     }
+    installer::refresh_icons_once();
     let client = http();
     let auth = auth::Auth::new(client.clone());
     let api = Arc::new(api::Api::new(client.clone(), auth.clone()));
