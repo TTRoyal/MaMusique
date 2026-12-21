@@ -242,7 +242,10 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     /* ---------- Playlists ---------- */
 
-    suspend fun myPlaylists(): List<Playlist> = N.items(call("/me/playlists"), "playlists").map(N::playlist)
+    suspend fun myPlaylists(): List<Playlist> {
+        val hidden = HiddenPlaylists.ids()
+        return N.items(call("/me/playlists"), "playlists").map(N::playlist).filter { it.id !in hidden }
+    }
 
     suspend fun playlist(id: String): PlaylistPage {
         val res = call("/playlists/${enc(id)}")
@@ -304,19 +307,30 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     }
 
     /** Supprime une playlist (route non documentée : on essaie les plus probables). */
-    suspend fun deletePlaylist(id: String) {
+    /**
+     * Supprime une playlist. Renvoie true si SB'Music l'a supprimée, false si l'API ne le
+     * permet pas : elle est alors vidée (si possible) et masquée dans l'app.
+     */
+    suspend fun deletePlaylist(id: String): Boolean {
         val e = enc(id)
-        val routes = listOf("/playlists/$e", "/me/playlists/$e", "/me/playlists?ids=$e", "/playlists/$e/followers")
-        var first: ApiException? = null
-        for (r in routes) {
+        val routes = listOf(
+            "/playlists/$e" to null,
+            "/me/playlists/$e" to null,
+            "/me/playlists?ids=$e" to null,
+            "/me/playlists" to buildJsonObject { put("ids", JsonArray(listOf(JsonPrimitive(id)))) },
+            "/playlists/$e/followers" to null,
+        )
+        for ((r, body) in routes) {
             try {
-                call(r, "DELETE"); return
+                call(r, "DELETE", body); return true
             } catch (ex: ApiException) {
-                if (ex.status !in setOf(400, 404, 405)) throw ex
-                if (first == null) first = ex
+                if (ex.status == 401 || ex.status == 429 || ex.status >= 500 && ex.status != 501) throw ex
             }
         }
-        throw first ?: ApiException(404, "not_found")
+        // Aucune route : on vide la playlist puis on la masque.
+        runCatching { call("/playlists/$e/tracks", "PUT", buildJsonObject { put("ids", JsonArray(emptyList())) }) }
+        HiddenPlaylists.hide(id)
+        return false
     }
 
     suspend fun removeFromPlaylist(id: String, trackId: String) {

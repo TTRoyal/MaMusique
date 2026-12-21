@@ -184,7 +184,11 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
                     deleting = false
                     scope.launch {
                         runCatching { api.deletePlaylist(id) }
-                            .onSuccess { refreshPlaylists(id); toast("Playlist supprimée"); onBack() }
+                            .onSuccess { onServer ->
+                                refreshPlaylists(id)
+                                toast(if (onServer) "Playlist supprimée" else "Playlist retirée de l'app (SB'Music ne permet pas encore de la supprimer)")
+                                onBack()
+                            }
                             .onFailure { toast(it.message ?: "Impossible de supprimer la playlist") }
                     }
                 }) { Text("Supprimer", color = AppColors.Danger, fontWeight = FontWeight.Bold) }

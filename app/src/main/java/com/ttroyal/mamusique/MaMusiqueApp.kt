@@ -30,6 +30,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         instance = this
         com.ttroyal.mamusique.player.PlayHistory.init(this)
+        com.ttroyal.mamusique.api.HiddenPlaylists.init(this)
         tokenStore = TokenStore(this, http)
         auth = AuthManager(this, tokenStore, http)
         auth.requireCurrentScopes()
