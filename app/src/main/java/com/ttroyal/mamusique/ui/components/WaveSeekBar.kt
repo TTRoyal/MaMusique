@@ -124,24 +124,29 @@ fun WaveSeekBar(
             val pos = size.width * shown
             if (pos <= 0f) return@Canvas
             // Les vagues s'aplatissent aux deux bouts (début de barre et pouce) au lieu d'être coupées net.
-            // Début de barre : la vague s'aplatit lentement sur une longue zone, puis ne reste
-            // qu'un très léger fondu une fois presque plate. Côté pouce : aplatissement plus court.
-            val startRamp = minOf(140.dp.toPx(), pos * 0.45f)
-            val endRamp = minOf(56.dp.toPx(), pos * 0.3f)
+            // Début de barre : zone d'aplatissement et fondu FIXES, ancrés au bord gauche (ils ne
+            // dépendent pas de la position du pouce). Côté pouce : aplatissement court qui le suit.
+            // En tout début de titre, les deux enveloppes se multiplient : la vague reste basse.
+            val startRamp = 140.dp.toPx()
+            val endRamp = 56.dp.toPx()
             for (layer in layers) drawWaves(layer, base, timeMs, pos, startRamp, endRamp)
-            val fadeIn = minOf(28.dp.toPx(), pos * 0.2f)
-            val fadeOut = minOf(40.dp.toPx(), pos * 0.3f)
+            val fadeIn = 28.dp.toPx()
+            val fadeOut = 40.dp.toPx()
             drawRect(
-                Brush.horizontalGradient(
-                    0f to Color.Transparent,
-                    (fadeIn / pos) to Color.Black,
-                    (1f - fadeOut / pos).coerceAtLeast(fadeIn / pos) to Color.Black,
-                    1f to Color.Transparent,
-                    startX = 0f,
-                    endX = pos,
-                ),
+                Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black, startX = 0f, endX = fadeIn),
+                topLeft = Offset(0f, 0f),
+                size = androidx.compose.ui.geometry.Size(minOf(fadeIn, pos), size.height),
                 blendMode = BlendMode.DstIn,
             )
+            val from = (pos - fadeOut).coerceAtLeast(0f)
+            drawRect(
+                Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent, startX = pos - fadeOut, endX = pos),
+                topLeft = Offset(from, 0f),
+                size = androidx.compose.ui.geometry.Size(pos - from, size.height),
+                blendMode = BlendMode.DstIn,
+            )
+            // Rien au-delà du pouce.
+            drawRect(Color.Transparent, topLeft = Offset(pos, 0f), size = androidx.compose.ui.geometry.Size(size.width - pos, size.height), blendMode = BlendMode.Clear)
         }
         // Piste, partie lue et pouce.
         Canvas(Modifier.fillMaxSize()) {
