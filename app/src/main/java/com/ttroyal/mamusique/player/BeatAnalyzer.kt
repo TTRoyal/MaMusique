@@ -56,6 +56,9 @@ class BeatAnalyzer(private val context: Context, private val dataSource: DataSou
      */
     fun musicEnd(id: String): Long? = ends[id] ?: prefs.getLong("end:$id", -1L).takeIf { it > 0 }?.also { ends[id] = it }
     private val ends = ConcurrentHashMap<String, Long>()
+
+    /** Début audible (ms) : première fenêtre de 50 ms à moins de 30 dB de la référence (comme sur PC). */
+    fun musicStart(id: String): Long = prefs.getLong("start:$id", 0L)
     private fun done(id: String) = prefs.contains("end:$id") && (get(id) != null || prefs.contains("fail:$id"))
 
     /** Lance l'analyse en arrière-plan si elle n'est pas déjà faite ou en cours. */
@@ -65,8 +68,8 @@ class BeatAnalyzer(private val context: Context, private val dataSource: DataSou
             try {
                 mutex.withLock {
                     val (grid, end) = analyze(id) ?: (null to null)
-                    prefs.edit().putLong("end:$id", end ?: 0L).apply()
-                    if (end != null) { ends[id] = end; Log.d(TAG, "$id : musique audible jusqu'à $end ms") }
+                    prefs.edit().putLong("end:$id", end?.first ?: 0L).putLong("start:$id", end?.second ?: 0L).apply()
+                    if (end != null) { ends[id] = end.first; Log.d(TAG, "$id : musique audible de ${end.second} à ${end.first} ms") }
                     if (grid != null) {
                         results[id] = grid
                         prefs.edit().putString(id, "${grid.bpm},${grid.offsetMs}").apply()
@@ -83,7 +86,7 @@ class BeatAnalyzer(private val context: Context, private val dataSource: DataSou
         }
     }
 
-    private fun analyze(id: String): Pair<BeatGrid?, Long?>? {
+    private fun analyze(id: String): Pair<BeatGrid?, Pair<Long, Long>?>? {
         val file = File(context.cacheDir, "analyse-$id.ogg")
         try {
             download(id, file)
@@ -112,7 +115,8 @@ class BeatAnalyzer(private val context: Context, private val dataSource: DataSou
     }
 
     /** Fin audible d'après la puissance (toutes bandes) par pas de 10 ms. */
-    private fun musicEndOf(levels: FloatArray): Long? {
+    /** (fin audible, début audible) en ms. */
+    private fun musicEndOf(levels: FloatArray): Pair<Long, Long>? {
         val win = 100 // 1 s
         val n = levels.size / win
         if (n < 20) return null
@@ -127,7 +131,17 @@ class BeatAnalyzer(private val context: Context, private val dataSource: DataSou
         if (loud.isEmpty()) return null
         val threshold = loud[loud.size / 2] - 10.0
         val last = (n - 1 downTo 0).firstOrNull { db[it] >= threshold } ?: return null
-        return (last + 1) * 1000L
+        // Début : première fenêtre de 50 ms (5 pas de 10 ms) à ≥ référence − 30 dB.
+        val ref = loud[loud.size / 2]
+        var start = 0L
+        var k = 0
+        while (k + 5 <= levels.size) {
+            var p = 0.0
+            for (j in k until k + 5) p += levels[j]
+            if (10 * kotlin.math.log10(p / 5 + 1e-9) >= ref - 30.0) { start = k * 10L; break }
+            k += 5
+        }
+        return (last + 1) * 1000L to start.coerceAtMost(30_000L)
     }
 
     /** Courbe des attaques dans les basses, une valeur toutes les 10 ms, et puissance toutes bandes. */

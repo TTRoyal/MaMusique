@@ -155,9 +155,13 @@ class DjMixer(
             var k = floor((latest - a.offsetMs) / a.periodMs).toInt()
             k -= ((k % 4) + 4) % 4
             val start = (a.offsetMs + k * a.periodMs).toLong()
-            Plan(next, start, length, b.offsetMs.toLong(), rate, a, b)
+            // Entrée : premier temps après le silence du début du titre suivant.
+            val lead = mediaId(next)?.let(analyzer::musicStart) ?: 0L
+            val firstBeat = b.offsetMs + kotlin.math.ceil(((lead - b.offsetMs) / b.periodMs).coerceAtLeast(0.0)) * b.periodMs
+            Plan(next, start, length, firstBeat.toLong(), rate, a, b)
         } else {
-            Plan(next, musicEnd - wanted - 400, wanted, 0L, 1f, null, null)
+            val lead = mediaId(next)?.let(analyzer::musicStart) ?: 0L
+            Plan(next, musicEnd - wanted - 400, wanted, lead, 1f, null, null)
         }
         if (p.start <= pos + 300) return // trop tard pour ce titre
         if (p.start - pos > 3_000) return // on préparera plus tard
