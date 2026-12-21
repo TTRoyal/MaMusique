@@ -137,7 +137,7 @@ impl Updater {
             let (Some(id), Some(size)) = (asset["id"].as_u64(), asset["size"].as_u64()) else { continue };
             if best.map(|b| build > b.0).unwrap_or(true) {
                 best = Some((build, id, size));
-                best_notes = r["body"].as_str().unwrap_or("").trim().to_string();
+                best_notes = platform_notes(r["body"].as_str().unwrap_or(""), "PC");
             }
         }
         // Même canal que ce build : seulement plus récent. Canal changé : la dernière de
@@ -254,4 +254,14 @@ impl Updater {
             }
         }
     }
+}
+
+/// Notes d'une release commune : seulement la section « ## <titre> » si elle existe.
+pub fn platform_notes(body: &str, title: &str) -> String {
+    let head = format!("## {title}");
+    let mut lines = body.lines().skip_while(|l| l.trim() != head);
+    if lines.next().is_none() {
+        return body.trim().to_string();
+    }
+    lines.take_while(|l| !l.trim_start().starts_with("## ")).collect::<Vec<_>>().join("\n").trim().to_string()
 }

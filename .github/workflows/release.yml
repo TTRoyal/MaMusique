@@ -1,0 +1,119 @@
+name: Release
+
+# Une seule release par build, avec l'APK Android et l'exe PC dedans.
+# main = prod : release « build-N » marquée Latest.
+# dev  = bêta : pré-release « beta-N ».
+# Les apps listent les releases, gardent celles de leur canal (préfixe du tag) et y prennent leur fichier.
+on:
+  push:
+    branches: [main, dev]
+    paths-ignore:
+      - "desktop/**"
+      - ".github/workflows/desktop.yml"
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: write # pour publier les releases
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# Numéro de build : 200 + n° de run (calculé dans chaque job), commun aux deux apps et aux
+# deux canaux, toujours croissant et au-dessus des anciens build-1xx (Android) et pc-rust-N (PC).
+env:
+  CHANNEL: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      # Cache Gradle écrit aussi hors branche par défaut (sinon builds de 7 min).
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Build APK
+        env:
+          SB_CLIENT_ID: ${{ secrets.SB_CLIENT_ID }}
+          UPDATE_CHANNEL: ${{ env.CHANNEL }}
+        run: |
+          export BUILD=$((200 + GITHUB_RUN_NUMBER)) VERSION_CODE=$((200 + GITHUB_RUN_NUMBER))
+          ./gradlew assembleRelease --build-cache --parallel
+          mv app/build/outputs/apk/release/app-release.apk "MaMusique-$BUILD.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaMusique-apk
+          path: MaMusique-*.apk
+
+  pc:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pc
+      - name: Compiler MaMusique.exe
+        env:
+          SB_CLIENT_ID: ${{ secrets.SB_CLIENT_ID }}
+          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
+          PC_CHANNEL: ${{ env.CHANNEL }}
+        run: |
+          export PC_BUILD=$((200 + GITHUB_RUN_NUMBER))
+          cargo build --release --manifest-path pc/Cargo.toml
+          cp pc/target/release/MaMusique.exe MaMusique.exe && ls -la MaMusique.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaMusique-PC-exe
+          path: MaMusique.exe
+
+  release:
+    needs: [android, pc]
+    if: github.ref_name == 'main' || github.ref_name == 'dev'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # historique complet : nouveautés depuis la release précédente
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publier la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BUILD=$((200 + GITHUB_RUN_NUMBER))
+          # Commit de la release précédente du même canal (anciens tags compris).
+          if [ "$CHANNEL" = "prod" ]; then OLD='^(build-|pc-rust-)'; else OLD='^(beta-|android-beta-|pc-beta-)'; fi
+          PREV=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq "[.[] | select(.tag_name | test(\"$OLD\"))][0].target_commitish // empty")
+          if [ -n "$PREV" ] && git cat-file -e "$PREV" 2>/dev/null; then RANGE="$PREV..$GITHUB_SHA"; else RANGE="-1 $GITHUB_SHA"; fi
+          # Nouveautés lisibles par app : titres des commits, sans fusions ni préfixe « PC : ».
+          # Chaque app n'affiche que sa section (## Android / ## PC).
+          android=$(git log --no-merges --format='%s' $RANGE -- app | grep -viE '^(PC|Merge)' | head -15 | sed 's/^/• /')
+          pc=$(git log --no-merges --format='%s' $RANGE -- pc | grep -viE '^Merge' \
+            | sed -E 's/^PC( Rust)? ?: ?//' | sed -E 's/^(.)/\U\1/' | head -15 | sed 's/^/• /')
+          {
+            echo "## Android"
+            echo "${android:-• Améliorations et corrections.}"
+            echo
+            echo "## PC"
+            echo "${pc:-• Améliorations et corrections.}"
+          } > notes.md
+          cat notes.md
+          if [ "$CHANNEL" = "prod" ]; then
+            gh release create "build-$BUILD" "MaMusique-$BUILD.apk" MaMusique.exe \
+              --target "$GITHUB_SHA" --title "MaMusique $BUILD" --notes-file notes.md --latest
+          else
+            gh release create "beta-$BUILD" "MaMusique-$BUILD.apk" MaMusique.exe \
+              --target "$GITHUB_SHA" --title "Bêta $BUILD" --notes-file notes.md --prerelease --latest=false
+          fi

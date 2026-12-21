@@ -10,7 +10,7 @@ pub const REDIRECT_URI: &str = "com.mamusique.app://callback";
 pub const UPDATE_REPO: &str = "TTRoyal/MaMusique";
 
 /// Canal de mises à jour : « prod » (branche main, releases pc-rust-N)
-/// ou « dev » = Bêta (branche dev, pré-releases pc-beta-N ; pc-dev-N pour les premières).
+/// ou « dev » = Bêta (branche dev, pré-releases beta-N), communes avec l'APK Android.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Channel {
     Prod,
@@ -20,8 +20,9 @@ pub enum Channel {
 impl Channel {
     pub fn tag_prefixes(self) -> &'static [&'static str] {
         match self {
-            Channel::Prod => &["pc-rust-"],
-            Channel::Dev => &["pc-beta-", "pc-dev-"],
+            // Releases communes PC + Android (build-N / beta-N), puis anciennes releases PC seules.
+            Channel::Prod => &["build-", "pc-rust-"],
+            Channel::Dev => &["beta-", "pc-beta-", "pc-dev-"],
         }
     }
     pub fn key(self) -> &'static str {

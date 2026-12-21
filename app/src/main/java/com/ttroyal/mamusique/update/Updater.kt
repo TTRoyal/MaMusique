@@ -40,11 +40,12 @@ data class UpdateInfo(
 
 /**
  * Canal de mises à jour : Prod (branche main, releases build-N) ou Bêta (branche dev,
- * pré-releases android-beta-N ; android-dev-N pour les premières).
+ * pré-releases beta-N). Releases communes avec l'exe PC ; android-beta-N / android-dev-N
+ * pour les premières bêtas Android seules.
  */
 enum class UpdateChannel(val key: String, val label: String, val tagPrefixes: List<String>) {
     PROD("prod", "Prod", listOf("build-")),
-    DEV("dev", "Bêta", listOf("android-beta-", "android-dev-"));
+    DEV("dev", "Bêta", listOf("beta-", "android-beta-", "android-dev-"));
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key }
@@ -149,7 +150,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
                     } as? JsonObject ?: return@mapNotNull null
                     UpdateInfo(
                         build = build,
-                        notes = o["body"]?.jsonPrimitive?.content.orEmpty().trim(),
+                        notes = platformNotes(o["body"]?.jsonPrimitive?.content.orEmpty(), "Android"),
                         assetId = asset["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null,
                         size = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L,
                     )
@@ -223,6 +224,14 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
         const val KEY_TOKEN = "gh_token"
         const val KEY_CHANNEL = "channel"
     }
+}
+
+/** Notes d'une release commune PC + Android : seulement la section « ## <titre> » si elle existe. */
+internal fun platformNotes(body: String, title: String): String {
+    val lines = body.lines()
+    val start = lines.indexOfFirst { it.trim() == "## $title" }
+    if (start < 0) return body.trim()
+    return lines.drop(start + 1).takeWhile { !it.trimStart().startsWith("## ") }.joinToString("\n").trim()
 }
 
 /** Reçoit le résultat de l'installation : affiche la confirmation d'Android si besoin. */
