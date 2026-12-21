@@ -40,12 +40,11 @@ data class UpdateInfo(
 
 /**
  * Canal de mises à jour : Prod (branche main, releases build-N) ou Bêta (branche dev,
- * pré-releases beta-N). Releases communes avec l'exe PC ; android-beta-N / android-dev-N
- * pour les premières bêtas Android seules.
+ * pré-releases beta-N), communes avec l'exe PC. Le numéro est celui en fin de tag.
  */
-enum class UpdateChannel(val key: String, val label: String, val tagPrefixes: List<String>) {
-    PROD("prod", "Prod", listOf("build-")),
-    DEV("dev", "Bêta", listOf("beta-", "android-beta-", "android-dev-"));
+enum class UpdateChannel(val key: String, val label: String) {
+    PROD("prod", "Prod"),
+    DEV("dev", "Bêta");
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key }
@@ -130,7 +129,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
             return@withContext null
         }
         runCatching {
-            val prefixes = channel.value.tagPrefixes
+            val prodOnly = channel.value == UpdateChannel.PROD
             val req = Request.Builder()
                 .url("$api/releases?per_page=100")
                 .header("Accept", "application/vnd.github+json")
@@ -142,9 +141,11 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
                 list.mapNotNull { el ->
                     val o = el as? JsonObject ?: return@mapNotNull null
                     val tag = o["tag_name"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                    val prefix = prefixes.firstOrNull { tag.startsWith(it) } ?: return@mapNotNull null
+                    // Canal décidé par le drapeau « pre-release » de GitHub, pas par le nom du tag :
+                    // Prod = releases normales, Bêta = toutes (une prod plus récente vaut aussi pour la bêta).
                     if (o["draft"]?.jsonPrimitive?.content == "true") return@mapNotNull null
-                    val build = tag.removePrefix(prefix).toIntOrNull() ?: return@mapNotNull null
+                    if (prodOnly && o["prerelease"]?.jsonPrimitive?.content == "true") return@mapNotNull null
+                    val build = Regex("(\\d+)$").find(tag)?.value?.toIntOrNull() ?: return@mapNotNull null
                     val asset = (o["assets"] as? JsonArray)?.firstOrNull { a ->
                         (a as? JsonObject)?.get("name")?.jsonPrimitive?.content?.endsWith(".apk") == true
                     } as? JsonObject ?: return@mapNotNull null

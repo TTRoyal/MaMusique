@@ -92,13 +92,34 @@ impl Updater {
     }
 
     fn check(&self) {
-        if matches!(*self.state.lock().unwrap(), State::Ready { .. } | State::Downloading { .. }) {
-            return;
-        }
+        // Déjà prête : on regarde quand même s'il y a plus récent (sinon on resterait bloqué dessus).
+        let ready = match &*self.state.lock().unwrap() {
+            State::Downloading { .. } => return,
+            State::Ready { build, file } => Some((*build, file.clone())),
+            _ => None,
+        };
         let Some(token) = config::update_token() else {
             self.set(State::NoToken);
             return;
         };
+        if let Some((rb, _)) = &ready {
+            if let Ok(Some((build, asset, size))) = self.latest(&token) {
+                if build != *rb {
+                    if let Ok(file) = self.download(&token, build, asset, size) {
+                        let old = ready.as_ref().map(|r| r.1.clone());
+                        self.set(State::Ready { build, file });
+                        if let Some(o) = old {
+                            let _ = std::fs::remove_file(o);
+                        }
+                        return;
+                    }
+                }
+            }
+            if let Some((build, file)) = ready {
+                self.set(State::Ready { build, file });
+            }
+            return;
+        }
         self.set(State::Checking);
         match self.latest(&token) {
             Ok(Some((build, asset, size))) => match self.download(&token, build, asset, size) {
@@ -128,11 +149,18 @@ impl Updater {
         }
         let list: serde_json::Value = res.json().map_err(|e| e.to_string())?;
         let channel = config::channel();
-        let prefixes = channel.tag_prefixes();
         let mut best: Option<(u32, u64, u64)> = None;
         let mut best_notes = String::new();
         for r in list.as_array().into_iter().flatten() {
-            let Some(build) = r["tag_name"].as_str().and_then(|t| prefixes.iter().find_map(|p| t.strip_prefix(p))).and_then(|n| n.parse::<u32>().ok()) else { continue };
+            // Canal décidé par le drapeau « pre-release » de GitHub, pas par le nom du tag :
+            // Prod = releases normales, Bêta = toutes. Numéro = chiffres en fin de tag.
+            if r["draft"].as_bool() == Some(true) {
+                continue;
+            }
+            if channel == config::Channel::Prod && r["prerelease"].as_bool() == Some(true) {
+                continue;
+            }
+            let Some(build) = r["tag_name"].as_str().and_then(trailing_number) else { continue };
             let Some(asset) = r["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str() == Some("MaMusique.exe")) else { continue };
             let (Some(id), Some(size)) = (asset["id"].as_u64(), asset["size"].as_u64()) else { continue };
             if best.map(|b| build > b.0).unwrap_or(true) {
@@ -254,6 +282,12 @@ impl Updater {
             }
         }
     }
+}
+
+/// Numéro de build en fin de tag (« beta-203 » → 203).
+fn trailing_number(tag: &str) -> Option<u32> {
+    let digits: String = tag.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
+    digits.parse().ok()
 }
 
 /// Notes d'une release commune : seulement la section « ## <titre> » si elle existe.

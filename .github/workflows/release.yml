@@ -118,12 +118,17 @@ jobs:
               --target "$GITHUB_SHA" --title "Bêta $BUILD" --notes-file notes.md --prerelease --latest=false
           fi
 
-          # Transition : les apps installées avant la release commune (Android android-beta-15x,
-          # PC pc-beta-N) ne connaissent pas le tag beta-N. On publie aussi le build sous leurs
-          # anciens tags pour qu'elles l'installent ; ensuite elles lisent beta-N. À retirer plus tard.
+          # Transition : les apps installées avant la release commune ne cherchent que leurs anciens
+          # tags (android-dev-N / pc-dev-N, puis android-beta-N / pc-beta-N). On publie aussi le build
+          # sous ces noms pour qu'elles l'installent ; ensuite elles lisent n'importe quelle release
+          # (canal décidé par le drapeau pre-release). À retirer une fois les deux appareils à jour.
           if [ "$CHANNEL" = "dev" ]; then
-            gh release create "android-beta-$BUILD" "MaMusique-$BUILD.apk" \
-              --target "$GITHUB_SHA" --title "Bêta $BUILD (passerelle Android)" --notes-file notes.md --prerelease --latest=false
-            gh release create "pc-beta-$BUILD" MaMusique.exe \
-              --target "$GITHUB_SHA" --title "Bêta $BUILD (passerelle PC)" --notes-file notes.md --prerelease --latest=false
+            for p in android-dev android-beta; do
+              gh release create "$p-$BUILD" "MaMusique-$BUILD.apk" \
+                --target "$GITHUB_SHA" --title "Bêta $BUILD (passerelle $p)" --notes-file notes.md --prerelease --latest=false
+            done
+            for p in pc-dev pc-beta; do
+              gh release create "$p-$BUILD" MaMusique.exe \
+                --target "$GITHUB_SHA" --title "Bêta $BUILD (passerelle $p)" --notes-file notes.md --prerelease --latest=false
+            done
           fi

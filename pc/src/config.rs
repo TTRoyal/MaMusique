@@ -18,13 +18,6 @@ pub enum Channel {
 }
 
 impl Channel {
-    pub fn tag_prefixes(self) -> &'static [&'static str] {
-        match self {
-            // Releases communes PC + Android (build-N / beta-N), puis anciennes releases PC seules.
-            Channel::Prod => &["build-", "pc-rust-"],
-            Channel::Dev => &["beta-", "pc-beta-", "pc-dev-"],
-        }
-    }
     pub fn key(self) -> &'static str {
         match self {
             Channel::Prod => "prod",
