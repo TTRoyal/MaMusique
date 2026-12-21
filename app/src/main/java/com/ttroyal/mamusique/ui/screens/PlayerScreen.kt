@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -57,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -125,25 +125,34 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
 
     // Glisser vers le bas ferme le lecteur : il suit le doigt, puis se ferme (assez loin ou
     // assez vite) ou revient en place. La barre de progression garde ses propres gestes.
-    val dragY = remember { androidx.compose.animation.core.Animatable(0f) }
+    // Valeur suivie directement (pas de coroutine par mouvement : sinon saccades).
+    var dragY by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var closing by remember { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val closeDistance = with(density) { 140.dp.toPx() }
     val dragState = androidx.compose.foundation.gestures.rememberDraggableState { d ->
-        scope.launch { dragY.snapTo((dragY.value + d).coerceAtLeast(0f)) }
+        if (!closing) dragY = (dragY + d).coerceAtLeast(0f)
     }
     Column(
         Modifier
             .fillMaxSize()
-            .offset { androidx.compose.ui.unit.IntOffset(0, dragY.value.toInt()) }
+            .graphicsLayer {
+                translationY = dragY
+                // Léger fondu pendant le glissement, pour sentir qu'on va fermer.
+                alpha = 1f - (dragY / (size.height.coerceAtLeast(1f) * 1.5f)).coerceIn(0f, 0.4f)
+            }
             .draggable(
                 dragState,
                 androidx.compose.foundation.gestures.Orientation.Vertical,
+                enabled = !closing,
                 onDragStopped = { velocity ->
-                    if (dragY.value > closeDistance || velocity > 1800f) {
-                        dragY.animateTo(dragY.value + 2000f, androidx.compose.animation.core.tween(180))
+                    if (dragY > closeDistance || velocity > 1800f) {
+                        // On ferme tout de suite : l'animation de sortie de la navigation part
+                        // de la position actuelle (pas de double animation).
+                        closing = true
                         onClose()
                     } else {
-                        dragY.animateTo(0f, androidx.compose.animation.core.spring())
+                        androidx.compose.animation.core.animate(dragY, 0f, animationSpec = androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) { v, _ -> dragY = v }
                     }
                 },
             )
