@@ -3,6 +3,10 @@ name: Build APK
 on:
   push:
     branches: [main, "claude/**"]
+    # L'app PC a son propre workflow (desktop.yml).
+    paths-ignore:
+      - "desktop/**"
+      - ".github/workflows/desktop.yml"
   workflow_dispatch:
 
 permissions:

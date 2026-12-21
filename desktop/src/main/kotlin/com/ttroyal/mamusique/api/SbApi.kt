@@ -1,0 +1,374 @@
+package com.ttroyal.mamusique.api
+
+import com.ttroyal.mamusique.Config
+import com.ttroyal.mamusique.auth.TokenStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.URLEncoder
+
+class ApiException(val status: Int, message: String) : IOException(message)
+
+/** Accès à l'API SB'Music v1. */
+class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val N = Normalize
+
+    /** Dernière réponse brute reçue (pour le diagnostic). */
+    @Volatile private var lastRaw: String? = null
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+    /**
+     * Appel authentifié.
+     * - 401 : rafraîchit le token puis réessaie une fois.
+     * - 429 : attend `Retry-After` (max 30 s) puis réessaie une fois.
+     */
+    private suspend fun call(path: String, method: String = "GET", body: JsonElement? = null, retry: Boolean = true): JsonElement? {
+        val token = tokens.validAccessToken() ?: throw ApiException(401, "Non connecté")
+        val req = Request.Builder()
+            .url(Config.API_BASE + path)
+            .header("Accept", "application/json")
+            .header("Authorization", "Bearer $token")
+            .method(
+                method,
+                when {
+                    method == "GET" -> null
+                    body != null -> body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+                    else -> ByteArray(0).toRequestBody()
+                },
+            )
+            .build()
+
+        val (code, retryAfter, text) = withContext(Dispatchers.IO) {
+            http.newCall(req).execute().use { Triple(it.code, it.header("Retry-After"), it.body.string()) }
+        }
+        if (code == 401 && retry) {
+            if (tokens.refresh(token) != null) return call(path, method, body, retry = false)
+        }
+        if (code == 429 && retry) {
+            delay((retryAfter?.toLongOrNull() ?: 5L).coerceIn(1, 30) * 1000)
+            return call(path, method, body, retry = false)
+        }
+                lastRaw = "HTTP $code\n" + text.take(3000)
+        val parsed = if (text.isBlank()) null else runCatching { json.parseToJsonElement(text) }.getOrNull()
+        if (code !in 200..299) {
+            val o = parsed as? JsonObject
+            fun field(k: String) = (o?.get(k) as? JsonPrimitive)?.content
+            val msg = listOfNotNull(field("error"), field("error_description") ?: field("message") ?: field("detail"))
+                .distinct().joinToString(" : ").ifBlank { text.take(200).ifBlank { "Erreur $code" } }
+            // App perso : on montre toujours la requête, utile pour deviner les formats non documentés.
+            throw ApiException(code, "$msg\n($method ${path.substringBefore('?')} → HTTP $code)")
+        }
+        return parsed
+    }
+
+    /* ---------- Recherche & catalogue ---------- */
+
+    /**
+     * Recherche. Requête de la doc : `type=track,artist,album`. Si l'API renvoie une réponse
+     * vide (`{}` observé), on réessaie type par type, puis sans `type`.
+     */
+    suspend fun search(q: String, limit: Int = 20): SearchResults {
+        val base = "/search?q=${enc(q)}&limit=$limit"
+        val log = StringBuilder()
+        suspend fun attempt(path: String): SearchResults {
+            val r = N.searchResults(call(path))
+            log.append("GET ").append(path).append('\n').append(lastRaw ?: "").append("\n\n")
+            return r
+        }
+        fun SearchResults.isEmpty() = tracks.isEmpty() && artists.isEmpty() && albums.isEmpty()
+
+        var r = attempt("$base&type=track,artist,album")
+        if (r.isEmpty()) {
+            val perType = listOf("track", "artist", "album").map { t ->
+                runCatching { attempt("$base&type=$t") }.getOrNull()
+            }
+            r = SearchResults(
+                tracks = perType.flatMap { it?.tracks.orEmpty() }.distinctBy { it.id },
+                artists = perType.flatMap { it?.artists.orEmpty() }.distinctBy { it.id },
+                albums = perType.flatMap { it?.albums.orEmpty() }.distinctBy { it.id },
+            )
+        }
+        if (r.isEmpty()) r = runCatching { attempt(base) }.getOrDefault(r)
+        return if (r.isEmpty()) r.copy(raw = log.toString().trim()) else r
+    }
+
+    private suspend fun albumById(id: String): AlbumPage = coroutineScope {
+        val a = async { call("/albums/${enc(id)}") }
+        val t = async { runCatching { call("/albums/${enc(id)}/tracks") }.getOrNull() }
+        val albumJson = a.await()
+        val info = N.album(N.unwrap(albumJson, "album") ?: JsonObject(emptyMap())).let { if (it.id.isEmpty()) it.copy(id = id) else it }
+        // Les titres peuvent venir de /albums/:id/tracks ou être inclus dans /albums/:id.
+        val list = N.items(t.await(), "tracks").ifEmpty { N.items((N.unwrap(albumJson, "album") as? JsonObject)?.get("tracks"), "tracks") }
+        val tracks = list.map(N::track).map {
+            it.copy(album = it.album ?: info.title, albumId = it.albumId ?: info.id, thumbnail = it.thumbnail ?: info.image)
+        }
+        AlbumPage(info, tracks)
+    }
+
+    /**
+     * Page album. Si l'id n'est pas un album (404, ex. un single des nouveautés qui est en
+     * fait un titre), on regarde s'il s'agit d'un titre et on ouvre son album, ou le titre seul.
+     */
+    suspend fun album(id: String): AlbumPage = try {
+        albumById(id)
+    } catch (e: ApiException) {
+        if (e.status != 404) throw e
+        val trackJson = runCatching { call("/tracks/${enc(id)}") }.getOrNull() ?: throw e
+        val track = N.track(N.unwrap(trackJson, "track") ?: throw e).let { if (it.id.isEmpty()) it.copy(id = id) else it }
+        val albumId = track.albumId
+        if (albumId != null && albumId != id) runCatching { albumById(albumId) }.getOrNull()
+            ?: AlbumPage(Album(id, track.album ?: track.title, track.artist, track.thumbnail), listOf(track))
+        else AlbumPage(Album(id, track.album ?: track.title, track.artist, track.thumbnail), listOf(track))
+    }
+
+    suspend fun artist(id: String): ArtistPage = coroutineScope {
+        val e = enc(id)
+        val a = async { call("/artists/$e") }
+        val top = async { runCatching { call("/artists/$e/top-tracks") }.getOrNull() }
+        val albums = async { runCatching { call("/artists/$e/albums") }.getOrNull() }
+        ArtistPage(
+            artist = N.artist(N.unwrap(a.await(), "artist") ?: JsonObject(emptyMap())),
+            topTracks = N.items(top.await(), "tracks").map(N::track),
+            albums = N.items(albums.await(), "albums").map(N::album),
+        )
+    }
+
+    suspend fun newReleases(): List<Album> = N.items(call("/browse/new-releases"), "albums").map(N::album)
+
+    /* ---------- Bibliothèque ---------- */
+
+    suspend fun me(): User = N.user(call("/me"))
+
+    suspend fun likedTracks(): List<Track> = hydrate(N.items(call("/me/tracks"), "tracks").map(N::track))
+
+    /**
+     * Certaines listes (titres likés…) ne renvoient que des ids : on complète titre, artiste
+     * et pochette via `GET /tracks?ids=` (par paquets de 50), puis `/tracks/:id` en secours.
+     */
+    suspend fun hydrate(list: List<Track>): List<Track> {
+        val missing = list.filter { it.id.isNotEmpty() && it.title == Normalize.UNTITLED && it.artist.isBlank() }.map { it.id }.distinct()
+        if (missing.isEmpty()) return list
+        val found = HashMap<String, Track>()
+        for (chunk in missing.chunked(50)) {
+            runCatching {
+                N.items(call("/tracks?ids=${chunk.joinToString(",") { enc(it) }}"), "tracks").map(N::track)
+            }.getOrDefault(emptyList()).filter { it.title != Normalize.UNTITLED }.forEach { found[it.id] = it }
+        }
+        val rest = missing.filter { it !in found }
+        if (rest.isNotEmpty()) coroutineScope {
+            rest.take(30).map { id ->
+                id to async { runCatching { N.track(N.unwrap(call("/tracks/${enc(id)}"), "track") ?: JsonObject(emptyMap())) }.getOrNull() }
+            }.forEach { (id, d) -> d.await()?.takeIf { it.title != Normalize.UNTITLED }?.let { found[id] = it } }
+        }
+        return list.map { t -> found[t.id]?.let { f -> f.copy(id = t.id) } ?: t }
+    }
+
+    /** Écoutes récentes : historique local (le plus fiable) complété par l'API. */
+    suspend fun recentlyPlayed(): List<Track> {
+        val local = com.ttroyal.mamusique.player.PlayHistory.load().map { it.first }
+        val remote = runCatching {
+            hydrate(N.items(call("/me/player/recently-played?limit=50"), "tracks").map(N::track).filter { it.id.isNotEmpty() })
+        }.getOrDefault(emptyList())
+        return hydrate((local + remote).distinctBy { it.id })
+    }
+
+    /** Essaie plusieurs formes de requête tant que l'API répond « mauvais format / mauvaise route ». */
+    private suspend fun firstWorking(variants: List<suspend () -> Unit>) {
+        var first: ApiException? = null
+        for (v in variants) {
+            try { v(); return } catch (e: ApiException) {
+                if (e.status !in setOf(400, 404, 405, 415, 422)) throw e
+                if (first == null) first = e
+            }
+        }
+        throw first ?: ApiException(400, "invalid_request")
+    }
+
+    private fun idsBody(ids: List<String>) = JsonObject(mapOf("ids" to JsonArray(ids.map { JsonPrimitive(it) })))
+
+    /** Aimer / ne plus aimer des titres (`PUT|DELETE /me/tracks`). */
+    suspend fun setLiked(ids: List<String>, like: Boolean) {
+        val m = if (like) "PUT" else "DELETE"
+        val q = ids.joinToString(",") { enc(it) }
+        firstWorking(listOf(
+            { call("/me/tracks?ids=$q", m, idsBody(ids)) },
+            { call("/me/tracks?ids=$q", m) },
+            { call("/me/tracks", m, idsBody(ids)) },
+            { ids.forEach { call("/me/tracks/${enc(it)}", m) } },
+        ))
+    }
+
+    suspend fun areLiked(ids: List<String>): List<Boolean> =
+        N.booleans(call("/me/tracks/contains?ids=${ids.joinToString(",") { enc(it) }}"), ids)
+
+    /** Albums enregistrés (`/me/albums`, éléments `{ album }` ou albums directs). */
+    suspend fun savedAlbums(): List<Album> =
+        N.items(call("/me/albums"), "albums").map { N.album((it as? JsonObject)?.get("album") ?: it) }
+
+    suspend fun setAlbumSaved(id: String, save: Boolean) {
+        val m = if (save) "PUT" else "DELETE"
+        firstWorking(listOf(
+            { call("/me/albums?ids=${enc(id)}", m, idsBody(listOf(id))) },
+            { call("/me/albums?ids=${enc(id)}", m) },
+            { call("/me/albums", m, idsBody(listOf(id))) },
+            { call("/me/albums/${enc(id)}", m) },
+        ))
+    }
+
+    /** Artistes suivis (`/me/following`). */
+    suspend fun followedArtists(): List<Artist> =
+        N.items(call("/me/following?type=artist"), "artists").map { N.artist((it as? JsonObject)?.get("artist") ?: it) }
+
+    /* ---------- Playlists ---------- */
+
+    suspend fun myPlaylists(): List<Playlist> = N.items(call("/me/playlists"), "playlists").map(N::playlist)
+
+    suspend fun playlist(id: String): PlaylistPage {
+        val res = call("/playlists/${enc(id)}")
+        val p = N.unwrap(res, "playlist") ?: JsonObject(emptyMap())
+        val tracksEl = (p as? JsonObject)?.get("tracks")
+        val list = N.items(tracksEl, "tracks").ifEmpty { N.items(res, "tracks") }
+        return PlaylistPage(N.playlist(p), hydrate(list.map(N::track)))
+    }
+
+    /** Crée une playlist (`POST /me/playlists`) et la renvoie. */
+    suspend fun createPlaylist(name: String): Playlist {
+        val res = call("/me/playlists", "POST", buildJsonObject { put("name", name); put("public", false) })
+        val p = N.playlist(N.unwrap(res, "playlist") ?: JsonObject(emptyMap()))
+        return if (p.name == "Playlist") p.copy(name = name) else p
+    }
+
+    suspend fun renamePlaylist(id: String, name: String) {
+        call("/playlists/${enc(id)}", "PUT", buildJsonObject { put("name", name) })
+    }
+
+    /** Format du corps qui a marché pour l'ajout de titres (le premier essai réussi est retenu). */
+    @Volatile private var addVariant: Int = -1
+
+    /**
+     * Ajoute des titres (`POST /playlists/:id/tracks`). Le corps n'est pas documenté : on essaie
+     * plusieurs formats courants tant que l'API répond 400/422, et on retient celui qui marche.
+     */
+    suspend fun addToPlaylist(id: String, trackIds: List<String>) {
+        val path = "/playlists/${enc(id)}/tracks"
+        fun arr(f: (String) -> JsonElement) = JsonArray(trackIds.map(f))
+        val variants: List<suspend () -> Unit> = listOf(
+            { call(path, "POST", JsonObject(mapOf("ids" to arr { JsonPrimitive(it) }))) },
+            { trackIds.forEach { t -> call(path, "POST", buildJsonObject { put("trackId", t) }) } },
+            { trackIds.forEach { t -> call(path, "POST", buildJsonObject { put("track_id", t) }) } },
+            { call(path, "POST", JsonObject(mapOf("trackIds" to arr { JsonPrimitive(it) }))) },
+            { call(path, "POST", JsonObject(mapOf("track_ids" to arr { JsonPrimitive(it) }))) },
+            { call(path, "POST", JsonObject(mapOf("tracks" to arr { JsonPrimitive(it) }))) },
+            { call(path, "POST", JsonObject(mapOf("tracks" to arr { t -> buildJsonObject { put("id", t) } }))) },
+            { trackIds.forEach { t -> call(path, "POST", buildJsonObject { put("id", t) }) } },
+            { call(path, "POST", JsonObject(mapOf("uris" to arr { JsonPrimitive("sbmusic:track:$it") }))) },
+            { call("$path?ids=${trackIds.joinToString(",") { enc(it) }}", "POST") },
+            { trackIds.forEach { t -> call("$path/${enc(t)}", "POST") } },
+            { trackIds.forEach { t -> call("$path/${enc(t)}", "PUT") } },
+        )
+        val order = if (addVariant >= 0) listOf(addVariant) + variants.indices.filter { it != addVariant } else variants.indices.toList()
+        var last: ApiException? = null
+        for (i in order) {
+            try {
+                variants[i]()
+                addVariant = i
+                return
+            } catch (e: ApiException) {
+                // 400/404/405/415/422 : mauvais format ou mauvaise route, on essaie le suivant.
+                if (e.status !in setOf(400, 404, 405, 415, 422)) throw e
+                if (last == null) last = e
+            }
+        }
+        throw last ?: ApiException(400, "invalid_request")
+    }
+
+    /** Supprime une playlist (route non documentée : on essaie les plus probables). */
+    suspend fun deletePlaylist(id: String) {
+        val e = enc(id)
+        val routes = listOf("/playlists/$e", "/me/playlists/$e", "/me/playlists?ids=$e", "/playlists/$e/followers")
+        var first: ApiException? = null
+        for (r in routes) {
+            try {
+                call(r, "DELETE"); return
+            } catch (ex: ApiException) {
+                if (ex.status !in setOf(400, 404, 405)) throw ex
+                if (first == null) first = ex
+            }
+        }
+        throw first ?: ApiException(404, "not_found")
+    }
+
+    suspend fun removeFromPlaylist(id: String, trackId: String) {
+        call("/playlists/${enc(id)}/tracks/${enc(trackId)}", "DELETE")
+    }
+
+    /**
+     * Recherche de playlists. La doc ne prévoit pas `type=playlist` : on essaie quand même,
+     * et on complète avec tes playlists dont le nom correspond.
+     */
+    suspend fun searchPlaylists(q: String, mine: List<Playlist>): List<Playlist> {
+        val local = mine.filter { it.name.contains(q, ignoreCase = true) }
+        val remote = runCatching {
+            N.items(N.unwrap(call("/search?q=${enc(q)}&type=playlist&limit=20"), "playlists"), "playlists").map(N::playlist)
+        }.getOrDefault(emptyList()).filter { it.id.isNotEmpty() }
+        return (local + remote).distinctBy { it.id }
+    }
+
+    /* ---------- Découverte ---------- */
+
+    /** Pourquoi /recommendations n'a rien donné (affiché sous « Pour toi »). */
+    @Volatile var lastRecommendationError: String? = null
+        private set
+
+    suspend fun topTracks(): List<Track> = hydrate(N.items(call("/me/top/tracks"), "tracks").map(N::track))
+    suspend fun topArtists(): List<Artist> = N.items(call("/me/top/artists"), "artists").map(N::artist)
+
+    suspend fun relatedArtists(id: String): List<Artist> =
+        N.items(call("/artists/${enc(id)}/related-artists"), "artists").map(N::artist)
+
+    /**
+     * Recommandations (`GET /recommendations`, paramètres non documentés). On passe des
+     * « graines » façon Spotify ; si l'API refuse, on réessaie sans paramètre.
+     */
+    suspend fun recommendations(seedTracks: List<String>, seedArtists: List<String>, limit: Int = 30): List<Track> {
+        val params = buildList {
+            if (seedTracks.isNotEmpty()) add("seed_tracks=" + seedTracks.take(3).joinToString(",") { enc(it) })
+            if (seedArtists.isNotEmpty()) add("seed_artists=" + seedArtists.take(2).joinToString(",") { enc(it) })
+            add("limit=$limit")
+        }.joinToString("&")
+        fun parse(res: JsonElement?) =
+            N.items(res, "tracks", "recommendations").map(N::track).filter { it.id.isNotEmpty() }.distinctBy { it.id }
+        val withSeeds = runCatching { parse(call("/recommendations?$params")) }
+        withSeeds.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return hydrate(it) }
+        val plain = runCatching { parse(call("/recommendations?limit=$limit")) }
+        plain.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return hydrate(it) }
+        lastRecommendationError = (withSeeds.exceptionOrNull() ?: plain.exceptionOrNull())?.message
+            ?: "réponse vide : ${lastRaw?.take(300)}"
+        return emptyList()
+    }
+
+    companion object {
+        const val TAG = "SbApi"
+
+        /** URL du flux audio (Ogg/Opus, Range supporté). À appeler avec le header Authorization. */
+        fun streamUrl(trackId: String) =
+            "${Config.API_BASE}/streams/${URLEncoder.encode(trackId, "UTF-8").replace("+", "%20")}"
+    }
+}

@@ -1,0 +1,62 @@
+name: Build PC
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write # pour publier les releases
+
+concurrency:
+  group: build-pc-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # Numéro de build croissant : l'app compare le sien à celui de la dernière release « pc-build-N ».
+      - name: Numéro de build
+        run: echo "PC_BUILD=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Installeur Windows (.msi)
+        env:
+          # Optionnels : client_id SB'Music et token GitHub lecture seule intégrés à l'installeur.
+          SB_CLIENT_ID: ${{ secrets.SB_CLIENT_ID }}
+          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
+        run: ./gradlew -p desktop packageMsi --build-cache
+      - name: Renommer l'installeur
+        run: mv desktop/build/compose/binaries/main/msi/*.msi "MaMusique-PC-$PC_BUILD.msi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaMusique-PC-msi
+          path: MaMusique-PC-*.msi
+
+      # Chaque push publie une release « pc-build-N » (jamais marquée « latest » : celle-ci
+      # reste à l'APK Android). L'app PC la détecte, la télécharge et l'installe toute seule.
+      - name: Publier la release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          printf '%s\n\nApp PC · branche %s · commit %s' "${COMMIT_MSG:-Mise à jour}" "$GITHUB_REF_NAME" "${GITHUB_SHA::7}" > notes.md
+          gh release create "pc-build-$PC_BUILD" "MaMusique-PC-$PC_BUILD.msi" \
+            --target "$GITHUB_SHA" \
+            --title "PC $PC_BUILD" \
+            --notes-file notes.md \
+            --latest=false
