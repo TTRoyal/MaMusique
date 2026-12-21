@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- « Lecture aléatoire » dans Android Auto : rond bleu MaMusique, flèches noires. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FF5AB8FF" android:pathData="M12,0a12,12 0,1 1,0 24a12,12 0,1 1,0 -24z" />
+    <path
+        android:strokeColor="#FF07111D"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M14.5,6.5h3v3M6.5,17.5L17.5,6.5M17.5,14.5v3h-3M14,14l3.5,3.5M6.5,6.5l3,3" />
+</vector>

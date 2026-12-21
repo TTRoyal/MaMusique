@@ -19,8 +19,24 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import android.os.Bundle
+import androidx.media3.session.CommandButton
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.LibraryParams
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
+import com.ttroyal.mamusique.auto.AutoLibrary
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.launch
 import com.ttroyal.mamusique.MainActivity
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.SbApi
@@ -30,9 +46,15 @@ import com.google.common.util.concurrent.ListenableFuture
 /**
  * Service de lecture : garde ExoPlayer vivant en arrière-plan et publie une MediaSession
  * (notification + contrôles écran verrouillé, casque Bluetooth, montre…).
+ * C'est aussi une bibliothèque parcourable : Android Auto y lit les onglets, listes et la recherche.
  */
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var library: AutoLibrary
+
+    /** Le titre en cours est-il liké ? (bouton cœur d'Android Auto et de la notification) */
+    private var currentLiked = false
     private lateinit var memory: PlaybackMemory
     private var mixer: DjMixer? = null
 
@@ -162,31 +184,234 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player)
+        library = AutoLibrary(this)
+        session = MediaLibrarySession.Builder(this, player, LibraryCallback())
             .setSessionActivity(openApp)
-            .setCallback(StreamUriCallback)
+            .setMediaButtonPreferences(buttons(player))
             .build()
+
+        // Boutons cœur et aléatoire : mis à jour à chaque titre et à chaque changement d'aléatoire.
+        player.addListener(object : Player.Listener {
+            override fun onEvents(p: Player, events: Player.Events) {
+                if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) refreshLiked(p)
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
+                    session?.setMediaButtonPreferences(buttons(p))
+                }
+            }
+        })
+        refreshLiked(player)
+    }
+
+    /* ---------- Boutons en plus : j'aime et aléatoire ---------- */
+
+    private fun buttons(p: Player): List<CommandButton> = listOf(
+        CommandButton.Builder(if (p.shuffleModeEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+            .setDisplayName(if (p.shuffleModeEnabled) "Aléatoire activé" else "Lecture aléatoire")
+            .setSessionCommand(CMD_SHUFFLE)
+            .build(),
+        CommandButton.Builder(if (currentLiked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+            .setDisplayName(if (currentLiked) "Retirer des titres likés" else "J'aime")
+            .setSessionCommand(CMD_LIKE)
+            .build(),
+    )
+
+    private fun refreshLiked(p: Player) {
+        val id = p.currentMediaItem?.mediaId ?: return
+        scope.launch {
+            val liked = runCatching {
+                (application as MaMusiqueApp).api.areLiked(listOf(id)).firstOrNull()
+            }.getOrNull() ?: false
+            if (session?.player?.currentMediaItem?.mediaId == id) {
+                currentLiked = liked
+                session?.let { it.setMediaButtonPreferences(buttons(it.player)) }
+            }
+        }
+    }
+
+    private fun toggleLiked() {
+        val p = session?.player ?: return
+        val id = p.currentMediaItem?.mediaId ?: return
+        val next = !currentLiked
+        currentLiked = next
+        session?.setMediaButtonPreferences(buttons(p))
+        scope.launch {
+            val ok = runCatching { (application as MaMusiqueApp).api.setLiked(listOf(id), next) }.isSuccess
+            if (!ok && p.currentMediaItem?.mediaId == id) {
+                currentLiked = !next
+                session?.setMediaButtonPreferences(buttons(p))
+            }
+        }
     }
 
     /**
-     * Les MediaItem envoyés par l'interface peuvent arriver sans leur URI (elle n'est pas
-     * toujours transmise au service) : on la reconstruit à partir de l'id du titre.
+     * Lien entre la session et l'extérieur (appli, notification, Android Auto).
+     * - Les MediaItem envoyés par l'interface peuvent arriver sans leur URI : on la reconstruit
+     *   à partir de l'id du titre.
+     * - Android Auto parcourt [AutoLibrary] et demande de jouer ses éléments (`play|…`, `shuffle|…`)
+     *   ou une recherche vocale (« Ok Google, mets … sur MaMusique »).
      */
-    private object StreamUriCallback : MediaSession.Callback {
+    private inner class LibraryCallback : MediaLibrarySession.Callback {
+        private fun withUri(item: MediaItem) =
+            if (item.localConfiguration != null) item
+            else item.buildUpon().setUri(SbApi.streamUrl(item.mediaId)).setMimeType("audio/ogg").build()
+
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+            MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                        .add(CMD_LIKE).add(CMD_SHUFFLE).build(),
+                )
+                .build()
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                CMD_LIKE.customAction -> toggleLiked()
+                CMD_SHUFFLE.customAction -> session.player.shuffleModeEnabled = !session.player.shuffleModeEnabled
+                else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
-        ): ListenableFuture<MutableList<MediaItem>> =
-            Futures.immediateFuture(
-                mediaItems.map { item ->
-                    if (item.localConfiguration != null) item
-                    else item.buildUpon().setUri(SbApi.streamUrl(item.mediaId)).setMimeType("audio/ogg").build()
-                }.toMutableList(),
-            )
+        ): ListenableFuture<MutableList<MediaItem>> {
+            if (mediaItems.none { AutoLibrary.isAutoId(it.mediaId) || isSearch(it) }) {
+                return Futures.immediateFuture(mediaItems.map(::withUri).toMutableList())
+            }
+            return scope.future {
+                mediaItems.flatMap { item ->
+                    when {
+                        isSearch(item) -> library.playFromSearch(item.requestMetadata.searchQuery.orEmpty())
+                        AutoLibrary.isAutoId(item.mediaId) -> library.resolve(item.mediaId)?.let { (list, i) -> list.drop(i) } ?: emptyList()
+                        else -> listOf(withUri(item))
+                    }
+                }.toMutableList()
+            }
+        }
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val single = mediaItems.singleOrNull()
+            // Un titre ou « Lecture aléatoire » touché dans Android Auto : toute la liste part dans la file.
+            if (single != null && AutoLibrary.isAutoId(single.mediaId)) {
+                return scope.future {
+                    val (list, index) = library.resolve(single.mediaId)
+                        ?: throw IllegalStateException("Titre introuvable")
+                    if (single.mediaId.startsWith(AutoLibrary.SHUFFLE)) mediaSession.player.shuffleModeEnabled = false
+                    MediaSession.MediaItemsWithStartPosition(list, index, 0L)
+                }
+            }
+            if (single != null && isSearch(single)) {
+                return scope.future {
+                    val list = library.playFromSearch(single.requestMetadata.searchQuery.orEmpty())
+                    if (list.isEmpty()) throw IllegalStateException("Rien trouvé")
+                    MediaSession.MediaItemsWithStartPosition(list, 0, 0L)
+                }
+            }
+            return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+        }
+
+        /** Recherche vocale : un élément vide qui ne porte que la requête. */
+        private fun isSearch(item: MediaItem) = item.mediaId.isEmpty() && item.requestMetadata.searchQuery != null
+
+        /* ---------- Bibliothèque (Android Auto) ---------- */
+
+        private fun notLoggedIn() = SessionError(
+            SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED,
+            "Connecte-toi à MaMusique sur ton téléphone.",
+        )
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(
+            LibraryResult.ofItem(library.root(), LibraryParams.Builder().setExtras(library.rootExtras()).build()),
+        )
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(
+            if (mediaId == AutoLibrary.ROOT) LibraryResult.ofItem(library.root(), null)
+            else LibraryResult.ofError<MediaItem>(SessionError.ERROR_BAD_VALUE),
+        )
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            if (!library.loggedIn && parentId != AutoLibrary.ROOT) {
+                return Futures.immediateFuture(LibraryResult.ofError<ImmutableList<MediaItem>>(notLoggedIn()))
+            }
+            library.caller = browser.packageName
+            if (page == 0) library.forget(parentId)
+            return scope.future {
+                try {
+                    val all = library.children(parentId)
+                    LibraryResult.ofItemList(paged(all, page, pageSize), params)
+                } catch (e: Exception) {
+                    LibraryResult.ofError<ImmutableList<MediaItem>>(SessionError(SessionError.ERROR_IO, "Chargement impossible. Vérifie la connexion du téléphone."))
+                }
+            }
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<Void>> {
+            if (!library.loggedIn) return Futures.immediateFuture(LibraryResult.ofError<Void>(notLoggedIn()))
+            library.caller = browser.packageName
+            scope.launch {
+                val count = runCatching { library.children(AutoLibrary.SEARCH + query).size }.getOrDefault(0)
+                session.notifySearchResultChanged(browser, query, count, params)
+            }
+            return Futures.immediateFuture(LibraryResult.ofVoid())
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
+            try {
+                LibraryResult.ofItemList(paged(library.children(AutoLibrary.SEARCH + query), page, pageSize), params)
+            } catch (e: Exception) {
+                LibraryResult.ofError<ImmutableList<MediaItem>>(SessionError(SessionError.ERROR_IO, "Recherche impossible."))
+            }
+        }
+
+        private fun paged(all: List<MediaItem>, page: Int, pageSize: Int): List<MediaItem> {
+            if (pageSize <= 0 || pageSize == Int.MAX_VALUE) return all
+            val from = page.toLong() * pageSize
+            if (from >= all.size) return emptyList()
+            return all.subList(from.toInt(), minOf(all.size, from.toInt() + pageSize))
+        }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     /** Si l'utilisateur ferme l'app depuis les récents et que rien ne joue, on s'arrête. */
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -205,7 +430,13 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         session = null
+        scope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        val CMD_LIKE = SessionCommand("mamusique.LIKE", Bundle.EMPTY)
+        val CMD_SHUFFLE = SessionCommand("mamusique.SHUFFLE", Bundle.EMPTY)
     }
 }
 

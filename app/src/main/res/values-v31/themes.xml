@@ -2,6 +2,10 @@
     <!-- Écran de démarrage Android 12+ : le logo MaMusique (carré bleu #5AB8FF, note noire). -->
     <style name="Theme.MaMusique" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
+        <!-- Android Auto : couleurs de l'appli (bleu nuit, accent bleu pour la progression et les boutons). -->
+        <item name="android:colorPrimary">@color/bg</item>
+        <item name="android:colorPrimaryDark">@color/bg</item>
+        <item name="android:colorAccent">@color/accent</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowSplashScreenBackground">@color/bg</item>
