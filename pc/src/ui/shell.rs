@@ -487,15 +487,11 @@ impl App {
                 vol = v;
                 pl.set_volume(v);
             }
-            let vicon = if vol <= 0.001 { ph::SPEAKER_X } else if vol < 0.5 { ph::SPEAKER_LOW } else { ph::SPEAKER_HIGH };
-            if icon_button(ui, vicon, 32.0, 18.0, None, TEXT, false).clicked() {
-                let last: f32 = ui.data(|d| d.get_temp(egui::Id::new("last_vol"))).unwrap_or(0.8);
-                if vol > 0.001 {
-                    ui.data_mut(|d| d.insert_temp(egui::Id::new("last_vol"), vol));
-                    pl.set_volume(0.0);
-                } else {
-                    pl.set_volume(last.max(0.1));
-                }
+            let vr = ui.min_rect();
+            wheel_volume(ui, vr.expand2(vec2(0.0, 10.0)), &pl);
+            let vicon = volume_icon(vol);
+            if icon_button(ui, vicon, 32.0, 18.0, None, TEXT, false).on_hover_text("Couper le son").clicked() {
+                toggle_mute(ui, &pl);
             }
             if icon_button(ui, if self.full_player { ph::CORNERS_IN } else { ph::CORNERS_OUT }, 32.0, 18.0, None, TEXT, false).on_hover_text("Lecteur plein écran").clicked() {
                 self.full_player = !self.full_player;
@@ -613,6 +609,43 @@ impl App {
             ui.painter().text(pos2(cx, top + 12.0), Align2::CENTER_CENTER, "Lecture depuis", bold(12.0), ON_HEADER_MUTED);
             let g = galley(ui, &label_src, extrabold(14.0), TEXT, panel.width() * 0.5);
             ui.painter().galley(pos2(cx - g.size().x / 2.0, top + 22.0), g, TEXT);
+        }
+        // Volume : icône (couper le son) + curseur, molette de la souris dessus.
+        {
+            let slider = Rect::from_min_size(pos2(panel.right() - 84.0 - 16.0 - 140.0, top), vec2(140.0, 44.0));
+            let ib = Rect::from_min_size(pos2(slider.left() - 48.0, top), Vec2s::sq(44.0));
+            let ir = ui.interact(ib, ui.id().with("fp_mute"), Sense::click());
+            ui.painter().rect_filled(ib, CornerRadius::same(16), hover_bg(&ir));
+            let vol = pl.volume();
+            icon_char(ui, ib.center(), volume_icon(vol), 20.0, TEXT, false);
+            if ir.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if vol <= 0.001 { "Remettre le son" } else { "Couper le son" }).clicked() {
+                toggle_mute(ui, &pl);
+            }
+            let sr = ui.interact(slider, ui.id().with("fp_vol"), Sense::click_and_drag());
+            if let Some(p) = sr.interact_pointer_pos() {
+                if sr.dragged() || sr.is_pointer_button_down_on() {
+                    pl.set_volume(((p.x - slider.left() - 8.0) / (slider.width() - 16.0)).clamp(0.0, 1.0));
+                }
+            }
+            wheel_volume(ui, slider.union(ib), &pl);
+            if sr.has_focus() {
+                let (l, r) = ui.input(|i| (i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight)));
+                if l || r {
+                    pl.set_volume(pl.volume() + if r { 0.05 } else { -0.05 });
+                }
+            }
+            let v = pl.volume();
+            sr.widget_info(|| egui::WidgetInfo::slider(true, (v * 100.0).round() as f64, "Volume"));
+            let tr = Rect::from_min_size(pos2(slider.left() + 8.0, slider.center().y - 3.0), vec2(slider.width() - 16.0, 6.0));
+            ui.painter().rect_filled(tr, CornerRadius::same(3), TRACK);
+            let kx = tr.left() + tr.width() * v;
+            ui.painter().rect_filled(Rect::from_min_max(tr.min, pos2(kx, tr.bottom())), CornerRadius::same(3), ACCENT);
+            let grow = ui.ctx().animate_bool_with_time(ui.id().with("fp_vol_k"), sr.hovered() || sr.dragged(), 0.12);
+            let rad = 7.0 + 2.0 * grow;
+            ui.painter().circle(pos2(kx, tr.center().y), rad, HEADER, egui::Stroke::new(2.5, TEXT));
+            if sr.hovered() || sr.dragged() {
+                ui.painter().text(pos2(kx, slider.bottom() + 4.0), Align2::CENTER_TOP, format!("{} %", (v * 100.0).round()), semibold(12.0), ON_HEADER_MUTED);
+            }
         }
         let more = Rect::from_min_size(pos2(panel.right() - 84.0, top), Vec2s::sq(44.0));
         let mr = ui.interact(more, ui.id().with("fp_more"), Sense::click());
@@ -1144,4 +1177,38 @@ fn reduce_motion() -> bool {
     }
     #[allow(unreachable_code)]
     false
+}
+
+fn volume_icon(vol: f32) -> &'static str {
+    if vol <= 0.001 { ph::SPEAKER_X } else if vol < 0.5 { ph::SPEAKER_LOW } else { ph::SPEAKER_HIGH }
+}
+
+/// Couper / remettre le son (revient au volume d'avant).
+fn toggle_mute(ui: &Ui, pl: &crate::player::Player) {
+    let vol = pl.volume();
+    let last: f32 = ui.data(|d| d.get_temp(egui::Id::new("last_vol"))).unwrap_or(0.8);
+    if vol > 0.001 {
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("last_vol"), vol));
+        pl.set_volume(0.0);
+    } else {
+        pl.set_volume(last.max(0.1));
+    }
+}
+
+/// Molette de la souris au-dessus du volume : ±5 % par cran.
+fn wheel_volume(ui: &Ui, rect: Rect, pl: &crate::player::Player) {
+    if !ui.rect_contains_pointer(rect) {
+        return;
+    }
+    let step: f32 = ui.input(|i| {
+        i.events.iter().map(|e| match e {
+            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, .. } => 0.05 * delta.y,
+            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Page, delta, .. } => 0.2 * delta.y,
+            egui::Event::MouseWheel { delta, .. } => delta.y / 400.0,
+            _ => 0.0,
+        }).sum()
+    });
+    if step != 0.0 {
+        pl.set_volume((pl.volume() + step).clamp(0.0, 1.0));
+    }
 }
