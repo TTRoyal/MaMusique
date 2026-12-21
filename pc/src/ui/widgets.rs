@@ -240,3 +240,55 @@ pub fn app_logo_at(painter: &egui::Painter, r: Rect) {
     painter.rect_filled(Rect::from_min_max(p(14.0, 3.0), p(18.0, 7.0)), CornerRadius::ZERO, ON_ACCENT);
     painter.circle_filled(p(10.0, 17.0), 4.0 * k, ON_ACCENT);
 }
+
+/// Découpe « A & B feat. C » en morceaux : (texte, vrai si c'est un nom d'artiste).
+pub fn artist_segments(s: &str) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    for name in crate::api::split_artists(s) {
+        if let Some(i) = rest.find(&name) {
+            if i > 0 {
+                out.push((rest[..i].to_string(), false));
+            }
+            out.push((name.clone(), true));
+            rest = &rest[i + name.len()..];
+        }
+    }
+    if !rest.is_empty() {
+        out.push((rest.to_string(), false));
+    }
+    out
+}
+
+/// Noms d'artistes cliquables un par un (« A & B » : A et B sont deux liens).
+/// Renvoie la zone occupée et le nom cliqué.
+pub fn artist_links(ui: &Ui, id: egui::Id, pos: Pos2, text: &str, font: FontId, color: Color32, hot: Color32, max_w: f32) -> (Rect, Option<String>) {
+    let mut x = pos.x;
+    let right = pos.x + max_w;
+    let mut clicked = None;
+    let mut h: f32 = 0.0;
+    for (i, (piece, is_name)) in artist_segments(text).into_iter().enumerate() {
+        let room = right - x;
+        if room < 8.0 {
+            break;
+        }
+        let g = galley(ui, &piece, font.clone(), color, room);
+        let r = Rect::from_min_size(pos2(x, pos.y), g.size());
+        h = h.max(r.height());
+        if is_name {
+            let resp = ui.interact(r, id.with(i), Sense::click());
+            let c = if resp.hovered() { hot } else { color };
+            ui.painter().galley(r.min, galley(ui, &piece, font.clone(), c, room), c);
+            if resp.hovered() {
+                ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, c));
+            }
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                clicked = Some(piece.clone());
+            }
+        } else {
+            ui.painter().galley(r.min, g, color);
+        }
+        x = r.right();
+    }
+    (Rect::from_min_size(pos, vec2(x - pos.x, h)), clicked)
+}

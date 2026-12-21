@@ -359,11 +359,10 @@ impl App {
             let ty = art.bottom() + 16.0;
             let tw = w - 32.0 - 52.0;
             let tr = text_at(ui, pos2(card.left() + 16.0, ty), &cur.title, extrabold(18.0), TEXT, tw);
-            let ar = text_at(ui, pos2(card.left() + 16.0, tr.bottom() + 2.0), &cur.artist, regular(13.0), ON_HEADER_MUTED, tw);
-            let ar_resp = ui.interact(ar, ui.id().with("np_artist"), Sense::click());
-            if ar_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            let (_, picked) = artist_links(ui, ui.id().with("np_artist"), pos2(card.left() + 16.0, tr.bottom() + 2.0), &cur.artist, regular(13.0), ON_HEADER_MUTED, TEXT, tw);
+            if let Some(n) = picked {
                 let c = cur.clone();
-                self.open_track_artist(&c);
+                self.open_artist_of(&c, &n);
             }
             let heart = Rect::from_center_size(pos2(card.right() - 36.0, ty + 20.0), vec2(40.0, 40.0));
             let liked = self.is_liked(&cur.id);
@@ -449,10 +448,11 @@ impl App {
                     self.open(Screen::Album(aid, None));
                 }
             }
-            let ar = text_at(ui, pos2(art.right() + 14.0, tr.bottom() + 3.0), &t.artist, regular(12.5), ON_HEADER_MUTED, tw);
-            if ui.interact(ar, ui.id().with("bar_artist"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            let (ar, picked) = artist_links(ui, ui.id().with("bar_artist"), pos2(art.right() + 14.0, tr.bottom() + 3.0), &t.artist, regular(12.5), ON_HEADER_MUTED, TEXT, tw);
+            if let Some(n) = picked {
                 let c = t.clone();
-                self.open_track_artist(&c);
+                self.full_player = false;
+                self.open_artist_of(&c, &n);
             }
             let liked = self.is_liked(&t.id);
             let hx = art.right() + 14.0 + tw.min(tr.width().max(ar.width())) + 22.0;
@@ -618,15 +618,24 @@ impl App {
         icon_char(ui, more.center(), ph::DOTS_THREE, 22.0, TEXT, false);
         let mr = mr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Plus d'options");
         let mut go: Option<u8> = None;
+        let mut go_name: Option<String> = None;
         egui::Popup::menu(&mr).show(|ui| {
             ui.set_min_width(200.0);
             if cur.album_id.is_some() && ui.button("Aller à l'album").clicked() {
                 go = Some(1);
             }
-            if ui.button("Aller à l'artiste").clicked() {
-                go = Some(2);
+            let names = crate::api::split_artists(&cur.artist);
+            for n in &names {
+                let label = if names.len() > 1 { format!("Aller à {n}") } else { "Aller à l'artiste".to_string() };
+                if ui.button(label).clicked() {
+                    go_name = Some(n.clone());
+                }
             }
         });
+        if let Some(n) = go_name {
+            self.full_player = false;
+            self.open_artist_of(&cur, &n);
+        }
         match go {
             Some(1) => {
                 self.full_player = false;
@@ -676,16 +685,10 @@ impl App {
         let tg_h = title_g.size().y;
         ui.painter().galley(pos2(x, y), title_g, TEXT);
         y += tg_h + 10.0;
-        let ag = galley(ui, &cur.artist, semibold(20.0), ON_HEADER_MUTED, text_w);
-        let ar = Rect::from_min_size(pos2(x, y), ag.size());
-        let arr = ui.interact(ar, ui.id().with("fp_artist"), Sense::click());
-        ui.painter().galley(ar.min, ag, ON_HEADER_MUTED);
-        if arr.hovered() {
-            ui.painter().hline(ar.x_range(), ar.bottom(), egui::Stroke::new(1.0, ON_HEADER_MUTED));
-        }
-        if arr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        let (_, picked) = artist_links(ui, ui.id().with("fp_artist"), pos2(x, y), &cur.artist, semibold(20.0), ON_HEADER_MUTED, TEXT, text_w);
+        if let Some(n) = picked {
             self.full_player = false;
-            self.open_track_artist(&cur);
+            self.open_artist_of(&cur, &n);
         }
         y += 26.0;
         if let Some(q) = &quality {
@@ -931,38 +934,6 @@ impl App {
             }
             if let Some(a) = action {
                 a(self);
-            }
-        }
-        if let Some(names) = self.artist_choice.clone() {
-            let mut pick: Option<String> = None;
-            let mut close = false;
-            let resp = egui::Modal::new(egui::Id::new("artist_choice")).frame(card_frame(SURFACE, 24, 24)).show(&ctx, |ui| {
-                ui.set_width(360.0);
-                ui.label(egui::RichText::new("Quel artiste ?").font(extrabold(20.0)));
-                ui.add_space(12.0);
-                for n in &names {
-                    let (r, resp) = hover_row(ui, 56.0, 14, false);
-                    let av = Rect::from_min_size(pos2(r.left() + 8.0, r.top() + 8.0), Vec2s::sq(40.0));
-                    avatar_at(ui, &self.images, av, None, &format!("name:{n}"), n);
-                    text_at(ui, pos2(av.right() + 12.0, r.center().y - 9.0), n, bold(15.0), TEXT, r.width() - 70.0);
-                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        pick = Some(n.clone());
-                    }
-                }
-                ui.add_space(10.0);
-                if pill_button(ui, "Annuler", 140.0, false, true).clicked() {
-                    close = true;
-                }
-            });
-            if resp.should_close() {
-                close = true;
-            }
-            if let Some(n) = pick {
-                self.artist_choice = None;
-                self.full_player = false;
-                self.open_artist_name(&n);
-            } else if close {
-                self.artist_choice = None;
             }
         }
         if let Some(text) = self.debug_text.clone() {

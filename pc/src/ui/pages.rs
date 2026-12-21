@@ -28,7 +28,7 @@ enum RowAction {
     AddTo(Playlist),
     NewPlaylist,
     GoAlbum(String),
-    GoArtist,
+    GoArtist(String),
     RemoveFromPlaylist(String),
 }
 
@@ -890,22 +890,11 @@ impl App {
             let tw = r.right() - x - right_w - album_w - 12.0;
             text_at(ui, pos2(x, r.top() + 11.0), &t.title, bold(14.5), if is_cur { ACCENT } else { TEXT }, tw);
             // Nom d'artiste et d'album cliquables (comme des liens).
-            let ag = galley(ui, &t.artist, regular(13.0), MUTED, tw);
-            let ar = Rect::from_min_size(pos2(x, r.top() + 32.0), ag.size());
             let mut link_hit = false;
-            if !t.artist.is_empty() {
-                let lr = ui.interact(ar, ui.id().with(("artist-link", label_src, i)), Sense::click());
-                let hot = lr.hovered();
-                ui.painter().galley(ar.min, galley(ui, &t.artist, regular(13.0), if hot { TEXT } else { MUTED }, tw), if hot { TEXT } else { MUTED });
-                if hot {
-                    ui.painter().hline(ar.x_range(), ar.bottom(), egui::Stroke::new(1.0, TEXT));
-                }
-                if lr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    action = Some((i, RowAction::GoArtist));
-                    link_hit = true;
-                }
-            } else {
-                ui.painter().galley(ar.min, ag, MUTED);
+            let (_, picked) = artist_links(ui, ui.id().with(("artist-link", label_src, i)), pos2(x, r.top() + 32.0), &t.artist, regular(13.0), MUTED, TEXT, tw);
+            if let Some(n) = picked {
+                action = Some((i, RowAction::GoArtist(n)));
+                link_hit = true;
             }
             if album_w > 0.0 {
                 if let Some(al) = &t.album {
@@ -985,9 +974,11 @@ impl App {
                         ui.close();
                     }
                 }
-                if !t.artist.is_empty() {
-                    if ui.button("Aller à l'artiste").clicked() {
-                        *action = Some((i, RowAction::GoArtist));
+                let names = crate::api::split_artists(&t.artist);
+                for n in &names {
+                    let label = if names.len() > 1 { format!("Aller à {n}") } else { "Aller à l'artiste".to_string() };
+                    if ui.button(label).clicked() {
+                        *action = Some((i, RowAction::GoArtist(n.clone())));
                         ui.close();
                     }
                 }
@@ -1014,7 +1005,7 @@ impl App {
                 RowAction::AddTo(p) => self.add_to_playlist(&p, vec![t.id]),
                 RowAction::NewPlaylist => self.dialog = Some(NameDialog::Create { text: String::new(), add: vec![t.id] }),
                 RowAction::GoAlbum(id) => self.open(Screen::Album(id, None)),
-                RowAction::GoArtist => self.open_track_artist(&t),
+                RowAction::GoArtist(n) => self.open_artist_of(&t, &n),
                 RowAction::RemoveFromPlaylist(pid) => self.remove_from_playlist(pid, t.id),
             }
         }
