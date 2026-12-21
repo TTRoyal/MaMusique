@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -121,9 +123,30 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
         }
     }
 
+    // Glisser vers le bas ferme le lecteur : il suit le doigt, puis se ferme (assez loin ou
+    // assez vite) ou revient en place. La barre de progression garde ses propres gestes.
+    val dragY = remember { androidx.compose.animation.core.Animatable(0f) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val closeDistance = with(density) { 140.dp.toPx() }
+    val dragState = androidx.compose.foundation.gestures.rememberDraggableState { d ->
+        scope.launch { dragY.snapTo((dragY.value + d).coerceAtLeast(0f)) }
+    }
     Column(
         Modifier
             .fillMaxSize()
+            .offset { androidx.compose.ui.unit.IntOffset(0, dragY.value.toInt()) }
+            .draggable(
+                dragState,
+                androidx.compose.foundation.gestures.Orientation.Vertical,
+                onDragStopped = { velocity ->
+                    if (dragY.value > closeDistance || velocity > 1800f) {
+                        dragY.animateTo(dragY.value + 2000f, androidx.compose.animation.core.tween(180))
+                        onClose()
+                    } else {
+                        dragY.animateTo(0f, androidx.compose.animation.core.spring())
+                    }
+                },
+            )
             .background(bg)
             .statusBarsPadding()
             .navigationBarsPadding()
