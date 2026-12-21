@@ -25,14 +25,15 @@ suspend fun loadMix(
     val ta = async { topArtistIds ?: runCatching { api.topArtists().map { it.id } }.getOrDefault(emptyList()) }
     val rc = async { recent ?: runCatching { api.recentlyPlayed() }.getOrDefault(emptyList()) }
     val seedTracks = tt.await().map { it.id }.ifEmpty { rc.await().map { it.id } }.distinct()
-    val recs = runCatching { api.recommendations(seedTracks, ta.await()) }.getOrDefault(emptyList())
+    // Les titres « Je n'aime pas » ne reviennent jamais dans le mix.
+    val recs = com.ttroyal.mamusique.api.Dislikes.filter(runCatching { api.recommendations(seedTracks, ta.await()) }.getOrDefault(emptyList()))
     val mix = if (recs.isNotEmpty()) Mix(recs, fromApi = true) else {
         // Même mélange toute la journée, nouveau mélange le lendemain.
         var pool = (tt.await() + rc.await()).filter { it.id.isNotEmpty() }.distinctBy { it.id }
         // Rien dans tes tops ni ton historique : on part de tes titres likés.
         if (pool.size < 10) pool = (pool + runCatching { api.likedTracks() }.getOrDefault(emptyList()))
             .filter { it.id.isNotEmpty() }.distinctBy { it.id }
-        Mix(pool.shuffled(Random(LocalDate.now().toEpochDay())).take(30), fromApi = false, note = api.lastRecommendationError)
+        Mix(com.ttroyal.mamusique.api.Dislikes.filter(pool).shuffled(Random(LocalDate.now().toEpochDay())).take(30), fromApi = false, note = api.lastRecommendationError)
     }
     PageCache.put("mix", mix)
     mix

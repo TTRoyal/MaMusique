@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import com.ttroyal.mamusique.ui.components.LocalTrackActions
@@ -237,6 +239,28 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 IconButton(onClick = { actions.open(track, null) }) {
                     Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Ajouter à une playlist", tint = AppColors.Text)
                 }
+            }
+            // « Je n'aime pas » : pouce vers le bas, à gauche du cœur (même règle que sur PC).
+            val disliked by com.ttroyal.mamusique.api.Dislikes.ids.collectAsState()
+            val isDisliked = track.id in disliked
+            IconButton(onClick = {
+                val next = !isDisliked
+                com.ttroyal.mamusique.api.Dislikes.set(track.id, next)
+                if (next) {
+                    if (liked == true) {
+                        liked = false
+                        scope.launch { runCatching { api.setLiked(listOf(track.id), false) }.onSuccess { PageCache.refresh("liked") } }
+                    }
+                    PageCache.refresh("mix", "home")
+                    Toast.makeText(context, "Tu ne verras plus ce titre dans ton mix", Toast.LENGTH_SHORT).show()
+                    if (state.hasNext) player.next()
+                }
+            }) {
+                Icon(
+                    if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                    if (isDisliked) "Annuler « Je n'aime pas »" else "Je n'aime pas",
+                    tint = if (isDisliked) AppColors.Accent else AppColors.Text,
+                )
             }
             liked?.let { isLiked ->
                 IconButton(onClick = {
