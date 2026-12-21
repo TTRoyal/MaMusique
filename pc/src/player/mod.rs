@@ -1,0 +1,392 @@
+//! File de lecture : ordre, aléatoire, répétition, préchargement, reprise au redémarrage.
+
+pub mod audio;
+pub mod cache;
+
+use crate::api::Api;
+use crate::api::models::Track;
+use audio::Engine;
+use cache::StreamCache;
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Queue {
+    pub tracks: Vec<Track>,
+    /// Ordre de lecture (indices dans `tracks`).
+    pub order: Vec<usize>,
+    /// Position dans `order`.
+    pub pos: usize,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    pub label: String,
+}
+
+impl Queue {
+    pub fn current(&self) -> Option<&Track> {
+        self.order.get(self.pos).and_then(|i| self.tracks.get(*i))
+    }
+    pub fn up_next(&self) -> Vec<(usize, &Track)> {
+        self.order.iter().enumerate().skip(self.pos + 1).filter_map(|(p, i)| self.tracks.get(*i).map(|t| (p, t))).collect()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    queue: Queue,
+    position: f64,
+    volume: f32,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum Status {
+    Idle,
+    Loading,
+    Ready,
+    Error(String),
+}
+
+pub struct Player {
+    pub api: Arc<Api>,
+    engine: Arc<Engine>,
+    cache: Arc<StreamCache>,
+    pub queue: Mutex<Queue>,
+    pub status: Mutex<Status>,
+    volume: Mutex<f32>,
+    load_gen: AtomicU64,
+    last_save: Mutex<Instant>,
+    history: Mutex<Vec<Track>>,
+}
+
+fn shuffled_order(n: usize, first: usize) -> Vec<usize> {
+    let mut rest: Vec<usize> = (0..n).filter(|i| *i != first).collect();
+    let mut seed = crate::auth::now() ^ 0x9E37_79B9_7F4A_7C15;
+    for i in (1..rest.len()).rev() {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        rest.swap(i, (seed % (i as u64 + 1)) as usize);
+    }
+    let mut o = vec![first];
+    o.extend(rest);
+    o
+}
+
+impl Player {
+    pub fn new(api: Arc<Api>, resume_playing: bool) -> Arc<Self> {
+        let saved: Option<Saved> = crate::store::read_json("playback.json");
+        let volume = saved.as_ref().map(|s| s.volume).unwrap_or(0.8);
+        let p = Arc::new(Player {
+            api,
+            engine: Engine::new(volume),
+            cache: Arc::new(StreamCache::new()),
+            queue: Mutex::new(Queue::default()),
+            status: Mutex::new(Status::Idle),
+            volume: Mutex::new(volume),
+            load_gen: AtomicU64::new(0),
+            last_save: Mutex::new(Instant::now()),
+            history: Mutex::new(crate::store::read_json("history.json").unwrap_or_default()),
+        });
+        // Reprend le dernier titre (en pause) là où il en était.
+        if let Some(s) = saved {
+            if s.queue.current().is_some() {
+                *p.queue.lock().unwrap() = s.queue;
+                p.load_current(s.position, resume_playing);
+            }
+        }
+        p
+    }
+
+    pub fn current(&self) -> Option<Track> {
+        self.queue.lock().unwrap().current().cloned()
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.engine.is_playing()
+    }
+
+    pub fn position(&self) -> f64 {
+        self.engine.position()
+    }
+
+    /// Durée : celle de l'API, sinon celle du décodage terminé.
+    pub fn duration(&self) -> f64 {
+        let (dec, done) = self.engine.decoded();
+        if done && dec > 1.0 && self.engine.source_error().is_none() {
+            return dec;
+        }
+        self.current().and_then(|t| t.duration).unwrap_or(dec).max(dec)
+    }
+
+    pub fn volume(&self) -> f32 {
+        *self.volume.lock().unwrap()
+    }
+
+    pub fn set_volume(&self, v: f32) {
+        *self.volume.lock().unwrap() = v.clamp(0.0, 1.0);
+        self.engine.set_volume(v);
+    }
+
+    pub fn history(&self) -> Vec<Track> {
+        self.history.lock().unwrap().clone()
+    }
+
+    pub fn play_queue(self: &Arc<Self>, tracks: Vec<Track>, index: usize, label: &str) {
+        if tracks.is_empty() {
+            return;
+        }
+        let index = index.min(tracks.len() - 1);
+        {
+            let mut q = self.queue.lock().unwrap();
+            let n = tracks.len();
+            q.order = if q.shuffle { shuffled_order(n, index) } else { (0..n).collect() };
+            q.pos = if q.shuffle { 0 } else { index };
+            q.tracks = tracks;
+            q.label = label.to_string();
+        }
+        self.load_current(0.0, true);
+    }
+
+    /// Joue un titre seul, ou l'ajoute après le titre en cours.
+    pub fn play_next(self: &Arc<Self>, t: Track) {
+        let mut q = self.queue.lock().unwrap();
+        if q.current().is_none() {
+            drop(q);
+            self.play_queue(vec![t], 0, "");
+            return;
+        }
+        q.tracks.push(t);
+        let idx = q.tracks.len() - 1;
+        let at = q.pos + 1;
+        q.order.insert(at, idx);
+        drop(q);
+        self.save(true);
+    }
+
+    pub fn enqueue(self: &Arc<Self>, t: Track) {
+        let mut q = self.queue.lock().unwrap();
+        if q.current().is_none() {
+            drop(q);
+            self.play_queue(vec![t], 0, "");
+            return;
+        }
+        q.tracks.push(t);
+        let idx = q.tracks.len() - 1;
+        q.order.push(idx);
+        drop(q);
+        self.save(true);
+    }
+
+    pub fn jump_to(self: &Arc<Self>, order_pos: usize) {
+        {
+            let mut q = self.queue.lock().unwrap();
+            if order_pos >= q.order.len() {
+                return;
+            }
+            q.pos = order_pos;
+        }
+        self.load_current(0.0, true);
+    }
+
+    pub fn remove_from_queue(&self, order_pos: usize) {
+        let mut q = self.queue.lock().unwrap();
+        if order_pos > q.pos && order_pos < q.order.len() {
+            q.order.remove(order_pos);
+        }
+    }
+
+    pub fn toggle(self: &Arc<Self>) {
+        if self.current().is_none() {
+            return;
+        }
+        if matches!(*self.status.lock().unwrap(), Status::Error(_)) {
+            let pos = self.position();
+            self.load_current(pos, true);
+            return;
+        }
+        let on = !self.engine.is_playing();
+        if on && self.engine.decoded().1 && self.position() >= self.duration() - 0.05 {
+            self.engine.seek(0.0);
+        }
+        self.engine.set_playing(on);
+        self.save(true);
+    }
+
+    pub fn seek(&self, secs: f64) {
+        self.engine.seek(secs);
+    }
+
+    pub fn next(self: &Arc<Self>) {
+        self.advance(true);
+    }
+
+    pub fn previous(self: &Arc<Self>) {
+        if self.position() > 3.0 {
+            self.engine.seek(0.0);
+            return;
+        }
+        {
+            let mut q = self.queue.lock().unwrap();
+            if q.pos == 0 {
+                drop(q);
+                self.engine.seek(0.0);
+                return;
+            }
+            q.pos -= 1;
+        }
+        self.load_current(0.0, true);
+    }
+
+    fn advance(self: &Arc<Self>, manual: bool) {
+        {
+            let mut q = self.queue.lock().unwrap();
+            if q.order.is_empty() {
+                return;
+            }
+            if !manual && q.repeat == Repeat::One {
+                drop(q);
+                self.engine.seek(0.0);
+                self.engine.set_playing(true);
+                return;
+            }
+            if q.pos + 1 < q.order.len() {
+                q.pos += 1;
+            } else if q.repeat == Repeat::All || manual {
+                if q.repeat != Repeat::All && manual {
+                    // Fin de la file : on s'arrête sur le dernier titre.
+                    drop(q);
+                    self.engine.seek(0.0);
+                    self.engine.set_playing(false);
+                    return;
+                }
+                if q.shuffle {
+                    let n = q.tracks.len();
+                    q.order = shuffled_order(n, (crate::auth::now() as usize) % n.max(1));
+                }
+                q.pos = 0;
+            } else {
+                drop(q);
+                self.engine.set_playing(false);
+                self.save(true);
+                return;
+            }
+        }
+        self.load_current(0.0, true);
+    }
+
+    pub fn toggle_shuffle(&self) {
+        let mut q = self.queue.lock().unwrap();
+        q.shuffle = !q.shuffle;
+        let n = q.tracks.len();
+        if n == 0 {
+            return;
+        }
+        let cur = q.order.get(q.pos).copied().unwrap_or(0);
+        if q.shuffle {
+            q.order = shuffled_order(n, cur);
+            q.pos = 0;
+        } else {
+            q.order = (0..n).collect();
+            q.pos = cur;
+        }
+    }
+
+    pub fn cycle_repeat(&self) {
+        let mut q = self.queue.lock().unwrap();
+        q.repeat = match q.repeat {
+            Repeat::Off => Repeat::All,
+            Repeat::All => Repeat::One,
+            Repeat::One => Repeat::Off,
+        };
+    }
+
+    fn load_current(self: &Arc<Self>, start: f64, autoplay: bool) {
+        let Some(track) = self.current() else { return };
+        let generation = self.load_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        *self.status.lock().unwrap() = Status::Loading;
+        self.engine.stop();
+        if autoplay {
+            self.push_history(&track);
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let res = me.cache.get(&me.api, &track.id);
+            if me.load_gen.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            match res {
+                Ok(file) => {
+                    me.engine.load(file, start, autoplay);
+                    *me.status.lock().unwrap() = Status::Ready;
+                    me.save(true);
+                    me.prefetch_next();
+                }
+                Err(e) => *me.status.lock().unwrap() = Status::Error(e),
+            }
+        });
+    }
+
+    fn prefetch_next(self: &Arc<Self>) {
+        let next = {
+            let q = self.queue.lock().unwrap();
+            q.order.get(q.pos + 1).and_then(|i| q.tracks.get(*i)).cloned()
+        };
+        if let Some(t) = next {
+            if self.cache.cached(&t.id).is_none() {
+                let me = self.clone();
+                std::thread::spawn(move || {
+                    let _ = me.cache.get(&me.api, &t.id);
+                });
+            }
+        }
+    }
+
+    fn push_history(&self, t: &Track) {
+        let mut h = self.history.lock().unwrap();
+        h.retain(|x| x.id != t.id);
+        h.insert(0, t.clone());
+        h.truncate(100);
+        crate::store::write_json("history.json", &*h);
+    }
+
+    /// À appeler à chaque image : enchaîne les titres, signale les erreurs, sauvegarde.
+    pub fn tick(self: &Arc<Self>) {
+        if self.engine.take_ended() {
+            self.advance(false);
+        }
+        if let Some(e) = self.engine.source_error() {
+            let mut s = self.status.lock().unwrap();
+            if *s == Status::Ready {
+                *s = Status::Error(format!("Fichier audio illisible : {e}"));
+            }
+        }
+        self.save(false);
+    }
+
+    pub fn save(&self, force: bool) {
+        {
+            let mut last = self.last_save.lock().unwrap();
+            if !force && last.elapsed().as_secs() < 5 {
+                return;
+            }
+            *last = Instant::now();
+        }
+        let s = Saved { queue: self.queue.lock().unwrap().clone(), position: self.position(), volume: self.volume() };
+        crate::store::write_json("playback.json", &s);
+    }
+
+    pub fn shutdown(&self) {
+        self.save(true);
+        self.engine.set_playing(false);
+    }
+}

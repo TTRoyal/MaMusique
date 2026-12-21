@@ -1,0 +1,504 @@
+//! État de l'app : navigation, bibliothèque, actions (aimer, playlists…).
+
+use super::load::Load;
+use super::theme;
+use crate::api::Api;
+use crate::api::models::*;
+use crate::player::Player;
+use crate::update::Updater;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, PartialEq)]
+pub enum Screen {
+    Home,
+    Search,
+    Album(String, Option<Album>),
+    Artist(String, Option<Artist>),
+    Playlist(String, Option<Playlist>),
+    Liked,
+    Recent,
+    Mix,
+}
+
+pub struct HomeData {
+    pub releases: Vec<Album>,
+    pub recent: Vec<Track>,
+    pub top_artists: Vec<Artist>,
+    pub mix: Vec<Track>,
+    pub mix_from_api: bool,
+    pub related_to: Option<Artist>,
+    pub related: Vec<Artist>,
+}
+
+pub struct SearchData {
+    pub results: SearchResults,
+    pub playlists: Vec<Playlist>,
+}
+
+pub enum NameDialog {
+    Create { text: String, add: Vec<String> },
+    Rename { id: String, text: String },
+    ConfirmDelete { id: String, name: String },
+}
+
+pub struct App {
+    pub api: Arc<Api>,
+    pub player: Arc<Player>,
+    pub images: Arc<crate::images::Images>,
+    pub updater: Arc<Updater>,
+
+    pub logged_in: bool,
+    pub login_busy: Arc<std::sync::atomic::AtomicBool>,
+    pub login_error: Arc<Mutex<Option<String>>>,
+    pub login_done: Arc<std::sync::atomic::AtomicBool>,
+    pub client_id_input: String,
+
+    pub screen: Screen,
+    pub back: Vec<Screen>,
+    pub forward: Vec<Screen>,
+    pub scroll_to_top: bool,
+
+    pub user: Option<Load<User>>,
+    pub playlists: Option<Load<Vec<Playlist>>>,
+    pub saved_albums: Option<Load<Vec<Album>>>,
+    pub followed: Option<Load<Vec<Artist>>>,
+    pub liked: Arc<Mutex<HashSet<String>>>,
+    pub liked_tracks: Option<Load<Vec<Track>>>,
+    pub saved_album_ids: Arc<Mutex<HashSet<String>>>,
+
+    pub home: Option<Load<HomeData>>,
+    pub albums: HashMap<String, Load<AlbumPage>>,
+    pub artists: HashMap<String, Load<ArtistPage>>,
+    pub playlist_pages: HashMap<String, Load<PlaylistPage>>,
+    pub recent: Option<Load<Vec<Track>>>,
+    pub mix: Option<Load<Vec<Track>>>,
+
+    pub search_q: String,
+    pub search_edited: Option<Instant>,
+    pub search: Option<(String, Load<SearchData>)>,
+    pub search_filter: usize,
+    pub focus_search: bool,
+
+    pub home_filter: usize,
+    pub lib_tab: usize,
+    pub show_queue: bool,
+    pub full_player: bool,
+    pub settings_open: bool,
+    pub gh_token_input: String,
+    pub dialog: Option<NameDialog>,
+    pub toast: Arc<Mutex<Option<(String, Instant)>>>,
+    pub ctx: egui::Context,
+    pub pending_playlists_reload: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub pending_album_reload: Option<Arc<Mutex<Option<Load<Vec<Album>>>>>>,
+    pub go_back_later: bool,
+    pub go_forward_later: bool,
+    pub search_later: bool,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context, api: Arc<Api>, player: Arc<Player>, images: Arc<crate::images::Images>, updater: Arc<Updater>) -> Self {
+        let logged_in = api.auth.logged_in();
+        let show_queue = crate::store::settings().get_bool("show_queue").unwrap_or(true);
+        let mut app = App {
+            api,
+            player,
+            images,
+            updater,
+            logged_in,
+            login_busy: Default::default(),
+            login_error: Default::default(),
+            login_done: Default::default(),
+            client_id_input: crate::store::settings().get_str("client_id").unwrap_or_default(),
+            screen: Screen::Home,
+            back: vec![],
+            forward: vec![],
+            scroll_to_top: false,
+            user: None,
+            playlists: None,
+            saved_albums: None,
+            followed: None,
+            liked: Default::default(),
+            liked_tracks: None,
+            saved_album_ids: Default::default(),
+            home: None,
+            albums: HashMap::new(),
+            artists: HashMap::new(),
+            playlist_pages: HashMap::new(),
+            recent: None,
+            mix: None,
+            search_q: String::new(),
+            search_edited: None,
+            search: None,
+            search_filter: 0,
+            focus_search: false,
+            home_filter: 0,
+            lib_tab: 0,
+            show_queue,
+            full_player: false,
+            settings_open: false,
+            gh_token_input: String::new(),
+            dialog: None,
+            toast: Default::default(),
+            ctx: ctx.clone(),
+            pending_playlists_reload: None,
+            pending_album_reload: None,
+            go_back_later: false,
+            go_forward_later: false,
+            search_later: false,
+        };
+        if logged_in {
+            app.load_library();
+        }
+        app
+    }
+
+    pub fn toast(&self, msg: impl Into<String>) {
+        *self.toast.lock().unwrap() = Some((msg.into(), Instant::now()));
+        self.ctx.request_repaint();
+    }
+
+    fn toast_handle(&self) -> (Arc<Mutex<Option<(String, Instant)>>>, egui::Context) {
+        (self.toast.clone(), self.ctx.clone())
+    }
+
+    /* ---------- Navigation ---------- */
+
+    pub fn open(&mut self, s: Screen) {
+        if s == self.screen {
+            self.scroll_to_top = true;
+            return;
+        }
+        let old = std::mem::replace(&mut self.screen, s);
+        self.back.push(old);
+        if self.back.len() > 50 {
+            self.back.remove(0);
+        }
+        self.forward.clear();
+        self.scroll_to_top = true;
+        self.full_player = false;
+    }
+
+    pub fn go_back(&mut self) {
+        if let Some(s) = self.back.pop() {
+            let cur = std::mem::replace(&mut self.screen, s);
+            self.forward.push(cur);
+            self.scroll_to_top = true;
+        }
+    }
+
+    pub fn go_forward(&mut self) {
+        if let Some(s) = self.forward.pop() {
+            let cur = std::mem::replace(&mut self.screen, s);
+            self.back.push(cur);
+            self.scroll_to_top = true;
+        }
+    }
+
+    /* ---------- Bibliothèque ---------- */
+
+    pub fn load_library(&mut self) {
+        let ctx = self.ctx.clone();
+        let api = self.api.clone();
+        self.user = Some(Load::spawn(&ctx, move || api.me().map_err(|e| e.message)));
+        self.reload_playlists();
+        let api = self.api.clone();
+        let ids = self.saved_album_ids.clone();
+        self.saved_albums = Some(Load::spawn(&ctx, move || {
+            let l = api.saved_albums().map_err(|e| e.message)?;
+            *ids.lock().unwrap() = l.iter().map(|a| a.id.clone()).collect();
+            Ok(l)
+        }));
+        let api = self.api.clone();
+        self.followed = Some(Load::spawn(&ctx, move || api.followed_artists().map_err(|e| e.message)));
+        self.reload_liked();
+    }
+
+    pub fn reload_playlists(&mut self) {
+        let api = self.api.clone();
+        self.playlists = Some(Load::spawn(&self.ctx, move || api.my_playlists().map_err(|e| e.message)));
+    }
+
+    pub fn reload_liked(&mut self) {
+        let api = self.api.clone();
+        let liked = self.liked.clone();
+        self.liked_tracks = Some(Load::spawn(&self.ctx, move || {
+            let l = api.liked_tracks().map_err(|e| e.message)?;
+            *liked.lock().unwrap() = l.iter().map(|t| t.id.clone()).collect();
+            Ok(l)
+        }));
+    }
+
+    pub fn my_playlists(&self) -> Vec<Playlist> {
+        self.playlists.as_ref().and_then(|l| l.get()).and_then(|r| r.as_ref().as_ref().ok().cloned()).unwrap_or_default()
+    }
+
+    pub fn is_liked(&self, id: &str) -> bool {
+        self.liked.lock().unwrap().contains(id)
+    }
+
+    pub fn toggle_like(&mut self, t: &Track) {
+        let like = !self.is_liked(&t.id);
+        {
+            let mut l = self.liked.lock().unwrap();
+            if like {
+                l.insert(t.id.clone());
+            } else {
+                l.remove(&t.id);
+            }
+        }
+        let api = self.api.clone();
+        let liked = self.liked.clone();
+        let id = t.id.clone();
+        let (toast, ctx) = self.toast_handle();
+        std::thread::spawn(move || {
+            let r = api.set_liked(std::slice::from_ref(&id), like);
+            let msg = match r {
+                Ok(()) => if like { "Ajouté aux titres likés" } else { "Retiré des titres likés" }.to_string(),
+                Err(e) => {
+                    let mut l = liked.lock().unwrap();
+                    if like {
+                        l.remove(&id);
+                    } else {
+                        l.insert(id.clone());
+                    }
+                    format!("Impossible : {}", e.message.lines().next().unwrap_or(""))
+                }
+            };
+            *toast.lock().unwrap() = Some((msg, Instant::now()));
+            ctx.request_repaint();
+        });
+        // La liste « Titres likés » sera rechargée à la prochaine ouverture.
+        if let Screen::Liked = self.screen {
+        } else {
+            self.liked_tracks = None;
+        }
+    }
+
+    pub fn is_album_saved(&self, id: &str) -> bool {
+        self.saved_album_ids.lock().unwrap().contains(id)
+    }
+
+    pub fn toggle_album_saved(&mut self, a: &Album) {
+        let save = !self.is_album_saved(&a.id);
+        {
+            let mut s = self.saved_album_ids.lock().unwrap();
+            if save {
+                s.insert(a.id.clone());
+            } else {
+                s.remove(&a.id);
+            }
+        }
+        let api = self.api.clone();
+        let ids = self.saved_album_ids.clone();
+        let id = a.id.clone();
+        let (toast, ctx) = self.toast_handle();
+        let ctx2 = self.ctx.clone();
+        let api2 = self.api.clone();
+        let reload = Arc::new(Mutex::new(None::<Load<Vec<Album>>>));
+        let reload2 = reload.clone();
+        std::thread::spawn(move || {
+            let msg = match api.set_album_saved(&id, save) {
+                Ok(()) => {
+                    *reload2.lock().unwrap() = Some(Load::spawn(&ctx2, move || api2.saved_albums().map_err(|e| e.message)));
+                    if save { "Album ajouté à ta bibliothèque" } else { "Album retiré de ta bibliothèque" }.to_string()
+                }
+                Err(e) => {
+                    let mut s = ids.lock().unwrap();
+                    if save {
+                        s.remove(&id);
+                    } else {
+                        s.insert(id.clone());
+                    }
+                    format!("Impossible : {}", e.message.lines().next().unwrap_or(""))
+                }
+            };
+            *toast.lock().unwrap() = Some((msg, Instant::now()));
+            ctx.request_repaint();
+        });
+        self.pending_album_reload = Some(reload);
+    }
+
+    pub fn add_to_playlist(&mut self, playlist: &Playlist, ids: Vec<String>) {
+        let api = self.api.clone();
+        let pid = playlist.id.clone();
+        let name = playlist.name.clone();
+        let (toast, ctx) = self.toast_handle();
+        self.playlist_pages.remove(&pid);
+        std::thread::spawn(move || {
+            let msg = match api.add_to_playlist(&pid, &ids) {
+                Ok(()) => format!("Ajouté à « {name} »"),
+                Err(e) => format!("Impossible d'ajouter : {}", e.message.lines().next().unwrap_or("")),
+            };
+            *toast.lock().unwrap() = Some((msg, Instant::now()));
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn create_playlist(&mut self, name: String, add: Vec<String>) {
+        let api = self.api.clone();
+        let (toast, ctx) = self.toast_handle();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let d2 = done.clone();
+        std::thread::spawn(move || {
+            let msg = match api.create_playlist(&name) {
+                Ok(p) => {
+                    if !add.is_empty() && !p.id.is_empty() {
+                        let _ = api.add_to_playlist(&p.id, &add);
+                    }
+                    format!("Playlist « {} » créée", p.name)
+                }
+                Err(e) => format!("Création impossible : {}", e.message.lines().next().unwrap_or("")),
+            };
+            d2.store(true, std::sync::atomic::Ordering::Relaxed);
+            *toast.lock().unwrap() = Some((msg, Instant::now()));
+            ctx.request_repaint();
+        });
+        self.pending_playlists_reload = Some(done);
+    }
+
+    pub fn rename_playlist(&mut self, id: String, name: String) {
+        let api = self.api.clone();
+        let (toast, ctx) = self.toast_handle();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let d2 = done.clone();
+        self.playlist_pages.remove(&id);
+        std::thread::spawn(move || {
+            let msg = match api.rename_playlist(&id, &name) {
+                Ok(()) => "Playlist renommée".to_string(),
+                Err(e) => format!("Impossible : {}", e.message.lines().next().unwrap_or("")),
+            };
+            d2.store(true, std::sync::atomic::Ordering::Relaxed);
+            *toast.lock().unwrap() = Some((msg, Instant::now()));
+            ctx.request_repaint();
+        });
+        self.pending_playlists_reload = Some(done);
+    }
+
+    pub fn delete_playlist(&mut self, id: String) {
+        let api = self.api.clone();
+        let (toast, ctx) = self.toast_handle();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let d2 = done.clone();
+        if matches!(&self.screen, Screen::Playlist(pid, _) if *pid == id) {
+            self.go_back();
+            self.forward.clear();
+        }
+        std::thread::spawn(move || {
+            let msg = match api.delete_playlist(&id) {
+                Ok(()) => "Playlist supprimée".to_string(),
+                Err(e) => format!("Suppression impossible : {}", e.message.lines().next().unwrap_or("")),
+            };
+            d2.store(true, std::sync::atomic::Ordering::Relaxed);
+            *toast.lock().unwrap() = Some((msg, Instant::now()));
+            ctx.request_repaint();
+        });
+        self.pending_playlists_reload = Some(done);
+    }
+
+    pub fn remove_from_playlist(&mut self, pid: String, tid: String) {
+        let api = self.api.clone();
+        let (toast, ctx) = self.toast_handle();
+        let ctx2 = self.ctx.clone();
+        let api2 = self.api.clone();
+        let p2 = pid.clone();
+        // Recharge la page une fois la suppression faite.
+        self.playlist_pages.insert(
+            pid.clone(),
+            Load::spawn(&ctx2, move || {
+                let r = api.remove_from_playlist(&pid, &tid);
+                let msg = match &r {
+                    Ok(()) => "Retiré de la playlist".to_string(),
+                    Err(e) => format!("Impossible : {}", e.message.lines().next().unwrap_or("")),
+                };
+                *toast.lock().unwrap() = Some((msg, Instant::now()));
+                ctx.request_repaint();
+                api2.playlist(&p2).map_err(|e| e.message)
+            }),
+        );
+    }
+
+    /// Traite les rechargements demandés par les actions terminées.
+    pub fn poll_pending(&mut self) {
+        if let Some(d) = &self.pending_playlists_reload {
+            if d.load(std::sync::atomic::Ordering::Relaxed) {
+                self.pending_playlists_reload = None;
+                self.reload_playlists();
+            }
+        }
+        if let Some(r) = &self.pending_album_reload {
+            if let Some(l) = r.lock().unwrap().take() {
+                self.saved_albums = Some(l);
+            }
+        }
+        if self.login_done.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.logged_in = self.api.auth.logged_in();
+            if self.logged_in {
+                self.load_library();
+                self.home = None;
+            }
+        }
+        if self.logged_in && !self.api.auth.logged_in() {
+            // Session refusée par SB'Music (token révoqué) : retour à la connexion.
+            self.logged_in = false;
+            *self.login_error.lock().unwrap() = Some("Ta session SB'Music a expiré, reconnecte-toi.".into());
+        }
+    }
+
+    pub fn logout(&mut self) {
+        self.player.shutdown();
+        self.api.auth.logout();
+        self.logged_in = false;
+        self.home = None;
+        self.albums.clear();
+        self.artists.clear();
+        self.playlist_pages.clear();
+        self.user = None;
+        self.playlists = None;
+        self.liked.lock().unwrap().clear();
+        self.screen = Screen::Home;
+        self.back.clear();
+        self.forward.clear();
+    }
+
+    /// Actions clavier différées (on ne peut pas emprunter l'app dans ctx.input).
+    pub fn apply_later(&mut self) {
+        if std::mem::take(&mut self.go_back_later) {
+            self.go_back();
+        }
+        if std::mem::take(&mut self.go_forward_later) {
+            self.go_forward();
+        }
+        if std::mem::take(&mut self.search_later) && self.logged_in {
+            self.focus_search = true;
+            self.open(Screen::Search);
+        }
+    }
+
+    pub fn player_bar_overlay_toast(&mut self, ui: &mut egui::Ui) {
+        if let Some(msg) = self.current_toast() {
+            let screen = ui.ctx().content_rect();
+            let g = super::widgets::galley(ui, &msg, theme::bold(13.5), theme::ON_ACCENT, 520.0);
+            let r = egui::Rect::from_center_size(egui::pos2(screen.center().x, screen.bottom() - 60.0), g.size() + egui::vec2(36.0, 22.0));
+            let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("toast")));
+            p.rect_filled(r, egui::CornerRadius::same(20), theme::TEXT);
+            p.galley(r.center() - g.size() / 2.0, g, theme::ON_ACCENT);
+        }
+    }
+
+    pub fn current_toast(&self) -> Option<String> {
+        let t = self.toast.lock().unwrap();
+        t.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_millis(2600)).map(|(m, _)| m.clone())
+    }
+
+    pub fn user_name(&self) -> String {
+        self.user.as_ref().and_then(|l| l.get()).and_then(|r| r.as_ref().as_ref().ok().map(|u| u.name.clone())).unwrap_or_default()
+    }
+
+    pub fn tint_for(&self, url: Option<&str>, key: &str) -> egui::Color32 {
+        // Teinte d'en-tête : couleur de la palette mêlée au bleu nuit (comme Android avec Palette).
+        let _ = url;
+        theme::mix(theme::HEADER, theme::color_for(key), 0.35)
+    }
+}

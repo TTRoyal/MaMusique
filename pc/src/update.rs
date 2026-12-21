@@ -1,0 +1,222 @@
+//! Mises à jour automatiques : releases GitHub « pc-rust-N » (asset MaMusique.exe).
+//! Le nouvel .exe est téléchargé à côté, vérifié, puis remplace l'ancien d'un coup
+//! (à la fermeture, ou tout de suite avec « Redémarrer » qui reprend la lecture).
+//! Si quoi que ce soit échoue, l'ancien .exe reste en place.
+
+use crate::config;
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Clone)]
+pub enum State {
+    Idle,
+    NoToken,
+    Checking,
+    Downloading { build: u32, done: u64, total: u64 },
+    Ready { build: u32, file: PathBuf },
+    Failed(String),
+}
+
+pub struct Updater {
+    state: Mutex<State>,
+    http: reqwest::blocking::Client,
+    wake: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    ctx: Mutex<Option<egui::Context>>,
+}
+
+fn dir() -> PathBuf {
+    let d = crate::store::data_dir().join("update");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+impl Updater {
+    pub fn new(http: reqwest::blocking::Client) -> Arc<Self> {
+        Arc::new(Updater { state: Mutex::new(State::Idle), http, wake: Mutex::new(None), ctx: Mutex::new(None) })
+    }
+
+    pub fn start(self: &Arc<Self>, ctx: &egui::Context) {
+        *self.ctx.lock().unwrap() = Some(ctx.clone());
+        // Restes d'une ancienne mise à jour.
+        if let Ok(rd) = std::fs::read_dir(dir()) {
+            for e in rd.flatten() {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        if config::build_number() == 0 {
+            return; // build local : pas de mises à jour
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        *self.wake.lock().unwrap() = Some(tx);
+        let me = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(5));
+            loop {
+                me.check();
+                let _ = rx.recv_timeout(Duration::from_secs(2 * 3600));
+            }
+        });
+    }
+
+    pub fn check_now(&self) {
+        if let Some(tx) = self.wake.lock().unwrap().as_ref() {
+            let _ = tx.send(());
+        }
+    }
+
+    fn set(&self, s: State) {
+        *self.state.lock().unwrap() = s;
+        if let Some(c) = self.ctx.lock().unwrap().as_ref() {
+            c.request_repaint();
+        }
+    }
+
+    fn check(&self) {
+        if matches!(*self.state.lock().unwrap(), State::Ready { .. } | State::Downloading { .. }) {
+            return;
+        }
+        let Some(token) = config::update_token() else {
+            self.set(State::NoToken);
+            return;
+        };
+        self.set(State::Checking);
+        match self.latest(&token) {
+            Ok(Some((build, asset, size))) => match self.download(&token, build, asset, size) {
+                Ok(file) => self.set(State::Ready { build, file }),
+                Err(e) => self.set(State::Failed(e)),
+            },
+            Ok(None) => self.set(State::Idle),
+            Err(e) => self.set(State::Failed(e)),
+        }
+    }
+
+    fn latest(&self, token: &str) -> Result<Option<(u32, u64, u64)>, String> {
+        let res = self
+            .http
+            .get(format!("https://api.github.com/repos/{}/releases?per_page=40", config::UPDATE_REPO))
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "MaMusique")
+            .bearer_auth(token)
+            .send()
+            .map_err(|e| e.to_string())?;
+        let code = res.status().as_u16();
+        if code == 401 || code == 404 {
+            return Err(format!("Token GitHub refusé ({code})"));
+        }
+        if !res.status().is_success() {
+            return Err(format!("GitHub {code}"));
+        }
+        let list: serde_json::Value = res.json().map_err(|e| e.to_string())?;
+        let mut best: Option<(u32, u64, u64)> = None;
+        for r in list.as_array().into_iter().flatten() {
+            let Some(build) = r["tag_name"].as_str().and_then(|t| t.strip_prefix(config::TAG_PREFIX)).and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let Some(asset) = r["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str() == Some("MaMusique.exe")) else { continue };
+            let (Some(id), Some(size)) = (asset["id"].as_u64(), asset["size"].as_u64()) else { continue };
+            if best.map(|b| build > b.0).unwrap_or(true) {
+                best = Some((build, id, size));
+            }
+        }
+        Ok(best.filter(|b| b.0 > config::build_number()))
+    }
+
+    fn download(&self, token: &str, build: u32, asset: u64, size: u64) -> Result<PathBuf, String> {
+        let file = dir().join(format!("MaMusique-{build}.exe"));
+        let part = file.with_extension("part");
+        self.set(State::Downloading { build, done: 0, total: size });
+        let mut res = self
+            .http
+            .get(format!("https://api.github.com/repos/{}/releases/assets/{asset}", config::UPDATE_REPO))
+            .header("Accept", "application/octet-stream")
+            .header("User-Agent", "MaMusique")
+            .bearer_auth(token)
+            .timeout(Duration::from_secs(600))
+            .send()
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("Téléchargement : HTTP {}", res.status().as_u16()));
+        }
+        let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut done = 0u64;
+        loop {
+            let n = res.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            done += n as u64;
+            if done % (4 * 1024 * 1024) < n as u64 {
+                self.set(State::Downloading { build, done, total: size });
+            }
+        }
+        out.flush().map_err(|e| e.to_string())?;
+        drop(out);
+        // Vérifications : taille exacte et en-tête d'exécutable Windows.
+        let bytes_ok = std::fs::metadata(&part).map(|m| m.len() == size).unwrap_or(false);
+        let mut head = [0u8; 2];
+        let mz = std::fs::File::open(&part).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == b"MZ";
+        if !bytes_ok || !mz {
+            let _ = std::fs::remove_file(&part);
+            return Err("Fichier de mise à jour incomplet".into());
+        }
+        std::fs::rename(&part, &file).map_err(|e| e.to_string())?;
+        Ok(file)
+    }
+
+    /// Texte du bandeau (texte, cliquable).
+    pub fn banner(&self) -> Option<(String, bool)> {
+        match &*self.state.lock().unwrap() {
+            State::Downloading { done, total, .. } if *total > 0 => {
+                Some((format!("Téléchargement de la mise à jour… {} %", done * 100 / total), false))
+            }
+            State::Ready { .. } => Some(("Mise à jour prête. Clique pour redémarrer (la musique reprend).".into(), true)),
+            _ => None,
+        }
+    }
+
+    pub fn status_text(&self) -> String {
+        match &*self.state.lock().unwrap() {
+            State::Idle => "MaMusique est à jour.".into(),
+            State::NoToken => "Colle un token GitHub en lecture seule pour activer les mises à jour.".into(),
+            State::Checking => "Recherche d'une mise à jour…".into(),
+            State::Downloading { build, done, total } => format!("Téléchargement du build {build}… {} %", if *total > 0 { done * 100 / total } else { 0 }),
+            State::Ready { build, .. } => format!("Build {build} prêt : installé à la fermeture."),
+            State::Failed(e) => format!("Échec : {e}"),
+        }
+    }
+
+    /// Remplace l'exe en cours par le nouveau (l'ancien reste si ça échoue).
+    fn swap(&self) -> bool {
+        let file = match &*self.state.lock().unwrap() {
+            State::Ready { file, .. } => file.clone(),
+            _ => return false,
+        };
+        match self_replace::self_replace(&file) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&file);
+                true
+            }
+            Err(e) => {
+                eprintln!("mise à jour : {e}");
+                false
+            }
+        }
+    }
+
+    /// À la fermeture : installe en silence si une mise à jour est prête.
+    pub fn apply_on_exit(&self) {
+        self.swap();
+    }
+
+    /// Installe tout de suite puis relance l'app, qui reprend la lecture.
+    pub fn apply_and_restart(&self) {
+        if self.swap() {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--resume").spawn();
+                std::process::exit(0);
+            }
+        }
+    }
+}

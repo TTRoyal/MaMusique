@@ -1,0 +1,57 @@
+name: Build PC Rust
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths:
+      - "pc/**"
+      - ".github/workflows/pc-rust.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write # pour publier les releases
+
+concurrency:
+  group: build-pc-rust-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # Numéro de build croissant : l'app compare le sien à celui de la dernière release « pc-rust-N ».
+      - name: Numéro de build
+        run: echo "PC_BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pc
+      - name: Compiler MaMusique.exe
+        env:
+          SB_CLIENT_ID: ${{ secrets.SB_CLIENT_ID }}
+          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
+        run: cargo build --release --manifest-path pc/Cargo.toml
+      - name: Préparer l'exe
+        run: cp pc/target/release/MaMusique.exe MaMusique.exe && ls -la MaMusique.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaMusique-PC-exe
+          path: MaMusique.exe
+
+      # Release « pc-rust-N » (jamais « latest » : celle-ci reste à l'APK Android).
+      # L'app la détecte, télécharge le nouvel exe et le remplace sans couper la musique.
+      - name: Publier la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          printf '%s\n\nApp PC (Rust) · branche %s · commit %s' "${COMMIT_MSG:-Mise à jour}" "$GITHUB_REF_NAME" "${GITHUB_SHA::7}" > notes.md
+          gh release create "pc-rust-$PC_BUILD" MaMusique.exe \
+            --target "$GITHUB_SHA" \
+            --title "PC Rust $PC_BUILD" \
+            --notes-file notes.md \
+            --latest=false

@@ -7,6 +7,8 @@ on:
     paths-ignore:
       - "desktop/**"
       - ".github/workflows/desktop.yml"
+      - "pc/**"
+      - ".github/workflows/pc-rust.yml"
   workflow_dispatch:
 
 permissions:

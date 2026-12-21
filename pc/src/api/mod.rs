@@ -1,0 +1,492 @@
+//! Accès à l'API SB'Music v1 (appels bloquants, lancés depuis des threads).
+
+pub mod models;
+pub mod normalize;
+
+use crate::auth::Auth;
+use crate::config;
+use models::*;
+use normalize as n;
+use serde_json::{Value, json};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::time::Duration;
+
+#[derive(Debug, Clone)]
+pub struct ApiError {
+    pub status: u16,
+    pub message: String,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+pub type R<T> = Result<T, ApiError>;
+
+fn enc(s: &str) -> String {
+    urlencoding::encode(s).into_owned()
+}
+
+fn is_format_error(e: &ApiError) -> bool {
+    matches!(e.status, 400 | 404 | 405 | 415 | 422)
+}
+
+pub struct Api {
+    pub http: reqwest::blocking::Client,
+    pub auth: Auth,
+    add_variant: AtomicIsize,
+    pub last_recommendation_error: Mutex<Option<String>>,
+}
+
+impl Api {
+    pub fn new(http: reqwest::blocking::Client, auth: Auth) -> Self {
+        Api { http, auth, add_variant: AtomicIsize::new(-1), last_recommendation_error: Mutex::new(None) }
+    }
+
+    /// Appel authentifié. 401 : rafraîchit puis réessaie ; 429 : attend Retry-After puis réessaie.
+    pub fn call(&self, path: &str, method: &str, body: Option<&Value>) -> R<Value> {
+        self.call_inner(path, method, body, true)
+    }
+
+    fn call_inner(&self, path: &str, method: &str, body: Option<&Value>, retry: bool) -> R<Value> {
+        let token = self.auth.access_token().ok_or(ApiError { status: 401, message: "Non connecté".into() })?;
+        let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET);
+        let mut req = self.http.request(m, format!("{}{}", config::API_BASE, path)).header("Accept", "application/json").bearer_auth(&token);
+        if method != "GET" {
+            req = match body {
+                Some(b) => req.json(b),
+                None => req.header("Content-Length", "0"),
+            };
+        }
+        let res = req.send().map_err(|e| ApiError { status: 0, message: format!("Erreur réseau : {e}") })?;
+        let code = res.status().as_u16();
+        let retry_after = res.headers().get("Retry-After").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok());
+        let text = res.text().unwrap_or_default();
+        if code == 401 && retry && self.auth.refresh(&token).is_some() {
+            return self.call_inner(path, method, body, false);
+        }
+        if code == 429 && retry {
+            std::thread::sleep(Duration::from_secs(retry_after.unwrap_or(5).clamp(1, 30)));
+            return self.call_inner(path, method, body, false);
+        }
+        let parsed: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::Null) };
+        if !(200..300).contains(&code) {
+            let field = |k: &str| parsed.get(k).and_then(|v| v.as_str()).map(str::to_string);
+            let mut parts: Vec<String> = vec![];
+            if let Some(e) = field("error") {
+                parts.push(e);
+            }
+            if let Some(d) = field("error_description").or_else(|| field("message")).or_else(|| field("detail")) {
+                if !parts.contains(&d) {
+                    parts.push(d);
+                }
+            }
+            let msg = if parts.is_empty() { text.chars().take(200).collect::<String>() } else { parts.join(" : ") };
+            let msg = if msg.trim().is_empty() { format!("Erreur {code}") } else { msg };
+            let short = path.split('?').next().unwrap_or(path);
+            return Err(ApiError { status: code, message: format!("{msg}\n({method} {short} → HTTP {code})") });
+        }
+        Ok(parsed)
+    }
+
+    fn get(&self, path: &str) -> R<Value> {
+        self.call(path, "GET", None)
+    }
+
+    /* ---------- Recherche & catalogue ---------- */
+
+    pub fn search(&self, q: &str, limit: u32) -> R<SearchResults> {
+        let base = format!("/search?q={}&limit={limit}", enc(q));
+        let mut r = n::search_results(&self.get(&format!("{base}&type=track,artist,album"))?);
+        if r.is_empty() {
+            let mut all = SearchResults::default();
+            for t in ["track", "artist", "album"] {
+                if let Ok(v) = self.get(&format!("{base}&type={t}")) {
+                    let s = n::search_results(&v);
+                    all.tracks.extend(s.tracks);
+                    all.artists.extend(s.artists);
+                    all.albums.extend(s.albums);
+                }
+            }
+            dedup_by(&mut all.tracks, |t| t.id.clone());
+            dedup_by(&mut all.artists, |a| a.id.clone());
+            dedup_by(&mut all.albums, |a| a.id.clone());
+            r = all;
+        }
+        if r.is_empty() {
+            if let Ok(v) = self.get(&base) {
+                r = n::search_results(&v);
+            }
+        }
+        Ok(r)
+    }
+
+    fn album_by_id(&self, id: &str) -> R<AlbumPage> {
+        let e = enc(id);
+        let (a, t) = std::thread::scope(|s| {
+            let t = s.spawn(|| self.get(&format!("/albums/{e}/tracks")).ok());
+            (self.get(&format!("/albums/{e}")), t.join().ok().flatten())
+        });
+        let a = a?;
+        let inner = n::unwrap(&a, "album");
+        let mut info = n::album(inner);
+        if info.id.is_empty() {
+            info.id = id.to_string();
+        }
+        let mut list = t.map(|t| n::items(&t, &["tracks"])).unwrap_or_default();
+        if list.is_empty() {
+            list = inner.get("tracks").map(|v| n::items(v, &["tracks"])).unwrap_or_default();
+        }
+        let tracks = list
+            .iter()
+            .map(n::track)
+            .map(|mut t| {
+                t.album.get_or_insert_with(|| info.title.clone());
+                t.album_id.get_or_insert_with(|| info.id.clone());
+                if t.thumbnail.is_none() {
+                    t.thumbnail = info.image.clone();
+                }
+                t
+            })
+            .collect();
+        Ok(AlbumPage { album: info, tracks })
+    }
+
+    /// Page album ; si l'id est en fait un titre (404), ouvre son album ou le titre seul.
+    pub fn album(&self, id: &str) -> R<AlbumPage> {
+        match self.album_by_id(id) {
+            Ok(p) => Ok(p),
+            Err(e) if e.status == 404 => {
+                let Ok(tj) = self.get(&format!("/tracks/{}", enc(id))) else { return Err(e) };
+                let mut t = n::track(n::unwrap(&tj, "track"));
+                if t.id.is_empty() {
+                    t.id = id.to_string();
+                }
+                if let Some(aid) = t.album_id.clone().filter(|a| a != id) {
+                    if let Ok(p) = self.album_by_id(&aid) {
+                        return Ok(p);
+                    }
+                }
+                let album = Album { id: id.into(), title: t.album.clone().unwrap_or_else(|| t.title.clone()), artist: Some(t.artist.clone()), image: t.thumbnail.clone() };
+                Ok(AlbumPage { album, tracks: vec![t] })
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn artist(&self, id: &str) -> R<ArtistPage> {
+        let e = enc(id);
+        std::thread::scope(|s| {
+            let top = s.spawn(|| self.get(&format!("/artists/{e}/top-tracks")).ok());
+            let albums = s.spawn(|| self.get(&format!("/artists/{e}/albums")).ok());
+            let a = self.get(&format!("/artists/{e}"))?;
+            let mut artist = n::artist(n::unwrap(&a, "artist"));
+            if artist.id.is_empty() {
+                artist.id = id.into();
+            }
+            Ok(ArtistPage {
+                artist,
+                top_tracks: top.join().ok().flatten().map(|v| n::items(&v, &["tracks"]).iter().map(n::track).collect()).unwrap_or_default(),
+                albums: albums.join().ok().flatten().map(|v| n::items(&v, &["albums"]).iter().map(n::album).collect()).unwrap_or_default(),
+            })
+        })
+    }
+
+    pub fn new_releases(&self) -> R<Vec<Album>> {
+        Ok(n::items(&self.get("/browse/new-releases")?, &["albums"]).iter().map(n::album).collect())
+    }
+
+    /* ---------- Bibliothèque ---------- */
+
+    pub fn me(&self) -> R<User> {
+        Ok(n::user(&self.get("/me")?))
+    }
+
+    pub fn liked_tracks(&self) -> R<Vec<Track>> {
+        Ok(self.hydrate(n::items(&self.get("/me/tracks")?, &["tracks"]).iter().map(n::track).collect()))
+    }
+
+    /// Complète les titres qui n'ont qu'un id (GET /tracks?ids=, puis /tracks/:id).
+    pub fn hydrate(&self, list: Vec<Track>) -> Vec<Track> {
+        let mut missing: Vec<String> =
+            list.iter().filter(|t| !t.id.is_empty() && t.title == n::UNTITLED && t.artist.is_empty()).map(|t| t.id.clone()).collect();
+        missing.dedup();
+        if missing.is_empty() {
+            return list;
+        }
+        let mut found = std::collections::HashMap::new();
+        for chunk in missing.chunks(50) {
+            let ids = chunk.iter().map(|i| enc(i)).collect::<Vec<_>>().join(",");
+            if let Ok(v) = self.get(&format!("/tracks?ids={ids}")) {
+                for t in n::items(&v, &["tracks"]).iter().map(n::track).filter(|t| t.title != n::UNTITLED) {
+                    found.insert(t.id.clone(), t);
+                }
+            }
+        }
+        let rest: Vec<String> = missing.into_iter().filter(|i| !found.contains_key(i)).take(30).collect();
+        let more: Vec<(String, Option<Track>)> = std::thread::scope(|s| {
+            let hs: Vec<_> = rest
+                .iter()
+                .map(|id| {
+                    let id = id.clone();
+                    s.spawn(move || {
+                        let t = self.get(&format!("/tracks/{}", enc(&id))).ok().map(|v| n::track(n::unwrap(&v, "track")));
+                        (id, t)
+                    })
+                })
+                .collect();
+            hs.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        for (id, t) in more {
+            if let Some(t) = t.filter(|t| t.title != n::UNTITLED) {
+                found.insert(id, t);
+            }
+        }
+        list.into_iter()
+            .map(|t| match found.get(&t.id) {
+                Some(f) => Track { id: t.id.clone(), ..f.clone() },
+                None => t,
+            })
+            .collect()
+    }
+
+    /// Écoutes récentes : historique local complété par l'API.
+    pub fn recently_played(&self, local: Vec<Track>) -> Vec<Track> {
+        let remote = self
+            .get("/me/player/recently-played?limit=50")
+            .map(|v| n::items(&v, &["tracks"]).iter().map(n::track).filter(|t| !t.id.is_empty()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let mut all = local;
+        all.extend(remote);
+        dedup_by(&mut all, |t| t.id.clone());
+        self.hydrate(all)
+    }
+
+    fn first_working(&self, variants: Vec<Box<dyn Fn() -> R<()> + '_>>) -> R<()> {
+        let mut first: Option<ApiError> = None;
+        for v in variants {
+            match v() {
+                Ok(()) => return Ok(()),
+                Err(e) if is_format_error(&e) => {
+                    first.get_or_insert(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(first.unwrap_or(ApiError { status: 400, message: "invalid_request".into() }))
+    }
+
+    pub fn set_liked(&self, ids: &[String], like: bool) -> R<()> {
+        let m = if like { "PUT" } else { "DELETE" };
+        let q = ids.iter().map(|i| enc(i)).collect::<Vec<_>>().join(",");
+        let body = json!({ "ids": ids });
+        self.first_working(vec![
+            Box::new(|| self.call(&format!("/me/tracks?ids={q}"), m, Some(&body)).map(|_| ())),
+            Box::new(|| self.call(&format!("/me/tracks?ids={q}"), m, None).map(|_| ())),
+            Box::new(|| self.call("/me/tracks", m, Some(&body)).map(|_| ())),
+            Box::new(|| {
+                for id in ids {
+                    self.call(&format!("/me/tracks/{}", enc(id)), m, None)?;
+                }
+                Ok(())
+            }),
+        ])
+    }
+
+    pub fn are_liked(&self, ids: &[String]) -> R<Vec<bool>> {
+        let q = ids.iter().map(|i| enc(i)).collect::<Vec<_>>().join(",");
+        Ok(n::booleans(&self.get(&format!("/me/tracks/contains?ids={q}"))?, ids))
+    }
+
+    pub fn saved_albums(&self) -> R<Vec<Album>> {
+        Ok(n::items(&self.get("/me/albums")?, &["albums"]).iter().map(|v| n::album(v.get("album").unwrap_or(v))).collect())
+    }
+
+    pub fn set_album_saved(&self, id: &str, save: bool) -> R<()> {
+        let m = if save { "PUT" } else { "DELETE" };
+        let e = enc(id);
+        let body = json!({ "ids": [id] });
+        self.first_working(vec![
+            Box::new(|| self.call(&format!("/me/albums?ids={e}"), m, Some(&body)).map(|_| ())),
+            Box::new(|| self.call(&format!("/me/albums?ids={e}"), m, None).map(|_| ())),
+            Box::new(|| self.call("/me/albums", m, Some(&body)).map(|_| ())),
+            Box::new(|| self.call(&format!("/me/albums/{e}"), m, None).map(|_| ())),
+        ])
+    }
+
+    pub fn followed_artists(&self) -> R<Vec<Artist>> {
+        Ok(n::items(&self.get("/me/following?type=artist")?, &["artists"]).iter().map(|v| n::artist(v.get("artist").unwrap_or(v))).collect())
+    }
+
+    /* ---------- Playlists ---------- */
+
+    pub fn my_playlists(&self) -> R<Vec<Playlist>> {
+        Ok(n::items(&self.get("/me/playlists")?, &["playlists"]).iter().map(n::playlist).collect())
+    }
+
+    pub fn playlist(&self, id: &str) -> R<PlaylistPage> {
+        let res = self.get(&format!("/playlists/{}", enc(id)))?;
+        let p = n::unwrap(&res, "playlist");
+        let mut list = p.get("tracks").map(|t| n::items(t, &["tracks"])).unwrap_or_default();
+        if list.is_empty() {
+            list = n::items(&res, &["tracks"]);
+        }
+        let mut pl = n::playlist(p);
+        if pl.id.is_empty() {
+            pl.id = id.into();
+        }
+        Ok(PlaylistPage { playlist: pl, tracks: self.hydrate(list.iter().map(n::track).collect()) })
+    }
+
+    pub fn create_playlist(&self, name: &str) -> R<Playlist> {
+        let res = self.call("/me/playlists", "POST", Some(&json!({ "name": name, "public": false })))?;
+        let mut p = n::playlist(n::unwrap(&res, "playlist"));
+        if p.name == "Playlist" {
+            p.name = name.into();
+        }
+        Ok(p)
+    }
+
+    pub fn rename_playlist(&self, id: &str, name: &str) -> R<()> {
+        self.call(&format!("/playlists/{}", enc(id)), "PUT", Some(&json!({ "name": name }))).map(|_| ())
+    }
+
+    /// Ajoute des titres (corps non documenté : on essaie plusieurs formats, on retient celui qui marche).
+    pub fn add_to_playlist(&self, id: &str, track_ids: &[String]) -> R<()> {
+        let path = format!("/playlists/{}/tracks", enc(id));
+        let p = path.as_str();
+        let each = |f: &dyn Fn(&str) -> R<Value>| -> R<()> {
+            for t in track_ids {
+                f(t)?;
+            }
+            Ok(())
+        };
+        let q = track_ids.iter().map(|i| enc(i)).collect::<Vec<_>>().join(",");
+        let variants: Vec<Box<dyn Fn() -> R<()> + '_>> = vec![
+            Box::new(|| self.call(p, "POST", Some(&json!({ "ids": track_ids }))).map(|_| ())),
+            Box::new(|| each(&|t| self.call(p, "POST", Some(&json!({ "trackId": t }))))),
+            Box::new(|| each(&|t| self.call(p, "POST", Some(&json!({ "track_id": t }))))),
+            Box::new(|| self.call(p, "POST", Some(&json!({ "trackIds": track_ids }))).map(|_| ())),
+            Box::new(|| self.call(p, "POST", Some(&json!({ "track_ids": track_ids }))).map(|_| ())),
+            Box::new(|| self.call(p, "POST", Some(&json!({ "tracks": track_ids }))).map(|_| ())),
+            Box::new(|| {
+                let objs: Vec<Value> = track_ids.iter().map(|t| json!({ "id": t })).collect();
+                self.call(p, "POST", Some(&json!({ "tracks": objs }))).map(|_| ())
+            }),
+            Box::new(|| each(&|t| self.call(p, "POST", Some(&json!({ "id": t }))))),
+            Box::new(|| {
+                let uris: Vec<String> = track_ids.iter().map(|t| format!("sbmusic:track:{t}")).collect();
+                self.call(p, "POST", Some(&json!({ "uris": uris }))).map(|_| ())
+            }),
+            Box::new(|| self.call(&format!("{p}?ids={q}"), "POST", None).map(|_| ())),
+            Box::new(|| each(&|t| self.call(&format!("{p}/{}", enc(t)), "POST", None))),
+            Box::new(|| each(&|t| self.call(&format!("{p}/{}", enc(t)), "PUT", None))),
+        ];
+        let known = self.add_variant.load(Ordering::Relaxed);
+        let mut order: Vec<usize> = (0..variants.len()).collect();
+        if known >= 0 {
+            order.retain(|i| *i as isize != known);
+            order.insert(0, known as usize);
+        }
+        let mut first: Option<ApiError> = None;
+        for i in order {
+            match variants[i]() {
+                Ok(()) => {
+                    self.add_variant.store(i as isize, Ordering::Relaxed);
+                    return Ok(());
+                }
+                Err(e) if is_format_error(&e) => {
+                    first.get_or_insert(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(first.unwrap_or(ApiError { status: 400, message: "invalid_request".into() }))
+    }
+
+    pub fn delete_playlist(&self, id: &str) -> R<()> {
+        let e = enc(id);
+        let mut first: Option<ApiError> = None;
+        for r in [format!("/playlists/{e}"), format!("/me/playlists/{e}"), format!("/me/playlists?ids={e}"), format!("/playlists/{e}/followers")] {
+            match self.call(&r, "DELETE", None) {
+                Ok(_) => return Ok(()),
+                Err(x) if matches!(x.status, 400 | 404 | 405) => {
+                    first.get_or_insert(x);
+                }
+                Err(x) => return Err(x),
+            }
+        }
+        Err(first.unwrap_or(ApiError { status: 404, message: "not_found".into() }))
+    }
+
+    pub fn remove_from_playlist(&self, id: &str, track_id: &str) -> R<()> {
+        self.call(&format!("/playlists/{}/tracks/{}", enc(id), enc(track_id)), "DELETE", None).map(|_| ())
+    }
+
+    pub fn search_playlists(&self, q: &str, mine: &[Playlist]) -> Vec<Playlist> {
+        let ql = q.to_lowercase();
+        let mut out: Vec<Playlist> = mine.iter().filter(|p| p.name.to_lowercase().contains(&ql)).cloned().collect();
+        if let Ok(v) = self.get(&format!("/search?q={}&type=playlist&limit=20", enc(q))) {
+            out.extend(n::items(n::unwrap(&v, "playlists"), &["playlists"]).iter().map(n::playlist).filter(|p| !p.id.is_empty()));
+        }
+        dedup_by(&mut out, |p| p.id.clone());
+        out
+    }
+
+    /* ---------- Découverte ---------- */
+
+    pub fn top_tracks(&self) -> R<Vec<Track>> {
+        Ok(self.hydrate(n::items(&self.get("/me/top/tracks")?, &["tracks"]).iter().map(n::track).collect()))
+    }
+
+    pub fn top_artists(&self) -> R<Vec<Artist>> {
+        Ok(n::items(&self.get("/me/top/artists")?, &["artists"]).iter().map(n::artist).collect())
+    }
+
+    pub fn related_artists(&self, id: &str) -> R<Vec<Artist>> {
+        Ok(n::items(&self.get(&format!("/artists/{}/related-artists", enc(id)))?, &["artists"]).iter().map(n::artist).collect())
+    }
+
+    pub fn recommendations(&self, seed_tracks: &[String], seed_artists: &[String], limit: u32) -> Vec<Track> {
+        let mut params = vec![];
+        if !seed_tracks.is_empty() {
+            params.push(format!("seed_tracks={}", seed_tracks.iter().take(3).map(|s| enc(s)).collect::<Vec<_>>().join(",")));
+        }
+        if !seed_artists.is_empty() {
+            params.push(format!("seed_artists={}", seed_artists.iter().take(2).map(|s| enc(s)).collect::<Vec<_>>().join(",")));
+        }
+        params.push(format!("limit={limit}"));
+        let parse = |v: Value| {
+            let mut l: Vec<Track> = n::items(&v, &["tracks", "recommendations"]).iter().map(n::track).filter(|t| !t.id.is_empty()).collect();
+            dedup_by(&mut l, |t| t.id.clone());
+            l
+        };
+        let with = self.get(&format!("/recommendations?{}", params.join("&"))).map(parse);
+        if let Ok(l) = &with {
+            if !l.is_empty() {
+                return self.hydrate(l.clone());
+            }
+        }
+        let plain = self.get(&format!("/recommendations?limit={limit}")).map(parse);
+        if let Ok(l) = &plain {
+            if !l.is_empty() {
+                return self.hydrate(l.clone());
+            }
+        }
+        *self.last_recommendation_error.lock().unwrap() =
+            Some(with.err().or(plain.err()).map(|e| e.message).unwrap_or_else(|| "réponse vide".into()));
+        vec![]
+    }
+
+    pub fn stream_url(track_id: &str) -> String {
+        format!("{}/streams/{}", config::API_BASE, enc(track_id))
+    }
+}
+
+pub fn dedup_by<T, K: std::hash::Hash + Eq>(v: &mut Vec<T>, key: impl Fn(&T) -> K) {
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|x| seen.insert(key(x)));
+}

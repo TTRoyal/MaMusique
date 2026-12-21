@@ -1,0 +1,148 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod api;
+mod auth;
+mod config;
+mod images;
+mod installer;
+mod login_window;
+mod player;
+mod store;
+mod ui;
+mod update;
+
+use std::sync::Arc;
+
+fn http() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(120))
+        .user_agent(concat!("MaMusique/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .expect("client http")
+}
+
+fn icon() -> egui::IconData {
+    let img = image::load_from_memory(include_bytes!("../assets/icon.png")).expect("icône").into_rgba8();
+    let (w, h) = img.dimensions();
+    egui::IconData { rgba: img.into_raw(), width: w, height: h }
+}
+
+struct MainApp {
+    app: ui::app::App,
+}
+
+impl eframe::App for MainApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let app = &mut self.app;
+        let ctx = ui.ctx().clone();
+        app.images.pump(&ctx);
+        app.player.tick();
+        app.poll_pending();
+        if app.player.is_playing() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        // Raccourcis clavier (hors saisie de texte).
+        let typing = ctx.egui_wants_keyboard_input();
+        let pl = app.player.clone();
+        ctx.input(|i| {
+            for e in &i.events {
+                if let egui::Event::Key { key, pressed: true, modifiers, .. } = e {
+                    match key {
+                        egui::Key::Space if !typing => pl.toggle(),
+                        egui::Key::Space if modifiers.ctrl => pl.toggle(),
+                        egui::Key::ArrowRight if modifiers.ctrl => pl.next(),
+                        egui::Key::ArrowLeft if modifiers.ctrl => pl.previous(),
+                        egui::Key::ArrowRight if modifiers.alt => app.go_forward_later = true,
+                        egui::Key::ArrowLeft if modifiers.alt => app.go_back_later = true,
+                        egui::Key::F if modifiers.ctrl => app.search_later = true,
+                        egui::Key::Escape => app.full_player = false,
+                        _ => {}
+                    }
+                }
+            }
+        });
+        app.apply_later();
+        if !app.logged_in {
+            app.login_screen(ui);
+        } else if app.full_player {
+            app.full_player_ui(ui);
+            app.player_bar_overlay_toast(ui);
+        } else {
+            ui.painter().rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, ui::theme::WINDOW);
+            app.shell(ui);
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.app.player.shutdown();
+        self.app.updater.apply_on_exit();
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("--login") => {
+            login_window::login_main(args.get(2).cloned().unwrap_or_default());
+            return;
+        }
+        Some("--uninstall") => {
+            installer::uninstall();
+            return;
+        }
+        _ => {}
+    }
+
+    if installer::needs_install() {
+        let opts = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_title("Installation de MaMusique")
+                .with_inner_size([560.0, 440.0])
+                .with_resizable(false)
+                .with_maximize_button(false)
+                .with_icon(icon()),
+            centered: true,
+            ..Default::default()
+        };
+        let _ = eframe::run_native("MaMusique-installation", opts, Box::new(|cc| Ok(Box::new(ui::login::InstallerApp::new(cc)))));
+        return;
+    }
+
+    let resume = args.iter().any(|a| a == "--resume");
+    let client = http();
+    let auth = auth::Auth::new(client.clone());
+    let api = Arc::new(api::Api::new(client.clone(), auth.clone()));
+    if auth.require_current_scopes() {
+        eprintln!("autorisations changées : reconnexion");
+    }
+    let player = player::Player::new(api.clone(), resume);
+    let images = Arc::new(images::Images::new(client.clone()));
+    let updater = update::Updater::new(client);
+
+    let s = store::settings();
+    let w = s.get_f64("width").unwrap_or(1440.0) as f32;
+    let h = s.get_f64("height").unwrap_or(900.0) as f32;
+    let maximized = s.get_bool("maximized").unwrap_or(false);
+    drop(s);
+    let opts = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("MaMusique")
+            .with_inner_size([w.max(1100.0), h.max(700.0)])
+            .with_min_inner_size([1100.0, 700.0])
+            .with_maximized(maximized)
+            .with_icon(icon()),
+        centered: true,
+        ..Default::default()
+    };
+    let _ = eframe::run_native(
+        "MaMusique",
+        opts,
+        Box::new(move |cc| {
+            ui::theme::install(&cc.egui_ctx);
+            updater.start(&cc.egui_ctx);
+            let app = ui::app::App::new(&cc.egui_ctx, api, player, images, updater);
+            Ok(Box::new(MainApp { app }))
+        }),
+    );
+}
