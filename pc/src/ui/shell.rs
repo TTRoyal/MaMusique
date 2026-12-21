@@ -1172,7 +1172,9 @@ fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool) {
     ];
     // Les vagues s'aplatissent et s'effacent aux deux bouts (début de la barre, pouce).
     let fade_end = 90.0f32;
-    let fade_start = 150.0f32.min((px - x0) * 0.4).max(1.0);
+    // Zone de fondu du début : fixe, ancrée au bord gauche (ne suit pas le rond). En début
+    // de titre, les deux fondus se recouvrent et les vagues restent simplement basses.
+    let fade_start = 150.0f32;
     let feather = 1.0 / ui.ctx().pixels_per_point(); // bord anticrénelé d'un pixel
     let smooth = |t: f32| {
         let t = t.clamp(0.0, 1.0);
