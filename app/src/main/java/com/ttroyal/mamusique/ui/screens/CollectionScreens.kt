@@ -103,7 +103,7 @@ fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
             val open = com.ttroyal.mamusique.ui.components.LocalOpenArtist.current
             when {
                 aid != null -> { { onArtist(aid) } }
-                !aname.isNullOrBlank() && open != null -> { { open(null, aname) } }
+                !aname.isNullOrBlank() && open != null -> { { open(null, aname, page?.tracks?.firstOrNull()?.id) } }
                 else -> null
             }
         },

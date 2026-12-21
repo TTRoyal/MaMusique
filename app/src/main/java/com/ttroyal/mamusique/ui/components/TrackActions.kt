@@ -134,7 +134,7 @@ fun TrackActionsHost(
                 track.albumId?.let { id -> SheetItem(Icons.Filled.Album, "Voir l’album") { close(); onAlbum(id) } }
                 val openArtist = LocalOpenArtist.current
                 if (track.artistId != null) SheetItem(Icons.Filled.Person, "Voir l’artiste") { close(); onArtist(track.artistId) }
-                else if (track.artist.isNotBlank() && openArtist != null) SheetItem(Icons.Filled.Person, "Voir l’artiste") { close(); openArtist(null, track.artist) }
+                else if (track.artist.isNotBlank() && openArtist != null) SheetItem(Icons.Filled.Person, "Voir l’artiste") { close(); openArtist(null, track.artist, track.id) }
             } else {
                 val load = rememberLoad("myPlaylists") { api.myPlaylists() }
                 SheetItem(Icons.Filled.Add, "Nouvelle playlist") { creating = true }

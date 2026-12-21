@@ -99,13 +99,13 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolea
 }
 
 /** Ouvre la page d'un artiste depuis n'importe quel nom d'artiste (fourni par MainActivity). */
-val LocalOpenArtist = androidx.compose.runtime.staticCompositionLocalOf<((id: String?, name: String) -> Unit)?> { null }
+val LocalOpenArtist = androidx.compose.runtime.staticCompositionLocalOf<((id: String?, name: String, trackId: String?) -> Unit)?> { null }
 
 /** Rend un nom d'artiste cliquable (par son id, sinon recherché par son nom). */
 @Composable
-fun Modifier.openArtist(artistId: String?, name: String): Modifier {
+fun Modifier.openArtist(artistId: String?, name: String, trackId: String? = null): Modifier {
     val open = LocalOpenArtist.current
-    return if (open != null && (artistId != null || name.isNotBlank())) this.clickable { open(artistId, name) } else this
+    return if (open != null && (artistId != null || name.isNotBlank())) this.clickable { open(artistId, name, trackId) } else this
 }
 
 @Composable
@@ -155,7 +155,7 @@ fun TrackRow(
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.openArtist(track.artistId, track.artist),
+                modifier = Modifier.openArtist(track.artistId, track.artist, track.id),
             )
         }
         Text(formatDuration(track.duration), color = AppColors.TextMuted, fontSize = 12.sp)
@@ -267,7 +267,7 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onOpen: () -> Uni
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(track.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = AppColors.MiniPlayerMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.openArtist(track.artistId, track.artist))
+                Text(track.artist, color = AppColors.MiniPlayerMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.openArtist(track.artistId, track.artist, track.id))
             }
             Box(
                 Modifier

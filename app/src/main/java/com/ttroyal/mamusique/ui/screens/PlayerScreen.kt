@@ -75,7 +75,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onArtist: (id: String?, name: String) -> Unit) {
+fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onArtist: (id: String?, name: String, trackId: String?) -> Unit) {
     val state by player.state.collectAsState()
     val track = state.current
     val scope = rememberCoroutineScope()
@@ -153,7 +153,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .padding(top = 4.dp)
-                        .clickable(enabled = track.artistId != null || track.artist.isNotBlank()) { onArtist(track.artistId, track.artist) },
+                        .clickable(enabled = track.artistId != null || track.artist.isNotBlank()) { onArtist(track.artistId, track.artist, track.id) },
                 )
             }
             val actions = LocalTrackActions.current

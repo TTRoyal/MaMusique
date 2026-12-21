@@ -158,27 +158,48 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     }
 
     /**
-     * Trouve un artiste par son nom (quand un titre ne donne pas l'id de son artiste) :
-     * recherche `type=artist`, sinon un titre de cet artiste qui porte son id.
-     * Échec : ApiException avec un extrait de la réponse, pour diagnostiquer.
+     * Trouve l'artiste d'un titre quand l'API ne donne pas son id :
+     * 1) la fiche du titre (`/tracks/:id`) puis de son album ; 2) la recherche normale
+     * (la même que l'écran Recherche : artistes et titres de la réponse) ; 3) le nom comme id.
+     * Échec : ApiException avec les réponses brutes, pour diagnostiquer.
      */
-    suspend fun findArtist(name: String): Artist {
+    suspend fun findArtist(name: String, trackId: String? = null): Artist {
+        val raw = StringBuilder()
+        fun log(path: String) { raw.append("GET ").append(path).append('\n').append(lastRaw?.take(1500) ?: "").append("\n\n") }
+        fun sameName(a: String, b: String) = a.trim().equals(b.trim(), ignoreCase = true)
+
+        if (trackId != null) {
+            val tj = runCatching { call("/tracks/${enc(trackId)}") }.getOrNull()
+            log("/tracks/$trackId")
+            val t = tj?.let { N.track(N.unwrap(it, "track") ?: it) }
+            t?.artistId?.let { return Artist(it, t.artist.ifBlank { name }) }
+            t?.albumId?.let { albumId ->
+                val aj = runCatching { call("/albums/${enc(albumId)}") }.getOrNull()
+                log("/albums/$albumId")
+                aj?.let { N.album(N.unwrap(it, "album") ?: it) }?.artistId?.let { return Artist(it, name) }
+            }
+        }
+
         val primary = name.split(Regex(",| & | feat\\.? | ft\\.? | x ", RegexOption.IGNORE_CASE)).first().trim()
         val queries = listOf(name.trim(), primary).filter { it.isNotBlank() }.distinct()
-        val raw = StringBuilder()
         for (q in queries) {
-            val res = runCatching { call("/search?q=${enc(q)}&type=artist&limit=10") }.getOrNull()
-            raw.append("GET /search?q=$q&type=artist\n").append(lastRaw?.take(2500) ?: "").append("\n\n")
-            val artists = (N.searchResults(res).artists + N.items(N.unwrap(res, "artists"), "artists").map(N::artist))
-                .filter { it.id.isNotBlank() }
-            artists.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let { return it }
-            // Repli : un titre de cet artiste qui donne son id.
-            val tracks = runCatching { search(q, limit = 20).tracks }.getOrDefault(emptyList())
-            tracks.firstOrNull { it.artistId != null && it.artist.split(",").any { a -> a.trim().equals(q, ignoreCase = true) } }
-                ?.let { return Artist(it.artistId!!, q, null) }
+            val r = runCatching { search(q, limit = 20) }.getOrNull()
+            raw.append("Recherche « $q » : ${r?.artists?.size ?: 0} artistes, ${r?.tracks?.size ?: 0} titres\n")
+            r?.raw?.let { raw.append(it.take(1500)).append("\n\n") }
+            val artists = r?.artists.orEmpty().filter { it.id.isNotBlank() }
+            artists.firstOrNull { sameName(it.name, q) }?.let { return it }
+            r?.tracks.orEmpty().firstOrNull { it.artistId != null && it.artist.split(",").any { a -> sameName(a, q) } }
+                ?.let { return Artist(it.artistId!!, q) }
+            // Titre trouvé sans id d'artiste : sa fiche complète le donne peut-être.
+            r?.tracks.orEmpty().firstOrNull { it.artist.split(",").any { a -> sameName(a, q) } }?.let { t ->
+                runCatching { call("/tracks/${enc(t.id)}") }.getOrNull()
+                    ?.let { N.track(N.unwrap(it, "track") ?: it) }?.artistId?.let { return Artist(it, q) }
+            }
             if (q == queries.last()) artists.firstOrNull()?.let { return it }
             // Dernier essai : l'API accepte peut-être le nom comme identifiant.
-            runCatching { call("/artists/${enc(q)}") }.getOrNull()?.let { res ->
+            val byName = runCatching { call("/artists/${enc(q)}") }.getOrNull()
+            log("/artists/$q")
+            byName?.let { res ->
                 val a = N.artist(N.unwrap(res, "artist") ?: res)
                 if (a.name.isNotBlank() && a.name != "Artiste") return a.copy(id = a.id.ifBlank { q })
             }

@@ -207,9 +207,9 @@ private fun MainApp(app: MaMusiqueApp) {
             composable(Routes.RECENT) { RecentScreen(api, player, { nav.popBackStack() }) }
             composable(Routes.MIX) { MixScreen(api, player, { nav.popBackStack() }) }
             composable(Routes.PLAYER) {
-                PlayerScreen(api, player, onClose = { nav.popBackStack() }, onArtist = { id, name ->
+                PlayerScreen(api, player, onClose = { nav.popBackStack() }, onArtist = { id, name, trackId ->
                     nav.popBackStack()
-                    openArtist(id, name)
+                    openArtist(id, name, trackId)
                 })
             }
         }
@@ -231,7 +231,7 @@ private val artistError = androidx.compose.runtime.mutableStateOf<String?>(null)
 
 /** Ouvre un artiste par son id ; sans id, le cherche d'abord par son nom. */
 @Composable
-private fun rememberArtistOpener(api: com.ttroyal.mamusique.api.SbApi, toArtist: (String) -> Unit): (String?, String) -> Unit {
+private fun rememberArtistOpener(api: com.ttroyal.mamusique.api.SbApi, toArtist: (String) -> Unit): (String?, String, String?) -> Unit {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val error = artistError.value
     if (error != null) {
@@ -264,10 +264,10 @@ private fun rememberArtistOpener(api: com.ttroyal.mamusique.api.SbApi, toArtist:
         )
     }
     return remember(api) {
-        { id, name ->
+        { id, name, trackId ->
             if (id != null) toArtist(id)
             else scope.launch {
-                runCatching { api.findArtist(name) }
+                runCatching { api.findArtist(name, trackId) }
                     .onSuccess { a -> com.ttroyal.mamusique.ui.components.Previews.artists[a.id] = a; toArtist(a.id) }
                     .onFailure { artistError.value = it.message ?: "Artiste introuvable : $name" }
             }
