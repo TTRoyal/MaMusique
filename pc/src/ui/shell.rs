@@ -800,10 +800,11 @@ impl App {
         ui.painter().rect_filled(track, CornerRadius::same(3), TRACK);
         ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(px, track.bottom())), CornerRadius::same(3), ACCENT);
         let grow = ui.ctx().animate_bool_with_time(ui.id().with("fp_thumb"), br.dragged() || br.is_pointer_button_down_on(), 0.12);
-        let rad = 13.0 + 2.0 * grow;
+        // Pouce : 18 px (22 px pendant le glisser), contour 2,5 px ; zone de clic inchangée.
+        let rad = 9.0 + 2.0 * grow;
         let thumb = Rect::from_center_size(pos2(px, base_y), Vec2s::sq(rad * 2.0));
         ui.painter().add(egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(102) }.as_shape(thumb, CornerRadius::same(rad as u8)));
-        ui.painter().circle(thumb.center(), rad - 1.5, HEADER, egui::Stroke::new(3.0, TEXT));
+        ui.painter().circle(thumb.center(), rad - 1.25, HEADER, egui::Stroke::new(2.5, TEXT));
         if br.has_focus() {
             ui.painter().rect_stroke(hit.expand(2.0), CornerRadius::same(12), egui::Stroke::new(2.0, ACCENT), egui::StrokeKind::Outside);
         }
