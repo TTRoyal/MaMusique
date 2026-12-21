@@ -75,8 +75,11 @@ jobs:
         with:
           cache-read-only: false
       - run: ./gradlew -p desktop packageUberJarForCurrentOS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MaMusique-PC-linux-jar
-          path: desktop/build/compose/jars/*.jar
-          retention-days: 3
+      # Pré-release temporaire (remplacée à chaque fois, ignorée par les mises à jour).
+      - name: Publier le jar de test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete pc-linux-test -y --cleanup-tag || true
+          gh release create pc-linux-test desktop/build/compose/jars/*.jar --target "$GITHUB_SHA" \
+            --title "Test Linux (interne)" --notes "Build de test automatique" --prerelease --latest=false
