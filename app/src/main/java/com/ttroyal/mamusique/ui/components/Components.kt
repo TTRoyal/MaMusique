@@ -173,7 +173,7 @@ fun ArtistLinks(
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .tallTouch(10.dp) { open(id, name) },
+                    .tallTouch(6.dp) { open(id, name) },
             )
         }
     }
