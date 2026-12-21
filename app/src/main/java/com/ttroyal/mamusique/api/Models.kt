@@ -47,17 +47,20 @@ data class PlaylistPage(val playlist: Playlist, val tracks: List<Track>)
  */
 object ArtistNames {
     const val PREFIX = "name:"
-    fun id(name: String) = PREFIX + name.trim()
+    fun id(name: String) = PREFIX + clean(name)
     fun isByName(id: String) = id.startsWith(PREFIX)
-    fun nameOf(id: String) = id.removePrefix(PREFIX)
+    fun nameOf(id: String) = clean(id.removePrefix(PREFIX))
+
+    /** Retire les restes de séparateurs autour d'un nom (« Marlon Hoffstadt, » → « Marlon Hoffstadt »). */
+    fun clean(name: String) = name.trim { it.isWhitespace() || it in ",;&()[]{}·|/+" }
 
     /** « Tiësto & Tate McRae », « A feat. B », « A, B » → les artistes séparés. */
     val SEPARATOR = Regex("\\s*(,|&|\\bfeat\\.?|\\bft\\.?|\\bx\\b|\\bwith\\b|\\bet\\b)\\s*", RegexOption.IGNORE_CASE)
 
     fun split(artist: String): List<String> =
         artist.split(SEPARATOR)
-            .map { it.trim() }.filter { it.isNotBlank() }.ifEmpty { listOf(artist.trim()) }
+            .map { clean(it) }.filter { it.isNotBlank() }.ifEmpty { listOf(clean(artist)) }
 
-    fun same(a: String, b: String) = a.trim().equals(b.trim(), ignoreCase = true)
+    fun same(a: String, b: String) = clean(a).equals(clean(b), ignoreCase = true)
 }
 

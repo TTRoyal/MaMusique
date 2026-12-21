@@ -160,7 +160,7 @@ fun ArtistLinks(
             Text(if (artist.isNotBlank()) "$prefix · " else prefix, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1, softWrap = false)
         }
         for ((piece, isName) in parts) {
-            val name = piece.trim()
+            val name = com.ttroyal.mamusique.api.ArtistNames.clean(piece)
             if (!isName || name.isEmpty()) {
                 Text(piece, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1, softWrap = false)
                 continue

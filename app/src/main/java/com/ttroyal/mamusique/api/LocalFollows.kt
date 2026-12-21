@@ -22,9 +22,12 @@ object LocalFollows {
         val arr = runCatching { JSONArray(prefs.getString("artists", "[]")) }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             arr.optJSONObject(i)?.let { o ->
-                Artist(o.optString("id"), o.optString("name"), o.optString("image").takeIf { it.isNotBlank() })
+                // Nettoie les anciens enregistrements (virgule ou « & » restés collés au nom).
+                val rawId = o.optString("id")
+                val id = if (ArtistNames.isByName(rawId)) ArtistNames.id(ArtistNames.nameOf(rawId)) else rawId
+                Artist(id, ArtistNames.clean(o.optString("name")), o.optString("image").takeIf { it.isNotBlank() })
             }
-        }.filter { it.id.isNotBlank() }
+        }.filter { it.id.isNotBlank() && it.id != ArtistNames.PREFIX }.distinctBy { it.id }
     }
 
     fun contains(id: String) = all().any { it.id == id }
