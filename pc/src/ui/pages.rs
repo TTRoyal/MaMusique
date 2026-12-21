@@ -1094,10 +1094,11 @@ fn build_mix(api: &crate::api::Api, top_tracks: &[Track], top_artists: &[Artist]
     if !recs.is_empty() {
         return (recs, true);
     }
-    let mut pool: Vec<Track> = top_tracks.iter().chain(recent.iter()).filter(|t| !t.id.is_empty()).cloned().collect();
+    let no = crate::api::disliked();
+    let mut pool: Vec<Track> = top_tracks.iter().chain(recent.iter()).filter(|t| !t.id.is_empty() && !no.contains(&t.id)).cloned().collect();
     dedup_by(&mut pool, |t| t.id.clone());
     if pool.len() < 10 {
-        pool.extend(api.liked_tracks().unwrap_or_default());
+        pool.extend(api.liked_tracks().unwrap_or_default().into_iter().filter(|t| !no.contains(&t.id)));
         dedup_by(&mut pool, |t| t.id.clone());
     }
     let mut seed = crate::auth::now() / 86400 + 7;

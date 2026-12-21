@@ -293,6 +293,30 @@ impl App {
         }
     }
 
+    pub fn is_disliked(&self, id: &str) -> bool {
+        crate::api::is_disliked(id)
+    }
+
+    /// « Je n'aime pas » : retire des likés, passe au suivant si c'est le titre en cours,
+    /// et l'exclut du mix du jour et des recommandations. Un second appui annule.
+    pub fn toggle_dislike(&mut self, t: &Track) {
+        let on = !self.is_disliked(&t.id);
+        crate::api::set_disliked(&t.id, on);
+        if on {
+            if self.is_liked(&t.id) {
+                self.toggle_like(t);
+            }
+            if self.player.current().is_some_and(|c| c.id == t.id) {
+                self.player.next();
+            }
+            self.toast("Tu ne verras plus ce titre dans ton mix");
+        } else {
+            self.toast("« Je n'aime pas » annulé");
+        }
+        // Le mix du jour sera recalculé sans ce titre.
+        self.mix = None;
+    }
+
     pub fn is_album_saved(&self, id: &str) -> bool {
         self.saved_album_ids.lock().unwrap().contains(id)
     }

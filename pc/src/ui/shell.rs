@@ -455,7 +455,7 @@ impl App {
             if ui.interact(art, ui.id().with("bar_art"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.full_player = !self.full_player;
             }
-            let tw = (rect.width() * 0.25 - 150.0).max(80.0);
+            let tw = (rect.width() * 0.25 - 186.0).max(80.0);
             // Barre du bas : le titre ouvre le lecteur, chaque nom d'artiste ouvre sa page.
             let tr = text_at(ui, pos2(art.right() + 14.0, art.top() + 8.0), &t.title, bold(14.0), TEXT, tw);
             if ui.interact(tr, ui.id().with("bar_info"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Ouvrir le lecteur").clicked() {
@@ -469,7 +469,18 @@ impl App {
             }
             let liked = self.is_liked(&t.id);
             let hx = art.right() + 14.0 + tw.min(tr.width().max(ar.width())) + 22.0;
-            let heart = Rect::from_center_size(pos2(hx, rect.center().y), vec2(32.0, 32.0));
+            let thumb = Rect::from_center_size(pos2(hx, rect.center().y), vec2(32.0, 32.0));
+            let dr = ui.interact(thumb, ui.id().with("bar_dislike"), Sense::click());
+            if dr.hovered() {
+                ui.painter().circle_filled(thumb.center(), 16.0, Color32::from_white_alpha(16));
+            }
+            let disliked = self.is_disliked(&t.id);
+            icon_char(ui, thumb.center(), ph::THUMBS_DOWN, 18.0, if disliked { ACCENT } else { TEXT }, disliked);
+            if dr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if disliked { "Annuler « Je n'aime pas »" } else { "Je n'aime pas" }).clicked() {
+                let t = t.clone();
+                self.toggle_dislike(&t);
+            }
+            let heart = Rect::from_center_size(pos2(hx + 36.0, rect.center().y), vec2(32.0, 32.0));
             let hr = ui.interact(heart, ui.id().with("bar_heart"), Sense::click());
             if hr.hovered() {
                 ui.painter().circle_filled(heart.center(), 16.0, Color32::from_white_alpha(16));
@@ -718,14 +729,14 @@ impl App {
         let tg_h = title_g.size().y;
         ui.painter().galley(pos2(x, y), title_g, TEXT);
         y += tg_h + 10.0;
-        let (_, picked) = artist_links(ui, ui.id().with("fp_artist"), pos2(x, y), &cur.artist, semibold(20.0), ON_HEADER_MUTED, TEXT, text_w);
+        let (_, picked) = artist_links(ui, ui.id().with("fp_artist"), pos2(x, y), &cur.artist, semibold(20.0), ON_HEADER_MUTED, TEXT, col_w - 124.0);
         if let Some(n) = picked {
             self.full_player = false;
             self.open_artist_of(&cur, &n);
         }
         y += 26.0;
         if let Some(q) = &quality {
-            let qr = text_at(ui, pos2(x, y + 6.0), q, semibold(13.0), ON_HEADER_MUTED, text_w);
+            let qr = text_at(ui, pos2(x, y + 6.0), q, semibold(13.0), ON_HEADER_MUTED, col_w - 124.0);
             ui.interact(qr, ui.id().with("fp_q"), Sense::hover()).on_hover_text("Qualité du flux SB'Music");
             y += 24.0;
         }
@@ -736,6 +747,14 @@ impl App {
         icon_char(ui, heart.center(), ph::HEART, 24.0, ACCENT, liked);
         if hr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if liked { "Retirer des titres likés" } else { "Ajouter aux titres likés" }).clicked() {
             self.toggle_like(&cur);
+        }
+        let thumb = heart.translate(vec2(-56.0, 0.0));
+        let dr = ui.interact(thumb, ui.id().with("fp_dislike"), Sense::click());
+        ui.painter().rect_filled(thumb, CornerRadius::same(18), hover_bg(&dr));
+        let disliked = self.is_disliked(&cur.id);
+        icon_char(ui, thumb.center(), ph::THUMBS_DOWN, 24.0, if disliked { ACCENT } else { TEXT }, disliked);
+        if dr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if disliked { "Annuler « Je n'aime pas »" } else { "Je n'aime pas" }).clicked() {
+            self.toggle_dislike(&cur);
         }
         y += 28.0;
 

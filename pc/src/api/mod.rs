@@ -679,7 +679,8 @@ impl Api {
         }
         params.push(format!("limit={limit}"));
         let parse = |v: Value| {
-            let mut l: Vec<Track> = n::items(&v, &["tracks", "recommendations"]).iter().map(n::track).filter(|t| !t.id.is_empty()).collect();
+            let no = disliked();
+            let mut l: Vec<Track> = n::items(&v, &["tracks", "recommendations"]).iter().map(n::track).filter(|t| !t.id.is_empty() && !no.contains(&t.id)).collect();
             dedup_by(&mut l, |t| t.id.clone());
             l
         };
@@ -711,6 +712,36 @@ pub fn dedup_by<T, K: std::hash::Hash + Eq>(v: &mut Vec<T>, key: impl Fn(&T) -> 
 }
 
 /// Playlists retirées de l'app quand SB'Music ne permet pas de les supprimer.
+/// Titres « Je n'aime pas » (pas de route SB'Music connue : gardés en local).
+/// Exclus du mix du jour et des recommandations, laissés dans les playlists et albums.
+pub fn disliked() -> std::collections::HashSet<String> {
+    crate::store::settings()
+        .get("disliked")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+pub fn is_disliked(id: &str) -> bool {
+    crate::store::settings()
+        .get("disliked")
+        .and_then(|v| v.as_array())
+        .is_some_and(|a| a.iter().any(|x| x.as_str() == Some(id)))
+}
+
+pub fn set_disliked(id: &str, on: bool) {
+    let mut list: Vec<String> = crate::store::settings()
+        .get("disliked")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    list.retain(|x| x != id);
+    if on {
+        list.push(id.to_string());
+    }
+    crate::store::settings().set("disliked", list);
+}
+
 pub fn hidden_playlists() -> Vec<String> {
     crate::store::settings()
         .get("hidden_playlists")
