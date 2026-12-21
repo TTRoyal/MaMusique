@@ -1,5 +1,7 @@
 package com.ttroyal.mamusique.system
 
+import com.sun.jna.platform.win32.Advapi32Util
+import com.sun.jna.platform.win32.WinReg
 import com.ttroyal.mamusique.Config
 
 /**
@@ -11,13 +13,17 @@ object UrlProtocol {
     fun register() {
         if (!AppDirs.windows) return
         val exe = System.getProperty("jpackage.app-path") ?: return // lancé hors installeur (dev)
-        val key = "HKCU\\Software\\Classes\\${Config.REDIRECT_SCHEME}"
-        fun reg(vararg args: String) = runCatching {
-            ProcessBuilder(listOf("reg", "add") + args.toList() + "/f").redirectErrorStream(true).start().waitFor()
+        runCatching {
+            val root = WinReg.HKEY_CURRENT_USER
+            val key = "Software\\Classes\\${Config.REDIRECT_SCHEME}"
+            fun set(path: String, name: String, value: String) {
+                if (!Advapi32Util.registryKeyExists(root, path)) Advapi32Util.registryCreateKey(root, path)
+                Advapi32Util.registrySetStringValue(root, path, name, value)
+            }
+            set(key, "", "URL:MaMusique")
+            set(key, "URL Protocol", "")
+            set("$key\\DefaultIcon", "", "\"$exe\",0")
+            set("$key\\shell\\open\\command", "", "\"$exe\" \"%1\"")
         }
-        reg(key, "/ve", "/d", "URL:MaMusique")
-        reg(key, "/v", "URL Protocol", "/d", "")
-        reg("$key\\DefaultIcon", "/ve", "/d", "\"$exe\",0")
-        reg("$key\\shell\\open\\command", "/ve", "/d", "\"$exe\" \"%1\"")
     }
 }

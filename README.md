@@ -82,3 +82,19 @@ app/src/main/java/com/ttroyal/mamusique/
 
 Stack : Kotlin, Jetpack Compose (Material 3), Navigation Compose, Media3 ExoPlayer,
 OkHttp, kotlinx.serialization, Coil.
+
+## App PC (Windows)
+
+Le dossier `desktop/` contient l'app PC (Kotlin + Compose Desktop), avec la même DA et la même API.
+
+- **Installer** : télécharge `MaMusique-PC-N.msi` dans la dernière release `pc-build-N` du repo, puis lance-le
+  (Windows peut afficher « Windows a protégé votre ordinateur » : *Informations complémentaires* → *Exécuter quand même*).
+- **Mises à jour automatiques** : chaque push qui touche `desktop/` publie une release `pc-build-N` (workflow « Build PC »).
+  L'app vérifie toutes les 2 h, télécharge l'installeur en arrière-plan et l'installe à la fermeture
+  (ou tout de suite via « Mise à jour prête » en bas de la bibliothèque).
+  Le repo étant privé, il faut un token GitHub en lecture seule : secret `UPDATE_TOKEN` du repo (intégré aux installeurs),
+  ou à coller une fois dans *Réglages et mises à jour* (menu de l'avatar).
+- **Connexion** : même adresse de retour que l'app Android (`com.mamusique.app://callback`). Le `client_id` vient du secret
+  `SB_CLIENT_ID`, sinon il se saisit sur l'écran de connexion.
+- **Raccourcis** : touches multimédia, Ctrl+Espace (lecture/pause), Ctrl+←/→ (précédent/suivant), Ctrl+F (recherche).
+- **Lancer en dev** : `./gradlew -p desktop run`.

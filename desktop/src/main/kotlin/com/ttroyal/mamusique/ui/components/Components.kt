@@ -145,14 +145,14 @@ fun Artwork(url: String?, modifier: Modifier = Modifier, radius: Dp = AppShapes.
     val shape = if (round) CircleShape else RoundedCornerShape(radius)
     Box(modifier.clip(shape).background(AppColors.SurfaceAlt), contentAlignment = Alignment.Center) {
         if (url.isNullOrBlank()) {
-            Icon(placeholder, null, tint = AppColors.TextMuted, modifier = Modifier.fillMaxSize(0.4f))
+            Icon(placeholder, null, tint = AppColors.TextMuted, modifier = Modifier.fillMaxSize(0.3f))
         } else {
             SubcomposeAsyncImage(
                 model = url,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
-                error = { Icon(placeholder, null, tint = AppColors.TextMuted, modifier = Modifier.fillMaxSize(0.4f)) },
+                error = { Icon(placeholder, null, tint = AppColors.TextMuted, modifier = Modifier.fillMaxSize(0.3f)) },
             )
         }
     }
