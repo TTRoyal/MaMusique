@@ -12,7 +12,14 @@ import android.util.Log
 import android.widget.Toast
 import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.auth.SecurePrefs
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -54,6 +61,38 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
     }
 
     val currentBuild: Int get() = BuildConfig.VERSION_CODE
+
+    /** Mise à jour téléchargée et prête à installer (null s'il n'y en a pas). */
+    val ready = MutableStateFlow<Pair<UpdateInfo, File>?>(null)
+    private val checking = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Recherche automatique : tout de suite, puis toutes les 15 minutes tant que l'app tourne
+     * (même en arrière-plan pendant l'écoute). Le téléchargement se fait sans couper la musique.
+     */
+    fun startAutoCheck() {
+        scope.launch {
+            while (isActive) {
+                checkAndDownload()
+                delay(15 * 60 * 1000L)
+            }
+        }
+    }
+
+    /** Vérifie puis télécharge la mise à jour si besoin. Sans effet si une vérif est déjà en cours. */
+    suspend fun checkAndDownload() {
+        if (!checking.tryLock()) return
+        try {
+            val info = check() ?: return
+            if (ready.value?.first?.build == info.build) return
+            runCatching { download(info) }
+                .onSuccess { ready.value = info to it }
+                .onFailure { Log.w(TAG, "Téléchargement de la mise à jour impossible", it) }
+        } finally {
+            checking.unlock()
+        }
+    }
 
     /** Renvoie la mise à jour disponible, ou null (pas plus récente, pas de token, erreur). */
     suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) {

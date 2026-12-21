@@ -36,6 +36,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         auth.requireCurrentScopes()
         api = SbApi(http, tokenStore)
         updater = Updater(this, http)
+        updater.startAutoCheck()
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

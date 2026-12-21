@@ -40,7 +40,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun UpdatePrompt(updater: Updater) {
-    var ready by remember { mutableStateOf<Pair<UpdateInfo, File>?>(null) }
+    val ready by updater.ready.collectAsState()
     var dismissedBuild by rememberSaveable { mutableStateOf(0) }
     var installing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -49,13 +49,9 @@ fun UpdatePrompt(updater: Updater) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     LaunchedEffect(Unit) {
+        // Recherche automatique à chaque retour au premier plan (et toutes les 15 min via Updater).
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            if (installing) return@repeatOnLifecycle
-            val info = updater.check() ?: return@repeatOnLifecycle
-            if (info.build == dismissedBuild || ready?.first?.build == info.build) return@repeatOnLifecycle
-            runCatching { updater.download(info) }
-                .onSuccess { ready = info to it }
-                .onFailure { if (it is CancellationException) throw it }
+            if (!installing) updater.checkAndDownload()
         }
     }
 
