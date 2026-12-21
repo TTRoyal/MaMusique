@@ -456,25 +456,12 @@ impl App {
                 self.full_player = !self.full_player;
             }
             let tw = (rect.width() * 0.25 - 150.0).max(80.0);
-            let (tr, tclick) = title_links(ui, ui.id().with("bar_title"), pos2(art.right() + 14.0, art.top() + 8.0), &t.title, bold(14.0), TEXT, ACCENT, tw);
-            match tclick {
-                Some(TitleClick::Title) => {
-                    if let Some(aid) = t.album_id.clone() {
-                        self.full_player = false;
-                        self.open(Screen::Album(aid, None));
-                    }
-                }
-                Some(TitleClick::Artist(n)) => {
-                    self.full_player = false;
-                    self.open_artist_name(&n);
-                }
-                None => {}
-            }
-            let (ar, picked) = artist_links(ui, ui.id().with("bar_artist"), pos2(art.right() + 14.0, tr.bottom() + 3.0), &t.artist, regular(12.5), ON_HEADER_MUTED, TEXT, tw);
-            if let Some(n) = picked {
-                let c = t.clone();
-                self.full_player = false;
-                self.open_artist_of(&c, &n);
+            // Barre du bas : titre et artiste ouvrent le lecteur (pas de liens ici).
+            let tr = text_at(ui, pos2(art.right() + 14.0, art.top() + 8.0), &t.title, bold(14.0), TEXT, tw);
+            let ar = text_at(ui, pos2(art.right() + 14.0, tr.bottom() + 3.0), &t.artist, regular(12.5), ON_HEADER_MUTED, tw);
+            let info = tr.union(ar);
+            if ui.interact(info, ui.id().with("bar_info"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Ouvrir le lecteur").clicked() {
+                self.full_player = true;
             }
             let liked = self.is_liked(&t.id);
             let hx = art.right() + 14.0 + tw.min(tr.width().max(ar.width())) + 22.0;
