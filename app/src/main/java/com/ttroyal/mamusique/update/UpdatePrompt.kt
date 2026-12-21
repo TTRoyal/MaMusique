@@ -21,6 +21,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -49,8 +52,10 @@ fun UpdatePrompt(updater: Updater) {
 
     LaunchedEffect(Unit) {
         // Recherche automatique à chaque retour au premier plan (et toutes les 15 min via Updater).
+        // Au premier plan : vérification toutes les 5 s (ETag), arrêtée quand l'app passe en fond.
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            if (!installing) updater.checkAndDownload()
+            updater.setForeground(true)
+            try { kotlinx.coroutines.awaitCancellation() } finally { updater.setForeground(false) }
         }
     }
 
@@ -110,4 +115,57 @@ fun UpdatePrompt(updater: Updater) {
             }
         },
     )
+}
+
+/**
+ * Bandeau en haut de l'accueil dès qu'une mise à jour est téléchargée : bouton Installer,
+ * sans recherche manuelle.
+ */
+@Composable
+fun UpdateBanner() {
+    val updater = com.ttroyal.mamusique.MaMusiqueApp.instance.updater
+    val ready by updater.ready.collectAsState()
+    val (update, file) = ready ?: return
+    var installing by remember(update.build) { mutableStateOf(false) }
+    var error by remember(update.build) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    androidx.compose.foundation.layout.Row(
+        Modifier
+            .padding(start = 18.dp, end = 18.dp, bottom = 14.dp)
+            .fillMaxWidth()
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+            .background(AppColors.MiniPlayer)
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.Icon(
+            androidx.compose.material.icons.Icons.Filled.SystemUpdate, null,
+            tint = AppColors.Accent, modifier = Modifier.padding(end = 12.dp),
+        )
+        Column(Modifier.weight(1f)) {
+            Text("Mise à jour disponible", fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            Text(
+                error ?: "Build ${update.build}, déjà téléchargée",
+                fontSize = 12.sp, color = if (error != null) AppColors.Danger else AppColors.TextMuted,
+            )
+        }
+        androidx.compose.material3.Button(
+            enabled = !installing,
+            onClick = {
+                error = null
+                if (!updater.canInstall()) {
+                    error = "Autorise l'installation d'applis, puis reviens"
+                    updater.openInstallPermissionSettings()
+                    return@Button
+                }
+                installing = true
+                scope.launch {
+                    try { updater.install(file) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                        error = e.message ?: "Erreur"; installing = false
+                    }
+                }
+            },
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = AppColors.OnAccent),
+        ) { Text(if (installing) "…" else "Installer", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
+    }
 }

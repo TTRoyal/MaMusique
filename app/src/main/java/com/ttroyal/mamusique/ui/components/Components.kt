@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -108,6 +109,52 @@ fun Modifier.openArtist(artistId: String?, name: String, trackId: String? = null
     return if (open != null && (artistId != null || name.isNotBlank())) this.clickable { open(artistId, name, trackId) } else this
 }
 
+/**
+ * Nom(s) d'artiste où chaque artiste est touchable séparément (« Tiësto & Tate McRae » :
+ * toucher Tate McRae ouvre sa page). [onOpen] remplace l'ouverture par défaut.
+ */
+@Composable
+fun ArtistLinks(
+    artist: String,
+    artistId: String?,
+    trackId: String?,
+    color: androidx.compose.ui.graphics.Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    modifier: Modifier = Modifier,
+    prefix: String? = null,
+    fontWeight: FontWeight? = null,
+    onOpen: ((id: String?, name: String) -> Unit)? = null,
+) {
+    val local = LocalOpenArtist.current
+    val open: ((String?, String) -> Unit)? = onOpen ?: local?.let { o -> { id, name -> o(id, name, trackId) } }
+    val names = com.ttroyal.mamusique.api.ArtistNames.split(artist)
+    val text = androidx.compose.ui.text.buildAnnotatedString {
+        if (!prefix.isNullOrBlank()) append(prefix).also { if (artist.isNotBlank()) append(" · ") }
+        if (open == null) { append(artist); return@buildAnnotatedString }
+        var i = 0
+        for (m in com.ttroyal.mamusique.api.ArtistNames.SEPARATOR.findAll(artist)) {
+            appendName(artist.substring(i, m.range.first), names.size, artistId, open)
+            append(m.value)
+            i = m.range.last + 1
+        }
+        appendName(artist.substring(i), names.size, artistId, open)
+    }
+    Text(text, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+}
+
+private fun androidx.compose.ui.text.AnnotatedString.Builder.appendName(
+    raw: String, count: Int, artistId: String?, open: (String?, String) -> Unit,
+) {
+    val name = raw.trim()
+    if (name.isEmpty()) { append(raw); return }
+    val lead = raw.substring(0, raw.indexOf(name))
+    append(lead)
+    // L'id fourni par l'API ne vaut que s'il n'y a qu'un artiste.
+    val id = if (count == 1) artistId else null
+    withLink(androidx.compose.ui.text.LinkAnnotation.Clickable(name) { open(id, name) }) { append(name) }
+    append(raw.substring(lead.length + name.length))
+}
+
 @Composable
 fun TrackRow(
     track: Track,
@@ -149,14 +196,7 @@ fun TrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                listOfNotNull(subtitlePrefix, track.artist.ifBlank { null }).joinToString(" · "),
-                color = AppColors.TextMuted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.openArtist(track.artistId, track.artist, track.id),
-            )
+            ArtistLinks(track.artist, track.artistId, track.id, AppColors.TextMuted, 12.sp, prefix = subtitlePrefix)
         }
         Text(formatDuration(track.duration), color = AppColors.TextMuted, fontSize = 12.sp)
         if (actions != null) {
@@ -267,7 +307,7 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onOpen: () -> Uni
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(track.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = AppColors.MiniPlayerMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.openArtist(track.artistId, track.artist, track.id))
+                ArtistLinks(track.artist, track.artistId, track.id, AppColors.MiniPlayerMuted, 12.sp)
             }
             Box(
                 Modifier

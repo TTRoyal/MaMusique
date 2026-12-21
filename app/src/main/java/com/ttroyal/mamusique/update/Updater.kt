@@ -111,6 +111,27 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
      * Recherche automatique : tout de suite, puis toutes les 15 minutes tant que l'app tourne
      * (même en arrière-plan pendant l'écoute). Le téléchargement se fait sans couper la musique.
      */
+    private class EtagCache(val etag: String, val channel: UpdateChannel, val best: UpdateInfo?)
+    @Volatile private var etagCache: EtagCache? = null
+    @Volatile private var backoffUntil = 0L
+    private var foregroundJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * App au premier plan : vérification toutes les 5 s (requêtes ETag, gratuites quand rien
+     * n'a changé), pour qu'une mise à jour apparaisse sur l'accueil dès sa sortie.
+     */
+    fun setForeground(foreground: Boolean) {
+        foregroundJob?.cancel()
+        foregroundJob = null
+        if (!foreground) return
+        foregroundJob = scope.launch {
+            while (isActive) {
+                if (System.currentTimeMillis() >= backoffUntil) checkAndDownload()
+                delay(5_000)
+            }
+        }
+    }
+
     fun startAutoCheck() {
         scope.launch {
             while (isActive) {
@@ -151,13 +172,23 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
         }
         runCatching {
             val prodOnly = channel.value == UpdateChannel.PROD
+            // Requête conditionnelle (ETag) : un 304 « rien de neuf » ne compte pas dans la limite GitHub,
+            // ce qui permet de vérifier toutes les quelques secondes quand l'app est ouverte.
+            val cached = etagCache?.takeIf { it.channel == channel.value }
             val req = Request.Builder()
                 .url("$api/releases?per_page=100")
                 .header("Accept", "application/vnd.github+json")
                 .header("Authorization", "Bearer $token")
+                .apply { cached?.let { header("If-None-Match", it.etag) } }
                 .build()
             http.newCall(req).execute().use { res ->
+                if (res.code == 304 && cached != null) return@use cached.best?.takeIf { it.build > currentBuild }
+                if (res.code == 403 || res.code == 429) {
+                    backoffUntil = System.currentTimeMillis() + 60_000
+                    throw IOException("GitHub ${res.code} (limite atteinte, nouvel essai dans 1 min)")
+                }
                 if (!res.isSuccessful) throw IOException("GitHub ${res.code}")
+                val etag = res.header("ETag")
                 val list = json.parseToJsonElement(res.body.string()) as? JsonArray ?: return@use null
                 list.mapNotNull { el ->
                     val o = el as? JsonObject ?: return@mapNotNull null
@@ -177,6 +208,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
                         size = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L,
                     )
                 }.maxByOrNull { it.build }.also { best ->
+                    etagCache = etag?.let { EtagCache(it, channel.value, best) }
                     if (best == null || best.build <= currentBuild) status.value = "À jour (build $currentBuild)"
                 }?.takeIf { it.build > currentBuild }
             }

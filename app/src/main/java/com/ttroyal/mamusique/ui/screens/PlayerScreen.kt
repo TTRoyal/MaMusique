@@ -145,15 +145,11 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 Text(track.title, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    track.artist,
-                    fontSize = 15.sp,
-                    color = AppColors.OnHeaderMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .clickable(enabled = track.artistId != null || track.artist.isNotBlank()) { onArtist(track.artistId, track.artist, track.id) },
+                // Chaque artiste est touchable séparément.
+                com.ttroyal.mamusique.ui.components.ArtistLinks(
+                    track.artist, track.artistId, track.id, AppColors.OnHeaderMuted, 15.sp,
+                    modifier = Modifier.padding(top = 4.dp),
+                    onOpen = { id, name -> onArtist(id, name, track.id) },
                 )
             }
             val actions = LocalTrackActions.current
@@ -203,8 +199,8 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             )
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatDuration(shownMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
-                Text(formatDuration(durationMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+                Text(formatDuration(shownMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                Text(formatDuration(durationMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
             }
         }
 
@@ -242,6 +238,8 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 Icon(icon, label, tint = if (state.repeatMode == Player.REPEAT_MODE_OFF) AppColors.Text else AppColors.Accent)
             }
         }
+
+        com.ttroyal.mamusique.ui.components.VolumeBar()
 
         Row(Modifier.fillMaxWidth().clickable { showQueue = true }, verticalAlignment = Alignment.CenterVertically) {
             Text(

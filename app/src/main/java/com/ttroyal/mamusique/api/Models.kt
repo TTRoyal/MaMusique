@@ -52,8 +52,10 @@ object ArtistNames {
     fun nameOf(id: String) = id.removePrefix(PREFIX)
 
     /** « Tiësto & Tate McRae », « A feat. B », « A, B » → les artistes séparés. */
+    val SEPARATOR = Regex("\\s*(,|&|\\bfeat\\.?|\\bft\\.?|\\bx\\b|\\bwith\\b|\\bet\\b)\\s*", RegexOption.IGNORE_CASE)
+
     fun split(artist: String): List<String> =
-        artist.split(Regex("\\s*(,|&|\\bfeat\\.?|\\bft\\.?|\\bx\\b|\\bwith\\b|\\bet\\b)\\s*", RegexOption.IGNORE_CASE))
+        artist.split(SEPARATOR)
             .map { it.trim() }.filter { it.isNotBlank() }.ifEmpty { listOf(artist.trim()) }
 
     fun same(a: String, b: String) = a.trim().equals(b.trim(), ignoreCase = true)
