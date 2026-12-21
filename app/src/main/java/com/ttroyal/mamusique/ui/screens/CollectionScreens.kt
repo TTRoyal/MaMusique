@@ -84,6 +84,8 @@ private class HeaderInfo(
     val title: String?,
     val subtitle: String?,
     val round: Boolean = false,
+    /** Toucher le sous-titre (ex. : nom de l'artiste d'un album). */
+    val onSubtitle: (() -> Unit)? = null,
 )
 
 @Composable
@@ -95,6 +97,16 @@ fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
         image = page?.album?.image ?: preview?.image,
         title = page?.album?.title ?: preview?.title,
         subtitle = listOfNotNull(page?.album?.artist ?: preview?.artist, page?.tracks?.size?.let { "$it titres" }).joinToString(" · "),
+        onSubtitle = run {
+            val aid = page?.album?.artistId ?: preview?.artistId ?: page?.tracks?.firstNotNullOfOrNull { it.artistId }
+            val aname = page?.album?.artist ?: preview?.artist
+            val open = com.ttroyal.mamusique.ui.components.LocalOpenArtist.current
+            when {
+                aid != null -> { { onArtist(aid) } }
+                !aname.isNullOrBlank() && open != null -> { { open(null, aname) } }
+                else -> null
+            }
+        },
     )
 
     // Aimer l'album = l'enregistrer dans la bibliothèque (/me/albums).
@@ -184,7 +196,11 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
                     deleting = false
                     scope.launch {
                         runCatching { api.deletePlaylist(id) }
-                            .onSuccess { refreshPlaylists(id); toast("Playlist supprimée"); onBack() }
+                            .onSuccess { onServer ->
+                                refreshPlaylists(id)
+                                toast(if (onServer) "Playlist supprimée" else "Playlist retirée de l'app (SB'Music ne permet pas encore de la supprimer)")
+                                onBack()
+                            }
                             .onFailure { toast(it.message ?: "Impossible de supprimer la playlist") }
                     }
                 }) { Text("Supprimer", color = AppColors.Danger, fontWeight = FontWeight.Bold) }
@@ -232,28 +248,6 @@ fun LikedScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
     val info = HeaderInfo(image = tracks.firstOrNull()?.thumbnail, title = "Titres likés", subtitle = load.data?.let { "Playlist · ${it.size} titres" } ?: "Playlist")
     CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "tes titres likés") { list ->
         trackList(list, player, numbered = false, source = "tes titres likés")
-    }
-}
-
-@Composable
-fun ArtistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit, onAlbum: (String) -> Unit) {
-    val load = rememberLoad("artist:$id") { api.artist(id) }
-    val preview = Previews.artists[id]
-    val page = load.data
-    val info = HeaderInfo(image = page?.artist?.image ?: preview?.image, title = page?.artist?.name ?: preview?.name, subtitle = "Artiste", round = true)
-    CollectionPage(load, info, onBack, tracks = page?.topTracks.orEmpty(), player = player, source = info.title) { p ->
-        if (p.topTracks.isNotEmpty()) {
-            item { SectionTitle("Populaires") }
-            trackList(p.topTracks.take(10), player, numbered = true, source = info.title)
-        }
-        if (p.albums.isNotEmpty()) {
-            item { SectionTitle("Albums") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(p.albums, key = { it.id }) { AlbumCard(it) { onAlbum(it.id) } }
-                }
-            }
-        }
     }
 }
 
@@ -326,7 +320,7 @@ private fun Header(
             BackButton(onBack)
             if (menu != null) Box(Modifier.align(Alignment.TopEnd).padding(end = 4.dp, top = 4.dp)) { menu() }
         }
-        if (info.image != null || info.title != null) Artwork(info.image, 200.dp, round = info.round)
+        if (info.image != null || info.title != null) Artwork(info.image, 200.dp, round = info.round, seed = info.title)
         else SkeletonBox(Modifier.size(200.dp), radius = AppShapes.Artwork)
         Spacer(Modifier.height(14.dp))
         if (info.title != null) {
@@ -342,7 +336,13 @@ private fun Header(
             SkeletonBox(Modifier.width(200.dp).height(30.dp))
         }
         info.subtitle?.takeIf { it.isNotBlank() }?.let {
-            Text(it, fontSize = 13.sp, color = AppColors.OnHeaderMuted, modifier = Modifier.padding(top = 4.dp, start = 18.dp, end = 18.dp), textAlign = TextAlign.Center)
+            Text(
+                it, fontSize = 13.sp, color = AppColors.OnHeaderMuted, textAlign = TextAlign.Center,
+                fontWeight = if (info.onSubtitle != null) FontWeight.Bold else null,
+                modifier = Modifier
+                    .padding(top = 4.dp, start = 18.dp, end = 18.dp)
+                    .then(if (info.onSubtitle != null) Modifier.clickable(onClick = info.onSubtitle) else Modifier),
+            )
         }
         Spacer(Modifier.height(14.dp))
         Row(

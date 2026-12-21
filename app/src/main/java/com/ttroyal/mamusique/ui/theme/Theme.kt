@@ -32,6 +32,25 @@ object AppColors {
     val MiniPlayerMuted = Color(0xFFC3D3EE)
     val ProgressTrack = Color(0xFF2B4A7A)
     val Danger = Color(0xFFFF6B6B)
+    /** Tuile « Titres likés » : toujours ce bleu (comme sur PC). */
+    val Liked = Color(0xFF3D78C2)
+    /** Couleurs des éléments sans image (pochettes manquantes, raccourcis, avatars), comme sur PC. */
+    val Tiles = listOf(
+        Color(0xFFC2547A), // rose
+        Color(0xFFB8862E), // ambre
+        Color(0xFF4A5A8A), // ardoise
+        Color(0xFF2E7D6B), // vert
+        Color(0xFF3D78C2), // bleu
+        Color(0xFF6B4E8A), // violet
+    )
+
+    /** Couleur fixe d'un élément, tirée d'un hash de son identifiant (FNV-1a). */
+    fun tile(key: String?): Color {
+        if (key.isNullOrEmpty()) return SurfaceAlt
+        var h = 0x811C9DC5.toInt()
+        for (b in key.encodeToByteArray()) { h = (h xor (b.toInt() and 0xFF)) * 0x01000193 }
+        return Tiles[((h.toLong() and 0xFFFFFFFFL) % Tiles.size).toInt()]
+    }
 }
 
 object AppShapes {

@@ -10,7 +10,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -25,7 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ttroyal.mamusique.Config
 import com.ttroyal.mamusique.auth.AuthManager
 import com.ttroyal.mamusique.ui.theme.AppColors
 
@@ -46,6 +50,15 @@ fun LoginScreen(auth: AuthManager) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            Box(
+                Modifier
+                    .size(88.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(AppColors.Accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.MusicNote, null, tint = AppColors.OnAccent, modifier = Modifier.size(44.dp))
+            }
             Text("MaMusique", color = AppColors.Text, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
             Text("Connecte ton compte SB'Music pour commencer.", color = AppColors.TextMuted, textAlign = TextAlign.Center)
             Spacer(Modifier.height(4.dp))
@@ -59,14 +72,6 @@ fun LoginScreen(auth: AuthManager) {
                 else Text("Se connecter avec SB'Music", color = AppColors.OnAccent, fontWeight = FontWeight.Bold)
             }
             error?.let { Text(it, color = AppColors.Danger, textAlign = TextAlign.Center) }
-        }
-        SelectionContainer(Modifier.align(Alignment.BottomCenter)) {
-            Text(
-                "Redirect URI à déclarer sur dev.sb-music.com :\n${Config.REDIRECT_URI}",
-                color = AppColors.TextMuted,
-                fontSize = 11.sp,
-                textAlign = TextAlign.Center,
-            )
         }
     }
 }

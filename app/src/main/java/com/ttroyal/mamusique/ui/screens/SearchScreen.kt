@@ -249,7 +249,7 @@ private fun ResultRow(image: String?, title: String, subtitle: String, round: Bo
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(image, 48.dp, round = round)
+        Artwork(image, 48.dp, round = round, seed = title)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

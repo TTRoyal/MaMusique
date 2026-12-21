@@ -14,7 +14,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,43 +26,53 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.ttroyal.mamusique.player.PlaybackStatus
 import com.ttroyal.mamusique.ui.theme.AppColors
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** Vérifie les mises à jour à chaque retour dans l'app et propose de l'installer. */
+/**
+ * Vérifie les mises à jour à chaque retour dans l'app et télécharge l'APK en arrière-plan,
+ * sans toucher à la musique. L'installation (qui redémarre l'app) n'est proposée que quand
+ * rien ne joue : en pause, ou au lancement suivant. Au redémarrage, le titre reprend à la
+ * même position (PlaybackMemory).
+ */
 @Composable
 fun UpdatePrompt(updater: Updater) {
-    var info by remember { mutableStateOf<UpdateInfo?>(null) }
+    val ready by updater.ready.collectAsState()
     var dismissedBuild by rememberSaveable { mutableStateOf(0) }
-    var progress by remember { mutableStateOf<Float?>(null) }
+    var installing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val playing by PlaybackStatus.playing.collectAsState()
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     LaunchedEffect(Unit) {
+        // Recherche automatique à chaque retour au premier plan (et toutes les 15 min via Updater).
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            if (progress == null) updater.check()?.let { if (it.build != dismissedBuild) info = it }
+            if (!installing) updater.checkAndDownload()
         }
     }
 
-    val update = info ?: return
+    val (update, file) = ready ?: return
+    if (update.build == dismissedBuild || (playing && !installing)) return
     AlertDialog(
-        onDismissRequest = { if (progress == null) { dismissedBuild = update.build; info = null } },
+        onDismissRequest = { if (!installing) dismissedBuild = update.build },
         containerColor = AppColors.Surface,
-        title = { Text("Mise à jour disponible") },
+        title = { Text("Mise à jour prête") },
         text = {
             Column {
-                Text("Build ${update.build} (tu as le build ${updater.currentBuild}).", color = AppColors.TextMuted, fontSize = 13.sp)
+                Text("Build ${update.build} (tu as le build ${updater.currentBuild}). Déjà téléchargée : l'installation prend quelques secondes, puis tu reprends ton titre là où tu l'as laissé.", color = AppColors.TextMuted, fontSize = 13.sp)
                 if (update.notes.isNotBlank()) {
                     Spacer(Modifier.height(10.dp))
                     Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
                         Text(update.notes, fontSize = 14.sp)
                     }
                 }
-                progress?.let {
+                if (installing) {
                     Spacer(Modifier.height(14.dp))
-                    LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth(), color = AppColors.Accent, trackColor = AppColors.SurfaceAlt)
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = AppColors.Accent, trackColor = AppColors.SurfaceAlt)
                 }
                 error?.let {
                     Spacer(Modifier.height(10.dp))
@@ -72,7 +82,7 @@ fun UpdatePrompt(updater: Updater) {
         },
         confirmButton = {
             TextButton(
-                enabled = progress == null,
+                enabled = !installing,
                 onClick = {
                     error = null
                     if (!updater.canInstall()) {
@@ -80,24 +90,24 @@ fun UpdatePrompt(updater: Updater) {
                         updater.openInstallPermissionSettings()
                         return@TextButton
                     }
-                    progress = 0f
+                    installing = true
                     scope.launch {
                         try {
-                            updater.downloadAndInstall(update) { p -> progress = p }
-                            // Android prend le relais (confirmation puis redémarrage de l'app).
+                            updater.install(file)
+                            // Android prend le relais (confirmation éventuelle puis redémarrage).
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             error = e.message ?: "Erreur"
-                            progress = null
+                            installing = false
                         }
                     }
                 },
-            ) { Text(if (progress == null) "Installer" else "Téléchargement…", color = AppColors.Accent) }
+            ) { Text(if (installing) "Installation…" else "Installer", color = AppColors.Accent) }
         },
         dismissButton = {
-            if (progress == null) {
-                TextButton(onClick = { dismissedBuild = update.build; info = null }) { Text("Plus tard", color = AppColors.TextMuted) }
+            if (!installing) {
+                TextButton(onClick = { dismissedBuild = update.build }) { Text("Plus tard", color = AppColors.TextMuted) }
             }
         },
     )

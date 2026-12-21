@@ -276,12 +276,12 @@ private fun ShortcutGrid(
     onMix: () -> Unit,
     onPlaylist: (Playlist) -> Unit,
 ) {
-    class Tile(val name: String, val image: String?, val icon: androidx.compose.ui.graphics.vector.ImageVector?, val onClick: () -> Unit)
+    class Tile(val name: String, val image: String?, val icon: androidx.compose.ui.graphics.vector.ImageVector?, val seed: String? = null, val onClick: () -> Unit)
     val tiles = buildList {
-        add(Tile("Titres likés", null, Icons.Filled.Favorite, onLiked))
-        add(Tile("Récemment écoutés", null, Icons.Filled.History, onRecent))
-        if (mix.tracks.isNotEmpty()) add(Tile("Ton mix du jour", mix.tracks.first().thumbnail, null, onMix))
-        playlists.take(8 - size).forEach { p -> add(Tile(p.name, p.image, null) { onPlaylist(p) }) }
+        add(Tile("Titres likés", null, Icons.Filled.Favorite, onClick = onLiked))
+        add(Tile("Récemment écoutés", null, Icons.Filled.History, onClick = onRecent))
+        if (mix.tracks.isNotEmpty()) add(Tile("Ton mix du jour", mix.tracks.first().thumbnail, null, "mix", onMix))
+        playlists.take(8 - size).forEach { p -> add(Tile(p.name, p.image, null, p.id) { onPlaylist(p) }) }
     }
     Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         tiles.chunked(2).forEach { row ->
@@ -297,11 +297,11 @@ private fun ShortcutGrid(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (t.icon != null) {
-                            Box(Modifier.size(56.dp).background(if (t.icon == Icons.Filled.Favorite) AppColors.MiniPlayer else AppColors.SurfaceAlt), contentAlignment = Alignment.Center) {
-                                Icon(t.icon, null, tint = AppColors.Accent, modifier = Modifier.size(22.dp))
+                            Box(Modifier.size(56.dp).background(if (t.icon == Icons.Filled.Favorite) AppColors.Liked else AppColors.SurfaceAlt), contentAlignment = Alignment.Center) {
+                                Icon(t.icon, null, tint = AppColors.Text, modifier = Modifier.size(22.dp))
                             }
                         } else {
-                            Artwork(t.image, 56.dp, radius = 0.dp)
+                            Artwork(t.image, 56.dp, radius = 0.dp, seed = t.seed ?: t.name)
                         }
                         Spacer(Modifier.width(10.dp))
                         Text(t.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 8.dp))
@@ -380,7 +380,7 @@ fun CoverCard(image: String?, title: String, subtitle: String?, active: Boolean 
         Modifier.width(size.dp).clickable(onClick = onClick),
         horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start,
     ) {
-        Artwork(image, size.dp, round = round)
+        Artwork(image, size.dp, round = round, seed = title)
         Spacer(Modifier.height(6.dp))
         Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (active) AppColors.AccentText else AppColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         subtitle?.takeIf { it.isNotBlank() }?.let { Text(it, color = AppColors.TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }

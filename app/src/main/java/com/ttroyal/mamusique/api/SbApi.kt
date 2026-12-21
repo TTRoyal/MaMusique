@@ -147,11 +147,42 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val a = async { call("/artists/$e") }
         val top = async { runCatching { call("/artists/$e/top-tracks") }.getOrNull() }
         val albums = async { runCatching { call("/artists/$e/albums") }.getOrNull() }
+        val related = async { runCatching { call("/artists/$e/related-artists") }.getOrNull() }
+        val artist = N.artist(N.unwrap(a.await(), "artist") ?: JsonObject(emptyMap()))
         ArtistPage(
-            artist = N.artist(N.unwrap(a.await(), "artist") ?: JsonObject(emptyMap())),
-            topTracks = N.items(top.await(), "tracks").map(N::track),
-            albums = N.items(albums.await(), "albums").map(N::album),
+            artist = artist.copy(id = artist.id.ifBlank { id }),
+            topTracks = hydrate(N.items(top.await(), "tracks").map(N::track)),
+            albums = N.items(albums.await(), "albums").map(N::album).distinctBy { it.id },
+            related = N.items(related.await(), "artists").map(N::artist).filter { it.id.isNotBlank() && it.id != id },
         )
+    }
+
+    /** Trouve un artiste par son nom (quand un titre ne donne pas l'id de son artiste). */
+    suspend fun findArtist(name: String): Artist? {
+        val candidates = listOf(name, name.split(Regex(",| & | feat\\.? | ft\\.? | x ", RegexOption.IGNORE_CASE)).first()).map { it.trim() }.distinct()
+        for (q in candidates.filter { it.isNotBlank() }) {
+            val found = runCatching { search(q, limit = 5).artists }.getOrDefault(emptyList()).filter { it.id.isNotBlank() }
+            found.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let { return it }
+            if (q == candidates.last()) found.firstOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    /** L'artiste est-il suivi ? (`GET /me/following/contains`, sinon la liste des suivis). */
+    suspend fun isFollowing(id: String): Boolean =
+        runCatching { N.booleans(call("/me/following/contains?type=artist&ids=${enc(id)}"), listOf(id)).firstOrNull() }
+            .getOrNull() ?: followedArtists().any { it.id == id }
+
+    /** Suivre / ne plus suivre un artiste (`PUT|DELETE /me/following`). */
+    suspend fun setFollowing(id: String, follow: Boolean) {
+        val m = if (follow) "PUT" else "DELETE"
+        val e = enc(id)
+        firstWorking(listOf(
+            { call("/me/following?type=artist&ids=$e", m, idsBody(listOf(id))) },
+            { call("/me/following?type=artist&ids=$e", m) },
+            { call("/me/following", m, buildJsonObject { put("type", "artist"); put("ids", JsonArray(listOf(JsonPrimitive(id)))) }) },
+            { call("/me/following/$e", m) },
+        ))
     }
 
     suspend fun newReleases(): List<Album> = N.items(call("/browse/new-releases"), "albums").map(N::album)
@@ -242,7 +273,25 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     /* ---------- Playlists ---------- */
 
-    suspend fun myPlaylists(): List<Playlist> = N.items(call("/me/playlists"), "playlists").map(N::playlist)
+    suspend fun myPlaylists(): List<Playlist> {
+        val hidden = HiddenPlaylists.ids()
+        // Toutes les pages (limit/offset), sinon l'API peut n'en renvoyer qu'une partie.
+        val all = mutableListOf<Playlist>()
+        try {
+            var offset = 0
+            while (offset < 500) {
+                val page = N.items(call("/me/playlists?limit=50&offset=$offset"), "playlists").map(N::playlist)
+                val fresh = page.filter { p -> all.none { it.id == p.id } }
+                all += fresh
+                if (page.size < 50 || fresh.isEmpty()) break
+                offset += 50
+            }
+        } catch (e: ApiException) {
+            if (e.status != 400 && e.status != 422) throw e
+            all += N.items(call("/me/playlists"), "playlists").map(N::playlist)
+        }
+        return all.filter { it.id !in hidden }
+    }
 
     suspend fun playlist(id: String): PlaylistPage {
         val res = call("/playlists/${enc(id)}")
@@ -304,19 +353,30 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     }
 
     /** Supprime une playlist (route non documentée : on essaie les plus probables). */
-    suspend fun deletePlaylist(id: String) {
+    /**
+     * Supprime une playlist. Renvoie true si SB'Music l'a supprimée, false si l'API ne le
+     * permet pas : elle est alors vidée (si possible) et masquée dans l'app.
+     */
+    suspend fun deletePlaylist(id: String): Boolean {
         val e = enc(id)
-        val routes = listOf("/playlists/$e", "/me/playlists/$e", "/me/playlists?ids=$e", "/playlists/$e/followers")
-        var first: ApiException? = null
-        for (r in routes) {
+        val routes = listOf(
+            "/playlists/$e" to null,
+            "/me/playlists/$e" to null,
+            "/me/playlists?ids=$e" to null,
+            "/me/playlists" to buildJsonObject { put("ids", JsonArray(listOf(JsonPrimitive(id)))) },
+            "/playlists/$e/followers" to null,
+        )
+        for ((r, body) in routes) {
             try {
-                call(r, "DELETE"); return
+                call(r, "DELETE", body); return true
             } catch (ex: ApiException) {
-                if (ex.status !in setOf(400, 404, 405)) throw ex
-                if (first == null) first = ex
+                if (ex.status == 401 || ex.status == 429 || ex.status >= 500 && ex.status != 501) throw ex
             }
         }
-        throw first ?: ApiException(404, "not_found")
+        // Aucune route : on vide la playlist puis on la masque.
+        runCatching { call("/playlists/$e/tracks", "PUT", buildJsonObject { put("ids", JsonArray(emptyList())) }) }
+        HiddenPlaylists.hide(id)
+        return false
     }
 
     suspend fun removeFromPlaylist(id: String, trackId: String) {

@@ -144,6 +144,7 @@ class PlaybackService : MediaSessionService() {
                     p.currentMediaItem?.let { PlayHistory.record(it.toTrack()) }
                 }
                 if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
+                    PlaybackStatus.playing.value = p.isPlaying
                     memory.savePosition(p.currentPosition)
                     handler.removeCallbacks(savePositionTick)
                     if (p.isPlaying) handler.postDelayed(savePositionTick, 10_000)
@@ -201,4 +202,9 @@ class PlaybackService : MediaSessionService() {
         session = null
         super.onDestroy()
     }
+}
+
+/** Lecture en cours ou non, lisible partout dans l'app (ex. : ne pas proposer de mise à jour pendant l'écoute). */
+object PlaybackStatus {
+    val playing = kotlinx.coroutines.flow.MutableStateFlow(false)
 }

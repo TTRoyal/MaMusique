@@ -65,7 +65,7 @@ import kotlinx.coroutines.delay
 
 /** Pochette : coins de 18 dp en grand, 9 dp en vignette (ou ronde pour un artiste). */
 @Composable
-fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolean = false, radius: Dp? = null) {
+fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolean = false, radius: Dp? = null, seed: String? = null) {
     val shape = when {
         round -> CircleShape
         radius != null -> RoundedCornerShape(radius)
@@ -76,10 +76,10 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolea
         modifier
             .size(size)
             .clip(shape)
-            .background(AppColors.SurfaceAlt),
+            .background(if (seed != null) AppColors.tile(seed) else AppColors.SurfaceAlt),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Filled.MusicNote, null, tint = AppColors.TextMuted, modifier = Modifier.size(size / 3))
+        Icon(Icons.Filled.MusicNote, null, tint = if (seed != null) AppColors.Text else AppColors.TextMuted, modifier = Modifier.size(size / 3))
         if (!url.isNullOrBlank()) {
             // Grands affichages : version haute résolution si le CDN la fournit, sinon
             // l'image d'origine, agrandie avec un filtrage lissé (pas de pixels visibles).
@@ -96,6 +96,16 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolea
             )
         }
     }
+}
+
+/** Ouvre la page d'un artiste depuis n'importe quel nom d'artiste (fourni par MainActivity). */
+val LocalOpenArtist = androidx.compose.runtime.staticCompositionLocalOf<((id: String?, name: String) -> Unit)?> { null }
+
+/** Rend un nom d'artiste cliquable (par son id, sinon recherché par son nom). */
+@Composable
+fun Modifier.openArtist(artistId: String?, name: String): Modifier {
+    val open = LocalOpenArtist.current
+    return if (open != null && (artistId != null || name.isNotBlank())) this.clickable { open(artistId, name) } else this
 }
 
 @Composable
@@ -127,7 +137,7 @@ fun TrackRow(
             )
             Spacer(Modifier.width(10.dp))
         } else {
-            Artwork(track.thumbnail, 48.dp)
+            Artwork(track.thumbnail, 48.dp, seed = track.id)
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f).padding(vertical = 3.dp)) {
@@ -145,6 +155,7 @@ fun TrackRow(
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.openArtist(track.artistId, track.artist),
             )
         }
         Text(formatDuration(track.duration), color = AppColors.TextMuted, fontSize = 12.sp)
@@ -252,11 +263,11 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onOpen: () -> Uni
             .clickable(onClick = onOpen),
     ) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Artwork(track.thumbnail, 40.dp, radius = 14.dp)
+            Artwork(track.thumbnail, 40.dp, radius = 14.dp, seed = track.id)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(track.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = AppColors.MiniPlayerMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = AppColors.MiniPlayerMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.openArtist(track.artistId, track.artist))
             }
             Box(
                 Modifier
