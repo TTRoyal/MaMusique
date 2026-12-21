@@ -246,9 +246,14 @@ impl App {
         let play = Rect::from_center_size(pos2(r.right() - 58.0, r.center().y), Vec2s::sq(60.0));
         let pr = ui.interact(play, ui.id().with("mixplay"), Sense::click());
         ui.painter().rect_filled(play, CornerRadius::same(20), if pr.hovered() { mix_c(ACCENT, 0.12) } else { ACCENT });
-        icon_char(ui, play.center(), egui_phosphor::fill::PLAY, 26.0, ON_ACCENT, true);
+        let src = self.player.is_source(mix);
+        icon_char(ui, play.center(), play_icon(src && self.player.is_playing()), 26.0, ON_ACCENT, true);
         if pr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.player.play_queue(mix.to_vec(), 0, "ton mix du jour");
+            if src {
+                self.player.toggle();
+            } else {
+                self.player.play_queue(mix.to_vec(), 0, "ton mix du jour");
+            }
         } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.mix = Some(Load::ready(mix.to_vec()));
             self.open(Screen::Mix);
@@ -462,8 +467,11 @@ impl App {
             ui.spacing_mut().item_spacing.x = 12.0;
             let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(56.0), Sense::click());
             ui.painter().rect_filled(rect, CornerRadius::same(18), if resp.hovered() { mix_c(ACCENT, 0.12) } else { ACCENT });
-            icon_char(ui, rect.center(), egui_phosphor::fill::PLAY, 24.0, ON_ACCENT, true);
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !tracks.is_empty() {
+            let src = self.player.is_source(tracks);
+            icon_char(ui, rect.center(), play_icon(src && self.player.is_playing()), 24.0, ON_ACCENT, true);
+            if src && resp.clicked() {
+                self.player.toggle();
+            } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !tracks.is_empty() {
                 if self.player.queue.lock().unwrap().shuffle {
                     self.player.toggle_shuffle();
                 }
@@ -570,8 +578,11 @@ impl App {
             ui.spacing_mut().item_spacing.x = 14.0;
             let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(60.0), Sense::click());
             ui.painter().rect_filled(rect, CornerRadius::same(20), if resp.hovered() { mix_c(ACCENT, 0.12) } else { ACCENT });
-            icon_char(ui, rect.center(), egui_phosphor::fill::PLAY, 26.0, ON_ACCENT, true);
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Lire les titres phares").clicked() && !top.is_empty() {
+            let src = self.player.is_source(&top);
+            icon_char(ui, rect.center(), play_icon(src && self.player.is_playing()), 26.0, ON_ACCENT, true);
+            if src && resp.clicked() {
+                self.player.toggle();
+            } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Lire les titres phares").clicked() && !top.is_empty() {
                 if self.player.queue.lock().unwrap().shuffle {
                     self.player.toggle_shuffle();
                 }
@@ -1110,4 +1121,9 @@ fn album_kind_year(a: &Album) -> String {
         Some(y) => format!("{kind} · {y}"),
         None => kind.to_string(),
     }
+}
+
+/// Icône du gros bouton lecture : pause quand cette liste est en cours de lecture.
+fn play_icon(playing: bool) -> &'static str {
+    if playing { egui_phosphor::fill::PAUSE } else { egui_phosphor::fill::PLAY }
 }

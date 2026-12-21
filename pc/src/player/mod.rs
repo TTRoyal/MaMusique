@@ -139,6 +139,13 @@ impl Player {
         self.engine.source_info()
     }
 
+    /// Vrai si la file en cours vient de cette liste (même titres) : son bouton lecture
+    /// devient alors lecture/pause au lieu de relancer la liste.
+    pub fn is_source(&self, tracks: &[Track]) -> bool {
+        let q = self.queue.lock().unwrap();
+        !tracks.is_empty() && q.tracks.len() == tracks.len() && q.tracks.iter().zip(tracks).all(|(a, b)| a.id == b.id)
+    }
+
     pub fn volume(&self) -> f32 {
         *self.volume.lock().unwrap()
     }
