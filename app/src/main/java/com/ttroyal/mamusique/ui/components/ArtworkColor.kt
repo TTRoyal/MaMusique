@@ -55,7 +55,7 @@ fun rememberArtworkColor(url: String?, fallback: Color = AppColors.Header): Stat
         colorCache[url] = color
         target = color
     }
-    return animateColorAsState(target, tween(600), label = "artworkColor")
+    return animateColorAsState(target, tween(450, easing = { t -> t * t * (3f - 2f * t) }), label = "artworkColor")
 }
 
 private fun tint(rgb: Int): Color {

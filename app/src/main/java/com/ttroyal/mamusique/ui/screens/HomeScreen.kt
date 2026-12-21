@@ -137,6 +137,43 @@ fun HomeScreen(
     val context = LocalContext.current
     var transition by remember { mutableStateOf(PlaybackSettings.transition(context)) }
     var transitionSec by remember { mutableStateOf(PlaybackSettings.durationSec(context)) }
+    var durationDialog by remember { mutableStateOf(false) }
+    if (durationDialog) {
+        var v by remember { mutableStateOf(transitionSec.toFloat()) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { durationDialog = false },
+            containerColor = AppColors.Surface,
+            title = { Text("Durée des transitions") },
+            text = {
+                androidx.compose.foundation.layout.Column {
+                    Text("${v.toInt()} s", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = AppColors.Text)
+                    androidx.compose.material3.Slider(
+                        value = v,
+                        onValueChange = { v = Math.round(it).toFloat() },
+                        valueRange = PlaybackSettings.DURATION_RANGE.first.toFloat()..PlaybackSettings.DURATION_RANGE.last.toFloat(),
+                        colors = androidx.compose.material3.SliderDefaults.colors(
+                            thumbColor = AppColors.Accent,
+                            activeTrackColor = AppColors.Accent,
+                            inactiveTrackColor = AppColors.ProgressTrack,
+                            activeTickColor = androidx.compose.ui.graphics.Color.Transparent,
+                            inactiveTickColor = androidx.compose.ui.graphics.Color.Transparent,
+                        ),
+                    )
+                    Text("En mode DJ, arrondie à la mesure la plus proche.", color = AppColors.TextMuted, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    PlaybackSettings.setDurationSec(context, v.toInt())
+                    transitionSec = v.toInt()
+                    durationDialog = false
+                }) { Text("OK", color = AppColors.Accent) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { durationDialog = false }) { Text("Annuler", color = AppColors.TextMuted) }
+            },
+        )
+    }
 
     // Précharge les premiers albums des nouveautés : leur page s'ouvrira sans attendre.
     LaunchedEffect(data.releases) {
@@ -174,7 +211,7 @@ fun HomeScreen(
                             if (transition != PlaybackSettings.OFF) {
                                 DropdownMenuItem(
                                     text = { Text("Durée des transitions : ${transitionSec} s") },
-                                    onClick = { transitionSec = PlaybackSettings.cycleDuration(context) },
+                                    onClick = { menu = false; durationDialog = true },
                                 )
                             }
                             val updater = com.ttroyal.mamusique.MaMusiqueApp.instance.updater

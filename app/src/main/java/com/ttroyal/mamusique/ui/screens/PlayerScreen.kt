@@ -152,7 +152,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             val side = minOf(maxWidth, maxHeight)
             androidx.compose.animation.Crossfade(
                 targetState = track,
-                animationSpec = androidx.compose.animation.core.tween(500),
+                animationSpec = androidx.compose.animation.core.tween(450, easing = { t -> t * t * (3f - 2f * t) }),
                 label = "cover",
             ) { t -> Artwork(t.thumbnail, side, seed = t.id) }
         }

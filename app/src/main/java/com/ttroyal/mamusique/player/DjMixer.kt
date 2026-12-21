@@ -30,15 +30,11 @@ object PlaybackSettings {
     /** DJ → Fondu → Aucune → DJ */
     fun cycle(c: Context): Int = when (transition(c)) { DJ -> FADE; FADE -> OFF; else -> DJ }.also { setTransition(c, it) }
 
-    /** Durée de la transition (DJ et Fondu), en secondes. */
-    val DURATIONS = listOf(3, 6, 8, 10, 12, 15)
-    fun durationSec(c: Context): Int = prefs(c).getInt("transitionSec", 6)
-    fun cycleDuration(c: Context): Int {
-        val cur = durationSec(c)
-        val next = DURATIONS.firstOrNull { it > cur } ?: DURATIONS.first()
-        prefs(c).edit().putInt("transitionSec", next).apply()
-        return next
-    }
+    /** Durée de la transition (DJ et Fondu), en secondes : 2 à 20 s, 8 s par défaut (comme sur PC). */
+    val DURATION_RANGE = 2..20
+    fun durationSec(c: Context): Int = prefs(c).getInt("transitionSec", 8).coerceIn(DURATION_RANGE)
+    fun setDurationSec(c: Context, v: Int) = prefs(c).edit().putInt("transitionSec", v.coerceIn(DURATION_RANGE)).apply()
+}
 }
 
 /**
@@ -48,7 +44,7 @@ object PlaybackSettings {
  *   sortant part dans un filtre passe-haut. Les temps restent alignés en continu (petites
  *   corrections de vitesse), et le tempo revient doucement à la normale après la bascule.
  * - Fondu : simple fondu enchaîné (utilisé aussi quand le tempo n'est pas connu).
- * La durée des deux se règle dans le menu de l'avatar (3 à 15 s).
+ * La durée des deux se règle dans le menu de l'avatar (2 à 20 s).
  *
  * Le lecteur principal (celui de la MediaSession) reprend le titre suivant à la fin du mix,
  * exactement là où le second lecteur en est.
