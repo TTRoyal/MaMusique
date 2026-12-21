@@ -38,10 +38,13 @@ data class UpdateInfo(
     val size: Long,
 )
 
-/** Canal de mises à jour : Prod (branche main, releases build-N) ou Dev (branche dev, android-dev-N). */
-enum class UpdateChannel(val key: String, val label: String, val tagPrefix: String) {
-    PROD("prod", "Prod", "build-"),
-    DEV("dev", "Dev", "android-dev-");
+/**
+ * Canal de mises à jour : Prod (branche main, releases build-N) ou Bêta (branche dev,
+ * pré-releases android-beta-N ; android-dev-N pour les premières).
+ */
+enum class UpdateChannel(val key: String, val label: String, val tagPrefixes: List<String>) {
+    PROD("prod", "Prod", listOf("build-")),
+    DEV("dev", "Bêta", listOf("android-beta-", "android-dev-"));
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key }
@@ -52,7 +55,7 @@ enum class UpdateChannel(val key: String, val label: String, val tagPrefix: Stri
 /**
  * Mises à jour depuis les releases GitHub du repo (publiées par le workflow « Build APK »
  * à chaque push sur main ou dev). Le repo étant privé, il faut un token GitHub en lecture seule.
- * Les numéros de build sont communs aux deux canaux : passer de Dev à Prod n'installe que la
+ * Les numéros de build sont communs aux deux canaux : passer de Bêta à Prod n'installe que la
  * prochaine version Prod plus récente (Android refuse de revenir en arrière).
  */
 class Updater(private val context: Context, private val http: OkHttpClient) {
@@ -126,7 +129,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
             return@withContext null
         }
         runCatching {
-            val prefix = channel.value.tagPrefix
+            val prefixes = channel.value.tagPrefixes
             val req = Request.Builder()
                 .url("$api/releases?per_page=100")
                 .header("Accept", "application/vnd.github+json")
@@ -138,7 +141,8 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
                 list.mapNotNull { el ->
                     val o = el as? JsonObject ?: return@mapNotNull null
                     val tag = o["tag_name"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                    if (!tag.startsWith(prefix)) return@mapNotNull null
+                    val prefix = prefixes.firstOrNull { tag.startsWith(it) } ?: return@mapNotNull null
+                    if (o["draft"]?.jsonPrimitive?.content == "true") return@mapNotNull null
                     val build = tag.removePrefix(prefix).toIntOrNull() ?: return@mapNotNull null
                     val asset = (o["assets"] as? JsonArray)?.firstOrNull { a ->
                         (a as? JsonObject)?.get("name")?.jsonPrimitive?.content?.endsWith(".apk") == true

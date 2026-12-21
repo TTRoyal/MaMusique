@@ -178,7 +178,7 @@ fun HomeScreen(
                                     updater.setChannel(next)
                                     android.widget.Toast.makeText(
                                         context,
-                                        if (next == com.ttroyal.mamusique.update.UpdateChannel.DEV) "Canal Dev : dernières nouveautés, parfois instables"
+                                        if (next == com.ttroyal.mamusique.update.UpdateChannel.DEV) "Canal Bêta : dernières nouveautés, parfois instables"
                                         else "Canal Prod : la prochaine version stable s'installera",
                                         android.widget.Toast.LENGTH_LONG,
                                     ).show()

@@ -906,7 +906,7 @@ impl App {
                     }
                 });
                 ui.label(
-                    egui::RichText::new("Prod : versions stables (main). Dev : dernières nouveautés (dev), parfois instables.")
+                    egui::RichText::new("Prod : versions stables (main). Bêta : dernières nouveautés (dev), parfois instables.")
                         .color(MUTED)
                         .font(regular(12.0)),
                 );

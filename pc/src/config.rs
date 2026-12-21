@@ -10,7 +10,7 @@ pub const REDIRECT_URI: &str = "com.mamusique.app://callback";
 pub const UPDATE_REPO: &str = "TTRoyal/MaMusique";
 
 /// Canal de mises à jour : « prod » (branche main, releases pc-rust-N)
-/// ou « dev » (branche dev, pré-releases pc-dev-N).
+/// ou « dev » = Bêta (branche dev, pré-releases pc-beta-N ; pc-dev-N pour les premières).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Channel {
     Prod,
@@ -18,10 +18,10 @@ pub enum Channel {
 }
 
 impl Channel {
-    pub fn tag_prefix(self) -> &'static str {
+    pub fn tag_prefixes(self) -> &'static [&'static str] {
         match self {
-            Channel::Prod => "pc-rust-",
-            Channel::Dev => "pc-dev-",
+            Channel::Prod => &["pc-rust-"],
+            Channel::Dev => &["pc-beta-", "pc-dev-"],
         }
     }
     pub fn key(self) -> &'static str {
@@ -33,7 +33,7 @@ impl Channel {
     pub fn label(self) -> &'static str {
         match self {
             Channel::Prod => "Prod",
-            Channel::Dev => "Dev",
+            Channel::Dev => "Bêta",
         }
     }
     fn parse(s: &str) -> Option<Channel> {

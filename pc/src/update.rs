@@ -1,5 +1,5 @@
 //! Mises à jour automatiques : releases GitHub « pc-rust-N » (prod, branche main) ou
-//! « pc-dev-N » (dev, branche dev) selon le canal choisi, asset MaMusique.exe.
+//! « pc-beta-N » (Bêta, branche dev) selon le canal choisi, asset MaMusique.exe.
 //! Le nouvel .exe est téléchargé à côté, vérifié, puis remplace l'ancien d'un coup
 //! (à la fermeture, ou tout de suite avec « Redémarrer » qui reprend la lecture).
 //! Si quoi que ce soit échoue, l'ancien .exe reste en place.
@@ -126,10 +126,10 @@ impl Updater {
         }
         let list: serde_json::Value = res.json().map_err(|e| e.to_string())?;
         let channel = config::channel();
-        let prefix = channel.tag_prefix();
+        let prefixes = channel.tag_prefixes();
         let mut best: Option<(u32, u64, u64)> = None;
         for r in list.as_array().into_iter().flatten() {
-            let Some(build) = r["tag_name"].as_str().and_then(|t| t.strip_prefix(prefix)).and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let Some(build) = r["tag_name"].as_str().and_then(|t| prefixes.iter().find_map(|p| t.strip_prefix(p))).and_then(|n| n.parse::<u32>().ok()) else { continue };
             let Some(asset) = r["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str() == Some("MaMusique.exe")) else { continue };
             let (Some(id), Some(size)) = (asset["id"].as_u64(), asset["size"].as_u64()) else { continue };
             if best.map(|b| build > b.0).unwrap_or(true) {

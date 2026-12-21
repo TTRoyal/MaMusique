@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    # main = prod (releases build-N, « latest »), dev = développement (pré-releases android-dev-N).
+    # main = prod (releases build-N, « latest »), dev = bêta (pré-releases android-beta-N).
     branches: [main, dev]
     # L'app PC a son propre workflow (desktop.yml).
     paths-ignore:
@@ -53,7 +53,7 @@ jobs:
 
       # Chaque push publie une release du canal de sa branche : l'app la détecte et propose la mise à jour.
       # Prod (main) : build-N marquée « latest » (les anciennes versions de l'app lisent releases/latest).
-      # Dev (dev) : android-dev-N en pré-release, jamais « latest ».
+      # Bêta (dev) : android-beta-N en pré-release, jamais « latest ».
       - name: Publier la release
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'dev')
         env:
@@ -64,13 +64,13 @@ jobs:
           if [ "$UPDATE_CHANNEL" = "prod" ]; then
             gh release create "build-$VERSION_CODE" "MaMusique-$VERSION_CODE.apk" \
               --target "$GITHUB_SHA" \
-              --title "Build $VERSION_CODE" \
+              --title "Android $VERSION_CODE" \
               --notes-file notes.md \
               --latest
           else
-            gh release create "android-dev-$VERSION_CODE" "MaMusique-$VERSION_CODE.apk" \
+            gh release create "android-beta-$VERSION_CODE" "MaMusique-$VERSION_CODE.apk" \
               --target "$GITHUB_SHA" \
-              --title "Android dev $VERSION_CODE" \
+              --title "Bêta Android $VERSION_CODE" \
               --notes-file notes.md \
               --prerelease \
               --latest=false
