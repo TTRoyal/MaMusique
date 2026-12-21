@@ -92,6 +92,18 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
 
     /** Mise à jour téléchargée et prête à installer (null s'il n'y en a pas). */
     val ready = MutableStateFlow<Pair<UpdateInfo, File>?>(null)
+
+    /** Résultat de la dernière vérification, affiché dans le menu de l'avatar. */
+    val status = MutableStateFlow("Pas encore vérifié")
+
+    /** Incrémenté à chaque recherche manuelle : la fenêtre « Plus tard » se réaffiche. */
+    val manualChecks = MutableStateFlow(0)
+
+    /** Recherche demandée depuis le menu. */
+    fun checkNow() {
+        manualChecks.value++
+        scope.launch { checkAndDownload() }
+    }
     private val checking = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -112,11 +124,19 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
     suspend fun checkAndDownload() {
         if (!checking.tryLock()) return
         try {
+            status.value = "Recherche…"
             val info = check() ?: return
-            if (ready.value?.first?.build == info.build) return
+            if (ready.value?.first?.build == info.build) {
+                status.value = "Build ${info.build} prête à installer"
+                return
+            }
+            status.value = "Téléchargement du build ${info.build}…"
             runCatching { download(info) }
-                .onSuccess { ready.value = info to it }
-                .onFailure { Log.w(TAG, "Téléchargement de la mise à jour impossible", it) }
+                .onSuccess { ready.value = info to it; status.value = "Build ${info.build} prête à installer" }
+                .onFailure {
+                    Log.w(TAG, "Téléchargement de la mise à jour impossible", it)
+                    status.value = "Téléchargement impossible : ${it.message}"
+                }
         } finally {
             checking.unlock()
         }
@@ -126,6 +146,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
     suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) {
         val token = token() ?: run {
             Log.i(TAG, "Pas de token GitHub (gh.token) : vérification des mises à jour désactivée")
+            status.value = "Pas de token GitHub : réinstalle depuis Android Studio une fois"
             return@withContext null
         }
         runCatching {
@@ -155,9 +176,14 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
                         assetId = asset["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null,
                         size = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L,
                     )
-                }.maxByOrNull { it.build }?.takeIf { it.build > currentBuild }
+                }.maxByOrNull { it.build }.also { best ->
+                    if (best == null || best.build <= currentBuild) status.value = "À jour (build $currentBuild)"
+                }?.takeIf { it.build > currentBuild }
             }
-        }.onFailure { Log.w(TAG, "Vérification des mises à jour impossible", it) }.getOrNull()
+        }.onFailure {
+            Log.w(TAG, "Vérification des mises à jour impossible", it)
+            status.value = "Vérification impossible : ${it.message}"
+        }.getOrNull()
     }
 
     /** Android doit autoriser MaMusique à installer des applications. */

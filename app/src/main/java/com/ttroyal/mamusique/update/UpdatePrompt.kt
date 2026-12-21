@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.ttroyal.mamusique.player.PlaybackStatus
 import com.ttroyal.mamusique.ui.theme.AppColors
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -34,9 +33,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Vérifie les mises à jour à chaque retour dans l'app et télécharge l'APK en arrière-plan,
- * sans toucher à la musique. L'installation (qui redémarre l'app) n'est proposée que quand
- * rien ne joue : en pause, ou au lancement suivant. Au redémarrage, le titre reprend à la
- * même position (PlaybackMemory).
+ * sans toucher à la musique, puis propose l'installation (même pendant l'écoute : sinon on ne
+ * la voyait jamais). Au redémarrage, le titre reprend à la même position (PlaybackMemory).
  */
 @Composable
 fun UpdatePrompt(updater: Updater) {
@@ -44,7 +42,8 @@ fun UpdatePrompt(updater: Updater) {
     var dismissedBuild by rememberSaveable { mutableStateOf(0) }
     var installing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val playing by PlaybackStatus.playing.collectAsState()
+    val manual by updater.manualChecks.collectAsState()
+    LaunchedEffect(manual) { if (manual > 0) dismissedBuild = 0 }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
@@ -56,7 +55,7 @@ fun UpdatePrompt(updater: Updater) {
     }
 
     val (update, file) = ready ?: return
-    if (update.build == dismissedBuild || (playing && !installing)) return
+    if (update.build == dismissedBuild && !installing) return
     AlertDialog(
         onDismissRequest = { if (!installing) dismissedBuild = update.build },
         containerColor = AppColors.Surface,

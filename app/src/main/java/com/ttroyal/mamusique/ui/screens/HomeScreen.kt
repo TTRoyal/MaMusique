@@ -184,6 +184,16 @@ fun HomeScreen(
                                     ).show()
                                 },
                             )
+                            val updateStatus by updater.status.collectAsState()
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("Chercher une mise à jour")
+                                        Text("Build ${updater.currentBuild} · $updateStatus", color = AppColors.TextMuted, fontSize = 12.sp)
+                                    }
+                                },
+                                onClick = { updater.checkNow() },
+                            )
                             DropdownMenuItem(text = { Text("Se déconnecter") }, onClick = { menu = false; onLogout() })
                         }
                     }
