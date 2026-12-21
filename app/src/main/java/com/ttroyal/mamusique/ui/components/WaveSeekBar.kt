@@ -124,14 +124,18 @@ fun WaveSeekBar(
             val pos = size.width * shown
             if (pos <= 0f) return@Canvas
             // Les vagues s'aplatissent aux deux bouts (début de barre et pouce) au lieu d'être coupées net.
-            val ramp = minOf(56.dp.toPx(), pos / 2f)
-            for (layer in layers) drawWaves(layer, base, timeMs, pos, ramp)
-            val fade = minOf(40.dp.toPx(), pos / 2f)
+            // Début de barre : la vague s'aplatit lentement sur une longue zone, puis ne reste
+            // qu'un très léger fondu une fois presque plate. Côté pouce : aplatissement plus court.
+            val startRamp = minOf(140.dp.toPx(), pos * 0.45f)
+            val endRamp = minOf(56.dp.toPx(), pos * 0.3f)
+            for (layer in layers) drawWaves(layer, base, timeMs, pos, startRamp, endRamp)
+            val fadeIn = minOf(28.dp.toPx(), pos * 0.2f)
+            val fadeOut = minOf(40.dp.toPx(), pos * 0.3f)
             drawRect(
                 Brush.horizontalGradient(
                     0f to Color.Transparent,
-                    (fade / pos) to Color.Black,
-                    (1f - fade / pos).coerceAtLeast(fade / pos) to Color.Black,
+                    (fadeIn / pos) to Color.Black,
+                    (1f - fadeOut / pos).coerceAtLeast(fadeIn / pos) to Color.Black,
                     1f to Color.Transparent,
                     startX = 0f,
                     endX = pos,
@@ -157,7 +161,7 @@ fun WaveSeekBar(
 /** Ligne de base : 12 dp au-dessus du bas de la zone de 36 dp, elle-même en bas de la zone tactile. */
 private fun DrawScope.baseline() = size.height - 12.dp.toPx()
 
-private fun DrawScope.drawWaves(layer: WaveLayer, base: Float, timeMs: Float, end: Float, ramp: Float) {
+private fun DrawScope.drawWaves(layer: WaveLayer, base: Float, timeMs: Float, end: Float, startRamp: Float, endRamp: Float) {
     val l = layer.l.dp.toPx()
     val a = layer.a.dp.toPx()
     val shift = ((timeMs % layer.periodMs) / layer.periodMs) * l
@@ -172,7 +176,10 @@ private fun DrawScope.drawWaves(layer: WaveLayer, base: Float, timeMs: Float, en
         val t = (((px + shift) % l) + l) % l / l
         val arch = 4f * a * t * (1f - t)
         // Enveloppe : 0 au début de la barre et au pouce, 1 au milieu.
-        val env = if (ramp <= 0f) 0f else smooth(px / ramp) * smooth((end - px) / ramp)
+        // Au début, la courbe monte lentement (puissance 2) : la vague finit presque plate.
+        val inEnv = if (startRamp <= 0f) 0f else smooth(px / startRamp).let { it * it }
+        val outEnv = if (endRamp <= 0f) 0f else smooth((end - px) / endRamp)
+        val env = inEnv * outEnv
         path.lineTo(px, base - arch * env)
         if (px >= end) break
         x += step
