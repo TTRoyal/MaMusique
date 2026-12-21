@@ -147,7 +147,20 @@ private fun MainApp(app: MaMusiqueApp) {
     val toRecent: () -> Unit = { nav.navigate(Routes.RECENT) }
     val toMix: () -> Unit = { nav.navigate(Routes.MIX) }
 
-    androidx.compose.runtime.CompositionLocalProvider(com.ttroyal.mamusique.ui.components.LocalOpenArtist provides toArtist) {
+    val openArtist = rememberArtistOpener(api, toArtist)
+    // Retour dans l'app : on recharge les playlists (modifiées ailleurs, ex. sur le PC).
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_START) {
+                PageCache.refresh("library", "myPlaylists")
+                if (PageCache.ageMs("home") > 120_000) PageCache.refresh("home")
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(com.ttroyal.mamusique.ui.components.LocalOpenArtist provides openArtist) {
     Scaffold(
         containerColor = AppColors.Bg,
         contentWindowInsets = WindowInsets(0),
@@ -192,9 +205,9 @@ private fun MainApp(app: MaMusiqueApp) {
             composable(Routes.RECENT) { RecentScreen(api, player, { nav.popBackStack() }) }
             composable(Routes.MIX) { MixScreen(api, player, { nav.popBackStack() }) }
             composable(Routes.PLAYER) {
-                PlayerScreen(api, player, onClose = { nav.popBackStack() }, onArtist = {
+                PlayerScreen(api, player, onClose = { nav.popBackStack() }, onArtist = { id, name ->
                     nav.popBackStack()
-                    toArtist(it)
+                    openArtist(id, name)
                 })
             }
         }
@@ -208,5 +221,22 @@ private fun NavHostController.switchTab(route: String) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
         restoreState = true
+    }
+}
+
+/** Ouvre un artiste par son id ; sans id, le cherche d'abord par son nom. */
+@Composable
+private fun rememberArtistOpener(api: com.ttroyal.mamusique.api.SbApi, toArtist: (String) -> Unit): (String?, String) -> Unit {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember(api) {
+        { id, name ->
+            if (id != null) toArtist(id)
+            else scope.launch {
+                val a = api.findArtist(name)
+                if (a != null) { com.ttroyal.mamusique.ui.components.Previews.artists[a.id] = a; toArtist(a.id) }
+                else android.widget.Toast.makeText(context, "Artiste introuvable : $name", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 }

@@ -97,7 +97,16 @@ fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
         image = page?.album?.image ?: preview?.image,
         title = page?.album?.title ?: preview?.title,
         subtitle = listOfNotNull(page?.album?.artist ?: preview?.artist, page?.tracks?.size?.let { "$it titres" }).joinToString(" · "),
-        onSubtitle = (page?.album?.artistId ?: preview?.artistId ?: page?.tracks?.firstNotNullOfOrNull { it.artistId })?.let { aid -> { onArtist(aid) } },
+        onSubtitle = run {
+            val aid = page?.album?.artistId ?: preview?.artistId ?: page?.tracks?.firstNotNullOfOrNull { it.artistId }
+            val aname = page?.album?.artist ?: preview?.artist
+            val open = com.ttroyal.mamusique.ui.components.LocalOpenArtist.current
+            when {
+                aid != null -> { { onArtist(aid) } }
+                !aname.isNullOrBlank() && open != null -> { { open(null, aname) } }
+                else -> null
+            }
+        },
     )
 
     // Aimer l'album = l'enregistrer dans la bibliothèque (/me/albums).

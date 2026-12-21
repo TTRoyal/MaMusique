@@ -157,6 +157,17 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         )
     }
 
+    /** Trouve un artiste par son nom (quand un titre ne donne pas l'id de son artiste). */
+    suspend fun findArtist(name: String): Artist? {
+        val candidates = listOf(name, name.split(Regex(",| & | feat\\.? | ft\\.? | x ", RegexOption.IGNORE_CASE)).first()).map { it.trim() }.distinct()
+        for (q in candidates.filter { it.isNotBlank() }) {
+            val found = runCatching { search(q, limit = 5).artists }.getOrDefault(emptyList()).filter { it.id.isNotBlank() }
+            found.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let { return it }
+            if (q == candidates.last()) found.firstOrNull()?.let { return it }
+        }
+        return null
+    }
+
     /** L'artiste est-il suivi ? (`GET /me/following/contains`, sinon la liste des suivis). */
     suspend fun isFollowing(id: String): Boolean =
         runCatching { N.booleans(call("/me/following/contains?type=artist&ids=${enc(id)}"), listOf(id)).firstOrNull() }
@@ -264,7 +275,22 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     suspend fun myPlaylists(): List<Playlist> {
         val hidden = HiddenPlaylists.ids()
-        return N.items(call("/me/playlists"), "playlists").map(N::playlist).filter { it.id !in hidden }
+        // Toutes les pages (limit/offset), sinon l'API peut n'en renvoyer qu'une partie.
+        val all = mutableListOf<Playlist>()
+        try {
+            var offset = 0
+            while (offset < 500) {
+                val page = N.items(call("/me/playlists?limit=50&offset=$offset"), "playlists").map(N::playlist)
+                val fresh = page.filter { p -> all.none { it.id == p.id } }
+                all += fresh
+                if (page.size < 50 || fresh.isEmpty()) break
+                offset += 50
+            }
+        } catch (e: ApiException) {
+            if (e.status != 400 && e.status != 422) throw e
+            all += N.items(call("/me/playlists"), "playlists").map(N::playlist)
+        }
+        return all.filter { it.id !in hidden }
     }
 
     suspend fun playlist(id: String): PlaylistPage {
