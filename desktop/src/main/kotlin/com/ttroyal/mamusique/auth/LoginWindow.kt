@@ -72,7 +72,8 @@ object LoginWindow {
                 if (loc != null && loc.startsWith(Config.REDIRECT_SCHEME + ":")) onCallback?.invoke(loc)
             }
             engine.loadWorker.stateProperty().addListener { _, _, st ->
-                if (st == Worker.State.SUCCEEDED) runCatching { engine.executeScript(script) }
+                // Seules les pages SB'Music sont habillées : Google et les autres fournisseurs restent intacts.
+                if (st == Worker.State.SUCCEEDED && isSbMusic(engine.location)) runCatching { engine.executeScript(script) }
             }
             val s = Stage()
             s.title = "Connexion à SB'Music"
@@ -85,6 +86,11 @@ object LoginWindow {
             engine.load(url)
         }
         return true
+    }
+
+    private fun isSbMusic(location: String?): Boolean {
+        val host = runCatching { java.net.URI(location).host }.getOrNull()?.lowercase() ?: return false
+        return host == "sb-music.com" || host.endsWith(".sb-music.com")
     }
 
     fun close() {
