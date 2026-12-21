@@ -233,9 +233,9 @@ private fun rememberArtistOpener(api: com.ttroyal.mamusique.api.SbApi, toArtist:
         { id, name ->
             if (id != null) toArtist(id)
             else scope.launch {
-                val a = api.findArtist(name)
-                if (a != null) { com.ttroyal.mamusique.ui.components.Previews.artists[a.id] = a; toArtist(a.id) }
-                else android.widget.Toast.makeText(context, "Artiste introuvable : $name", android.widget.Toast.LENGTH_SHORT).show()
+                runCatching { api.findArtist(name) }
+                    .onSuccess { a -> com.ttroyal.mamusique.ui.components.Previews.artists[a.id] = a; toArtist(a.id) }
+                    .onFailure { android.widget.Toast.makeText(context, it.message ?: "Artiste introuvable : $name", android.widget.Toast.LENGTH_LONG).show() }
             }
         }
     }

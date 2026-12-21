@@ -133,7 +133,7 @@ internal object Normalize {
     }
 
     fun artist(o: JsonElement) = Artist(
-        id = idOf(o),
+        id = idOf(o).ifBlank { first(o, "artist_id", "artistId", "uuid", "slug").str() ?: "" },
         name = nameOf(first(o, "name", "title")) ?: "Artiste",
         image = imageOf(o),
     )

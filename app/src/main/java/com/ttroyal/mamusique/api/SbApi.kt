@@ -157,15 +157,28 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         )
     }
 
-    /** Trouve un artiste par son nom (quand un titre ne donne pas l'id de son artiste). */
-    suspend fun findArtist(name: String): Artist? {
-        val candidates = listOf(name, name.split(Regex(",| & | feat\\.? | ft\\.? | x ", RegexOption.IGNORE_CASE)).first()).map { it.trim() }.distinct()
-        for (q in candidates.filter { it.isNotBlank() }) {
-            val found = runCatching { search(q, limit = 5).artists }.getOrDefault(emptyList()).filter { it.id.isNotBlank() }
-            found.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let { return it }
-            if (q == candidates.last()) found.firstOrNull()?.let { return it }
+    /**
+     * Trouve un artiste par son nom (quand un titre ne donne pas l'id de son artiste) :
+     * recherche `type=artist`, sinon un titre de cet artiste qui porte son id.
+     * Échec : ApiException avec un extrait de la réponse, pour diagnostiquer.
+     */
+    suspend fun findArtist(name: String): Artist {
+        val primary = name.split(Regex(",| & | feat\\.? | ft\\.? | x ", RegexOption.IGNORE_CASE)).first().trim()
+        val queries = listOf(name.trim(), primary).filter { it.isNotBlank() }.distinct()
+        val raw = StringBuilder()
+        for (q in queries) {
+            val res = runCatching { call("/search?q=${enc(q)}&type=artist&limit=10") }.getOrNull()
+            raw.append(lastRaw?.take(300) ?: "").append('\n')
+            val artists = (N.searchResults(res).artists + N.items(N.unwrap(res, "artists"), "artists").map(N::artist))
+                .filter { it.id.isNotBlank() }
+            artists.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let { return it }
+            // Repli : un titre de cet artiste qui donne son id.
+            val tracks = runCatching { search(q, limit = 20).tracks }.getOrDefault(emptyList())
+            tracks.firstOrNull { it.artistId != null && it.artist.split(",").any { a -> a.trim().equals(q, ignoreCase = true) } }
+                ?.let { return Artist(it.artistId!!, q, null) }
+            if (q == queries.last()) artists.firstOrNull()?.let { return it }
         }
-        return null
+        throw ApiException(404, "Artiste introuvable : $name\n" + raw.toString().trim().take(400))
     }
 
     /** L'artiste est-il suivi ? (`GET /me/following/contains`, sinon la liste des suivis). */
