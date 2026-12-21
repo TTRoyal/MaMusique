@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -300,7 +301,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             containerColor = AppColors.Surface,
         ) {
             Text("File d’attente", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
-            LazyColumn(Modifier.fillMaxWidth().height(480.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) // s'ajuste au nombre de titres {
                 itemsIndexed(state.queue) { i, t ->
                     TrackRow(t, onClick = { player.playIndex(i) }, active = i == state.index)
                 }
