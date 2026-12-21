@@ -81,7 +81,7 @@ fun WaveSeekBar(
         }
     }
     var dragging by remember { mutableFloatStateOf(-1f) }
-    val thumb by animateDpAsState(if (dragging >= 0f) 30.dp else 26.dp, tween(120), label = "thumb")
+    val thumb by animateDpAsState(if (dragging >= 0f) 22.dp else 18.dp, tween(120), label = "thumb")
     val shown = (if (dragging >= 0f) dragging else fraction).coerceIn(0f, 1f)
 
     Box(
@@ -158,7 +158,7 @@ fun WaveSeekBar(
             val r = thumb.toPx() / 2
             drawCircle(Color.Black.copy(alpha = 0.25f), r + 3.dp.toPx(), Offset(pos, base + 2.dp.toPx()))
             drawCircle(background, r, Offset(pos, base))
-            drawCircle(AppColors.Text, r - 1.5.dp.toPx(), Offset(pos, base), style = Stroke(3.dp.toPx()))
+            drawCircle(AppColors.Text, r - 1.25.dp.toPx(), Offset(pos, base), style = Stroke(2.5.dp.toPx()))
         }
     }
 }
