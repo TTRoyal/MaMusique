@@ -150,11 +150,28 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             // Pochette sur toute la largeur : alignée avec le titre, la barre et les boutons.
             // Changement de titre : l'ancienne pochette s'efface en fondu pendant que la nouvelle apparaît.
             val side = minOf(maxWidth, maxHeight)
+            // On attend (1,5 s max) que la nouvelle pochette soit chargée avant de lancer le fondu :
+            // sinon on fondrait vers un carré vide et l'image apparaîtrait d'un coup ensuite.
+            var shown by remember { mutableStateOf(track.id to track.thumbnail) }
+            LaunchedEffect(track.id) {
+                val target = track.id to track.thumbnail
+                if (shown.first == target.first) { shown = target; return@LaunchedEffect }
+                val url = track.thumbnail
+                if (!url.isNullOrBlank()) {
+                    val hi = com.ttroyal.mamusique.api.ImageUrl.hiRes(url) ?: url
+                    kotlinx.coroutines.withTimeoutOrNull(1_500) {
+                        coil3.SingletonImageLoader.get(context).execute(
+                            coil3.request.ImageRequest.Builder(context).data(hi).memoryCacheKey(hi).build(),
+                        )
+                    }
+                }
+                shown = target
+            }
             androidx.compose.animation.Crossfade(
-                targetState = track,
+                targetState = shown,
                 animationSpec = androidx.compose.animation.core.tween(450, easing = { t -> t * t * (3f - 2f * t) }),
                 label = "cover",
-            ) { t -> Artwork(t.thumbnail, side, seed = t.id) }
+            ) { (id, thumb) -> Artwork(thumb, side, seed = id) }
         }
 
         Row(verticalAlignment = Alignment.Bottom) {
