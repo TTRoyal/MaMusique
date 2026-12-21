@@ -1154,7 +1154,7 @@ fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool) {
     ];
     // Les vagues s'aplatissent et s'effacent aux deux bouts (début de la barre, pouce).
     let fade_end = 90.0f32;
-    let fade_start = 60.0f32.min((px - x0) / 2.0).max(1.0);
+    let fade_start = 150.0f32.min((px - x0) * 0.4).max(1.0);
     let feather = 1.0 / ui.ctx().pixels_per_point(); // bord anticrénelé d'un pixel
     let smooth = |t: f32| {
         let t = t.clamp(0.0, 1.0);
@@ -1167,10 +1167,12 @@ fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool) {
         let n = ((px - x0) / step).ceil() as usize;
         for i in 0..=n {
             let x = (x0 + i as f32 * step).min(px);
-            let env = smooth((x - x0) / fade_start) * smooth((px - x) / fade_end);
+            // Au début de la barre : la hauteur s'aplatit plus tôt (courbe au carré), puis l'opacité suit.
+            let s0 = smooth((x - x0) / fade_start);
+            let s1 = smooth((px - x) / fade_end);
             let u = ((x - x0 + offset) % l) / l;
-            let h = a * 4.0 * u * (1.0 - u) * env;
-            let k = env * op;
+            let h = a * 4.0 * u * (1.0 - u) * s0 * s0 * s1;
+            let k = s0 * s1 * op;
             let c = Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (k * 255.0).round() as u8);
             let idx = mesh.vertices.len() as u32;
             mesh.colored_vertex(pos2(x, base - h - feather), Color32::TRANSPARENT);
