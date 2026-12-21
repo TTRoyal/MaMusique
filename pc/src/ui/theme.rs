@@ -19,13 +19,11 @@ pub const DANGER: Color32 = Color32::from_rgb(0xFF, 0x8A, 0x8A);
 pub const LIKED: Color32 = Color32::from_rgb(0x3D, 0x78, 0xC2);
 
 /// Couleurs des éléments sans image (maquette PC) : toujours la même pour un même id.
-pub const PALETTE: [Color32; 6] = [
-    Color32::from_rgb(0xC2, 0x54, 0x7A),
+pub const PALETTE: [Color32; 4] = [
     Color32::from_rgb(0xB8, 0x86, 0x2E),
     Color32::from_rgb(0x4A, 0x5A, 0x8A),
     Color32::from_rgb(0x2E, 0x7D, 0x6B),
     Color32::from_rgb(0x3D, 0x78, 0xC2),
-    Color32::from_rgb(0x6B, 0x4E, 0x8A),
 ];
 
 pub fn color_for(key: &str) -> Color32 {

@@ -535,7 +535,8 @@ impl App {
         let tint = if artist.image.is_some() { self.tint_for(artist.image.as_deref(), &artist.id) } else { mix(HEADER, color_for(&artist.id), 0.5) };
         ui.painter().rect_filled(r, CornerRadius::same(24), tint);
         let photo = Rect::from_min_size(pos2(r.left() + 28.0, r.bottom() - 228.0), Vec2s::sq(200.0));
-        ui.painter().circle_filled(photo.center() + vec2(0.0, 8.0), 104.0, Color32::from_black_alpha(60));
+        // Ombre douce et centrée sous la photo ronde.
+        ui.painter().add(egui::epaint::Shadow { offset: [0, 6], blur: 36, spread: 0, color: Color32::from_black_alpha(70) }.as_shape(photo, CornerRadius::same(100)));
         let hi = artist.image.as_deref().map(crate::api::normalize::hi_res);
         avatar_at(ui, &self.images, photo, hi.as_deref().or(artist.image.as_deref()), &artist.id, &artist.name);
         let tx = photo.right() + 28.0;

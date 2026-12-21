@@ -428,6 +428,7 @@ impl Api {
         // Photo : un vrai artiste homonyme, sinon le catalogue public, sinon la pochette d'un de ses titres.
         let image = r.artists.iter().find(|a| norm(&a.name) == me).and_then(|a| a.image.clone())
             .or_else(|| self.artist_photo_by_name(name))
+            .or_else(|| tracks.iter().filter(|t| norm(&t.artist) == me).find_map(|t| t.thumbnail.clone()))
             .or_else(|| tracks.iter().find_map(|t| t.thumbnail.clone()))
             .or_else(|| albums.iter().find_map(|a| a.image.clone()));
         if image.is_some() {
