@@ -25,6 +25,8 @@ pub struct Updater {
     http: reqwest::blocking::Client,
     wake: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     ctx: Mutex<Option<egui::Context>>,
+    /// Nouveautés de la mise à jour trouvée (notes de la release).
+    notes: Mutex<String>,
 }
 
 fn dir() -> PathBuf {
@@ -35,7 +37,7 @@ fn dir() -> PathBuf {
 
 impl Updater {
     pub fn new(http: reqwest::blocking::Client) -> Arc<Self> {
-        Arc::new(Updater { state: Mutex::new(State::Idle), http, wake: Mutex::new(None), ctx: Mutex::new(None) })
+        Arc::new(Updater { state: Mutex::new(State::Idle), http, wake: Mutex::new(None), ctx: Mutex::new(None), notes: Mutex::new(String::new()) })
     }
 
     pub fn start(self: &Arc<Self>, ctx: &egui::Context) {
@@ -128,16 +130,19 @@ impl Updater {
         let channel = config::channel();
         let prefixes = channel.tag_prefixes();
         let mut best: Option<(u32, u64, u64)> = None;
+        let mut best_notes = String::new();
         for r in list.as_array().into_iter().flatten() {
             let Some(build) = r["tag_name"].as_str().and_then(|t| prefixes.iter().find_map(|p| t.strip_prefix(p))).and_then(|n| n.parse::<u32>().ok()) else { continue };
             let Some(asset) = r["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str() == Some("MaMusique.exe")) else { continue };
             let (Some(id), Some(size)) = (asset["id"].as_u64(), asset["size"].as_u64()) else { continue };
             if best.map(|b| build > b.0).unwrap_or(true) {
                 best = Some((build, id, size));
+                best_notes = r["body"].as_str().unwrap_or("").trim().to_string();
             }
         }
         // Même canal que ce build : seulement plus récent. Canal changé : la dernière de
         // l'autre canal, même si son numéro est plus petit (l'exe se remplace sans contrainte).
+        *self.notes.lock().unwrap() = best_notes;
         if channel == config::built_channel() {
             Ok(best.filter(|b| b.0 > config::build_number()))
         } else {
@@ -190,6 +195,12 @@ impl Updater {
     }
 
     /// Texte du bandeau (texte, cliquable).
+    /// Nouveautés de la mise à jour en cours de téléchargement ou prête.
+    pub fn notes(&self) -> Option<String> {
+        let n = self.notes.lock().unwrap().clone();
+        (!n.is_empty() && matches!(*self.state.lock().unwrap(), State::Downloading { .. } | State::Ready { .. })).then_some(n)
+    }
+
     pub fn banner(&self) -> Option<(String, bool)> {
         match &*self.state.lock().unwrap() {
             State::Downloading { done, total, .. } if *total > 0 => {

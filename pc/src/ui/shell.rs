@@ -103,6 +103,10 @@ impl App {
                 icon_char(ui, pos2(r.left() + 24.0, r.center().y), ph::ARROW_CLOCKWISE, 20.0, ACCENT, false);
                 let g = wrapped(ui, &text, semibold(12.5), TEXT, r.width() - 56.0, 3);
                 ui.painter().galley(pos2(r.left() + 46.0, r.center().y - g.size().y / 2.0), g, TEXT);
+                let resp = match self.updater.notes() {
+                    Some(n) => resp.on_hover_text(format!("Nouveautés\n\n{n}")),
+                    None => resp,
+                };
                 if ready && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.player.shutdown();
                     self.updater.apply_and_restart();

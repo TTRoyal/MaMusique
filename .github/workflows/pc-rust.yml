@@ -24,6 +24,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # historique complet : nouveautés depuis la release précédente
       # Numéro de build croissant : l'app compare le sien à celui de la dernière release « pc-rust-N ».
       - name: Numéro de build et canal
         run: |
@@ -55,7 +57,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          printf '%s\n\nApp PC (Rust) · branche %s · commit %s' "${COMMIT_MSG:-Mise à jour}" "$GITHUB_REF_NAME" "${GITHUB_SHA::7}" > notes.md
+          # Nouveautés : titres des commits de l'app PC depuis la release précédente du même canal,
+          # sans fusions ni préfixe « PC : » (affichés tels quels dans la fenêtre de mise à jour).
+          if [ "$PC_CHANNEL" = "prod" ]; then PREFIX="pc-rust-"; else PREFIX="pc-beta-"; fi
+          PREV=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq "[.[] | select(.tag_name | startswith(\"$PREFIX\"))][0].target_commitish // empty")
+          if [ -n "$PREV" ] && git cat-file -e "$PREV" 2>/dev/null; then RANGE="$PREV..$GITHUB_SHA"; else RANGE="-1 $GITHUB_SHA"; fi
+          git log --no-merges --format='%s' $RANGE -- pc | grep -viE '^Merge' \
+            | sed -E 's/^PC( Rust)? ?: ?//' | sed -E 's/^(.)/\U\1/' | head -15 | sed 's/^/• /' > notes.md || true
+          [ -s notes.md ] || echo "Améliorations et corrections." > notes.md
+          cat notes.md
           if [ "$PC_CHANNEL" = "prod" ]; then
             gh release create "pc-rust-$PC_BUILD" MaMusique.exe \
               --target "$GITHUB_SHA" --title "PC $PC_BUILD" --notes-file notes.md --latest
