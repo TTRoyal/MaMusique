@@ -31,7 +31,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ttroyal.mamusique.BuildInfo
-import com.ttroyal.mamusique.Config
 import com.ttroyal.mamusique.auth.AuthManager
 import com.ttroyal.mamusique.system.Settings
 import com.ttroyal.mamusique.ui.components.hand
@@ -91,7 +90,6 @@ fun LoginScreen(auth: AuthManager) {
                 style = MaterialTheme.typography.labelMedium, color = AppColors.Accent,
                 modifier = Modifier.clickable(enabled = !loggingIn) { browser = true; auth.startBrowserLogin() }.hand(),
             )
-            Text("Adresse de retour à déclarer : ${Config.REDIRECT_URI}", style = MaterialTheme.typography.labelSmall, color = AppColors.TextMuted)
         }
     }
 }
