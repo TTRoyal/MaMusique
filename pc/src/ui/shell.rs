@@ -343,10 +343,9 @@ impl App {
             let tr = text_at(ui, pos2(card.left() + 16.0, ty), &cur.title, extrabold(18.0), TEXT, tw);
             let ar = text_at(ui, pos2(card.left() + 16.0, tr.bottom() + 2.0), &cur.artist, regular(13.0), ON_HEADER_MUTED, tw);
             let ar_resp = ui.interact(ar, ui.id().with("np_artist"), Sense::click());
-            if let Some(aid) = cur.artist_id.clone() {
-                if ar_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.open(Screen::Artist(aid, None));
-                }
+            if ar_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let c = cur.clone();
+                self.open_track_artist(&c);
             }
             let heart = Rect::from_center_size(pos2(card.right() - 36.0, ty + 20.0), vec2(40.0, 40.0));
             let liked = self.is_liked(&cur.id);
@@ -433,10 +432,9 @@ impl App {
                 }
             }
             let ar = text_at(ui, pos2(art.right() + 14.0, tr.bottom() + 3.0), &t.artist, regular(12.5), ON_HEADER_MUTED, tw);
-            if let Some(aid) = t.artist_id.clone() {
-                if ui.interact(ar, ui.id().with("bar_artist"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.open(Screen::Artist(aid, None));
-                }
+            if ui.interact(ar, ui.id().with("bar_artist"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let c = t.clone();
+                self.open_track_artist(&c);
             }
             let liked = self.is_liked(&t.id);
             let hx = art.right() + 14.0 + tw.min(tr.width().max(ar.width())) + 22.0;

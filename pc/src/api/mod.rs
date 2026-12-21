@@ -338,9 +338,61 @@ impl Api {
 
     /* ---------- Playlists ---------- */
 
+    /// Toutes les playlists, page par page (50 à la fois) ; repli sans paramètres si refusé.
     pub fn my_playlists(&self) -> R<Vec<Playlist>> {
         let hidden = hidden_playlists();
-        Ok(n::items(&self.get("/me/playlists")?, &["playlists"]).iter().map(n::playlist).filter(|p| !hidden.contains(&p.id)).collect())
+        let mut all: Vec<Playlist> = Vec::new();
+        let mut offset = 0;
+        loop {
+            let page = match self.get(&format!("/me/playlists?limit=50&offset={offset}")) {
+                Ok(v) => n::items(&v, &["playlists"]).iter().map(n::playlist).collect::<Vec<_>>(),
+                Err(e) if offset == 0 && matches!(e.status, 400 | 422) => {
+                    all = n::items(&self.get("/me/playlists")?, &["playlists"]).iter().map(n::playlist).collect();
+                    break;
+                }
+                Err(e) if offset == 0 => return Err(e),
+                Err(_) => break,
+            };
+            let count = page.len();
+            let before = all.len();
+            all.extend(page);
+            dedup_by(&mut all, |p| p.id.clone());
+            // Page incomplète, ou l'API ignore l'offset (rien de nouveau) : fini.
+            if count < 50 || all.len() == before || offset >= 2000 {
+                break;
+            }
+            offset += 50;
+        }
+        all.retain(|p| !hidden.contains(&p.id));
+        Ok(all)
+    }
+
+    /// Retrouve un artiste par son nom (titres sans id d'artiste) : nom exact, puis le premier nom
+    /// avant « , », « & », « feat », « ft », « x ».
+    pub fn find_artist(&self, name: &str) -> Option<Artist> {
+        let norm = |s: &str| s.trim().to_lowercase();
+        let mut names = vec![name.trim().to_string()];
+        let lower = name.to_lowercase();
+        let mut first = lower.as_str();
+        for sep in [",", "&", " feat.", " feat ", "(feat", " ft.", " ft ", " x "] {
+            if let Some(i) = first.find(sep) {
+                first = &first[..i];
+            }
+        }
+        let first = first.trim();
+        if !first.is_empty() && first != lower.trim() {
+            names.push(first.to_string());
+        }
+        for q in names {
+            let Ok(r) = self.search(&q, 10) else { continue };
+            if let Some(a) = r.artists.iter().find(|a| norm(&a.name) == norm(&q)) {
+                return Some(a.clone());
+            }
+            if let Some(t) = r.tracks.iter().find(|t| t.artist_id.is_some() && norm(&t.artist).starts_with(&norm(&q))) {
+                return Some(Artist { id: t.artist_id.clone().unwrap_or_default(), name: q.clone(), image: None });
+            }
+        }
+        None
     }
 
     pub fn playlist(&self, id: &str) -> R<PlaylistPage> {

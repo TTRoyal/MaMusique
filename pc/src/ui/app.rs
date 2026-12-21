@@ -97,6 +97,7 @@ pub struct App {
     pub follow_failed: Arc<Mutex<Vec<String>>>,
     /// Artistes dont on affiche les 10 titres phares au lieu de 5.
     pub artist_expanded: HashSet<String>,
+    pub artist_lookup: Option<Load<Option<Artist>>>,
     pub go_back_later: bool,
     pub go_forward_later: bool,
     pub search_later: bool,
@@ -152,6 +153,7 @@ impl App {
             follow_override: HashMap::new(),
             follow_failed: Arc::new(Mutex::new(Vec::new())),
             artist_expanded: HashSet::new(),
+            artist_lookup: None,
             go_back_later: false,
             go_forward_later: false,
             search_later: false,
@@ -328,6 +330,18 @@ impl App {
         self.pending_album_reload = Some(reload);
     }
 
+    /// Ouvre la page de l'artiste d'un titre ; sans id, on le cherche par son nom.
+    pub fn open_track_artist(&mut self, t: &Track) {
+        match &t.artist_id {
+            Some(id) if !id.is_empty() => self.open(Screen::Artist(id.clone(), None)),
+            _ => {
+                let api = self.api.clone();
+                let name = t.artist.clone();
+                self.artist_lookup = Some(Load::spawn(&self.ctx, move || Ok(api.find_artist(&name))));
+            }
+        }
+    }
+
     pub fn is_following(&self, id: &str) -> bool {
         if let Some((on, _)) = self.follow_override.get(id) {
             return *on;
@@ -476,6 +490,13 @@ impl App {
 
     /// Traite les rechargements demandés par les actions terminées.
     pub fn poll_pending(&mut self) {
+        if let Some(r) = self.artist_lookup.as_ref().and_then(|l| l.get()) {
+            self.artist_lookup = None;
+            match r.as_ref() {
+                Ok(Some(a)) => self.open(Screen::Artist(a.id.clone(), Some(a.clone()))),
+                _ => self.toast("Artiste introuvable sur SB'Music"),
+            }
+        }
         for id in std::mem::take(&mut *self.follow_failed.lock().unwrap()) {
             self.follow_override.remove(&id);
         }
