@@ -49,13 +49,24 @@ class BeatAnalyzer(private val context: Context, private val dataSource: DataSou
         BeatGrid(b, o).also { results[id] = it }
     }
 
+    /**
+     * Fin de la musique « audible » (ms) : après ce point, le titre n'est plus qu'un fondu de
+     * sortie ou un silence. Règle commune avec le PC : niveau par fenêtres de 1 s, référence =
+     * médiane des fenêtres non silencieuses, fin = fin de la dernière fenêtre à ≥ référence − 10 dB.
+     */
+    fun musicEnd(id: String): Long? = ends[id] ?: prefs.getLong("end:$id", -1L).takeIf { it > 0 }?.also { ends[id] = it }
+    private val ends = ConcurrentHashMap<String, Long>()
+    private fun done(id: String) = prefs.contains("end:$id") && (get(id) != null || prefs.contains("fail:$id"))
+
     /** Lance l'analyse en arrière-plan si elle n'est pas déjà faite ou en cours. */
     fun request(id: String) {
-        if (id.isEmpty() || get(id) != null || prefs.contains("fail:$id") || !pending.add(id)) return
+        if (id.isEmpty() || done(id) || !pending.add(id)) return
         scope.launch {
             try {
                 mutex.withLock {
-                    val grid = analyze(id)
+                    val (grid, end) = analyze(id) ?: (null to null)
+                    prefs.edit().putLong("end:$id", end ?: 0L).apply()
+                    if (end != null) { ends[id] = end; Log.d(TAG, "$id : musique audible jusqu'à $end ms") }
                     if (grid != null) {
                         results[id] = grid
                         prefs.edit().putString(id, "${grid.bpm},${grid.offsetMs}").apply()
@@ -72,12 +83,12 @@ class BeatAnalyzer(private val context: Context, private val dataSource: DataSou
         }
     }
 
-    private fun analyze(id: String): BeatGrid? {
+    private fun analyze(id: String): Pair<BeatGrid?, Long?>? {
         val file = File(context.cacheDir, "analyse-$id.ogg")
         try {
             download(id, file)
-            val env = envelope(file) ?: return null
-            return grid(env)
+            val (env, levels) = envelope(file) ?: return null
+            return grid(env) to musicEndOf(levels)
         } finally {
             file.delete()
         }
@@ -100,8 +111,27 @@ class BeatAnalyzer(private val context: Context, private val dataSource: DataSou
         }
     }
 
-    /** Courbe des attaques dans les basses, une valeur toutes les 10 ms. */
-    private fun envelope(file: File): FloatArray? {
+    /** Fin audible d'après la puissance (toutes bandes) par pas de 10 ms. */
+    private fun musicEndOf(levels: FloatArray): Long? {
+        val win = 100 // 1 s
+        val n = levels.size / win
+        if (n < 20) return null
+        val db = DoubleArray(n) { w ->
+            var s = 0.0
+            for (k in w * win until (w + 1) * win) s += levels[k]
+            10 * kotlin.math.log10(s / win + 1e-9)
+        }
+        // Silence numérique (≈ −60 dBFS sur des échantillons 16 bits) exclu de la référence.
+        val silence = 10 * kotlin.math.log10((32768.0 * 0.001).let { it * it })
+        val loud = db.filter { it > silence }.sorted()
+        if (loud.isEmpty()) return null
+        val threshold = loud[loud.size / 2] - 10.0
+        val last = (n - 1 downTo 0).firstOrNull { db[it] >= threshold } ?: return null
+        return (last + 1) * 1000L
+    }
+
+    /** Courbe des attaques dans les basses, une valeur toutes les 10 ms, et puissance toutes bandes. */
+    private fun envelope(file: File): Pair<FloatArray, FloatArray>? {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -119,6 +149,8 @@ class BeatAnalyzer(private val context: Context, private val dataSource: DataSou
             c.start()
 
             val energies = ArrayList<Float>(20_000)
+            val levels = ArrayList<Float>(20_000)
+            var full = 0f
             var lp = 0f
             var acc = 0f
             var count = 0
@@ -157,9 +189,11 @@ class BeatAnalyzer(private val context: Context, private val dataSource: DataSou
                         m /= channels
                         lp += alpha * (m - lp) // passe-bas ~150 Hz : la grosse caisse
                         acc += lp * lp
+                        full += m * m
                         if (++count >= hop) {
                             energies.add(acc / count)
-                            acc = 0f; count = 0
+                            levels.add(full / count)
+                            acc = 0f; full = 0f; count = 0
                         }
                     }
                     c.releaseOutputBuffer(o, false)
@@ -175,7 +209,7 @@ class BeatAnalyzer(private val context: Context, private val dataSource: DataSou
                 env[k] = (e - prev).coerceAtLeast(0f)
                 prev = e
             }
-            return env
+            return env to levels.toFloatArray()
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }

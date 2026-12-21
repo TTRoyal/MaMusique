@@ -112,7 +112,7 @@ class DjMixer(
         if (index == C.INDEX_UNSET || index >= main.mediaItemCount) null else main.getMediaItemAt(index).mediaId
 
     private fun requestAnalysis() {
-        if (PlaybackSettings.transition(context) != PlaybackSettings.DJ) return
+        if (PlaybackSettings.transition(context) == PlaybackSettings.OFF) return
         mediaId(main.currentMediaItemIndex)?.let(analyzer::request)
         mediaId(main.nextMediaItemIndex)?.let(analyzer::request)
     }
@@ -136,9 +136,13 @@ class DjMixer(
         val next = main.nextMediaItemIndex
         if (duration == C.TIME_UNSET || next == C.INDEX_UNSET || duration < 30_000) return
         val pos = main.currentPosition
-        if (duration - pos > 25_000) { if (mode == PlaybackSettings.DJ) requestAnalysis(); return }
+        // Fondu de sortie ou silence final rogné : la transition se termine là où la musique
+        // devient presque muette (analyse sur le téléphone), pas à la toute fin du fichier.
+        val musicEnd = mediaId(main.currentMediaItemIndex)?.let(analyzer::musicEnd)
+            ?.takeIf { duration - it > 1_000 }?.coerceIn(duration / 2, duration) ?: duration
+        if (musicEnd - pos > 25_000) { requestAnalysis(); return }
         // Durée choisie, limitée au tiers du titre.
-        val wanted = (PlaybackSettings.durationSec(context) * 1000L).coerceAtMost(duration / 3)
+        val wanted = (PlaybackSettings.durationSec(context) * 1000L).coerceAtMost(musicEnd / 3)
 
         val a = if (mode == PlaybackSettings.DJ) mediaId(main.currentMediaItemIndex)?.let(analyzer::get) else null
         val b = if (mode == PlaybackSettings.DJ) mediaId(next)?.let(analyzer::get) else null
@@ -147,13 +151,13 @@ class DjMixer(
             // Mix d'un nombre entier de mesures (4 temps) proche de la durée choisie, commencé sur un début de mesure.
             val beats = (Math.round(wanted / (a.periodMs * 4)).toInt() * 4).coerceAtLeast(4)
             val length = (a.periodMs * beats).toLong()
-            val latest = duration - length - 400
+            val latest = musicEnd - length - 400
             var k = floor((latest - a.offsetMs) / a.periodMs).toInt()
             k -= ((k % 4) + 4) % 4
             val start = (a.offsetMs + k * a.periodMs).toLong()
             Plan(next, start, length, b.offsetMs.toLong(), rate, a, b)
         } else {
-            Plan(next, duration - wanted - 400, wanted, 0L, 1f, null, null)
+            Plan(next, musicEnd - wanted - 400, wanted, 0L, 1f, null, null)
         }
         if (p.start <= pos + 300) return // trop tard pour ce titre
         if (p.start - pos > 3_000) return // on préparera plus tard
