@@ -31,6 +31,7 @@ fn icon() -> egui::IconData {
 
 struct MainApp {
     app: ui::app::App,
+    focused: bool,
     tray: Option<tray::Tray>,
 }
 
@@ -45,6 +46,12 @@ impl eframe::App for MainApp {
                 t.hide();
             }
         }
+        // Retour dans l'app : on recharge les playlists (créées ailleurs, sur le téléphone…).
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        if focused && !self.focused && app.api.auth.logged_in() {
+            app.reload_playlists();
+        }
+        self.focused = focused;
         app.images.pump(&ctx);
         app.poll_pending();
         if app.player.is_playing() {
@@ -162,7 +169,7 @@ fn main() {
             updater.start(&cc.egui_ctx);
             let tray = make_tray(cc, &player, &updater);
             let app = ui::app::App::new(&cc.egui_ctx, api, player, images, updater);
-            Ok(Box::new(MainApp { app, tray }))
+            Ok(Box::new(MainApp { app, tray, focused: true }))
         }),
     );
 }
