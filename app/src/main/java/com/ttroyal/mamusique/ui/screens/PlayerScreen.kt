@@ -55,6 +55,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -251,7 +253,14 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                     .clickable(role = Role.Button, onClick = player::toggle),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
+                // Chargement : un cercle qui tourne dans le bouton, à la place de l'icône.
+                if (state.isBuffering) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = AppColors.Header,
+                        strokeWidth = 3.5.dp,
+                        modifier = Modifier.size(34.dp).semantics { contentDescription = "Chargement" },
+                    )
+                } else Icon(
                     if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                     if (state.isPlaying) "Pause" else "Lecture",
                     tint = AppColors.Header,
@@ -281,7 +290,6 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 modifier = Modifier.weight(1f),
             )
         }
-        if (state.isBuffering) Text("Chargement…", color = AppColors.OnHeaderMuted, fontSize = 12.sp)
         state.error?.let { Text(it, color = AppColors.Danger, fontSize = 13.sp) }
     }
 
