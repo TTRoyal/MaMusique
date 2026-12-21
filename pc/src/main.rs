@@ -3,6 +3,7 @@
 mod api;
 mod auth;
 mod config;
+mod fullscreen;
 mod images;
 mod installer;
 mod login_window;
@@ -193,6 +194,7 @@ fn make_tray(cc: &eframe::CreationContext<'_>, player: &Arc<player::Player>, upd
         RawWindowHandle::Win32(w) => w.hwnd.get(),
         _ => return None,
     };
+    fullscreen::set_hwnd(hwnd);
     tray::Tray::create(hwnd, &icon(), cc.egui_ctx.clone(), player.clone(), updater.clone())
 }
 

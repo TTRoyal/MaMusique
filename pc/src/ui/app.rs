@@ -353,8 +353,14 @@ impl App {
 
     /// Plein écran de la fenêtre (sans bordure ni barre des tâches), comme F11.
     pub fn set_os_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
+        if self.os_fullscreen == on {
+            return;
+        }
         self.os_fullscreen = on;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        // Windows : plein écran maison (pas de flash noir au changement de focus).
+        if !crate::fullscreen::set(on) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        }
     }
 
     /// Ouvre la page d'un des artistes d'un titre (« A & B » : chaque nom est un lien).
