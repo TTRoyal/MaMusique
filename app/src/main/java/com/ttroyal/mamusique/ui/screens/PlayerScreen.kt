@@ -239,8 +239,6 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             }
         }
 
-        com.ttroyal.mamusique.ui.components.VolumeBar()
-
         Row(Modifier.fillMaxWidth().clickable { showQueue = true }, verticalAlignment = Alignment.CenterVertically) {
             Text(
                 state.next?.let { "À suivre : ${it.title}" } ?: "Fin de la file",

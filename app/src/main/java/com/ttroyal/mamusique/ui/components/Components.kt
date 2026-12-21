@@ -133,17 +133,17 @@ fun ArtistLinks(
         if (open == null) { append(artist); return@buildAnnotatedString }
         var i = 0
         for (m in com.ttroyal.mamusique.api.ArtistNames.SEPARATOR.findAll(artist)) {
-            appendName(artist.substring(i, m.range.first), names.size, artistId, open)
+            appendName(artist.substring(i, m.range.first), names.size, artistId, color, open)
             append(m.value)
             i = m.range.last + 1
         }
-        appendName(artist.substring(i), names.size, artistId, open)
+        appendName(artist.substring(i), names.size, artistId, color, open)
     }
     Text(text, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
 }
 
 private fun androidx.compose.ui.text.AnnotatedString.Builder.appendName(
-    raw: String, count: Int, artistId: String?, open: (String?, String) -> Unit,
+    raw: String, count: Int, artistId: String?, color: androidx.compose.ui.graphics.Color, open: (String?, String) -> Unit,
 ) {
     val name = raw.trim()
     if (name.isEmpty()) { append(raw); return }
@@ -151,7 +151,12 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendName(
     append(lead)
     // L'id fourni par l'API ne vaut que s'il n'y a qu'un artiste.
     val id = if (count == 1) artistId else null
-    withLink(androidx.compose.ui.text.LinkAnnotation.Clickable(name) { open(id, name) }) { append(name) }
+    // Même apparence que le texte autour (pas de soulignement ni de bleu « lien ») ; léger fondu à l'appui.
+    val styles = androidx.compose.ui.text.TextLinkStyles(
+        style = androidx.compose.ui.text.SpanStyle(color = color, textDecoration = androidx.compose.ui.text.style.TextDecoration.None),
+        pressedStyle = androidx.compose.ui.text.SpanStyle(color = color.copy(alpha = 0.6f), textDecoration = androidx.compose.ui.text.style.TextDecoration.None),
+    )
+    withLink(androidx.compose.ui.text.LinkAnnotation.Clickable(name, styles) { open(id, name) }) { append(name) }
     append(raw.substring(lead.length + name.length))
 }
 

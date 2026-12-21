@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -124,15 +123,17 @@ fun WaveSeekBar(
             val base = baseline()
             val pos = size.width * shown
             if (pos <= 0f) return@Canvas
-            clipRect(right = pos) {
-                for (layer in layers) drawWaves(layer, base, timeMs)
-            }
-            val fade = 56.dp.toPx()
+            // Les vagues s'aplatissent aux deux bouts (début de barre et pouce) au lieu d'être coupées net.
+            val ramp = minOf(56.dp.toPx(), pos / 2f)
+            for (layer in layers) drawWaves(layer, base, timeMs, pos, ramp)
+            val fade = minOf(40.dp.toPx(), pos / 2f)
             drawRect(
                 Brush.horizontalGradient(
-                    0f to Color.Black,
+                    0f to Color.Transparent,
+                    (fade / pos) to Color.Black,
+                    (1f - fade / pos).coerceAtLeast(fade / pos) to Color.Black,
                     1f to Color.Transparent,
-                    startX = pos - fade,
+                    startX = 0f,
                     endX = pos,
                 ),
                 blendMode = BlendMode.DstIn,
@@ -156,20 +157,27 @@ fun WaveSeekBar(
 /** Ligne de base : 12 dp au-dessus du bas de la zone de 36 dp, elle-même en bas de la zone tactile. */
 private fun DrawScope.baseline() = size.height - 12.dp.toPx()
 
-private fun DrawScope.drawWaves(layer: WaveLayer, base: Float, timeMs: Float) {
+private fun DrawScope.drawWaves(layer: WaveLayer, base: Float, timeMs: Float, end: Float, ramp: Float) {
     val l = layer.l.dp.toPx()
     val a = layer.a.dp.toPx()
     val shift = ((timeMs % layer.periodMs) / layer.periodMs) * l
+    val step = 1.5.dp.toPx()
+    fun smooth(t: Float): Float { val c = t.coerceIn(0f, 1f); return c * c * (3f - 2f * c) }
     val path = Path()
-    var x = -shift
-    path.moveTo(x, base)
-    while (x < size.width) {
-        // Demi-arche quadratique : sommet à la hauteur a (point de contrôle à 2a).
-        path.quadraticTo(x + l / 2, base - 2 * a, x + l, base)
-        x += l
+    path.moveTo(0f, base)
+    var x = 0f
+    while (true) {
+        val px = minOf(x, end)
+        // Arche parabolique de hauteur a (même forme que la demi-arche quadratique d'origine).
+        val t = (((px + shift) % l) + l) % l / l
+        val arch = 4f * a * t * (1f - t)
+        // Enveloppe : 0 au début de la barre et au pouce, 1 au milieu.
+        val env = if (ramp <= 0f) 0f else smooth(px / ramp) * smooth((end - px) / ramp)
+        path.lineTo(px, base - arch * env)
+        if (px >= end) break
+        x += step
     }
-    path.lineTo(x, base)
-    path.lineTo(-shift, base)
+    path.lineTo(end, base)
     path.close()
     drawPath(path, layer.color.copy(alpha = layer.alpha))
 }
