@@ -68,12 +68,28 @@ object LoginWindow {
             val web = WebView()
             web.isContextMenuEnabled = false
             val engine = web.engine
+            var reloads = 0
             engine.locationProperty().addListener { _, _, loc ->
-                if (loc != null && loc.startsWith(Config.REDIRECT_SCHEME + ":")) onCallback?.invoke(loc)
+                if (loc == null) return@addListener
+                if (loc.startsWith(Config.REDIRECT_SCHEME + ":")) { onCallback?.invoke(loc); return@addListener }
+                // Après une connexion (Google…), SB'Music renvoie parfois sur son site au lieu de l'autorisation :
+                // on relance alors la page d'autorisation, la session étant maintenant ouverte.
+                if (isSbMusic(loc) && !isLoginOrAuthorize(loc) && reloads < 3) {
+                    reloads++
+                    Platform.runLater { engine.load(url) }
+                }
             }
             engine.loadWorker.stateProperty().addListener { _, _, st ->
-                // Seules les pages SB'Music sont habillées : Google et les autres fournisseurs restent intacts.
-                if (st == Worker.State.SUCCEEDED && isSbMusic(engine.location)) runCatching { engine.executeScript(script) }
+                when (st) {
+                    // Page cachée pendant le chargement : pas de flash de la page d'origine avant l'habillage.
+                    Worker.State.SCHEDULED, Worker.State.RUNNING -> web.opacity = 0.0
+                    Worker.State.SUCCEEDED -> {
+                        // Seules les pages SB'Music sont habillées : Google et les autres fournisseurs restent intacts.
+                        if (isSbMusic(engine.location)) runCatching { engine.executeScript(script) }
+                        web.opacity = 1.0
+                    }
+                    else -> web.opacity = 1.0
+                }
             }
             val s = Stage()
             s.title = "Connexion à SB'Music"
@@ -91,6 +107,12 @@ object LoginWindow {
     private fun isSbMusic(location: String?): Boolean {
         val host = runCatching { java.net.URI(location).host }.getOrNull()?.lowercase() ?: return false
         return host == "sb-music.com" || host.endsWith(".sb-music.com")
+    }
+
+    private fun isLoginOrAuthorize(location: String): Boolean {
+        val path = runCatching { java.net.URI(location).path }.getOrNull()?.lowercase().orEmpty()
+        return path.startsWith("/oauth") || listOf("login", "signin", "sign-in", "connexion", "auth", "register", "signup", "callback", "password", "verify", "2fa", "mfa")
+            .any { it in path }
     }
 
     fun close() {
