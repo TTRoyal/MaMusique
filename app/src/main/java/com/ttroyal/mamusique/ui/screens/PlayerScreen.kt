@@ -47,6 +47,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -133,6 +134,17 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
     val dragState = androidx.compose.foundation.gestures.rememberDraggableState { d ->
         if (!closing) dragY = (dragY + d).coerceAtLeast(0f)
     }
+    val dragSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val dragged by dragSource.collectIsDraggedAsState()
+    // Filet de sécurité : si le geste s'arrête sans décision (annulé, capté ailleurs), le lecteur
+    // remonte toujours en place au lieu de rester bloqué à mi-chemin.
+    LaunchedEffect(dragged) {
+        if (dragged) return@LaunchedEffect
+        delay(120)
+        if (!closing && dragY > 0f) {
+            androidx.compose.animation.core.animate(dragY, 0f, animationSpec = androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) { v, _ -> if (!closing) dragY = v }
+        }
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -145,15 +157,15 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 dragState,
                 androidx.compose.foundation.gestures.Orientation.Vertical,
                 enabled = !closing,
+                interactionSource = dragSource,
                 onDragStopped = { velocity ->
                     if (dragY > closeDistance || (velocity > 700f && dragY > 8f)) {
                         // On ferme tout de suite : l'animation de sortie de la navigation part
                         // de la position actuelle (pas de double animation).
                         closing = true
                         onClose()
-                    } else {
-                        androidx.compose.animation.core.animate(dragY, 0f, animationSpec = androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) { v, _ -> dragY = v }
                     }
+                    // Sinon : le filet de sécurité ci-dessus le fait remonter en place.
                 },
             )
             .background(bg)
