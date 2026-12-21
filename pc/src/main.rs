@@ -60,6 +60,7 @@ impl eframe::App for MainApp {
         // Raccourcis clavier (hors saisie de texte).
         let typing = ctx.egui_wants_keyboard_input();
         let pl = app.player.clone();
+        let mut toggle_fs = false;
         ctx.input(|i| {
             for e in &i.events {
                 if let egui::Event::Key { key, pressed: true, modifiers, .. } = e {
@@ -72,12 +73,22 @@ impl eframe::App for MainApp {
                         egui::Key::ArrowLeft if modifiers.alt => app.go_back_later = true,
                         egui::Key::F if modifiers.ctrl => app.search_later = true,
                         egui::Key::Escape => app.full_player = false,
+                        egui::Key::F11 => toggle_fs = true,
                         _ => {}
                     }
                 }
             }
         });
         app.apply_later();
+        if toggle_fs {
+            let on = !app.os_fullscreen;
+            app.full_player = on || app.full_player;
+            app.set_os_fullscreen(&ctx, on);
+        }
+        // Le lecteur se ferme (Échap, flèche…) : on quitte aussi le plein écran.
+        if app.os_fullscreen && !app.full_player {
+            app.set_os_fullscreen(&ctx, false);
+        }
         if !app.logged_in {
             app.login_screen(ui);
         } else if app.full_player {

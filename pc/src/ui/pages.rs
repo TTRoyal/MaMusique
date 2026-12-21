@@ -443,7 +443,7 @@ impl App {
         let tint = self.tint_for(image, key);
         ui.painter().rect_filled(r, CornerRadius::same(24), tint);
         let art = Rect::from_min_size(r.min + vec2(28.0, 28.0), Vec2s::sq(204.0));
-        let hi = image.map(crate::api::normalize::hi_res);
+        let hi = image.map(|u| self.images.hi(u));
         artwork_at(ui, &self.images, art, hi.as_deref().or(image), key, 18.0, round, if round { ph::USER } else { ph::MUSIC_NOTES });
         let tx = art.right() + 28.0;
         let tw = r.right() - tx - 28.0;
@@ -538,7 +538,7 @@ impl App {
         let photo = Rect::from_min_size(pos2(r.left() + 28.0, r.bottom() - 228.0), Vec2s::sq(200.0));
         // Ombre douce et centrée sous la photo ronde.
         ui.painter().add(egui::epaint::Shadow { offset: [0, 6], blur: 36, spread: 0, color: Color32::from_black_alpha(70) }.as_shape(photo, CornerRadius::same(100)));
-        let hi = artist.image.as_deref().map(crate::api::normalize::hi_res);
+        let hi = artist.image.as_deref().map(|u| self.images.hi(u));
         avatar_at(ui, &self.images, photo, hi.as_deref().or(artist.image.as_deref()), &artist.id, &artist.name);
         let tx = photo.right() + 28.0;
         let tw = r.right() - tx - 28.0;

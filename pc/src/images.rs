@@ -18,7 +18,17 @@ pub struct Images {
     http: reqwest::blocking::Client,
     pool: Arc<Mutex<Vec<(String, u32)>>>,
     workers: Arc<std::sync::atomic::AtomicUsize>,
+    /// Meilleure texture déjà chargée pour chaque adresse (toutes tailles confondues) :
+    /// affichée tout de suite pendant qu'une autre taille charge.
+    by_url: Mutex<HashMap<String, (u32, TextureHandle)>>,
+    /// Version haute résolution → miniature d'origine (affichée en attendant).
+    aliases: Mutex<HashMap<String, String>>,
+    /// Temps passé ce frame à lire des images du cache disque (frame, durée).
+    budget: Mutex<(u64, std::time::Duration)>,
 }
+
+/// Temps maximal par image affichée à lire des images déjà sur le disque, sans attendre.
+const SYNC_BUDGET: std::time::Duration = std::time::Duration::from_millis(12);
 
 fn cache_file(url: &str) -> std::path::PathBuf {
     use sha2::{Digest, Sha256};
@@ -27,6 +37,14 @@ fn cache_file(url: &str) -> std::path::PathBuf {
     let d = crate::store::cache_dir().join("images");
     let _ = std::fs::create_dir_all(&d);
     d.join(name)
+}
+
+fn decode(bytes: &[u8], max: u32) -> Option<ColorImage> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let img = if img.width() > max || img.height() > max { img.thumbnail(max, max) } else { img };
+    let rgba = img.into_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Some(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
 }
 
 fn fetch(http: &reqwest::blocking::Client, url: &str, max: u32) -> Option<ColorImage> {
@@ -43,11 +61,7 @@ fn fetch(http: &reqwest::blocking::Client, url: &str, max: u32) -> Option<ColorI
             b
         }
     };
-    let img = image::load_from_memory(&bytes).ok()?;
-    let img = if img.width() > max || img.height() > max { img.thumbnail(max, max) } else { img };
-    let rgba = img.into_rgba8();
-    let size = [rgba.width() as usize, rgba.height() as usize];
-    Some(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
+    decode(&bytes, max)
 }
 
 impl Images {
@@ -60,6 +74,9 @@ impl Images {
             http,
             pool: Arc::new(Mutex::new(Vec::new())),
             workers: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            by_url: Mutex::new(HashMap::new()),
+            aliases: Mutex::new(HashMap::new()),
+            budget: Mutex::new((0, std::time::Duration::ZERO)),
         }
     }
 
@@ -69,14 +86,69 @@ impl Images {
         let mut slots = self.slots.lock().unwrap();
         match slots.get(&key) {
             Some(Slot::Ready(t)) => return Some(t.clone()),
-            Some(_) => return None,
+            Some(_) => return self.fallback(url),
             None => {}
+        }
+        // Déjà sur le disque : lue tout de suite (dans la limite d'un petit budget par frame),
+        // pour que la page s'affiche directement avec ses images.
+        let file = cache_file(url);
+        if file.exists() && self.take_budget(ctx) {
+            let t0 = std::time::Instant::now();
+            let img = std::fs::read(&file).ok().and_then(|b| decode(&b, max));
+            self.spend(t0.elapsed());
+            if let Some(img) = img {
+                let tex = ctx.load_texture(&key, img, TextureOptions::LINEAR);
+                slots.insert(key, Slot::Ready(tex.clone()));
+                drop(slots);
+                self.remember(url, max, &tex);
+                return Some(tex);
+            }
         }
         slots.insert(key.clone(), Slot::Loading);
         drop(slots);
         self.pool.lock().unwrap().push((url.to_string(), max));
         self.spawn_worker(ctx);
-        None
+        self.fallback(url)
+    }
+
+    /// Adresse haute résolution d'une pochette ; la miniature d'origine s'affiche en attendant.
+    pub fn hi(&self, url: &str) -> String {
+        let hi = crate::api::normalize::hi_res(url);
+        if hi != url {
+            self.aliases.lock().unwrap().insert(hi.clone(), url.to_string());
+        }
+        hi
+    }
+
+    /// Ce qu'on peut montrer tout de suite pendant le chargement : la même image à une autre
+    /// taille, ou la miniature d'origine d'une version haute résolution.
+    fn fallback(&self, url: &str) -> Option<TextureHandle> {
+        let by = self.by_url.lock().unwrap();
+        if let Some((_, t)) = by.get(url) {
+            return Some(t.clone());
+        }
+        let low = self.aliases.lock().unwrap().get(url).cloned()?;
+        by.get(&low).map(|(_, t)| t.clone())
+    }
+
+    fn remember(&self, url: &str, max: u32, tex: &TextureHandle) {
+        let mut by = self.by_url.lock().unwrap();
+        if by.get(url).map(|(m, _)| max > *m).unwrap_or(true) {
+            by.insert(url.to_string(), (max, tex.clone()));
+        }
+    }
+
+    fn take_budget(&self, ctx: &egui::Context) -> bool {
+        let frame = ctx.cumulative_pass_nr();
+        let mut b = self.budget.lock().unwrap();
+        if b.0 != frame {
+            *b = (frame, std::time::Duration::ZERO);
+        }
+        b.1 < SYNC_BUDGET
+    }
+
+    fn spend(&self, d: std::time::Duration) {
+        self.budget.lock().unwrap().1 += d;
     }
 
     pub fn failed(&self, url: &str, max: u32) -> bool {
@@ -113,7 +185,13 @@ impl Images {
         let mut slots = self.slots.lock().unwrap();
         while let Ok((key, img)) = rx.try_recv() {
             let slot = match img {
-                Some(img) => Slot::Ready(ctx.load_texture(&key, img, TextureOptions::LINEAR)),
+                Some(img) => {
+                    let tex = ctx.load_texture(&key, img, TextureOptions::LINEAR);
+                    if let Some((m, url)) = key.split_once('|') {
+                        self.remember(url, m.parse().unwrap_or(0), &tex);
+                    }
+                    Slot::Ready(tex)
+                }
                 None => Slot::Failed,
             };
             slots.insert(key, slot);

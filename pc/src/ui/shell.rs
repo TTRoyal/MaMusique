@@ -444,11 +444,19 @@ impl App {
                 self.full_player = !self.full_player;
             }
             let tw = (rect.width() * 0.25 - 150.0).max(80.0);
-            let tr = text_at(ui, pos2(art.right() + 14.0, art.top() + 8.0), &t.title, bold(14.0), TEXT, tw);
-            if let Some(aid) = t.album_id.clone() {
-                if ui.interact(tr, ui.id().with("bar_title"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.open(Screen::Album(aid, None));
+            let (tr, tclick) = title_links(ui, ui.id().with("bar_title"), pos2(art.right() + 14.0, art.top() + 8.0), &t.title, bold(14.0), TEXT, ACCENT, tw);
+            match tclick {
+                Some(TitleClick::Title) => {
+                    if let Some(aid) = t.album_id.clone() {
+                        self.full_player = false;
+                        self.open(Screen::Album(aid, None));
+                    }
                 }
+                Some(TitleClick::Artist(n)) => {
+                    self.full_player = false;
+                    self.open_artist_name(&n);
+                }
+                None => {}
             }
             let (ar, picked) = artist_links(ui, ui.id().with("bar_artist"), pos2(art.right() + 14.0, tr.bottom() + 3.0), &t.artist, regular(12.5), ON_HEADER_MUTED, TEXT, tw);
             if let Some(n) = picked {
@@ -483,7 +491,7 @@ impl App {
         let right = Rect::from_min_max(pos2(rect.right() - rw - 20.0, rect.top()), pos2(rect.right() - 20.0, rect.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
             let mut vol = pl.volume();
-            if let Some(v) = seek_bar(ui, "vol", vol, 100.0) {
+            if let Some(v) = slider_bar(ui, "vol", vol, 100.0, true) {
                 vol = v;
                 pl.set_volume(v);
             }
@@ -493,8 +501,10 @@ impl App {
             if icon_button(ui, vicon, 32.0, 18.0, None, TEXT, false).on_hover_text("Couper le son").clicked() {
                 toggle_mute(ui, &pl);
             }
-            if icon_button(ui, if self.full_player { ph::CORNERS_IN } else { ph::CORNERS_OUT }, 32.0, 18.0, None, TEXT, false).on_hover_text("Lecteur plein écran").clicked() {
+            if icon_button(ui, if self.full_player { ph::CORNERS_IN } else { ph::CORNERS_OUT }, 32.0, 18.0, None, TEXT, false).on_hover_text("Lecteur plein écran (F11)").clicked() {
                 self.full_player = !self.full_player;
+                let on = self.full_player;
+                self.set_os_fullscreen(ui.ctx(), on);
             }
             let qc = if self.show_queue { ACCENT } else { TEXT };
             if icon_button(ui, ph::QUEUE, 32.0, 18.0, None, qc, false).on_hover_text("File d'attente").clicked() {
@@ -692,7 +702,7 @@ impl App {
         let left = area.center().x - total_w / 2.0;
         let art = Rect::from_min_size(pos2(left, area.center().y - art_size / 2.0), Vec2s::sq(art_size));
         ui.painter().add(egui::epaint::Shadow { offset: [0, 24], blur: 64, spread: 0, color: Color32::from_black_alpha(100) }.as_shape(art, CornerRadius::same(24)));
-        let hi = cur.thumbnail.as_deref().map(crate::api::normalize::hi_res);
+        let hi = cur.thumbnail.as_deref().map(|u| self.images.hi(u));
         artwork_at(ui, &self.images, art, hi.as_deref().or(cur.thumbnail.as_deref()), &key, 24.0, false, ph::MUSIC_NOTES);
 
         // Colonne de droite : on mesure d'abord pour la centrer verticalement.

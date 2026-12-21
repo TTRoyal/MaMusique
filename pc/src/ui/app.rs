@@ -85,6 +85,8 @@ pub struct App {
     pub lib_tab: usize,
     pub show_queue: bool,
     pub full_player: bool,
+    /// Fenêtre passée en plein écran (comme F11) par le bouton du lecteur.
+    pub os_fullscreen: bool,
     pub settings_open: bool,
     pub gh_token_input: String,
     pub dialog: Option<NameDialog>,
@@ -146,6 +148,7 @@ impl App {
             lib_tab: 0,
             show_queue,
             full_player: false,
+            os_fullscreen: false,
             settings_open: false,
             gh_token_input: String::new(),
             dialog: None,
@@ -346,6 +349,12 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Plein écran de la fenêtre (sans bordure ni barre des tâches), comme F11.
+    pub fn set_os_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
+        self.os_fullscreen = on;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
     }
 
     /// Ouvre la page d'un des artistes d'un titre (« A & B » : chaque nom est un lien).

@@ -134,14 +134,22 @@ pub fn artwork(ui: &mut Ui, images: &Images, size: f32, url: Option<&str>, key: 
 
 /// Barre de progression / volume fine. Renvoie la nouvelle valeur (0..1) quand on la déplace.
 pub fn seek_bar(ui: &mut Ui, id: &str, frac: f32, width: f32) -> Option<f32> {
+    slider_bar(ui, id, frac, width, false)
+}
+
+/// Comme `seek_bar`, mais `live` renvoie la valeur pendant le glisser (volume).
+pub fn slider_bar(ui: &mut Ui, id: &str, frac: f32, width: f32, live: bool) -> Option<f32> {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 16.0), Sense::click_and_drag());
     let id = ui.id().with(id);
     let dragging_val: Option<f32> = ui.data(|d| d.get_temp(id));
     let mut out = None;
     let to_frac = |p: Pos2| ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-    if resp.dragged() {
+    if resp.dragged() || (live && resp.is_pointer_button_down_on()) {
         if let Some(p) = resp.interact_pointer_pos() {
             ui.data_mut(|d| d.insert_temp(id, to_frac(p)));
+            if live {
+                out = Some(to_frac(p));
+            }
         }
     }
     if resp.drag_stopped() || resp.clicked() {
@@ -288,4 +296,56 @@ pub fn artist_links(ui: &Ui, id: egui::Id, pos: Pos2, text: &str, font: FontId, 
         x = r.right();
     }
     (Rect::from_min_size(pos, vec2(x - pos.x, h)), clicked)
+}
+
+pub enum TitleClick {
+    Title,
+    Artist(String),
+}
+
+/// Titre dont les artistes invités (« (feat. A & B) ») sont cliquables un par un ;
+/// le reste du titre renvoie `TitleClick::Title`.
+pub fn title_links(ui: &Ui, id: egui::Id, pos: Pos2, title: &str, font: FontId, color: Color32, hot: Color32, max_w: f32) -> (Rect, Option<TitleClick>) {
+    let lower = title.to_lowercase();
+    let feat = ["(feat. ", "(feat ", "(ft. ", "(ft ", "(featuring ", "[feat. ", " feat. ", " ft. "]
+        .iter()
+        .filter_map(|k| lower.find(k).map(|i| (i, i + k.len())))
+        .min_by_key(|p| p.0)
+        .filter(|(_, e)| title.is_char_boundary(*e));
+    let Some((_, names_start)) = feat else {
+        let g = galley(ui, title, font, color, max_w);
+        let r = Rect::from_min_size(pos, g.size());
+        let resp = ui.interact(r, id, Sense::click());
+        ui.painter().galley(pos, g, color);
+        let c = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+        return (r, c.then_some(TitleClick::Title));
+    };
+    let names_end = title[names_start..].find([')', ']']).map(|i| names_start + i).unwrap_or(title.len());
+    let mut x = pos.x;
+    let right = pos.x + max_w;
+    let mut h: f32 = 0.0;
+    let mut click = None;
+    let mut pieces: Vec<(String, Option<bool>)> = vec![(title[..names_start].to_string(), None)];
+    pieces.extend(artist_segments(&title[names_start..names_end]).into_iter().map(|(p, n)| (p, Some(n))));
+    if names_end < title.len() {
+        pieces.push((title[names_end..].to_string(), None));
+    }
+    for (i, (piece, kind)) in pieces.into_iter().enumerate() {
+        let room = right - x;
+        if room < 8.0 {
+            break;
+        }
+        let r_g = galley(ui, &piece, font.clone(), color, room);
+        let r = Rect::from_min_size(pos2(x, pos.y), r_g.size());
+        h = h.max(r.height());
+        let resp = ui.interact(r, id.with(i), Sense::click());
+        let is_name = kind == Some(true);
+        let c = if is_name && resp.hovered() { hot } else { color };
+        ui.painter().galley(r.min, galley(ui, &piece, font.clone(), c, room), c);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            click = Some(if is_name { TitleClick::Artist(piece.trim().to_string()) } else { TitleClick::Title });
+        }
+        x = r.right();
+    }
+    (Rect::from_min_size(pos, vec2(x - pos.x, h)), click)
 }
