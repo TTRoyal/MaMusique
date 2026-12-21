@@ -149,10 +149,9 @@ impl Player {
             return;
         }
         let pos = self.engine.position();
-        if mode == Transition::Dj {
-            if let Some(pcm) = self.engine.current_pcm() {
-                self.beats.request_pcm(&cur.id, pcm);
-            }
+        // Analyse (tempo et niveau sonore) en DJ comme en Fondu.
+        if let Some(pcm) = self.engine.current_pcm() {
+            self.beats.request_pcm(&cur.id, pcm);
         }
         let next_file = match self.cache.cached(&next.id) {
             Some(f) => f,
@@ -166,9 +165,14 @@ impl Player {
                 return;
             }
         };
-        if mode == Transition::Dj {
-            self.beats.request_file(&next.id, next_file.clone());
-        }
+        self.beats.request_file(&next.id, next_file.clone());
+        // Fin vraiment audible : on rogne le fondu de sortie déjà présent dans le morceau.
+        let duration = match self.beats.levels(&cur.id) {
+            Some(lv) if lv.end() > 30.0 && lv.end() < duration - 0.5 => lv.end(),
+            _ => duration,
+        };
+        // Le titre suivant entre après son silence du début.
+        let next_start = self.beats.levels(&next.id).map(|lv| lv.start()).filter(|s| *s > 0.05 && *s < 15.0).unwrap_or(0.0);
         let secs = Transition::seconds();
         if duration - pos > secs + 17.0 || self.mix.lock().unwrap().skip_id == cur.id {
             return;
@@ -195,7 +199,11 @@ impl Player {
         if plan.start - pos > 3.0 {
             return; // on préparera plus tard
         }
-        let entry = plan.b.map(|b| b.offset()).unwrap_or(0.0);
+        // Entrée : premier temps après le silence du début (DJ), ou fin du silence (Fondu).
+        let entry = match plan.b {
+            Some(b) => b.offset() + ((next_start - b.offset()) / b.period()).ceil().max(0.0) * b.period(),
+            None => next_start,
+        };
         if !plan.dj() {
             plan.rate = 1.0;
         }

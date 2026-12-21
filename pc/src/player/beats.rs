@@ -20,10 +20,28 @@ impl BeatGrid {
     }
 }
 
+/// Où le titre est vraiment audible : après le silence du début, avant le fondu de fin.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Levels {
+    pub start_ms: f64,
+    pub end_ms: f64,
+}
+
+impl Levels {
+    pub fn start(&self) -> f64 {
+        self.start_ms / 1000.0
+    }
+    pub fn end(&self) -> f64 {
+        self.end_ms / 1000.0
+    }
+}
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Saved {
     grids: HashMap<String, BeatGrid>,
     failed: HashSet<String>,
+    #[serde(default)]
+    levels: HashMap<String, Levels>,
 }
 
 pub struct Beats {
@@ -42,13 +60,20 @@ impl Beats {
         self.saved.lock().unwrap().grids.get(id).copied()
     }
 
-    fn known(&self, id: &str) -> bool {
-        let s = self.saved.lock().unwrap();
-        s.grids.contains_key(id) || s.failed.contains(id)
+    pub fn levels(&self, id: &str) -> Option<Levels> {
+        self.saved.lock().unwrap().levels.get(id).copied()
     }
 
-    fn store(&self, id: &str, g: Option<BeatGrid>) {
+    fn known(&self, id: &str) -> bool {
+        let s = self.saved.lock().unwrap();
+        (s.grids.contains_key(id) || s.failed.contains(id)) && s.levels.contains_key(id)
+    }
+
+    fn store(&self, id: &str, g: Option<BeatGrid>, lv: Option<Levels>) {
         let mut s = self.saved.lock().unwrap();
+        if let Some(lv) = lv {
+            s.levels.insert(id.to_string(), lv);
+        }
         match g {
             Some(g) => {
                 s.grids.insert(id.to_string(), g);
@@ -69,8 +94,8 @@ impl Beats {
         let id = id.to_string();
         std::thread::spawn(move || {
             let _w = me.worker.lock().unwrap();
-            let g = pcm.pcm.read().ok().and_then(|p| analyze(&p));
-            me.store(&id, g);
+            let (g, lv) = pcm.pcm.read().map(|p| (analyze(&p), levels(&p))).unwrap_or((None, None));
+            me.store(&id, g, lv);
             me.pending.lock().unwrap().remove(&id);
         });
     }
@@ -84,11 +109,46 @@ impl Beats {
         let id = id.to_string();
         std::thread::spawn(move || {
             let _w = me.worker.lock().unwrap();
-            let g = super::audio::decode_file_pcm(&file).ok().and_then(|p| analyze(&p));
-            me.store(&id, g);
+            let (g, lv) = super::audio::decode_file_pcm(&file).map(|p| (analyze(&p), levels(&p))).unwrap_or((None, None));
+            me.store(&id, g, lv);
             me.pending.lock().unwrap().remove(&id);
         });
     }
+}
+
+/// Niveau sonore (même règle que l'app Android) : puissance par fenêtres de 1 s, en dBFS.
+/// Fenêtres sous −60 dBFS ignorées (silence) ; référence = médiane des autres.
+/// Fin audible = fin de la dernière fenêtre à au moins référence − 10 dB, gardée seulement
+/// si elle est à plus de 1 s de la fin du fichier et après la moitié du titre.
+/// Début audible = première fenêtre de 50 ms à moins de 30 dB de la référence.
+/// Sert à caler les transitions avant un fondu de sortie déjà présent dans le morceau.
+pub fn levels(pcm: &[i16]) -> Option<Levels> {
+    let frames = pcm.len() / 2;
+    let total = frames as f64 / 48_000.0;
+    if total < 10.0 {
+        return None;
+    }
+    let power_db = |c: &[i16]| -> f32 {
+        let e: f64 = c.chunks_exact(2).map(|f| {
+            let m = (f[0] as f64 + f[1] as f64) / 2.0 / 32768.0;
+            m * m
+        }).sum::<f64>() / (c.len() / 2).max(1) as f64;
+        (10.0 * e.max(1e-12).log10()) as f32
+    };
+    let secs: Vec<f32> = pcm.chunks(48_000 * 2).map(power_db).collect();
+    let mut loud: Vec<f32> = secs.iter().copied().filter(|d| *d >= -60.0).collect();
+    if loud.is_empty() {
+        return None;
+    }
+    loud.sort_by(|a, b| a.total_cmp(b));
+    let reference = loud[loud.len() / 2];
+    let last = secs.iter().rposition(|d| *d >= reference - 10.0)?;
+    let mut end = ((last + 1) as f64).min(total);
+    if end > total - 1.0 || end < total / 2.0 {
+        end = total;
+    }
+    let start = pcm.chunks(2400 * 2).position(|c| power_db(c) >= reference - 30.0).unwrap_or(0) as f64 * 0.05;
+    Some(Levels { start_ms: start * 1000.0, end_ms: end * 1000.0 })
 }
 
 /// PCM 48 kHz stéréo → grille rythmique.
@@ -179,6 +239,24 @@ fn grid(env: &[f32]) -> Option<BeatGrid> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trims_fade_out_and_leading_silence() {
+        // 2 s de silence, 50 s de son, 10 s de fondu linéaire jusqu'à zéro.
+        let rate = 48_000usize;
+        let mut pcm = Vec::new();
+        for n in 0..rate * 62 {
+            let t = n as f64 / rate as f64;
+            let amp = if t < 2.0 { 0.0 } else if t < 52.0 { 0.5 } else { 0.5 * (62.0 - t) / 10.0 };
+            let v = (amp * (2.0 * std::f64::consts::PI * 220.0 * t).sin() * 32767.0) as i16;
+            pcm.push(v);
+            pcm.push(v);
+        }
+        let lv = super::levels(&pcm).unwrap();
+        println!("{lv:?}");
+        assert!((lv.start() - 2.0).abs() < 0.1, "début {}", lv.start());
+        assert!(lv.end() > 55.0 && lv.end() < 59.5, "fin {}", lv.end());
+    }
+
     #[test]
     fn finds_tempo() {
         // Clic grave (60 Hz) à 124 BPM pendant 40 s, premier temps à 0,25 s.
