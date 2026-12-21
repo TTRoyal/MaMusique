@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -191,7 +192,7 @@ fun PlayButton(onClick: () -> Unit, size: Dp = 56.dp, playing: Boolean = false) 
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            if (playing) androidx.compose.material.icons.Icons.Filled.Pause else Icons.Filled.PlayArrow,
+            if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
             if (playing) "Pause" else "Lire",
             tint = AppColors.OnAccent,
             modifier = Modifier.size(size * 0.5f),
@@ -304,8 +305,8 @@ fun TrackRow(
     number: Int?,
     showArtwork: Boolean = true,
     showAlbum: Boolean = true,
-    onPlay: () -> Unit,
     extraMenu: List<ContextMenuItem> = emptyList(),
+    onPlay: () -> Unit,
 ) {
     val player by app.player.state.collectAsStateCompat()
     val active = player.current?.id == t.id
