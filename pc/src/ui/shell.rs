@@ -713,7 +713,7 @@ impl App {
             size -= 4.0;
         }
         let title_g = wrapped(ui, &cur.title, extrabold(size), TEXT, text_w, 2);
-        let quality = pl.audio_info();
+        let quality = if show_audio_quality() { pl.audio_info() } else { None };
         let up_next: Vec<(usize, Track)> = pl.queue.lock().unwrap().up_next().into_iter().map(|(p, t)| (p, t.clone())).collect();
         let head_h = title_g.size().y + 10.0 + 26.0 + if quality.is_some() { 24.0 } else { 0.0 };
         let fixed = head_h + 28.0 + 70.0 + 84.0 + 28.0;
@@ -1014,6 +1014,12 @@ impl App {
                 ui.set_width(440.0);
                 ui.label(egui::RichText::new("Réglages").font(extrabold(20.0)));
                 ui.add_space(12.0);
+                ui.label(egui::RichText::new("Lecteur").font(bold(14.0)));
+                let mut q = show_audio_quality();
+                if ui.checkbox(&mut q, "Afficher la qualité audio (ex. Opus · 48 kHz · 140 kb/s)").changed() {
+                    crate::store::settings().set("show_audio_quality", q);
+                }
+                ui.add_space(12.0);
                 ui.label(egui::RichText::new("Mises à jour automatiques").font(bold(14.0)));
                 ui.label(egui::RichText::new(self.updater.status_text()).color(MUTED).font(regular(13.0)));
                 ui.add_space(6.0);
@@ -1236,4 +1242,9 @@ fn wheel_volume(ui: &Ui, rect: Rect, pl: &crate::player::Player) {
     if step != 0.0 {
         pl.set_volume((pl.volume() + step).clamp(0.0, 1.0));
     }
+}
+
+/// Réglage « Afficher la qualité audio » dans le lecteur (activé par défaut).
+fn show_audio_quality() -> bool {
+    crate::store::settings().get_bool("show_audio_quality").unwrap_or(true)
 }
