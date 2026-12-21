@@ -385,6 +385,10 @@ impl App {
     pub fn toggle_follow(&mut self, a: &Artist) {
         let on = !self.is_following(&a.id);
         self.follow_override.insert(a.id.clone(), (on, a.clone()));
+        if let Some(n) = a.id.strip_prefix("name:") {
+            // Suivi gardé dans l'app, avec la photo pour la bibliothèque.
+            crate::api::set_followed_name(n, a.image.as_deref(), on);
+        }
         let api = self.api.clone();
         let id = a.id.clone();
         let name = a.name.clone();

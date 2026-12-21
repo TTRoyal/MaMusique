@@ -322,12 +322,37 @@ impl Api {
         ])
     }
 
+    /// Artistes suivis : ceux de SB'Music, plus ceux suivis par leur nom (gardés dans l'app).
     pub fn followed_artists(&self) -> R<Vec<Artist>> {
-        Ok(n::items(&self.get("/me/following?type=artist")?, &["artists"]).iter().map(|v| n::artist(v.get("artist").unwrap_or(v))).collect())
+        let mut list = followed_names();
+        match self.get("/me/following?type=artist") {
+            Ok(v) => list.extend(n::items(&v, &["artists"]).iter().map(|v| n::artist(v.get("artist").unwrap_or(v)))),
+            Err(e) if list.is_empty() => return Err(e),
+            Err(_) => {}
+        }
+        Ok(list)
+    }
+
+    /// Photo d'un artiste que SB'Music ne connaît que par son nom : catalogue public Deezer
+    /// (sans compte), seulement si le nom correspond exactement.
+    pub fn artist_photo_by_name(&self, name: &str) -> Option<String> {
+        let url = format!("https://api.deezer.com/search/artist?q={}&limit=5", enc(name));
+        let v: Value = self.http.get(url).timeout(std::time::Duration::from_secs(6)).send().ok()?.json().ok()?;
+        let me = name.trim().to_lowercase();
+        v.get("data")?.as_array()?.iter()
+            .find(|a| a.get("name").and_then(|x| x.as_str()).is_some_and(|x| x.trim().to_lowercase() == me))
+            .and_then(|a| a.get("picture_xl").or_else(|| a.get("picture_big")))
+            .and_then(|x| x.as_str())
+            .filter(|u| !u.is_empty() && !u.contains("/artist//"))
+            .map(str::to_string)
     }
 
     /// Suivre / ne plus suivre un artiste (scope user-follow-modify).
     pub fn set_following(&self, id: &str, on: bool) -> R<()> {
+        if let Some(name) = id.strip_prefix("name:") {
+            set_followed_name(name, None, on);
+            return Ok(());
+        }
         let method = if on { "PUT" } else { "DELETE" };
         let e = enc(id);
         match self.call(&format!("/me/following?type=artist&ids={e}"), method, None) {
@@ -400,8 +425,14 @@ impl Api {
                 }
             }
         }
-        // Photo : celle d'un vrai artiste homonyme si la recherche en donne une.
-        let image = r.artists.iter().find(|a| norm(&a.name) == me).and_then(|a| a.image.clone());
+        // Photo : un vrai artiste homonyme, sinon le catalogue public, sinon la pochette d'un de ses titres.
+        let image = r.artists.iter().find(|a| norm(&a.name) == me).and_then(|a| a.image.clone())
+            .or_else(|| self.artist_photo_by_name(name))
+            .or_else(|| tracks.iter().find_map(|t| t.thumbnail.clone()))
+            .or_else(|| albums.iter().find_map(|a| a.image.clone()));
+        if image.is_some() {
+            set_followed_image(name, image.as_deref());
+        }
         Ok(ArtistPage { artist: Artist { id: format!("name:{name}"), name: name.to_string(), image }, top_tracks: tracks, albums, related })
     }
 
@@ -693,6 +724,39 @@ fn hide_playlist(id: &str) {
         list.push(id.to_string());
     }
     crate::store::settings().set("hidden_playlists", list);
+}
+
+/// Artistes suivis par leur nom (SB'Music n'a pas d'id pour eux) : [{name, image}].
+pub fn followed_names() -> Vec<Artist> {
+    crate::store::settings()
+        .get("followed_names")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| {
+            let name = x.get("name")?.as_str()?.to_string();
+            let image = x.get("image").and_then(|i| i.as_str()).map(str::to_string);
+            Some(Artist { id: format!("name:{name}"), name, image })
+        }).collect())
+        .unwrap_or_default()
+}
+
+pub fn set_followed_name(name: &str, image: Option<&str>, on: bool) {
+    let mut list = followed_names();
+    let key = name.trim().to_lowercase();
+    let old_image = list.iter().find(|a| a.name.to_lowercase() == key).and_then(|a| a.image.clone());
+    list.retain(|a| a.name.to_lowercase() != key);
+    if on {
+        list.insert(0, Artist { id: format!("name:{name}"), name: name.to_string(), image: image.map(str::to_string).or(old_image) });
+    }
+    let v: Vec<Value> = list.iter().map(|a| serde_json::json!({ "name": a.name, "image": a.image })).collect();
+    crate::store::settings().set("followed_names", v);
+}
+
+/// Garde la photo d'un artiste suivi par son nom à jour (pour la bibliothèque).
+fn set_followed_image(name: &str, image: Option<&str>) {
+    let key = name.trim().to_lowercase();
+    if followed_names().iter().any(|a| a.name.to_lowercase() == key && a.image.as_deref() != image) {
+        set_followed_name(name, image, true);
+    }
 }
 
 /// Sépare « A & B », « A, B », « A feat. B », « A ft B », « A x B » en noms d'artistes.

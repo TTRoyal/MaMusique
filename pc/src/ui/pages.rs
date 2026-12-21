@@ -586,7 +586,7 @@ impl App {
                 self.player.play_queue(top.clone(), start, &artist.name);
             }
             // Suivre / Abonné (impossible sans id SB'Music)
-            let can_follow = !artist.id.starts_with("name:");
+            let can_follow = true;
             let following = self.is_following(&artist.id);
             if can_follow {
             let label_txt = if following { "Abonné" } else { "Suivre" };
