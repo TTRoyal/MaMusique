@@ -139,7 +139,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
         }
 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Artwork(track.thumbnail, minOf(maxWidth, maxHeight, 340.dp))
+            Artwork(track.thumbnail, minOf(maxWidth, maxHeight, 340.dp), seed = track.id)
         }
 
         Row(verticalAlignment = Alignment.Bottom) {

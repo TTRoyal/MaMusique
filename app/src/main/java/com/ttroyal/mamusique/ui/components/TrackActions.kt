@@ -108,7 +108,7 @@ fun TrackActionsHost(
             containerColor = AppColors.Surface,
         ) {
             Row(Modifier.padding(horizontal = 18.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Artwork(track.thumbnail, 52.dp)
+                Artwork(track.thumbnail, 52.dp, seed = track.id)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(track.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -193,7 +193,7 @@ private fun PlaylistPickRow(p: Playlist, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(p.image, 48.dp)
+        Artwork(p.image, 48.dp, seed = p.id)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -243,13 +243,11 @@ fun CreatePlaylistDialog(
     )
 }
 
-/** Tuile « Titres likés » (dégradé bleu + cœur), réutilisée dans l'accueil et la bibliothèque. */
+/** Tuile « Titres likés » (bleu fixe + cœur), réutilisée dans l'accueil et la bibliothèque. */
 @Composable
 fun LikedTile(size: androidx.compose.ui.unit.Dp, radius: androidx.compose.ui.unit.Dp) {
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(radius)).background(
-            androidx.compose.ui.graphics.Brush.linearGradient(listOf(AppColors.MiniPlayer, AppColors.Accent)),
-        ),
+        Modifier.size(size).clip(RoundedCornerShape(radius)).background(AppColors.Liked),
         contentAlignment = Alignment.Center,
     ) { Icon(androidx.compose.material.icons.Icons.Filled.Favorite, null, tint = AppColors.Text, modifier = Modifier.size(size / 2.4f)) }
 }

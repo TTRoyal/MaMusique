@@ -326,7 +326,7 @@ private fun Header(
             BackButton(onBack)
             if (menu != null) Box(Modifier.align(Alignment.TopEnd).padding(end = 4.dp, top = 4.dp)) { menu() }
         }
-        if (info.image != null || info.title != null) Artwork(info.image, 200.dp, round = info.round)
+        if (info.image != null || info.title != null) Artwork(info.image, 200.dp, round = info.round, seed = info.title)
         else SkeletonBox(Modifier.size(200.dp), radius = AppShapes.Artwork)
         Spacer(Modifier.height(14.dp))
         if (info.title != null) {

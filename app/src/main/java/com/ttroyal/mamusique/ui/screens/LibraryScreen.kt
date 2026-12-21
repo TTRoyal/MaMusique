@@ -163,7 +163,7 @@ private fun RecentRow(onClick: () -> Unit) {
         Box(
             Modifier.size(56.dp).clip(RoundedCornerShape(AppShapes.ArtworkSmall)).background(AppColors.SurfaceAlt),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.History, null, tint = AppColors.Accent) }
+        ) { Icon(Icons.Filled.History, null, tint = AppColors.Text) }
         Spacer(Modifier.width(12.dp))
         Column {
             Text("Récemment écoutés", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -179,9 +179,9 @@ private fun LikedRow(onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(56.dp).clip(RoundedCornerShape(AppShapes.ArtworkSmall)).background(AppColors.MiniPlayer),
+            Modifier.size(56.dp).clip(RoundedCornerShape(AppShapes.ArtworkSmall)).background(AppColors.Liked),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.Favorite, null, tint = AppColors.Accent) }
+        ) { Icon(Icons.Filled.Favorite, null, tint = AppColors.Text) }
         Spacer(Modifier.width(12.dp))
         Column {
             Text("Titres likés", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -196,7 +196,7 @@ private fun LibraryRow(image: String?, title: String, subtitle: String, round: B
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(image, 56.dp, round = round)
+        Artwork(image, 56.dp, round = round, seed = title)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
