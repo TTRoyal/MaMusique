@@ -27,7 +27,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.IOException
 
@@ -55,8 +57,9 @@ enum class UpdateChannel(val key: String, val label: String) {
 /**
  * Mises à jour depuis les releases GitHub du repo (publiées par le workflow « Build APK »
  * à chaque push sur main ou dev). Le repo étant privé, il faut un token GitHub en lecture seule.
- * Les numéros de build sont communs aux deux canaux : passer de Bêta à Prod n'installe que la
- * prochaine version Prod plus récente (Android refuse de revenir en arrière).
+ * Les numéros de build sont communs aux deux canaux. Changer de canal installe la dernière
+ * version de l'autre canal ; si elle est plus ancienne (Android refuse de revenir en arrière),
+ * l'app fait recompiler la branche du canal par GitHub (requestBuild).
  */
 class Updater(private val context: Context, private val http: OkHttpClient) {
     private val prefs = SecurePrefs(context, "update")
@@ -87,7 +90,40 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
         prefs.putString(KEY_CHANNEL, c.key)
         channel.value = c
         ready.value = null
-        scope.launch { checkAndDownload() }
+        scope.launch {
+            val found = check()
+            if (found != null) checkAndDownload()
+            // Rien de plus récent dans ce canal : Android refuse de revenir à un build plus ancien.
+            // On demande donc à GitHub de recompiler la branche du canal : le nouveau build porte
+            // un numéro plus grand que tout ce qui existe et s'installe normalement (~5 min).
+            else if (channel.value == c && c != UpdateChannel.built) requestBuild(c)
+        }
+    }
+
+    /**
+     * Lance le workflow Release sur la branche du canal (main pour Prod, dev pour Bêta).
+     * Demande un token GitHub avec le droit « Actions : lecture et écriture ».
+     */
+    private suspend fun requestBuild(c: UpdateChannel) = withContext(Dispatchers.IO) {
+        val token = token() ?: return@withContext
+        val branch = if (c == UpdateChannel.PROD) "main" else "dev"
+        runCatching {
+            val body = """{"ref":"$branch"}""".toRequestBody("application/json".toMediaType())
+            val req = Request.Builder()
+                .url("$api/actions/workflows/release.yml/dispatches")
+                .header("Accept", "application/vnd.github+json")
+                .header("Authorization", "Bearer $token")
+                .post(body)
+                .build()
+            http.newCall(req).execute().use { res ->
+                status.value = when {
+                    res.isSuccessful -> "Version ${c.label} en préparation sur GitHub (~5 min), elle s'installera ensuite"
+                    res.code == 403 || res.code == 404 ->
+                        "Le token GitHub n'a pas le droit Actions (écriture) : la version ${c.label} viendra au prochain build"
+                    else -> "Préparation de la version ${c.label} impossible (GitHub ${res.code})"
+                }
+            }
+        }.onFailure { status.value = "Préparation de la version ${c.label} impossible : ${it.message}" }
     }
 
     /** Mise à jour téléchargée et prête à installer (null s'il n'y en a pas). */
