@@ -190,7 +190,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val remote = runCatching {
             hydrate(N.items(call("/me/player/recently-played?limit=50"), "tracks").map(N::track).filter { it.id.isNotEmpty() })
         }.getOrDefault(emptyList())
-        return (local + remote).distinctBy { it.id }
+        return hydrate((local + remote).distinctBy { it.id })
     }
 
     /** Essaie plusieurs formes de requête tant que l'API répond « mauvais format / mauvaise route ». */
@@ -332,7 +332,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val remote = runCatching {
             N.items(N.unwrap(call("/search?q=${enc(q)}&type=playlist&limit=20"), "playlists"), "playlists").map(N::playlist)
         }.getOrDefault(emptyList()).filter { it.id.isNotEmpty() }
-        return (local + remote).distinctBy { it.id }
+        return hydrate((local + remote).distinctBy { it.id })
     }
 
     /* ---------- Découverte ---------- */
