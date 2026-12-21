@@ -662,11 +662,15 @@ impl App {
         let quality = pl.audio_info();
         let up_next: Vec<(usize, Track)> = pl.queue.lock().unwrap().up_next().into_iter().map(|(p, t)| (p, t.clone())).collect();
         let head_h = title_g.size().y + 10.0 + 26.0 + if quality.is_some() { 24.0 } else { 0.0 };
-        let fixed = head_h + 28.0 + 32.0 + 28.0 + 84.0;
-        let avail_q = area.height() - fixed - 28.0 - 18.0 - 30.0 - 18.0;
-        let rows = if up_next.is_empty() { 0 } else { ((avail_q / 54.0).floor().max(0.0) as usize).min(5).min(up_next.len()) };
-        let queue_h = if rows > 0 { 28.0 + 18.0 + 30.0 + rows as f32 * 54.0 + 18.0 } else { 0.0 };
-        let mut y = area.center().y - (fixed + queue_h) / 2.0;
+        let fixed = head_h + 28.0 + 32.0 + 28.0 + 84.0 + 28.0;
+        // Le haut des lettres du titre s'aligne sur le haut de la pochette (la ligne a un peu d'air au-dessus).
+        let title_pad = size * 0.2;
+        let start = art.top() - title_pad;
+        // « À suivre » remplit l'espace restant jusqu'au bas de la pochette.
+        let card_h = art.bottom() - (start + fixed);
+        let rows = if up_next.is_empty() { 0 } else { (((card_h - 18.0 - 30.0 - 12.0) / 54.0).floor().max(0.0) as usize).min(up_next.len()) };
+        let aligned = rows > 0;
+        let mut y = if aligned { start } else { area.center().y - (fixed - 28.0) / 2.0 };
 
         // Titre, artiste (cliquable), qualité, cœur.
         let tg_h = title_g.size().y;
@@ -734,9 +738,11 @@ impl App {
             (q.shuffle, q.repeat)
         };
         let status = pl.status.lock().unwrap().clone();
+        // Centrées sous la barre de progression.
         let cw = col_w.min(460.0);
+        let cx0 = x + (col_w - cw) / 2.0;
         let cy = y + 42.0;
-        let slots = [x + 24.0, x + cw * 0.28, x + cw / 2.0, x + cw * 0.72, x + cw - 24.0];
+        let slots = [cx0 + 24.0, cx0 + cw * 0.28, cx0 + cw / 2.0, cx0 + cw * 0.72, cx0 + cw - 24.0];
         // Aléatoire
         let sr = Rect::from_center_size(pos2(slots[0], cy), Vec2s::sq(48.0));
         let resp = ui.interact(sr, ui.id().with("fp_shuffle"), Sense::click());
@@ -781,39 +787,51 @@ impl App {
             pl.cycle_repeat();
         }
         if let Status::Error(e) = &status {
-            let er = Rect::from_center_size(pos2(x + cw + 36.0, cy), Vec2s::sq(32.0));
+            let er = Rect::from_center_size(pos2(cx0 + cw + 36.0, cy), Vec2s::sq(32.0));
             icon_char(ui, er.center(), ph::WARNING_CIRCLE, 22.0, DANGER, false);
             ui.interact(er, ui.id().with("fp_err"), Sense::hover()).on_hover_text(e.as_str());
         }
         y += 84.0 + 28.0;
 
         // « À suivre »
-        if rows > 0 {
-            let qw = col_w.min(560.0);
-            let card = Rect::from_min_size(pos2(x, y), vec2(qw, queue_h - 28.0));
+        if aligned {
+            let qw = col_w;
+            let card = Rect::from_min_max(pos2(x, y), pos2(x + qw, art.bottom()));
             ui.painter().rect_filled(card, CornerRadius::same(24), BG);
             ui.painter().text(pos2(card.left() + 24.0, card.top() + 18.0), Align2::LEFT_TOP, "À suivre", extrabold(15.0), TEXT);
             let n = up_next.len();
             ui.painter().text(pos2(card.right() - 24.0, card.top() + 20.0), Align2::RIGHT_TOP, format!("{n} titre{}", if n > 1 { "s" } else { "" }), regular(12.0), MUTED);
-            let mut ry = card.top() + 18.0 + 30.0;
-            for (order_pos, t) in up_next.iter().take(rows) {
-                let row = Rect::from_min_size(pos2(card.left() + 12.0, ry), vec2(qw - 24.0, 54.0));
-                let resp = ui.interact(row, ui.id().with(("fp_q", *order_pos)), Sense::click());
-                if resp.hovered() {
-                    ui.painter().rect_filled(row, CornerRadius::same(14), MINI);
+            // Liste déroulante : toute la file, dans la hauteur de la pochette.
+            let list = Rect::from_min_max(pos2(card.left() + 12.0, card.top() + 48.0), pos2(card.right() - 6.0, card.bottom() - 12.0));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list).layout(egui::Layout::top_down(egui::Align::Min)));
+            child.set_clip_rect(list);
+            let mut jump: Option<usize> = None;
+            egui::ScrollArea::vertical().id_salt("fp_queue").auto_shrink([false, false]).show(&mut child, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let rw = list.width() - 10.0;
+                for (order_pos, t) in up_next.iter() {
+                    let (row, resp) = ui.allocate_exact_size(vec2(rw, 54.0), Sense::click());
+                    if !ui.is_rect_visible(row) {
+                        continue;
+                    }
+                    if resp.hovered() {
+                        ui.painter().rect_filled(row, CornerRadius::same(14), MINI);
+                    }
+                    let a = Rect::from_min_size(pos2(row.left() + 6.0, row.top() + 7.0), Vec2s::sq(40.0));
+                    artwork_at(ui, &self.images, a, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 10.0, false, ph::MUSIC_NOTES);
+                    let tw = row.width() - 120.0;
+                    text_at(ui, pos2(a.right() + 12.0, row.top() + 9.0), &t.title, bold(14.0), TEXT, tw);
+                    text_at(ui, pos2(a.right() + 12.0, row.top() + 28.0), &t.artist, regular(12.0), MUTED, tw);
+                    if let Some(d) = t.duration {
+                        ui.painter().text(pos2(row.right() - 8.0, row.center().y), Align2::RIGHT_CENTER, format_secs(d), regular(12.0), MUTED);
+                    }
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Lire maintenant").clicked() {
+                        jump = Some(*order_pos);
+                    }
                 }
-                let a = Rect::from_min_size(pos2(row.left() + 6.0, row.top() + 7.0), Vec2s::sq(40.0));
-                artwork_at(ui, &self.images, a, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 10.0, false, ph::MUSIC_NOTES);
-                let tw = row.width() - 120.0;
-                text_at(ui, pos2(a.right() + 12.0, row.top() + 9.0), &t.title, bold(14.0), TEXT, tw);
-                text_at(ui, pos2(a.right() + 12.0, row.top() + 28.0), &t.artist, regular(12.0), MUTED, tw);
-                if let Some(d) = t.duration {
-                    ui.painter().text(pos2(row.right() - 8.0, row.center().y), Align2::RIGHT_CENTER, format_secs(d), regular(12.0), MUTED);
-                }
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Lire maintenant").clicked() {
-                    pl.jump_to(*order_pos);
-                }
-                ry += 54.0;
+            });
+            if let Some(p) = jump {
+                pl.jump_to(p);
             }
         }
     }
