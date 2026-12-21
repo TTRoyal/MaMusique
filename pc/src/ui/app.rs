@@ -98,6 +98,8 @@ pub struct App {
     /// Artistes dont on affiche les 10 titres phares au lieu de 5.
     pub artist_expanded: HashSet<String>,
     pub artist_lookup: Option<Load<Artist>>,
+    /// « A & B » : choix de l'artiste à ouvrir.
+    pub artist_choice: Option<Vec<String>>,
     /// Texte copiable (diagnostic quand un artiste est introuvable).
     pub debug_text: Option<String>,
     pub go_back_later: bool,
@@ -156,6 +158,7 @@ impl App {
             follow_failed: Arc::new(Mutex::new(Vec::new())),
             artist_expanded: HashSet::new(),
             artist_lookup: None,
+            artist_choice: None,
             debug_text: None,
             go_back_later: false,
             go_forward_later: false,
@@ -333,16 +336,25 @@ impl App {
         self.pending_album_reload = Some(reload);
     }
 
-    /// Ouvre la page de l'artiste d'un titre ; sans id, on le cherche par son nom.
+    /// Ouvre la page de l'artiste d'un titre ; sans id, page construite à partir du nom
+    /// (« A & B » : on demande lequel).
     pub fn open_track_artist(&mut self, t: &Track) {
         match &t.artist_id {
             Some(id) if !id.is_empty() => self.open(Screen::Artist(id.clone(), None)),
             _ => {
-                let api = self.api.clone();
-                let t = t.clone();
-                self.artist_lookup = Some(Load::spawn(&self.ctx, move || api.find_artist(&t)));
+                let names = crate::api::split_artists(&t.artist);
+                match names.len() {
+                    0 => {}
+                    1 => self.open_artist_name(&names[0]),
+                    _ => self.artist_choice = Some(names),
+                }
             }
         }
+    }
+
+    pub fn open_artist_name(&mut self, name: &str) {
+        let id = format!("name:{name}");
+        self.open(Screen::Artist(id.clone(), Some(Artist { id, name: name.to_string(), image: None })));
     }
 
     pub fn is_following(&self, id: &str) -> bool {

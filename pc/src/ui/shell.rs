@@ -895,6 +895,38 @@ impl App {
                 a(self);
             }
         }
+        if let Some(names) = self.artist_choice.clone() {
+            let mut pick: Option<String> = None;
+            let mut close = false;
+            let resp = egui::Modal::new(egui::Id::new("artist_choice")).frame(card_frame(SURFACE, 24, 24)).show(&ctx, |ui| {
+                ui.set_width(360.0);
+                ui.label(egui::RichText::new("Quel artiste ?").font(extrabold(20.0)));
+                ui.add_space(12.0);
+                for n in &names {
+                    let (r, resp) = hover_row(ui, 56.0, 14, false);
+                    let av = Rect::from_min_size(pos2(r.left() + 8.0, r.top() + 8.0), Vec2s::sq(40.0));
+                    avatar_at(ui, &self.images, av, None, &format!("name:{n}"), n);
+                    text_at(ui, pos2(av.right() + 12.0, r.center().y - 9.0), n, bold(15.0), TEXT, r.width() - 70.0);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        pick = Some(n.clone());
+                    }
+                }
+                ui.add_space(10.0);
+                if pill_button(ui, "Annuler", 140.0, false, true).clicked() {
+                    close = true;
+                }
+            });
+            if resp.should_close() {
+                close = true;
+            }
+            if let Some(n) = pick {
+                self.artist_choice = None;
+                self.full_player = false;
+                self.open_artist_name(&n);
+            } else if close {
+                self.artist_choice = None;
+            }
+        }
         if let Some(text) = self.debug_text.clone() {
             let mut close = false;
             egui::Modal::new(egui::Id::new("debug")).frame(card_frame(SURFACE, 24, 24)).show(&ctx, |ui| {

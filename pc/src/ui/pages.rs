@@ -545,7 +545,14 @@ impl App {
             size -= 4.0;
         }
         let name_g = wrapped(ui, &artist.name, extrabold(size), TEXT, tw, 2);
-        let sub = if n_albums > 0 { format!("{n_albums} album{}", if n_albums > 1 { "s" } else { "" }) } else { String::new() };
+        let n_tracks = page.as_ref().map(|p| p.top_tracks.len()).unwrap_or(0);
+        let sub = if n_albums > 0 {
+            format!("{n_albums} album{}", if n_albums > 1 { "s" } else { "" })
+        } else if n_tracks > 0 {
+            format!("{n_tracks} titre{}", if n_tracks > 1 { "s" } else { "" })
+        } else {
+            String::new()
+        };
         let bottom = photo.bottom() - if sub.is_empty() { 4.0 } else { 30.0 };
         let name_top = bottom - name_g.size().y;
         text_at(ui, pos2(tx, name_top - 24.0), "Artiste", bold(13.0), ON_HEADER_MUTED, tw);
@@ -578,8 +585,10 @@ impl App {
                 let start = (crate::auth::now() as usize) % top.len();
                 self.player.play_queue(top.clone(), start, &artist.name);
             }
-            // Suivre / Abonné
+            // Suivre / Abonné (impossible sans id SB'Music)
+            let can_follow = !artist.id.starts_with("name:");
             let following = self.is_following(&artist.id);
+            if can_follow {
             let label_txt = if following { "Abonné" } else { "Suivre" };
             let g = galley(ui, label_txt, bold(15.0), TEXT, 300.0);
             let bw = 20.0 + 18.0 + 8.0 + g.size().x + 20.0;
@@ -600,6 +609,7 @@ impl App {
                 let a = artist.clone();
                 self.toggle_follow(&a);
             }
+            }
             // Options
             let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(48.0), Sense::click());
             ui.painter().rect_filled(rect, CornerRadius::same(16), if resp.hovered() { SURFACE2 } else { SURFACE });
@@ -608,7 +618,7 @@ impl App {
             let mut act = 0;
             egui::Popup::menu(&resp).show(|ui| {
                 ui.set_min_width(220.0);
-                if ui.button(if following { "Ne plus suivre" } else { "Suivre" }).clicked() {
+                if can_follow && ui.button(if following { "Ne plus suivre" } else { "Suivre" }).clicked() {
                     act = 1;
                 }
                 ui.add_enabled_ui(!top.is_empty(), |ui| {

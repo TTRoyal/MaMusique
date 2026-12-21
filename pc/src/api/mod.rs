@@ -178,6 +178,9 @@ impl Api {
     }
 
     pub fn artist(&self, id: &str) -> R<ArtistPage> {
+        if let Some(name) = id.strip_prefix("name:") {
+            return self.artist_by_name(name);
+        }
         let e = enc(id);
         std::thread::scope(|s| {
             let top = s.spawn(|| self.get(&format!("/artists/{e}/top-tracks")).ok());
@@ -365,6 +368,41 @@ impl Api {
         }
         all.retain(|p| !hidden.contains(&p.id));
         Ok(all)
+    }
+
+    /// Page d'un artiste connu seulement par son nom (SB'Music ne donne pas d'id d'artiste) :
+    /// ses titres et albums trouvés par la recherche, les artistes avec qui il chante.
+    pub fn artist_by_name(&self, name: &str) -> R<ArtistPage> {
+        let norm = |s: &str| s.trim().to_lowercase();
+        let me = norm(name);
+        let r = self.search(name, 50)?;
+        // Un vrai artiste du même nom : on prend sa page.
+        if let Some(a) = r.artists.iter().find(|a| norm(&a.name) == me && !a.id.is_empty()) {
+            if let Ok(p) = self.artist(&a.id) {
+                return Ok(p);
+            }
+        }
+        let has_me = |artist: &str| split_artists(artist).iter().any(|n| norm(n) == me);
+        let mut tracks: Vec<Track> = r.tracks.iter().filter(|t| has_me(&t.artist)).cloned().collect();
+        dedup_by(&mut tracks, |t| t.id.clone());
+        let mut albums: Vec<Album> = r.albums.iter().filter(|a| a.artist.as_deref().is_some_and(has_me)).cloned().collect();
+        for t in &tracks {
+            if let (Some(aid), Some(title)) = (t.album_id.as_deref().filter(|s| !s.is_empty()), t.album.as_deref().filter(|s| !s.is_empty())) {
+                albums.push(Album { id: aid.to_string(), title: title.to_string(), artist: Some(name.to_string()), image: t.thumbnail.clone(), ..Default::default() });
+            }
+        }
+        dedup_by(&mut albums, |a| a.id.clone());
+        let mut related: Vec<Artist> = Vec::new();
+        for t in &tracks {
+            for n in split_artists(&t.artist) {
+                if norm(&n) != me && !related.iter().any(|a| norm(&a.name) == norm(&n)) {
+                    related.push(Artist { id: format!("name:{n}"), name: n, image: None });
+                }
+            }
+        }
+        // Photo : celle d'un vrai artiste homonyme si la recherche en donne une.
+        let image = r.artists.iter().find(|a| norm(&a.name) == me).and_then(|a| a.image.clone());
+        Ok(ArtistPage { artist: Artist { id: format!("name:{name}"), name: name.to_string(), image }, top_tracks: tracks, albums, related })
     }
 
     /// Retrouve l'artiste d'un titre qui n'a pas d'id d'artiste (même ordre que l'app Android) :
@@ -655,4 +693,24 @@ fn hide_playlist(id: &str) {
         list.push(id.to_string());
     }
     crate::store::settings().set("hidden_playlists", list);
+}
+
+/// Sépare « A & B », « A, B », « A feat. B », « A ft B », « A x B » en noms d'artistes.
+pub fn split_artists(s: &str) -> Vec<String> {
+    let mut parts = vec![s.to_string()];
+    for sep in [" feat. ", " feat ", " ft. ", " ft ", " featuring ", " & ", ", ", " x ", " X ", " Feat. ", " Feat ", " Ft. ", " Ft ", "(feat. ", "(feat ", " avec "] {
+        parts = parts.iter().flat_map(|p| p.split(sep).map(str::to_string).collect::<Vec<_>>()).collect();
+    }
+    parts.into_iter().map(|p| p.trim().trim_matches(|c| c == '(' || c == ')').trim().to_string()).filter(|p| !p.is_empty()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn split() {
+        assert_eq!(super::split_artists("Tiësto & Tate McRae"), vec!["Tiësto", "Tate McRae"]);
+        assert_eq!(super::split_artists("Swedish House Mafia feat. John Martin"), vec!["Swedish House Mafia", "John Martin"]);
+        assert_eq!(super::split_artists("Ninho"), vec!["Ninho"]);
+        assert_eq!(super::split_artists("A, B & C"), vec!["A", "B", "C"]);
+    }
 }
