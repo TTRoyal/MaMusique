@@ -9,7 +9,9 @@ import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.auth.AuthManager
 import com.ttroyal.mamusique.auth.TokenStore
 import com.ttroyal.mamusique.update.Updater
+import coil3.request.crossfade
 import okhttp3.OkHttpClient
+import okio.Path.Companion.toOkioPath
 
 /** Point d'entrée : crée les objets partagés par toute l'app (pas de framework d'injection). */
 class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
@@ -43,6 +45,20 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components { add(OkHttpNetworkFetcherFactory(callFactory = { http })) }
+            // Pochettes et photos affichées sans attente : gros cache mémoire + cache disque,
+            // et pas de fondu d'apparition.
+            .memoryCache {
+                coil3.memory.MemoryCache.Builder()
+                    .maxSizePercent(context, 0.30)
+                    .build()
+            }
+            .diskCache {
+                coil3.disk.DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("images").toOkioPath())
+                    .maxSizeBytes(512L * 1024 * 1024)
+                    .build()
+            }
+            .crossfade(false)
             .build()
 
     companion object {

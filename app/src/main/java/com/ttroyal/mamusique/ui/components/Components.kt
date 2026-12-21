@@ -87,8 +87,20 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolea
             val big = size >= 160.dp
             val hi = remember(url, big) { if (big) ImageUrl.hiRes(url) ?: url else url }
             var src by remember(hi) { mutableStateOf(hi) }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }
+            val request = remember(src, px) {
+                coil3.request.ImageRequest.Builder(context)
+                    .data(src)
+                    .memoryCacheKey(src)
+                    // Pendant le chargement de la grande image, on montre tout de suite la
+                    // miniature déjà en mémoire (même URL d'origine) au lieu d'un carré vide.
+                    .placeholderMemoryCacheKey(url)
+                    .size(px, px)
+                    .build()
+            }
             AsyncImage(
-                model = src,
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 filterQuality = if (big) FilterQuality.High else FilterQuality.Low,
