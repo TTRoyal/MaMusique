@@ -91,12 +91,14 @@ impl App {
                 }
             });
             ui.add_space(8.0);
-            let banner_h = if self.updater.banner().is_some() { 76.0 } else { 0.0 };
+            // Sur l'accueil, la mise à jour a son propre bandeau en haut de page.
+            let side_banner = if self.screen == Screen::Home { None } else { self.updater.banner() };
+            let banner_h = if side_banner.is_some() { 76.0 } else { 0.0 };
             let list_h = (ui.available_height() - banner_h).max(40.0);
             egui::ScrollArea::vertical().id_salt("lib").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
                 self.library_list(ui);
             });
-            if let Some((text, ready)) = self.updater.banner() {
+            if let Some((text, ready)) = side_banner {
                 ui.add_space(8.0);
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
                 ui.painter().rect_filled(r, CornerRadius::same(16), if resp.hovered() && ready { TRACK } else { SURFACE2 });

@@ -81,6 +81,7 @@ impl App {
         };
         let name = self.user_name();
         let title = if name.is_empty() { greet.to_string() } else { format!("{greet} {name}") };
+        self.update_banner(ui);
         ui.horizontal(|ui| {
             let w = ui.available_width() - 290.0;
             let (r, _) = ui.allocate_exact_size(vec2(w.max(100.0), 44.0), Sense::hover());
@@ -1009,6 +1010,52 @@ impl App {
                 RowAction::RemoveFromPlaylist(pid) => self.remove_from_playlist(pid, t.id),
             }
         }
+    }
+}
+
+impl App {
+    /// Bandeau en haut de l'accueil dès qu'une mise à jour sort (pas besoin de la chercher).
+    fn update_banner(&mut self, ui: &mut Ui) {
+        let Some((build, progress)) = self.updater.offer() else { return };
+        let w = ui.available_width();
+        let (r, _) = ui.allocate_exact_size(vec2(w, 76.0), Sense::hover());
+        ui.painter().rect_filled(r, CornerRadius::same(24), MINI);
+        let logo = Rect::from_min_size(pos2(r.left() + 16.0, r.center().y - 22.0), Vec2s::sq(44.0));
+        app_logo_at(ui.painter(), logo);
+        let tx = logo.right() + 14.0;
+        let btn_w = 150.0;
+        let tw = r.right() - tx - btn_w - 32.0;
+        let title = match progress {
+            Some(_) => format!("Nouvelle version de MaMusique ({build})"),
+            None => format!("Nouvelle version prête ({build})"),
+        };
+        text_at(ui, pos2(tx, r.top() + 17.0), &title, extrabold(16.0), TEXT, tw);
+        let sub = match progress {
+            Some(p) => format!("Téléchargement… {p} %"),
+            None => self.updater.notes().and_then(|n| n.lines().map(|l| l.trim().trim_start_matches(['-', '*', '•']).trim().to_string()).find(|l| !l.is_empty())).unwrap_or_else(|| "La musique reprend toute seule après l'installation.".into()),
+        };
+        let sr = text_at(ui, pos2(tx, r.top() + 41.0), &sub, regular(13.0), ON_HEADER_MUTED, tw);
+        if let Some(n) = self.updater.notes() {
+            ui.interact(sr, ui.id().with("upd_notes"), Sense::hover()).on_hover_text(format!("Nouveautés\n\n{n}"));
+        }
+        let b = Rect::from_min_size(pos2(r.right() - 16.0 - btn_w, r.center().y - 22.0), vec2(btn_w, 44.0));
+        match progress {
+            Some(p) => {
+                ui.painter().rect_filled(b, CornerRadius::same(16), TRACK);
+                ui.painter().rect_filled(Rect::from_min_size(b.min, vec2(b.width() * p as f32 / 100.0, b.height())), CornerRadius::same(16), mix(TRACK, ACCENT, 0.5));
+                ui.painter().text(b.center(), egui::Align2::CENTER_CENTER, format!("{p} %"), bold(14.0), TEXT);
+            }
+            None => {
+                let resp = ui.interact(b, ui.id().with("upd_install"), Sense::click());
+                ui.painter().rect_filled(b, CornerRadius::same(16), if resp.hovered() { mix(ACCENT, Color32::WHITE, 0.12) } else { ACCENT });
+                ui.painter().text(b.center(), egui::Align2::CENTER_CENTER, "Installer", bold(15.0), ON_ACCENT);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Installe et relance l'app, la musique reprend").clicked() {
+                    self.player.shutdown();
+                    self.updater.apply_and_restart();
+                }
+            }
+        }
+        ui.add_space(16.0);
     }
 }
 

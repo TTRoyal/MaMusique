@@ -27,7 +27,15 @@ pub struct Updater {
     ctx: Mutex<Option<egui::Context>>,
     /// Nouveautés de la mise à jour trouvée (notes de la release).
     notes: Mutex<String>,
+    /// Dernière liste de releases et son ETag : GitHub répond 304 (gratuit) tant que rien ne change.
+    cache: Mutex<Option<(String, serde_json::Value)>>,
+    /// Délai entre deux vérifications (allongé si GitHub limite).
+    interval: Mutex<Duration>,
 }
+
+/// Vérification quasi continue : une requête conditionnelle toutes les 5 s.
+const FAST: Duration = Duration::from_secs(5);
+const SLOWEST: Duration = Duration::from_secs(15 * 60);
 
 fn dir() -> PathBuf {
     let d = crate::store::data_dir().join("update");
@@ -37,7 +45,7 @@ fn dir() -> PathBuf {
 
 impl Updater {
     pub fn new(http: reqwest::blocking::Client) -> Arc<Self> {
-        Arc::new(Updater { state: Mutex::new(State::Idle), http, wake: Mutex::new(None), ctx: Mutex::new(None), notes: Mutex::new(String::new()) })
+        Arc::new(Updater { state: Mutex::new(State::Idle), http, wake: Mutex::new(None), ctx: Mutex::new(None), notes: Mutex::new(String::new()), cache: Mutex::new(None), interval: Mutex::new(FAST) })
     }
 
     pub fn start(self: &Arc<Self>, ctx: &egui::Context) {
@@ -58,7 +66,8 @@ impl Updater {
             std::thread::sleep(Duration::from_secs(5));
             loop {
                 me.check();
-                let _ = rx.recv_timeout(Duration::from_secs(15 * 60));
+                let wait = *me.interval.lock().unwrap();
+                let _ = rx.recv_timeout(wait);
             }
         });
     }
@@ -120,34 +129,60 @@ impl Updater {
             }
             return;
         }
-        self.set(State::Checking);
         match self.latest(&token) {
             Ok(Some((build, asset, size))) => match self.download(&token, build, asset, size) {
                 Ok(file) => self.set(State::Ready { build, file }),
                 Err(e) => self.set(State::Failed(e)),
             },
-            Ok(None) => self.set(State::Idle),
+            Ok(None) => {
+                if !matches!(*self.state.lock().unwrap(), State::Idle) {
+                    self.set(State::Idle);
+                }
+            }
+            Err(e) if e == LIMITED => {}
             Err(e) => self.set(State::Failed(e)),
         }
     }
 
     fn latest(&self, token: &str) -> Result<Option<(u32, u64, u64)>, String> {
-        let res = self
+        let etag = self.cache.lock().unwrap().as_ref().map(|c| c.0.clone());
+        let mut req = self
             .http
             .get(format!("https://api.github.com/repos/{}/releases?per_page=100", config::UPDATE_REPO))
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "MaMusique")
             .bearer_auth(token)
-            .send()
-            .map_err(|e| e.to_string())?;
+            .timeout(Duration::from_secs(20));
+        if let Some(e) = &etag {
+            req = req.header("If-None-Match", e.as_str());
+        }
+        let res = req.send().map_err(|e| e.to_string())?;
         let code = res.status().as_u16();
+        let limited = code == 429 || (code == 403 && res.headers().get("x-ratelimit-remaining").and_then(|v| v.to_str().ok()) == Some("0")) || (code == 403 && res.headers().contains_key("retry-after"));
+        if limited {
+            // Limite GitHub : on ralentit (1 min, puis 2, 4… jusqu'à 15 min).
+            let mut i = self.interval.lock().unwrap();
+            *i = (*i * 2).clamp(Duration::from_secs(60), SLOWEST);
+            return Err(LIMITED.into());
+        }
+        *self.interval.lock().unwrap() = FAST;
         if code == 401 || code == 404 {
             return Err(format!("Token GitHub refusé ({code})"));
         }
-        if !res.status().is_success() {
-            return Err(format!("GitHub {code}"));
-        }
-        let list: serde_json::Value = res.json().map_err(|e| e.to_string())?;
+        let list: serde_json::Value = if code == 304 {
+            match self.cache.lock().unwrap().as_ref() {
+                Some((_, v)) => v.clone(),
+                None => return Ok(None),
+            }
+        } else {
+            if !res.status().is_success() {
+                return Err(format!("GitHub {code}"));
+            }
+            let tag = res.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_string);
+            let v: serde_json::Value = res.json().map_err(|e| e.to_string())?;
+            *self.cache.lock().unwrap() = tag.map(|t| (t, v.clone()));
+            v
+        };
         let channel = config::channel();
         let mut best: Option<(u32, u64, u64)> = None;
         let mut best_notes = String::new();
@@ -229,6 +264,16 @@ impl Updater {
         (!n.is_empty() && matches!(*self.state.lock().unwrap(), State::Downloading { .. } | State::Ready { .. })).then_some(n)
     }
 
+    /// Mise à jour trouvée, pour le bandeau de l'accueil : (build, progression du téléchargement
+    /// en %, ou None quand elle est prête à installer).
+    pub fn offer(&self) -> Option<(u32, Option<u64>)> {
+        match &*self.state.lock().unwrap() {
+            State::Downloading { build, done, total } => Some((*build, Some(if *total > 0 { done * 100 / total } else { 0 }))),
+            State::Ready { build, .. } => Some((*build, None)),
+            _ => None,
+        }
+    }
+
     pub fn banner(&self) -> Option<(String, bool)> {
         match &*self.state.lock().unwrap() {
             State::Downloading { done, total, .. } if *total > 0 => {
@@ -283,6 +328,8 @@ impl Updater {
         }
     }
 }
+
+const LIMITED: &str = "limite GitHub";
 
 /// Numéro de build en fin de tag (« beta-203 » → 203).
 fn trailing_number(tag: &str) -> Option<u32> {
