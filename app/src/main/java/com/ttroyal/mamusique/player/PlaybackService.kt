@@ -62,6 +62,11 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val app = application as MaMusiqueApp
+        // Notification de lecture : la note du logo MaMusique.
+        setMediaNotificationProvider(
+            androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).build()
+                .apply { setSmallIcon(com.ttroyal.mamusique.R.drawable.ic_notification) },
+        )
 
         // Le flux /streams/:id demande le header Authorization : on l'ajoute à chaque requête,
         // avec un token toujours frais (rafraîchi si besoin).

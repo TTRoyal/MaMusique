@@ -1,0 +1,11 @@
+<resources>
+    <!-- Écran de démarrage Android 12+ : le logo MaMusique (carré bleu #5AB8FF, note noire). -->
+    <style name="Theme.MaMusique" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">@color/bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/accent</item>
+    </style>
+</resources>
