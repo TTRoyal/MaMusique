@@ -895,6 +895,33 @@ impl App {
                 a(self);
             }
         }
+        if let Some(text) = self.debug_text.clone() {
+            let mut close = false;
+            egui::Modal::new(egui::Id::new("debug")).frame(card_frame(SURFACE, 24, 24)).show(&ctx, |ui| {
+                ui.set_width(620.0);
+                ui.label(egui::RichText::new("Artiste introuvable").font(extrabold(20.0)));
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("SB'Music ne donne pas l'artiste de ce titre. Copie ce texte et envoie-le pour qu'on corrige.").font(regular(13.0)).color(MUTED));
+                ui.add_space(10.0);
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    let mut t = text.clone();
+                    ui.add(egui::TextEdit::multiline(&mut t).font(egui::FontId::monospace(11.0)).desired_width(f32::INFINITY).interactive(true));
+                });
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if pill_button(ui, "Copier", 140.0, true, true).clicked() {
+                        ui.ctx().copy_text(text.clone());
+                        self.toast("Copié");
+                    }
+                    if pill_button(ui, "Fermer", 140.0, false, true).clicked() {
+                        close = true;
+                    }
+                });
+            });
+            if close {
+                self.debug_text = None;
+            }
+        }
         if self.settings_open {
             let mut open = true;
             egui::Modal::new(egui::Id::new("settings")).frame(card_frame(SURFACE, 24, 24)).show(&ctx, |ui| {

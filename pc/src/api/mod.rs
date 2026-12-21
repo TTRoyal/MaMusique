@@ -367,12 +367,56 @@ impl Api {
         Ok(all)
     }
 
-    /// Retrouve un artiste par son nom (titres sans id d'artiste) : nom exact, puis le premier nom
-    /// avant « , », « & », « feat », « ft », « x ».
-    pub fn find_artist(&self, name: &str) -> Option<Artist> {
+    /// Retrouve l'artiste d'un titre qui n'a pas d'id d'artiste (même ordre que l'app Android) :
+    /// 1) /tracks/:id puis /albums/:id ; 2) recherche (nom exact, ou un de ses titres) ;
+    /// 3) /artists/<nom>. En cas d'échec, renvoie les réponses brutes (copiables).
+    pub fn find_artist(&self, t: &Track) -> Result<Artist, String> {
+        let log: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
         let norm = |s: &str| s.trim().to_lowercase();
-        let mut names = vec![name.trim().to_string()];
-        let lower = name.to_lowercase();
+        let artist_id_in = |v: &Value| -> Option<String> {
+            let o = n::unwrap(v, "track");
+            let o = if o.is_object() { o } else { v };
+            let pick = |x: Option<&Value>| x.and_then(|x| match x {
+                Value::String(s) if !s.is_empty() => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            });
+            pick(o.get("artist").and_then(|a| a.get("id")))
+                .or_else(|| pick(o.get("artist_id")))
+                .or_else(|| pick(o.get("artistId")))
+                .or_else(|| pick(o.get("artists").and_then(|a| a.get(0)).and_then(|a| a.get("id"))))
+        };
+        let raw = |path: &str| -> Option<Value> {
+            match self.get(path) {
+                Ok(v) => {
+                    let txt = v.to_string();
+                    log.borrow_mut().push(format!("GET {path}\n{}", &txt[..txt.len().min(1500)]));
+                    Some(v)
+                }
+                Err(e) => {
+                    log.borrow_mut().push(format!("GET {path}\nErreur {} : {}", e.status, e.message));
+                    None
+                }
+            }
+        };
+        let found = |id: String| Artist { id, name: t.artist.clone(), image: None };
+        // 1) Le titre lui-même, puis son album.
+        if !t.id.is_empty() {
+            if let Some(id) = raw(&format!("/tracks/{}", enc(&t.id))).as_ref().and_then(&artist_id_in) {
+                return Ok(found(id));
+            }
+        }
+        if let Some(al) = t.album_id.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(v) = raw(&format!("/albums/{}", enc(al))) {
+                let o = n::unwrap(&v, "album");
+                if let Some(id) = artist_id_in(o) {
+                    return Ok(found(id));
+                }
+            }
+        }
+        // 2) Recherche : nom complet puis premier nom (avant « , », « & », « feat », « ft », « x »).
+        let mut names = vec![t.artist.trim().to_string()];
+        let lower = t.artist.to_lowercase();
         let mut first = lower.as_str();
         for sep in [",", "&", " feat.", " feat ", "(feat", " ft.", " ft ", " x "] {
             if let Some(i) = first.find(sep) {
@@ -383,16 +427,36 @@ impl Api {
         if !first.is_empty() && first != lower.trim() {
             names.push(first.to_string());
         }
-        for q in names {
-            let Ok(r) = self.search(&q, 10) else { continue };
-            if let Some(a) = r.artists.iter().find(|a| norm(&a.name) == norm(&q)) {
-                return Some(a.clone());
-            }
-            if let Some(t) = r.tracks.iter().find(|t| t.artist_id.is_some() && norm(&t.artist).starts_with(&norm(&q))) {
-                return Some(Artist { id: t.artist_id.clone().unwrap_or_default(), name: q.clone(), image: None });
+        for q in &names {
+            match self.search(q, 20) {
+                Ok(r) => {
+                    log.borrow_mut().push(format!("Recherche « {q} » : {} artistes, {} titres", r.artists.len(), r.tracks.len()));
+                    if let Some(a) = r.artists.iter().find(|a| norm(&a.name) == norm(q) && !a.id.is_empty()) {
+                        return Ok(a.clone());
+                    }
+                    let mine: Vec<&Track> = r.tracks.iter().filter(|x| norm(&x.artist).starts_with(&norm(q))).collect();
+                    if let Some(x) = mine.iter().find(|x| x.artist_id.as_deref().is_some_and(|s| !s.is_empty())) {
+                        return Ok(Artist { id: x.artist_id.clone().unwrap_or_default(), name: q.clone(), image: None });
+                    }
+                    for x in mine.iter().take(3) {
+                        if let Some(id) = raw(&format!("/tracks/{}", enc(&x.id))).as_ref().and_then(&artist_id_in) {
+                            return Ok(Artist { id, name: q.clone(), image: None });
+                        }
+                    }
+                }
+                Err(e) => log.borrow_mut().push(format!("Recherche « {q} » : erreur {} : {}", e.status, e.message)),
             }
         }
-        None
+        // 3) Dernier recours : le nom comme identifiant.
+        for q in &names {
+            if let Some(v) = raw(&format!("/artists/{}", enc(q))) {
+                let a = n::artist(n::unwrap(&v, "artist"));
+                if !a.id.is_empty() {
+                    return Ok(a);
+                }
+            }
+        }
+        Err(format!("Artiste introuvable : « {} » (titre {})\n\n{}", t.artist, t.id, log.borrow().join("\n\n")))
     }
 
     pub fn playlist(&self, id: &str) -> R<PlaylistPage> {
