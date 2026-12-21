@@ -35,7 +35,6 @@ object PlaybackSettings {
     fun durationSec(c: Context): Int = prefs(c).getInt("transitionSec", 8).coerceIn(DURATION_RANGE)
     fun setDurationSec(c: Context, v: Int) = prefs(c).edit().putInt("transitionSec", v.coerceIn(DURATION_RANGE)).apply()
 }
-}
 
 /**
  * Transitions entre les titres, façon Automix :
