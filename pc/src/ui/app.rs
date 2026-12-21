@@ -99,7 +99,6 @@ pub struct App {
     pub artist_expanded: HashSet<String>,
     pub artist_lookup: Option<Load<Artist>>,
     /// « A & B » : choix de l'artiste à ouvrir.
-    pub artist_choice: Option<Vec<String>>,
     /// Texte copiable (diagnostic quand un artiste est introuvable).
     pub debug_text: Option<String>,
     pub go_back_later: bool,
@@ -158,7 +157,6 @@ impl App {
             follow_failed: Arc::new(Mutex::new(Vec::new())),
             artist_expanded: HashSet::new(),
             artist_lookup: None,
-            artist_choice: None,
             debug_text: None,
             go_back_later: false,
             go_forward_later: false,
@@ -343,12 +341,21 @@ impl App {
             Some(id) if !id.is_empty() => self.open(Screen::Artist(id.clone(), None)),
             _ => {
                 let names = crate::api::split_artists(&t.artist);
-                match names.len() {
-                    0 => {}
-                    1 => self.open_artist_name(&names[0]),
-                    _ => self.artist_choice = Some(names),
+                if let Some(n) = names.first() {
+                    self.open_artist_name(n);
                 }
             }
+        }
+    }
+
+    /// Ouvre la page d'un des artistes d'un titre (« A & B » : chaque nom est un lien).
+    /// L'id d'artiste du titre est celui de l'artiste principal (le premier nom).
+    pub fn open_artist_of(&mut self, t: &Track, name: &str) {
+        let names = crate::api::split_artists(&t.artist);
+        let is_main = names.first().is_some_and(|n| n == name);
+        match &t.artist_id {
+            Some(id) if !id.is_empty() && is_main => self.open(Screen::Artist(id.clone(), None)),
+            _ => self.open_artist_name(name),
         }
     }
 
