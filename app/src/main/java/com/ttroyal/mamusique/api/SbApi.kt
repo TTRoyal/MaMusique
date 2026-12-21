@@ -160,13 +160,35 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     suspend fun me(): User = N.user(call("/me"))
 
-    suspend fun likedTracks(): List<Track> = N.items(call("/me/tracks"), "tracks").map(N::track)
+    suspend fun likedTracks(): List<Track> = hydrate(N.items(call("/me/tracks"), "tracks").map(N::track))
+
+    /**
+     * Certaines listes (titres likés…) ne renvoient que des ids : on complète titre, artiste
+     * et pochette via `GET /tracks?ids=` (par paquets de 50), puis `/tracks/:id` en secours.
+     */
+    suspend fun hydrate(list: List<Track>): List<Track> {
+        val missing = list.filter { it.id.isNotEmpty() && it.title == Normalize.UNTITLED && it.artist.isBlank() }.map { it.id }.distinct()
+        if (missing.isEmpty()) return list
+        val found = HashMap<String, Track>()
+        for (chunk in missing.chunked(50)) {
+            runCatching {
+                N.items(call("/tracks?ids=${chunk.joinToString(",") { enc(it) }}"), "tracks").map(N::track)
+            }.getOrDefault(emptyList()).filter { it.title != Normalize.UNTITLED }.forEach { found[it.id] = it }
+        }
+        val rest = missing.filter { it !in found }
+        if (rest.isNotEmpty()) coroutineScope {
+            rest.take(30).map { id ->
+                id to async { runCatching { N.track(N.unwrap(call("/tracks/${enc(id)}"), "track") ?: JsonObject(emptyMap())) }.getOrNull() }
+            }.forEach { (id, d) -> d.await()?.takeIf { it.title != Normalize.UNTITLED }?.let { found[id] = it } }
+        }
+        return list.map { t -> found[t.id]?.let { f -> f.copy(id = t.id) } ?: t }
+    }
 
     /** Écoutes récentes : historique local (le plus fiable) complété par l'API. */
     suspend fun recentlyPlayed(): List<Track> {
         val local = com.ttroyal.mamusique.player.PlayHistory.load().map { it.first }
         val remote = runCatching {
-            N.items(call("/me/player/recently-played?limit=50"), "tracks").map(N::track).filter { it.id.isNotEmpty() }
+            hydrate(N.items(call("/me/player/recently-played?limit=50"), "tracks").map(N::track).filter { it.id.isNotEmpty() })
         }.getOrDefault(emptyList())
         return (local + remote).distinctBy { it.id }
     }
@@ -227,7 +249,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val p = N.unwrap(res, "playlist") ?: JsonObject(emptyMap())
         val tracksEl = (p as? JsonObject)?.get("tracks")
         val list = N.items(tracksEl, "tracks").ifEmpty { N.items(res, "tracks") }
-        return PlaylistPage(N.playlist(p), list.map(N::track))
+        return PlaylistPage(N.playlist(p), hydrate(list.map(N::track)))
     }
 
     /** Crée une playlist (`POST /me/playlists`) et la renvoie. */
@@ -319,7 +341,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     @Volatile var lastRecommendationError: String? = null
         private set
 
-    suspend fun topTracks(): List<Track> = N.items(call("/me/top/tracks"), "tracks").map(N::track)
+    suspend fun topTracks(): List<Track> = hydrate(N.items(call("/me/top/tracks"), "tracks").map(N::track))
     suspend fun topArtists(): List<Artist> = N.items(call("/me/top/artists"), "artists").map(N::artist)
 
     suspend fun relatedArtists(id: String): List<Artist> =
@@ -338,9 +360,9 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         fun parse(res: JsonElement?) =
             N.items(res, "tracks", "recommendations").map(N::track).filter { it.id.isNotEmpty() }.distinctBy { it.id }
         val withSeeds = runCatching { parse(call("/recommendations?$params")) }
-        withSeeds.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        withSeeds.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return hydrate(it) }
         val plain = runCatching { parse(call("/recommendations?limit=$limit")) }
-        plain.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        plain.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return hydrate(it) }
         lastRecommendationError = (withSeeds.exceptionOrNull() ?: plain.exceptionOrNull())?.message
             ?: "réponse vide : ${lastRaw?.take(300)}"
         return emptyList()

@@ -94,17 +94,24 @@ internal object Normalize {
 
     fun unwrap(res: JsonElement?, key: String): JsonElement? = res[key] ?: res
 
+    const val UNTITLED = "Sans titre"
+
     fun track(raw: JsonElement): Track {
-        val o = (raw["track"] as? JsonObject) ?: raw // ex. { added_at, track }
+        // ex. { added_at, track } ou { song } / { item }
+        val o = first(raw, "track", "song", "item", "media") as? JsonObject ?: raw
+        // Un élément de bibliothèque peut n'avoir que l'id du titre (track_id) et son propre id.
+        val trackId = first(raw, "track_id", "trackId", "song_id", "songId").str()
+            ?: (raw["track"] as? JsonPrimitive)?.content
+            ?: first(o, "track_id", "trackId").str()
         var duration = (first(o, "duration", "duration_s") as? JsonPrimitive)?.doubleOrNull
         if (duration == null) duration = (o["duration_ms"] as? JsonPrimitive)?.doubleOrNull?.div(1000)
         if (duration != null && duration > 10_000) duration /= 1000 // probablement en ms
         val album = o["album"]
         val artists = o["artists"]
         return Track(
-            id = idOf(o),
-            title = nameOf(first(o, "title", "name")) ?: "Sans titre",
-            artist = nameOf(first(o, "artist", "artists")) ?: "",
+            id = trackId ?: idOf(o),
+            title = nameOf(first(o, "title", "name", "track_name", "trackName")) ?: UNTITLED,
+            artist = nameOf(first(o, "artist", "artists", "artist_name", "artistName")) ?: "",
             artistId = o["artistId"].str() ?: o["artist"]["id"].str() ?: (artists as? JsonArray)?.firstOrNull()["id"].str(),
             album = nameOf(album),
             albumId = o["albumId"].str() ?: album["id"].str(),
