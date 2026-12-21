@@ -41,6 +41,8 @@ jobs:
       - name: Build APK
         env:
           SB_CLIENT_ID: ${{ secrets.SB_CLIENT_ID }}
+          # Token GitHub lecture seule pour les mises à jour (même secret que l'app PC).
+          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
           UPDATE_CHANNEL: ${{ env.CHANNEL }}
         run: |
           export BUILD=$((200 + GITHUB_RUN_NUMBER)) VERSION_CODE=$((200 + GITHUB_RUN_NUMBER))

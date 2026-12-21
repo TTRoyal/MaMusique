@@ -16,7 +16,8 @@ val localProps = Properties().apply {
 val sbClientId: String = localProps.getProperty("sb.clientId") ?: System.getenv("SB_CLIENT_ID") ?: ""
 
 // Token GitHub en lecture seule (repo privé) pour vérifier les mises à jour. Voir README.
-val ghToken: String = localProps.getProperty("gh.token") ?: ""
+// Sinon celui du secret UPDATE_TOKEN injecté par GitHub Actions (APK de la CI prêts à se mettre à jour).
+val ghToken: String = localProps.getProperty("gh.token") ?: System.getenv("UPDATE_TOKEN")?.trim().orEmpty()
 
 // Numéro de build : fourni par GitHub Actions (100 + n° de run), 1 en local.
 val buildNumber: Int = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
