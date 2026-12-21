@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -150,7 +151,14 @@ private fun MainApp(app: MaMusiqueApp) {
     val toRecent: () -> Unit = { nav.navigate(Routes.RECENT) }
     val toMix: () -> Unit = { nav.navigate(Routes.MIX) }
 
-    val openArtist = rememberArtistOpener(api, toArtist)
+    // Lecteur plein écran : panneau par-dessus l'app (pas une page de navigation), pour que
+    // la page d'en dessous reste visible quand on le fait glisser vers le bas.
+    var playerOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(playerOpen) { playerOpen = false }
+    val baseOpenArtist = rememberArtistOpener(api, toArtist)
+    val openArtist: (String?, String, String?) -> Unit = { id, name, trackId -> playerOpen = false; baseOpenArtist(id, name, trackId) }
+    val toAlbumClosing: (String) -> Unit = { playerOpen = false; toAlbum(it) }
+    val toArtistClosing: (String) -> Unit = { playerOpen = false; toArtist(it) }
     // Retour dans l'app : on recharge les playlists (modifiées ailleurs, ex. sur le PC).
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
@@ -164,21 +172,20 @@ private fun MainApp(app: MaMusiqueApp) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
     androidx.compose.runtime.CompositionLocalProvider(com.ttroyal.mamusique.ui.components.LocalOpenArtist provides openArtist) {
+    TrackActionsHost(api, player, onAlbum = toAlbumClosing, onArtist = toArtistClosing) {
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = AppColors.Bg,
         contentWindowInsets = WindowInsets(0),
         bottomBar = {
-            if (route != Routes.PLAYER) {
-                Column(Modifier.background(AppColors.Bg).navigationBarsPadding()) {
-                    // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
-                    com.ttroyal.mamusique.update.UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
-                    MiniPlayer(playerState, player) { nav.navigate(Routes.PLAYER) }
-                    PillNavBar(tabs, current = route, onSelect = { nav.switchTab(it.route) })
-                }
+            Column(Modifier.background(AppColors.Bg).navigationBarsPadding()) {
+                // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
+                com.ttroyal.mamusique.update.UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
+                MiniPlayer(playerState, player) { playerOpen = true }
+                PillNavBar(tabs, current = route, onSelect = { nav.switchTab(it.route) })
             }
         },
     ) { padding ->
-      TrackActionsHost(api, player, onAlbum = toAlbum, onArtist = toArtist) {
         NavHost(
             navController = nav,
             startDestination = Routes.HOME,
@@ -209,14 +216,16 @@ private fun MainApp(app: MaMusiqueApp) {
             composable(Routes.LIKED) { LikedScreen(api, player, { nav.popBackStack() }) }
             composable(Routes.RECENT) { RecentScreen(api, player, { nav.popBackStack() }) }
             composable(Routes.MIX) { MixScreen(api, player, { nav.popBackStack() }) }
-            composable(Routes.PLAYER) {
-                PlayerScreen(api, player, onClose = { nav.popBackStack() }, onArtist = { id, name, trackId ->
-                    nav.popBackStack()
-                    openArtist(id, name, trackId)
-                })
-            }
         }
-      }
+    }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = playerOpen,
+        enter = slideInVertically(tween(260)) { it },
+        exit = slideOutVertically(tween(220)) { it },
+    ) {
+        PlayerScreen(api, player, onClose = { playerOpen = false }, onArtist = { id, name, trackId -> openArtist(id, name, trackId) })
+    }
+    }
     }
     }
 }

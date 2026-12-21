@@ -129,7 +129,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
     var dragY by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var closing by remember { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val closeDistance = with(density) { 140.dp.toPx() }
+    val closeDistance = with(density) { 90.dp.toPx() }
     val dragState = androidx.compose.foundation.gestures.rememberDraggableState { d ->
         if (!closing) dragY = (dragY + d).coerceAtLeast(0f)
     }
@@ -146,7 +146,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 androidx.compose.foundation.gestures.Orientation.Vertical,
                 enabled = !closing,
                 onDragStopped = { velocity ->
-                    if (dragY > closeDistance || velocity > 1800f) {
+                    if (dragY > closeDistance || (velocity > 700f && dragY > 8f)) {
                         // On ferme tout de suite : l'animation de sortie de la navigation part
                         // de la position actuelle (pas de double animation).
                         closing = true
