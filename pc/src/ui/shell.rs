@@ -456,12 +456,16 @@ impl App {
                 self.full_player = !self.full_player;
             }
             let tw = (rect.width() * 0.25 - 150.0).max(80.0);
-            // Barre du bas : titre et artiste ouvrent le lecteur (pas de liens ici).
+            // Barre du bas : le titre ouvre le lecteur, chaque nom d'artiste ouvre sa page.
             let tr = text_at(ui, pos2(art.right() + 14.0, art.top() + 8.0), &t.title, bold(14.0), TEXT, tw);
-            let ar = text_at(ui, pos2(art.right() + 14.0, tr.bottom() + 3.0), &t.artist, regular(12.5), ON_HEADER_MUTED, tw);
-            let info = tr.union(ar);
-            if ui.interact(info, ui.id().with("bar_info"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Ouvrir le lecteur").clicked() {
+            if ui.interact(tr, ui.id().with("bar_info"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Ouvrir le lecteur").clicked() {
                 self.full_player = true;
+            }
+            let (ar, picked) = artist_links(ui, ui.id().with("bar_artist"), pos2(art.right() + 14.0, tr.bottom() + 3.0), &t.artist, regular(12.5), ON_HEADER_MUTED, TEXT, tw);
+            if let Some(name) = picked {
+                self.full_player = false;
+                let c = t.clone();
+                self.open_artist_of(&c, &name);
             }
             let liked = self.is_liked(&t.id);
             let hx = art.right() + 14.0 + tw.min(tr.width().max(ar.width())) + 22.0;
