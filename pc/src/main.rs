@@ -7,6 +7,7 @@ mod images;
 mod installer;
 mod login_window;
 mod player;
+mod tray;
 mod store;
 mod ui;
 mod update;
@@ -30,14 +31,21 @@ fn icon() -> egui::IconData {
 
 struct MainApp {
     app: ui::app::App,
+    tray: Option<tray::Tray>,
 }
 
 impl eframe::App for MainApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let app = &mut self.app;
         let ctx = ui.ctx().clone();
+        // La croix cache la fenêtre dans la zone de notification ; la musique continue.
+        if let Some(t) = &self.tray {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                t.hide();
+            }
+        }
         app.images.pump(&ctx);
-        app.player.tick();
         app.poll_pending();
         if app.player.is_playing() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -110,6 +118,9 @@ fn main() {
     }
 
     let resume = args.iter().any(|a| a == "--resume");
+    if tray::another_instance(resume) {
+        return;
+    }
     let client = http();
     let auth = auth::Auth::new(client.clone());
     let api = Arc::new(api::Api::new(client.clone(), auth.clone()));
@@ -119,6 +130,14 @@ fn main() {
     let player = player::Player::new(api.clone(), resume);
     let images = Arc::new(images::Images::new(client.clone()));
     let updater = update::Updater::new(client);
+    // Le lecteur avance tout seul, même fenêtre cachée.
+    {
+        let p = player.clone();
+        std::thread::spawn(move || loop {
+            p.tick();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        });
+    }
 
     let s = store::settings();
     let w = s.get_f64("width").unwrap_or(1440.0) as f32;
@@ -141,8 +160,24 @@ fn main() {
         Box::new(move |cc| {
             ui::theme::install(&cc.egui_ctx);
             updater.start(&cc.egui_ctx);
+            let tray = make_tray(cc, &player, &updater);
             let app = ui::app::App::new(&cc.egui_ctx, api, player, images, updater);
-            Ok(Box::new(MainApp { app }))
+            Ok(Box::new(MainApp { app, tray }))
         }),
     );
+}
+
+#[cfg(windows)]
+fn make_tray(cc: &eframe::CreationContext<'_>, player: &Arc<player::Player>, updater: &Arc<update::Updater>) -> Option<tray::Tray> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let hwnd = match cc.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(w) => w.hwnd.get(),
+        _ => return None,
+    };
+    tray::Tray::create(hwnd, &icon(), cc.egui_ctx.clone(), player.clone(), updater.clone())
+}
+
+#[cfg(not(windows))]
+fn make_tray(_cc: &eframe::CreationContext<'_>, _player: &Arc<player::Player>, _updater: &Arc<update::Updater>) -> Option<tray::Tray> {
+    None
 }

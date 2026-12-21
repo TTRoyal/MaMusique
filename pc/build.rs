@@ -9,6 +9,12 @@ fn main() {
         res.set_icon("assets/icon.ico");
         res.set("ProductName", "MaMusique");
         res.set("FileDescription", "MaMusique");
-        res.compile().expect("ressources Windows");
+        if let Err(e) = res.compile() {
+            // Sans windres (vérification croisée depuis Linux), l'exe n'aura simplement pas d'icône.
+            if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+                panic!("ressources Windows : {e}");
+            }
+            println!("cargo:warning=ressources Windows ignorées : {e}");
+        }
     }
 }
