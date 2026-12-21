@@ -298,6 +298,7 @@ impl App {
         }
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         egui::Popup::menu(&resp).show(|ui| {
+            ui.set_min_width(290.0);
             ui.set_min_width(200.0);
             if !name.is_empty() {
                 ui.label(egui::RichText::new(&name).font(bold(14.0)));
@@ -308,7 +309,7 @@ impl App {
                 use crate::player::mixer::Transition;
                 let t = Transition::get();
                 let resp = ui.button(format!("{}  Transitions : {}", ph::VINYL_RECORD, t.label()));
-                let resp = resp.on_hover_text("DJ : mix calé sur le tempo. Fondu : fondu enchaîné de 6 s. Aucune : enchaînement simple.");
+                let resp = resp.on_hover_text("DJ : mix calé sur le tempo. Fondu : fondu enchaîné. Aucune : enchaînement simple.");
                 if resp.clicked() {
                     Transition::set(match t {
                         Transition::Dj => Transition::Fade,
@@ -316,6 +317,17 @@ impl App {
                         Transition::Off => Transition::Dj,
                     });
                     self.toast(&format!("Transitions : {}", Transition::get().label()));
+                }
+                if t != Transition::Off {
+                    let mut secs = Transition::seconds();
+                    ui.horizontal(|ui| {
+                        ui.add_space(26.0);
+                        ui.label(egui::RichText::new("Durée").font(regular(13.0)).color(MUTED));
+                        ui.spacing_mut().slider_width = 150.0;
+                        if ui.add(egui::Slider::new(&mut secs, 2.0..=20.0).step_by(1.0).suffix(" s")).changed() {
+                            Transition::set_seconds(secs);
+                        }
+                    });
                 }
             }
             if ui.button(format!("{}  Réglages", ph::GEAR)).clicked() {
@@ -350,10 +362,10 @@ impl App {
             let w = ui.available_width();
             let card_h = w - 32.0 + 100.0;
             let (card, _) = ui.allocate_exact_size(vec2(w, card_h), Sense::hover());
-            let tint = self.tint_for(cur.thumbnail.as_deref(), cur.album_id.as_deref().unwrap_or(&cur.id));
+            let tint = faded_tint(ui, "np_tint", self.tint_for(cur.thumbnail.as_deref(), cur.album_id.as_deref().unwrap_or(&cur.id)));
             ui.painter().rect_filled(card, CornerRadius::same(24), tint);
             let art = Rect::from_min_size(card.min + vec2(16.0, 16.0), Vec2s::sq(w - 32.0));
-            artwork_at(ui, &self.images, art, cur.thumbnail.as_deref(), cur.album_id.as_deref().unwrap_or(&cur.id), 18.0, false, ph::MUSIC_NOTES);
+            crossfade_art(ui, &self.images, "np_art", art, cur.thumbnail.as_deref(), cur.album_id.as_deref().unwrap_or(&cur.id), 18.0, false);
             let art_resp = ui.interact(art, ui.id().with("np_art"), Sense::click());
             if art_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.full_player = true;
@@ -598,7 +610,7 @@ impl App {
         };
         let pl = self.player.clone();
         let key = cur.album_id.clone().unwrap_or(cur.id.clone());
-        let tint = self.tint_for(cur.thumbnail.as_deref(), &key);
+        let tint = faded_tint(ui, "fp_tint", self.tint_for(cur.thumbnail.as_deref(), &key));
         ui.painter().rect_filled(rect, CornerRadius::ZERO, WINDOW);
         let panel = rect.shrink(GAP);
         ui.painter().rect_filled(panel, CornerRadius::same(24), tint);
@@ -703,7 +715,7 @@ impl App {
         let art = Rect::from_min_size(pos2(left, area.center().y - art_size / 2.0), Vec2s::sq(art_size));
         ui.painter().add(egui::epaint::Shadow { offset: [0, 24], blur: 64, spread: 0, color: Color32::from_black_alpha(100) }.as_shape(art, CornerRadius::same(24)));
         let hi = cur.thumbnail.as_deref().map(|u| self.images.hi(u));
-        artwork_at(ui, &self.images, art, hi.as_deref().or(cur.thumbnail.as_deref()), &key, 24.0, false, ph::MUSIC_NOTES);
+        crossfade_art(ui, &self.images, "fp_art", art, hi.as_deref().or(cur.thumbnail.as_deref()), &key, 24.0, false);
 
         // Colonne de droite : on mesure d'abord pour la centrer verticalement.
         let x = art.right() + gap;
@@ -1247,4 +1259,63 @@ fn wheel_volume(ui: &Ui, rect: Rect, pl: &crate::player::Player) {
 /// Réglage « Afficher la qualité audio » dans le lecteur (activé par défaut).
 fn show_audio_quality() -> bool {
     crate::store::settings().get_bool("show_audio_quality").unwrap_or(true)
+}
+
+/// Durée des fondus au changement de titre (pochette et couleur de fond).
+const SWAP_FADE: f64 = 0.45;
+
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Couleur de fond qui passe en fondu à sa nouvelle valeur.
+fn faded_tint(ui: &Ui, name: &str, target: Color32) -> Color32 {
+    let id = egui::Id::new(name);
+    let now = ui.input(|i| i.time);
+    // (couleur de départ, couleur visée, début du fondu)
+    let (from, to, t0) = ui.data(|d| d.get_temp::<(Color32, Color32, f64)>(id)).unwrap_or((target, target, 0.0));
+    let shown = mix(from, to, ease(((now - t0) / SWAP_FADE) as f32));
+    if to != target {
+        ui.data_mut(|d| d.insert_temp(id, (shown, target, now)));
+        ui.ctx().request_repaint();
+        return shown;
+    }
+    if now - t0 < SWAP_FADE {
+        ui.ctx().request_repaint();
+    }
+    shown
+}
+
+/// Pochette qui passe en fondu à la suivante quand le titre change.
+fn crossfade_art(ui: &mut Ui, images: &crate::images::Images, name: &str, rect: Rect, url: Option<&str>, key: &str, radius: f32, round: bool) {
+    #[derive(Clone)]
+    struct Swap {
+        prev: Option<(Option<String>, String)>,
+        cur: (Option<String>, String),
+        t0: f64,
+    }
+    let id = egui::Id::new(name);
+    let now = ui.input(|i| i.time);
+    let me = (url.map(str::to_string), key.to_string());
+    let mut st = ui.data(|d| d.get_temp::<Swap>(id)).unwrap_or(Swap { prev: None, cur: me.clone(), t0: 0.0 });
+    if st.cur.1 != me.1 {
+        st = Swap { prev: Some(st.cur.clone()), cur: me.clone(), t0: now };
+    } else {
+        st.cur = me.clone(); // même titre, adresse plus nette : pas de fondu
+    }
+    let a = ease(((now - st.t0) / SWAP_FADE) as f32);
+    if a >= 1.0 {
+        st.prev = None;
+    }
+    if let Some((purl, pkey)) = &st.prev {
+        artwork_at(ui, images, rect, purl.as_deref(), pkey, radius, round, ph::MUSIC_NOTES);
+        let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
+        child.multiply_opacity(a);
+        artwork_at(&child, images, rect, url, key, radius, round, ph::MUSIC_NOTES);
+        ui.ctx().request_repaint();
+    } else {
+        artwork_at(ui, images, rect, url, key, radius, round, ph::MUSIC_NOTES);
+    }
+    ui.data_mut(|d| d.insert_temp(id, st));
 }

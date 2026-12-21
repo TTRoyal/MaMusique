@@ -58,7 +58,7 @@ pub fn install(desktop_shortcut: bool, autostart: bool, progress: impl Fn(Step))
 }
 
 /// Version du logo : à augmenter quand l'icône change, pour que Windows oublie l'ancienne.
-const ICON_VERSION: u32 = 2;
+const ICON_VERSION: u32 = 3;
 
 /// Après une mise à jour, Windows garde l'ancienne icône en cache (raccourcis, barre des tâches).
 /// Une fois par version du logo : on recrée les raccourcis et on vide le cache d'icônes.
@@ -73,6 +73,7 @@ pub fn refresh_icons_once() {
     std::thread::spawn(move || {
         let had_desktop = dirs::desktop_dir().map(|d| d.join("MaMusique.lnk").exists()).unwrap_or(false);
         let _ = platform::shortcuts(&installed_exe(), had_desktop);
+        platform::refresh_pinned(&installed_exe());
         platform::flush_icon_cache();
         let _ = std::fs::write(&marker, b"");
     });
@@ -182,6 +183,24 @@ mod platform {
         v
     }
 
+    /// Raccourcis épinglés (barre des tâches, menu Démarrer) vers MaMusique : on leur
+    /// redonne l'icône de l'exe pour que Windows oublie l'ancienne image.
+    pub fn refresh_pinned(exe: &Path) {
+        use std::os::windows::process::CommandExt;
+        let target = exe.display().to_string().replace('\'', "''");
+        let script = format!(
+            "$s = New-Object -ComObject WScript.Shell; \
+             $dirs = @(\"$env:APPDATA\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\", \"$env:APPDATA\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\StartMenu\", \"$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\", [Environment]::GetFolderPath('Desktop')); \
+             foreach ($d in $dirs) {{ if (Test-Path $d) {{ Get-ChildItem -Path $d -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {{ \
+               $l = $s.CreateShortcut($_.FullName); \
+               if ($l.TargetPath -like '*MaMusique*') {{ $l.TargetPath = '{target}'; $l.IconLocation = '{target},0'; $l.Save(); (Get-Item $_.FullName).LastWriteTime = Get-Date }} }} }} }}"
+        );
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .creation_flags(0x08000000)
+            .status();
+    }
+
     pub fn flush_icon_cache() {
         use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new("ie4uinit.exe").arg("-show").creation_flags(0x08000000).status();
@@ -226,6 +245,7 @@ mod platform {
     }
     pub fn unregister() {}
     pub fn flush_icon_cache() {}
+    pub fn refresh_pinned(_: &Path) {}
     pub fn shortcuts(_: &Path, _: bool) -> Result<(), String> {
         Ok(())
     }

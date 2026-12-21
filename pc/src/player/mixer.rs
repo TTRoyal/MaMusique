@@ -3,7 +3,7 @@
 //!   basses coupées ; à mi-parcours on échange les basses, puis le titre sortant part dans un
 //!   passe-haut. Les temps restent alignés (petites corrections de vitesse) et le tempo revient
 //!   doucement à la normale après la bascule.
-//! - Fondu : fondu enchaîné de 6 s (aussi quand le tempo n'est pas connu).
+//! - Fondu : fondu enchaîné (durée réglable, 8 s par défaut) (aussi quand le tempo n'est pas connu).
 
 use super::audio::FxSet;
 use super::beats::BeatGrid;
@@ -34,6 +34,13 @@ impl Transition {
             Transition::Fade => "fade",
             Transition::Off => "off",
         });
+    }
+    /// Durée choisie pour les transitions DJ et Fondu, en secondes (2 à 20, 8 par défaut).
+    pub fn seconds() -> f64 {
+        crate::store::settings().get_f64("transition_secs").unwrap_or(8.0).clamp(2.0, 20.0)
+    }
+    pub fn set_seconds(s: f64) {
+        crate::store::settings().set("transition_secs", s.clamp(2.0, 20.0).round());
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -162,14 +169,16 @@ impl Player {
         if mode == Transition::Dj {
             self.beats.request_file(&next.id, next_file.clone());
         }
-        if duration - pos > 25.0 || self.mix.lock().unwrap().skip_id == cur.id {
+        let secs = Transition::seconds();
+        if duration - pos > secs + 17.0 || self.mix.lock().unwrap().skip_id == cur.id {
             return;
         }
         let (a, b) = if mode == Transition::Dj { (self.beats.get(&cur.id), self.beats.get(&next.id)) } else { (None, None) };
         let mut plan = match (a, b) {
             (Some(a), Some(b)) if (1.0 - a.bpm / b.bpm).abs() <= 0.08 => {
-                // Mix de 16 temps (8 si c'est trop long), commencé sur un début de mesure.
-                let beats = if a.period() * 16.0 > 16.0 { 8.0 } else { 16.0 };
+                // Mix d'un nombre de temps multiple de 4 proche de la durée choisie,
+                // commencé sur un début de mesure.
+                let beats = ((secs / a.period() / 4.0).round() * 4.0).max(4.0);
                 let length = a.period() * beats;
                 let latest = duration - length - 0.4;
                 let mut k = ((latest - a.offset()) / a.period()).floor() as i64;
@@ -177,7 +186,7 @@ impl Player {
                 let start = a.offset() + k as f64 * a.period();
                 Plan { cur_id: cur.id.clone(), next: next.clone(), next_pos, start, length, rate: a.bpm / b.bpm, a: Some(a), b: Some(b) }
             }
-            _ => Plan { cur_id: cur.id.clone(), next: next.clone(), next_pos, start: duration - 6.4, length: 6.0, rate: 1.0, a: None, b: None },
+            _ => Plan { cur_id: cur.id.clone(), next: next.clone(), next_pos, start: duration - secs - 0.4, length: secs, rate: 1.0, a: None, b: None },
         };
         if plan.start <= pos + 0.3 {
             self.mix.lock().unwrap().skip_id = cur.id.clone(); // trop tard pour ce titre
