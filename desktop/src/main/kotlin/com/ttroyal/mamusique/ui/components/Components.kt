@@ -9,6 +9,11 @@ import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +59,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -201,14 +207,19 @@ fun PlayButton(onClick: () -> Unit, size: Dp = 56.dp, playing: Boolean = false) 
 }
 
 @Composable
-fun Chips(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+fun Chips(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
         labels.forEachIndexed { i, l ->
             val on = i == selected
             Box(
                 Modifier.clip(RoundedCornerShape(AppShapes.Chip)).background(if (on) AppColors.Accent else AppColors.Surface)
-                    .clickable { onSelect(i) }.hand().padding(horizontal = 16.dp, vertical = 9.dp),
-            ) { Text(l, style = MaterialTheme.typography.labelMedium, color = if (on) AppColors.OnAccent else AppColors.Text) }
+                    .clickable { onSelect(i) }.hand().padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 7.dp else 9.dp),
+            ) {
+                Text(
+                    l, style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                    color = if (on) AppColors.OnAccent else AppColors.Text, maxLines = 1, softWrap = false,
+                )
+            }
         }
     }
 }
@@ -406,3 +417,48 @@ fun SquareTile(modifier: Modifier = Modifier, content: @Composable BoxScope.() -
 
 @Composable
 fun <T> kotlinx.coroutines.flow.StateFlow<T>.collectAsStateCompat() = this.collectAsState()
+
+/** Barre fine (progression, volume) : clic ou glisser pour régler, pastille au survol. */
+@Composable
+fun SeekBar(
+    value: Float,
+    onChange: (Float) -> Unit,
+    onChangeFinished: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    active: Color = AppColors.Text,
+    track: Color = AppColors.ProgressTrack,
+    hoverActive: Color = AppColors.Accent,
+) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    var width by remember { mutableStateOf(1f) }
+    var dragging by remember { mutableStateOf(false) }
+    val change by rememberUpdatedState(onChange)
+    val finished by rememberUpdatedState(onChangeFinished)
+    val v = value.coerceIn(0f, 1f)
+    Box(
+        modifier.height(20.dp).hoverable(hover).hand()
+            .onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(Unit) {
+                detectTapGestures { o -> change((o.x / width).coerceIn(0f, 1f)); finished() }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { o -> dragging = true; change((o.x / width).coerceIn(0f, 1f)) },
+                    onDragEnd = { dragging = false; finished() },
+                    onDragCancel = { dragging = false; finished() },
+                ) { c, _ -> change((c.position.x / width).coerceIn(0f, 1f)) }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val on = hovered || dragging
+        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(track))
+        Box(Modifier.fillMaxWidth(v).height(5.dp).clip(RoundedCornerShape(3.dp)).background(if (on) hoverActive else active))
+        if (on) {
+            Box(
+                Modifier.offset { androidx.compose.ui.unit.IntOffset((width * v - 6.5.dp.toPx()).toInt(), 0) }
+                    .size(13.dp).clip(CircleShape).background(AppColors.Text),
+            )
+        }
+    }
+}

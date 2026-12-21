@@ -66,8 +66,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -87,6 +85,7 @@ import com.ttroyal.mamusique.player.Repeat
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.Chips
 import com.ttroyal.mamusique.ui.components.IconBtn
+import com.ttroyal.mamusique.ui.components.SeekBar
 import com.ttroyal.mamusique.ui.components.InitialAvatar
 import com.ttroyal.mamusique.ui.components.ThinScrollbar
 import com.ttroyal.mamusique.ui.components.hand
@@ -208,7 +207,7 @@ private fun Sidebar(app: AppState, modifier: Modifier) {
                 IconBtn(Icons.Filled.Add, "Nouvelle playlist", { creating = true }, size = 32.dp, iconSize = 18.dp, radius = 10.dp)
             }
             Spacer(Modifier.height(12.dp))
-            Chips(listOf("Playlists", "Albums", "Artistes"), tab, { tab = it }, Modifier.padding(horizontal = 16.dp))
+            Chips(listOf("Playlists", "Albums", "Artistes"), tab, { tab = it }, Modifier.padding(horizontal = 16.dp), compact = true)
             Spacer(Modifier.height(10.dp))
             val items = buildList {
                 if (tab == 0) {
@@ -372,16 +371,12 @@ private fun ProgressSlider(app: AppState, modifier: Modifier, light: Boolean = f
     val frac = dragging ?: (st.positionMs.toFloat() / dur).coerceIn(0f, 1f)
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Text(formatMs(if (dragging != null) (frac * dur).toLong() else st.positionMs), style = MaterialTheme.typography.labelSmall, color = AppColors.PlayerBarMuted, modifier = Modifier.width(44.dp))
-        Slider(
-            value = frac,
-            onValueChange = { dragging = it },
-            onValueChangeFinished = { dragging?.let { app.player.seek((it * dur).toLong()) }; dragging = null },
-            modifier = Modifier.weight(1f).height(24.dp),
-            colors = SliderDefaults.colors(
-                thumbColor = AppColors.Text,
-                activeTrackColor = if (light) AppColors.Accent else AppColors.Text,
-                inactiveTrackColor = AppColors.ProgressTrack,
-            ),
+        SeekBar(
+            frac,
+            onChange = { dragging = it },
+            onChangeFinished = { dragging?.let { app.player.seek((it * dur).toLong()) }; dragging = null },
+            modifier = Modifier.weight(1f),
+            active = if (light) AppColors.Accent else AppColors.Text,
         )
         Text(formatMs(st.durationMs), style = MaterialTheme.typography.labelSmall, color = AppColors.PlayerBarMuted, modifier = Modifier.width(44.dp).padding(start = 8.dp))
     }
@@ -453,10 +448,7 @@ private fun Volume(app: AppState) {
     IconBtn(if (st.volume == 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, "Couper le son", {
         if (st.volume > 0f) { before = st.volume; app.player.setVolume(0f) } else app.player.setVolume(before.coerceAtLeast(0.1f))
     }, size = 36.dp, iconSize = 20.dp, bg = Color.Transparent)
-    Slider(
-        st.volume, app.player::setVolume, Modifier.width(120.dp).height(24.dp),
-        colors = SliderDefaults.colors(thumbColor = AppColors.Text, activeTrackColor = AppColors.Text, inactiveTrackColor = AppColors.ProgressTrack),
-    )
+    SeekBar(st.volume, app.player::setVolume, modifier = Modifier.width(110.dp))
 }
 
 /* ---------- Lecteur plein écran ---------- */

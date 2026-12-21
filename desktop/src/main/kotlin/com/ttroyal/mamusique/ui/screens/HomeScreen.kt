@@ -125,6 +125,10 @@ fun HomeScreen(app: AppState) {
             data == null -> item { CenterMessage(load.error ?: "Rien à afficher", "Réessayer", load.reload) }
         }
         if (data == null) return@ScrollPage
+        if (data.recent.isEmpty() && data.releases.isEmpty() && data.topArtists.isEmpty() && data.mix.tracks.isEmpty() && app.playlists.isEmpty()) {
+            item { CenterMessage("Impossible de charger l'accueil. Vérifie ta connexion.", "Réessayer", load.reload) }
+            return@ScrollPage
+        }
         val music = filter != 2
         val lists = filter != 1
         if (music && data.mix.tracks.isNotEmpty()) item { MixCard(data.mix, onOpen = { app.open(Screen.Mix) }) { player.playQueue(data.mix.tracks, 0, "ton mix du jour") } }
