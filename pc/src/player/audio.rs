@@ -14,6 +14,8 @@ pub struct Source {
     pub pcm: RwLock<Vec<i16>>,
     pub done: AtomicBool,
     pub error: Mutex<Option<String>>,
+    /// Qualité du flux : « Opus · 48 kHz · 160 kb/s ».
+    pub info: Mutex<Option<String>>,
     cancel: AtomicBool,
 }
 
@@ -77,7 +79,7 @@ impl Engine {
     /// Charge un fichier .ogg et commence à le décoder ; démarre à `start` secondes.
     pub fn load(&self, file: PathBuf, start: f64, autoplay: bool) -> Arc<Source> {
         self.ensure_stream();
-        let src = Arc::new(Source { pcm: RwLock::new(Vec::new()), done: AtomicBool::new(false), error: Mutex::new(None), cancel: AtomicBool::new(false) });
+        let src = Arc::new(Source { pcm: RwLock::new(Vec::new()), done: AtomicBool::new(false), error: Mutex::new(None), info: Mutex::new(None), cancel: AtomicBool::new(false) });
         {
             let mut p = self.play.lock().unwrap();
             if let Some(old) = p.source.take() {
@@ -91,8 +93,19 @@ impl Engine {
         self.generation.fetch_add(1, Ordering::Relaxed);
         let s2 = src.clone();
         std::thread::spawn(move || {
-            if let Err(e) = decode(&file, &s2) {
-                *s2.error.lock().unwrap() = Some(e);
+            match decode(&file, &s2) {
+                Err(e) => *s2.error.lock().unwrap() = Some(e),
+                Ok(()) => {
+                    // Débit moyen = taille du fichier / durée.
+                    let secs = s2.frames() as f64 / RATE;
+                    let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+                    if secs > 1.0 && size > 0 && !s2.cancel.load(Ordering::Relaxed) {
+                        let kbps = (size as f64 * 8.0 / secs / 1000.0).round();
+                        let mut i = s2.info.lock().unwrap();
+                        let base = i.clone().unwrap_or_default();
+                        *i = Some(if base.is_empty() { format!("{kbps} kb/s") } else { format!("{base} · {kbps} kb/s") });
+                    }
+                }
             }
             s2.done.store(true, Ordering::Relaxed);
         });
@@ -140,6 +153,11 @@ impl Engine {
             Some(s) => (s.frames() as f64 / RATE, s.done.load(Ordering::Relaxed)),
             None => (0.0, false),
         }
+    }
+
+    pub fn source_info(&self) -> Option<String> {
+        let p = self.play.lock().unwrap();
+        p.source.as_ref().and_then(|s| s.info.lock().unwrap().clone())
     }
 
     pub fn source_error(&self) -> Option<String> {
@@ -253,6 +271,23 @@ fn decode_any(file: &PathBuf, src: &Source) -> Result<(), String> {
         let d = symphonia::default::get_codecs().make(&params, &DecoderOptions::default()).map_err(|e| format!("codec non pris en charge : {e}"))?;
         (Dec::Sym(d), params.sample_rate.unwrap_or(48_000))
     };
+    let codec_name = if params.codec == CODEC_TYPE_OPUS {
+        "Opus".to_string()
+    } else {
+        symphonia::default::get_codecs().get_codec(params.codec).map(|d| match d.short_name {
+            "vorbis" => "Vorbis".to_string(),
+            n if n.starts_with("pcm") => "WAV".to_string(),
+            n => n.to_uppercase(),
+        }).unwrap_or_else(|| "Audio".into())
+    };
+    let rate_txt = match params.sample_rate.unwrap_or(in_rate) {
+        r if r % 1000 == 0 => format!("{} kHz", r / 1000),
+        r => format!("{:.1} kHz", r as f64 / 1000.0),
+    };
+    // Profondeur seulement pour les formats sans perte (FLAC, ALAC, WAV).
+    let lossless = matches!(codec_name.as_str(), "FLAC" | "ALAC" | "WAV");
+    let bits = params.bits_per_sample.filter(|_| lossless).map(|b| format!(" · {b} bits")).unwrap_or_default();
+    *src.info.lock().unwrap() = Some(format!("{codec_name} · {rate_txt}{bits}"));
     let mut rs = Resampler::new(in_rate);
     let mut chunk: Vec<i16> = Vec::with_capacity(96_000);
     let mut frames: Vec<[f32; 2]> = Vec::new();
@@ -330,6 +365,7 @@ fn decode_ogg_opus(file: &PathBuf, src: &Source) -> Result<(), String> {
     let channels = reader.head().channel_count as usize;
     let mut decoder = reader.head().decoder(48_000).map_err(|e| e.to_string())?;
     let mut trim = Trim::new(reader.head(), 48_000, channels).map_err(|e| e.to_string())?;
+    *src.info.lock().unwrap() = Some("Opus · 48 kHz".into());
     let mut block = vec![0.0f32; MAX_PACKET_SAMPLES * channels.max(1)];
     let mut chunk: Vec<i16> = Vec::with_capacity(48_000);
     let to_i16 = |x: f32| (x.clamp(-1.0, 1.0) * 32767.0) as i16;
@@ -470,10 +506,10 @@ mod tests {
             if !p.exists() {
                 continue;
             }
-            let src = Source { pcm: RwLock::new(Vec::new()), done: AtomicBool::new(false), error: Mutex::new(None), cancel: AtomicBool::new(false) };
+            let src = Source { pcm: RwLock::new(Vec::new()), done: AtomicBool::new(false), error: Mutex::new(None), info: Mutex::new(None), cancel: AtomicBool::new(false) };
             let r = decode(&p, &src);
             let secs = src.frames() as f64 / RATE;
-            println!("{name}: {r:?} {secs:.2}s");
+            println!("{name}: {r:?} {secs:.2}s {:?}", src.info.lock().unwrap());
             assert!(r.is_ok(), "{name}: {r:?}");
             assert!((secs - 3.0).abs() < 0.15, "{name}: {secs}");
         }

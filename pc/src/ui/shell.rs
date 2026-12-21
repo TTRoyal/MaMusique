@@ -592,7 +592,8 @@ impl App {
         });
         let art_size = (panel.height() - 340.0).min(panel.width() * 0.42).max(160.0);
         let art = Rect::from_center_size(pos2(panel.center().x, panel.top() + 80.0 + art_size / 2.0), Vec2s::sq(art_size));
-        ui.painter().rect_filled(art.translate(vec2(0.0, 12.0)).expand(4.0), CornerRadius::same(28), Color32::from_black_alpha(60));
+        // Ombre douce centrée sous la pochette (aucun bord visible qui dépasse).
+        ui.painter().add(egui::epaint::Shadow { offset: [0, 14], blur: 48, spread: 0, color: Color32::from_black_alpha(110) }.as_shape(art, CornerRadius::same(24)));
         artwork_at(ui, &self.images, art, cur.thumbnail.as_deref().map(crate::api::normalize::hi_res).as_deref().or(cur.thumbnail.as_deref()), &key, 24.0, false, ph::MUSIC_NOTES);
         let cw = (panel.width() * 0.5).clamp(420.0, 680.0);
         let info = Rect::from_min_size(pos2(panel.center().x - cw / 2.0, art.bottom() + 28.0), vec2(cw, 200.0));
@@ -602,6 +603,10 @@ impl App {
                     ui.set_width(cw - 56.0);
                     label(ui, &cur.title, extrabold(28.0), TEXT);
                     label(ui, &cur.artist, semibold(16.0), ON_HEADER_MUTED);
+                    if let Some(q) = self.player.audio_info() {
+                        ui.add_space(6.0);
+                        label(ui, &q, semibold(12.0), ON_HEADER_MUTED).on_hover_text("Qualité du flux SB'Music");
+                    }
                 });
                 let liked = self.is_liked(&cur.id);
                 if icon_button(ui, ph::HEART, 44.0, 22.0, Some(Color32::from_white_alpha(18)), if liked { ACCENT } else { TEXT }, liked).clicked() {

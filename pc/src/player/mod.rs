@@ -128,6 +128,11 @@ impl Player {
         self.current().and_then(|t| t.duration).unwrap_or(dec).max(dec)
     }
 
+    /// Qualité du titre en cours (codec, fréquence, débit), une fois connue.
+    pub fn audio_info(&self) -> Option<String> {
+        self.engine.source_info()
+    }
+
     pub fn volume(&self) -> f32 {
         *self.volume.lock().unwrap()
     }

@@ -55,7 +55,7 @@ impl Updater {
             std::thread::sleep(Duration::from_secs(5));
             loop {
                 me.check();
-                let _ = rx.recv_timeout(Duration::from_secs(2 * 3600));
+                let _ = rx.recv_timeout(Duration::from_secs(15 * 60));
             }
         });
     }
