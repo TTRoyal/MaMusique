@@ -368,6 +368,10 @@ impl Player {
             let mut s = self.status.lock().unwrap();
             if *s == Status::Ready {
                 *s = Status::Error(format!("Fichier audio illisible : {e}"));
+                // On jette le fichier en cache : il sera retéléchargé au prochain essai.
+                if let Some(t) = self.current() {
+                    StreamCache::forget(&t.id);
+                }
             }
         }
         self.save(false);
