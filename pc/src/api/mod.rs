@@ -179,7 +179,7 @@ impl Api {
 
     pub fn artist(&self, id: &str) -> R<ArtistPage> {
         if let Some(name) = id.strip_prefix("name:") {
-            return self.artist_by_name(name);
+            return self.artist_by_name(&clean_artist_name(name));
         }
         let e = enc(id);
         std::thread::scope(|s| {
@@ -732,15 +732,22 @@ pub fn followed_names() -> Vec<Artist> {
     crate::store::settings()
         .get("followed_names")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| {
-            let name = x.get("name")?.as_str()?.to_string();
-            let image = x.get("image").and_then(|i| i.as_str()).map(str::to_string);
-            Some(Artist { id: format!("name:{name}"), name, image })
-        }).collect())
+        .map(|a| {
+            let mut seen = std::collections::HashSet::new();
+            a.iter().filter_map(|x| {
+                let name = clean_artist_name(x.get("name")?.as_str()?);
+                if name.is_empty() || !seen.insert(name.to_lowercase()) {
+                    return None;
+                }
+                let image = x.get("image").and_then(|i| i.as_str()).map(str::to_string);
+                Some(Artist { id: format!("name:{name}"), name, image })
+            }).collect()
+        })
         .unwrap_or_default()
 }
 
 pub fn set_followed_name(name: &str, image: Option<&str>, on: bool) {
+    let name = &clean_artist_name(name);
     let mut list = followed_names();
     let key = name.trim().to_lowercase();
     let old_image = list.iter().find(|a| a.name.to_lowercase() == key).and_then(|a| a.image.clone());
@@ -766,7 +773,14 @@ pub fn split_artists(s: &str) -> Vec<String> {
     for sep in [" feat. ", " feat ", " ft. ", " ft ", " featuring ", " & ", ", ", " x ", " X ", " Feat. ", " Feat ", " Ft. ", " Ft ", "(feat. ", "(feat ", " avec "] {
         parts = parts.iter().flat_map(|p| p.split(sep).map(str::to_string).collect::<Vec<_>>()).collect();
     }
-    parts.into_iter().map(|p| p.trim().trim_matches(|c| c == '(' || c == ')').trim().to_string()).filter(|p| !p.is_empty()).collect()
+    parts.into_iter().map(|p| clean_artist_name(&p)).filter(|p| !p.is_empty()).collect()
+}
+
+/// Retire les séparateurs et parenthèses laissés au début ou à la fin d'un nom
+/// (« A, & B » donnait « A, »). Une virgule au milieu d'un vrai nom reste.
+pub fn clean_artist_name(s: &str) -> String {
+    s.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '&' | '+' | '/' | '(' | ')' | '·' | '-' | '–'))
+        .to_string()
 }
 
 #[cfg(test)]
@@ -777,5 +791,8 @@ mod tests {
         assert_eq!(super::split_artists("Swedish House Mafia feat. John Martin"), vec!["Swedish House Mafia", "John Martin"]);
         assert_eq!(super::split_artists("Ninho"), vec!["Ninho"]);
         assert_eq!(super::split_artists("A, B & C"), vec!["A", "B", "C"]);
+        assert_eq!(super::split_artists("Marlon Hoffstadt, & DJ Daddy Trance"), vec!["Marlon Hoffstadt", "DJ Daddy Trance"]);
+        assert_eq!(super::split_artists("Marlon Hoffstadt,"), vec!["Marlon Hoffstadt"]);
+        assert_eq!(super::clean_artist_name(" Tyler, The Creator "), "Tyler, The Creator");
     }
 }

@@ -375,6 +375,7 @@ impl App {
     }
 
     pub fn open_artist_name(&mut self, name: &str) {
+        let name = &crate::api::clean_artist_name(name);
         let id = format!("name:{name}");
         self.open(Screen::Artist(id.clone(), Some(Artist { id, name: name.to_string(), image: None })));
     }
