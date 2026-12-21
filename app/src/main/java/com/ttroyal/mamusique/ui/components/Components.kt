@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.ttroyal.mamusique.api.ImageUrl
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.runtime.mutableStateOf
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.player.PlayerUiState
@@ -78,7 +81,19 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolea
     ) {
         Icon(Icons.Filled.MusicNote, null, tint = AppColors.TextMuted, modifier = Modifier.size(size / 3))
         if (!url.isNullOrBlank()) {
-            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            // Grands affichages : version haute résolution si le CDN la fournit, sinon
+            // l'image d'origine, agrandie avec un filtrage lissé (pas de pixels visibles).
+            val big = size >= 160.dp
+            val hi = remember(url, big) { if (big) ImageUrl.hiRes(url) ?: url else url }
+            var src by remember(hi) { mutableStateOf(hi) }
+            AsyncImage(
+                model = src,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                filterQuality = if (big) FilterQuality.High else FilterQuality.Low,
+                onError = { if (src != url) src = url },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

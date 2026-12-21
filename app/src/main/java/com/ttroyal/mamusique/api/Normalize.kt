@@ -36,13 +36,25 @@ internal object Normalize {
     }
 
     private fun imageOf(o: JsonElement?): String? {
-        val img = first(o, "thumbnail", "image", "cover", "artwork", "picture", "avatar")
-            ?: (o["images"] as? JsonArray)?.firstOrNull()
+        val img = first(
+            o, "image_xl", "cover_xl", "image_large", "cover_large", "thumbnail_large", "cover_big",
+            "artwork_large", "image_big", "thumbnail", "image", "cover", "artwork", "picture", "avatar",
+        ) ?: (o["images"] as? JsonArray ?: o["thumbnails"] as? JsonArray)?.let(::largest)
         return when (img) {
             is JsonPrimitive -> img.content
             is JsonObject -> img["url"].str()
             else -> null
         }
+    }
+
+    /** Plus grande image d'une liste (width/height), sinon la dernière (souvent la plus grande). */
+    private fun largest(list: JsonArray): JsonElement? {
+        fun dim(e: JsonElement): Double {
+            val w = (e["width"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+            val h = (e["height"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+            return w * h
+        }
+        return if (list.any { dim(it) > 0 }) list.maxByOrNull(::dim) else list.lastOrNull()
     }
 
     private fun idOf(o: JsonElement?): String = first(o, "id", "_id").str() ?: ""
