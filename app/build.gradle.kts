@@ -21,6 +21,9 @@ val ghToken: String = localProps.getProperty("gh.token") ?: ""
 // Numéro de build : fourni par GitHub Actions (100 + n° de run), 1 en local.
 val buildNumber: Int = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
 
+// Canal du build : « prod » (branche main) ou « dev » (branche dev). Fourni par GitHub Actions.
+val buildChannel: String = System.getenv("UPDATE_CHANNEL")?.takeIf { it == "dev" } ?: "prod"
+
 android {
     // Le lint « vital » ajoute ~1 min à chaque build release : on le garde pour Android Studio.
     lint { checkReleaseBuilds = false }
@@ -40,6 +43,7 @@ android {
         buildConfigField("String", "SB_CLIENT_ID", "\"$sbClientId\"")
         buildConfigField("String", "GH_TOKEN", "\"$ghToken\"")
         buildConfigField("String", "UPDATE_REPO", "\"TTRoyal/MaMusique\"")
+        buildConfigField("String", "UPDATE_CHANNEL", "\"$buildChannel\"")
     }
 
     // Une seule clé de signature, partagée par Android Studio et GitHub Actions : sans ça,

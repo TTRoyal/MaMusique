@@ -38,9 +38,22 @@ data class UpdateInfo(
     val size: Long,
 )
 
+/** Canal de mises à jour : Prod (branche main, releases build-N) ou Dev (branche dev, android-dev-N). */
+enum class UpdateChannel(val key: String, val label: String, val tagPrefix: String) {
+    PROD("prod", "Prod", "build-"),
+    DEV("dev", "Dev", "android-dev-");
+
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key }
+        val built: UpdateChannel get() = of(BuildConfig.UPDATE_CHANNEL) ?: PROD
+    }
+}
+
 /**
  * Mises à jour depuis les releases GitHub du repo (publiées par le workflow « Build APK »
- * à chaque push). Le repo étant privé, il faut un token GitHub en lecture seule.
+ * à chaque push sur main ou dev). Le repo étant privé, il faut un token GitHub en lecture seule.
+ * Les numéros de build sont communs aux deux canaux : passer de Dev à Prod n'installe que la
+ * prochaine version Prod plus récente (Android refuse de revenir en arrière).
  */
 class Updater(private val context: Context, private val http: OkHttpClient) {
     private val prefs = SecurePrefs(context, "update")
@@ -61,6 +74,18 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
     }
 
     val currentBuild: Int get() = BuildConfig.VERSION_CODE
+
+    /** Canal choisi (menu de l'avatar), sinon celui du build installé. */
+    val channel = MutableStateFlow(UpdateChannel.of(prefs.getString(KEY_CHANNEL)) ?: UpdateChannel.built)
+
+    /** Change de canal : oublie une mise à jour déjà téléchargée et cherche tout de suite. */
+    fun setChannel(c: UpdateChannel) {
+        if (channel.value == c) return
+        prefs.putString(KEY_CHANNEL, c.key)
+        channel.value = c
+        ready.value = null
+        scope.launch { checkAndDownload() }
+    }
 
     /** Mise à jour téléchargée et prête à installer (null s'il n'y en a pas). */
     val ready = MutableStateFlow<Pair<UpdateInfo, File>?>(null)
@@ -101,25 +126,30 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
             return@withContext null
         }
         runCatching {
+            val prefix = channel.value.tagPrefix
             val req = Request.Builder()
-                .url("$api/releases/latest")
+                .url("$api/releases?per_page=100")
                 .header("Accept", "application/vnd.github+json")
                 .header("Authorization", "Bearer $token")
                 .build()
             http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) throw IOException("GitHub ${res.code}")
-                val o = json.parseToJsonElement(res.body.string()) as JsonObject
-                val build = o["tag_name"]?.jsonPrimitive?.content?.removePrefix("build-")?.toIntOrNull() ?: return@use null
-                if (build <= currentBuild) return@use null
-                val asset = (o["assets"] as? JsonArray)?.firstOrNull { el ->
-                    (el as? JsonObject)?.get("name")?.jsonPrimitive?.content?.endsWith(".apk") == true
-                } as? JsonObject ?: return@use null
-                UpdateInfo(
-                    build = build,
-                    notes = o["body"]?.jsonPrimitive?.content.orEmpty().trim(),
-                    assetId = asset["id"]?.jsonPrimitive?.longOrNull ?: return@use null,
-                    size = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L,
-                )
+                val list = json.parseToJsonElement(res.body.string()) as? JsonArray ?: return@use null
+                list.mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    val tag = o["tag_name"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                    if (!tag.startsWith(prefix)) return@mapNotNull null
+                    val build = tag.removePrefix(prefix).toIntOrNull() ?: return@mapNotNull null
+                    val asset = (o["assets"] as? JsonArray)?.firstOrNull { a ->
+                        (a as? JsonObject)?.get("name")?.jsonPrimitive?.content?.endsWith(".apk") == true
+                    } as? JsonObject ?: return@mapNotNull null
+                    UpdateInfo(
+                        build = build,
+                        notes = o["body"]?.jsonPrimitive?.content.orEmpty().trim(),
+                        assetId = asset["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null,
+                        size = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    )
+                }.maxByOrNull { it.build }?.takeIf { it.build > currentBuild }
             }
         }.onFailure { Log.w(TAG, "Vérification des mises à jour impossible", it) }.getOrNull()
     }
@@ -187,6 +217,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
     private companion object {
         const val TAG = "Updater"
         const val KEY_TOKEN = "gh_token"
+        const val KEY_CHANNEL = "channel"
     }
 }
 

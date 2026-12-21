@@ -2,7 +2,8 @@ name: Build APK
 
 on:
   push:
-    branches: [main, "claude/**"]
+    # main = prod (releases build-N, « latest »), dev = développement (pré-releases android-dev-N).
+    branches: [main, dev]
     # L'app PC a son propre workflow (desktop.yml).
     paths-ignore:
       - "desktop/**"
@@ -24,8 +25,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Numéro de build croissant : l'app compare le sien à celui de la dernière release.
-      - name: Numéro de build
-        run: echo "VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+      # Numéro commun aux deux canaux (même compteur de runs) : toujours croissant.
+      - name: Numéro de build et canal
+        run: |
+          echo "VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_NAME" = "main" ]; then echo "UPDATE_CHANNEL=prod" >> "$GITHUB_ENV"; else echo "UPDATE_CHANNEL=dev" >> "$GITHUB_ENV"; fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -47,16 +51,27 @@ jobs:
           name: MaMusique-apk
           path: MaMusique-*.apk
 
-      # Chaque push publie une release : l'app la détecte et propose la mise à jour.
+      # Chaque push publie une release du canal de sa branche : l'app la détecte et propose la mise à jour.
+      # Prod (main) : build-N marquée « latest » (les anciennes versions de l'app lisent releases/latest).
+      # Dev (dev) : android-dev-N en pré-release, jamais « latest ».
       - name: Publier la release
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref_name == 'main' || github.ref_name == 'dev')
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           printf '%s\n\nBranche %s · commit %s' "${COMMIT_MSG:-Mise à jour}" "$GITHUB_REF_NAME" "${GITHUB_SHA::7}" > notes.md
-          gh release create "build-$VERSION_CODE" "MaMusique-$VERSION_CODE.apk" \
-            --target "$GITHUB_SHA" \
-            --title "Build $VERSION_CODE" \
-            --notes-file notes.md \
-            --latest
+          if [ "$UPDATE_CHANNEL" = "prod" ]; then
+            gh release create "build-$VERSION_CODE" "MaMusique-$VERSION_CODE.apk" \
+              --target "$GITHUB_SHA" \
+              --title "Build $VERSION_CODE" \
+              --notes-file notes.md \
+              --latest
+          else
+            gh release create "android-dev-$VERSION_CODE" "MaMusique-$VERSION_CODE.apk" \
+              --target "$GITHUB_SHA" \
+              --title "Android dev $VERSION_CODE" \
+              --notes-file notes.md \
+              --prerelease \
+              --latest=false
+          fi

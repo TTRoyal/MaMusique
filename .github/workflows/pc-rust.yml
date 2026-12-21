@@ -2,7 +2,8 @@ name: Build PC Rust
 
 on:
   push:
-    branches: [main, "claude/**"]
+    # main = prod (releases pc-rust-N), dev = développement (pré-releases pc-dev-N).
+    branches: [main, dev]
     paths:
       - "pc/**"
       - ".github/workflows/pc-rust.yml"
@@ -24,8 +25,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Numéro de build croissant : l'app compare le sien à celui de la dernière release « pc-rust-N ».
-      - name: Numéro de build
-        run: echo "PC_BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+      - name: Numéro de build et canal
+        run: |
+          echo "PC_BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_NAME" = "main" ]; then echo "PC_CHANNEL=prod" >> "$GITHUB_ENV"; else echo "PC_CHANNEL=dev" >> "$GITHUB_ENV"; fi
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -42,16 +45,20 @@ jobs:
           name: MaMusique-PC-exe
           path: MaMusique.exe
 
-      # Release « pc-rust-N » (jamais « latest » : celle-ci reste à l'APK Android).
+      # Release du canal de la branche (jamais « latest » : celle-ci reste à l'APK Android prod).
+      # Prod (main) : pc-rust-N. Dev (dev) : pc-dev-N en pré-release.
       # L'app la détecte, télécharge le nouvel exe et le remplace sans couper la musique.
       - name: Publier la release
+        if: github.ref_name == 'main' || github.ref_name == 'dev'
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           printf '%s\n\nApp PC (Rust) · branche %s · commit %s' "${COMMIT_MSG:-Mise à jour}" "$GITHUB_REF_NAME" "${GITHUB_SHA::7}" > notes.md
-          gh release create "pc-rust-$PC_BUILD" MaMusique.exe \
-            --target "$GITHUB_SHA" \
-            --title "PC Rust $PC_BUILD" \
-            --notes-file notes.md \
-            --latest=false
+          if [ "$PC_CHANNEL" = "prod" ]; then
+            gh release create "pc-rust-$PC_BUILD" MaMusique.exe \
+              --target "$GITHUB_SHA" --title "PC Rust $PC_BUILD" --notes-file notes.md --latest=false
+          else
+            gh release create "pc-dev-$PC_BUILD" MaMusique.exe \
+              --target "$GITHUB_SHA" --title "PC dev $PC_BUILD" --notes-file notes.md --prerelease --latest=false
+          fi

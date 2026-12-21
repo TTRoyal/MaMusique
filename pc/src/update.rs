@@ -1,4 +1,5 @@
-//! Mises à jour automatiques : releases GitHub « pc-rust-N » (asset MaMusique.exe).
+//! Mises à jour automatiques : releases GitHub « pc-rust-N » (prod, branche main) ou
+//! « pc-dev-N » (dev, branche dev) selon le canal choisi, asset MaMusique.exe.
 //! Le nouvel .exe est téléchargé à côté, vérifié, puis remplace l'ancien d'un coup
 //! (à la fermeture, ou tout de suite avec « Redémarrer » qui reprend la lecture).
 //! Si quoi que ce soit échoue, l'ancien .exe reste en place.
@@ -66,6 +67,21 @@ impl Updater {
         }
     }
 
+    /// Change de canal : oublie une mise à jour déjà prête et cherche tout de suite.
+    pub fn set_channel(&self, c: config::Channel) {
+        if config::channel() == c {
+            return;
+        }
+        config::set_channel(c);
+        let mut st = self.state.lock().unwrap();
+        if let State::Ready { file, .. } = &*st {
+            let _ = std::fs::remove_file(file);
+            *st = State::Idle;
+        }
+        drop(st);
+        self.check_now();
+    }
+
     fn set(&self, s: State) {
         *self.state.lock().unwrap() = s;
         if let Some(c) = self.ctx.lock().unwrap().as_ref() {
@@ -95,7 +111,7 @@ impl Updater {
     fn latest(&self, token: &str) -> Result<Option<(u32, u64, u64)>, String> {
         let res = self
             .http
-            .get(format!("https://api.github.com/repos/{}/releases?per_page=40", config::UPDATE_REPO))
+            .get(format!("https://api.github.com/repos/{}/releases?per_page=100", config::UPDATE_REPO))
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "MaMusique")
             .bearer_auth(token)
@@ -109,16 +125,24 @@ impl Updater {
             return Err(format!("GitHub {code}"));
         }
         let list: serde_json::Value = res.json().map_err(|e| e.to_string())?;
+        let channel = config::channel();
+        let prefix = channel.tag_prefix();
         let mut best: Option<(u32, u64, u64)> = None;
         for r in list.as_array().into_iter().flatten() {
-            let Some(build) = r["tag_name"].as_str().and_then(|t| t.strip_prefix(config::TAG_PREFIX)).and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let Some(build) = r["tag_name"].as_str().and_then(|t| t.strip_prefix(prefix)).and_then(|n| n.parse::<u32>().ok()) else { continue };
             let Some(asset) = r["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str() == Some("MaMusique.exe")) else { continue };
             let (Some(id), Some(size)) = (asset["id"].as_u64(), asset["size"].as_u64()) else { continue };
             if best.map(|b| build > b.0).unwrap_or(true) {
                 best = Some((build, id, size));
             }
         }
-        Ok(best.filter(|b| b.0 > config::build_number()))
+        // Même canal que ce build : seulement plus récent. Canal changé : la dernière de
+        // l'autre canal, même si son numéro est plus petit (l'exe se remplace sans contrainte).
+        if channel == config::built_channel() {
+            Ok(best.filter(|b| b.0 > config::build_number()))
+        } else {
+            Ok(best)
+        }
     }
 
     fn download(&self, token: &str, build: u32, asset: u64, size: u64) -> Result<PathBuf, String> {

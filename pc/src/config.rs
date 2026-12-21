@@ -8,7 +8,56 @@ pub const REDIRECT_URI: &str = "com.mamusique.app://callback";
 
 /// Dépôt des releases (mises à jour automatiques).
 pub const UPDATE_REPO: &str = "TTRoyal/MaMusique";
-pub const TAG_PREFIX: &str = "pc-rust-";
+
+/// Canal de mises à jour : « prod » (branche main, releases pc-rust-N)
+/// ou « dev » (branche dev, pré-releases pc-dev-N).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Channel {
+    Prod,
+    Dev,
+}
+
+impl Channel {
+    pub fn tag_prefix(self) -> &'static str {
+        match self {
+            Channel::Prod => "pc-rust-",
+            Channel::Dev => "pc-dev-",
+        }
+    }
+    pub fn key(self) -> &'static str {
+        match self {
+            Channel::Prod => "prod",
+            Channel::Dev => "dev",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Channel::Prod => "Prod",
+            Channel::Dev => "Dev",
+        }
+    }
+    fn parse(s: &str) -> Option<Channel> {
+        match s.trim() {
+            "prod" => Some(Channel::Prod),
+            "dev" => Some(Channel::Dev),
+            _ => None,
+        }
+    }
+}
+
+/// Canal de ce build (CI : variable PC_CHANNEL), prod par défaut.
+pub fn built_channel() -> Channel {
+    option_env!("PC_CHANNEL").and_then(Channel::parse).unwrap_or(Channel::Prod)
+}
+
+/// Canal choisi dans les réglages, sinon celui du build.
+pub fn channel() -> Channel {
+    crate::store::settings().get_str("update_channel").as_deref().and_then(Channel::parse).unwrap_or_else(built_channel)
+}
+
+pub fn set_channel(c: Channel) {
+    crate::store::settings().set("update_channel", c.key());
+}
 
 pub const SCOPES: &[&str] = &[
     "user-read-profile",

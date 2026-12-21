@@ -1,11 +1,7 @@
 name: Build PC
 
+# Ancienne app PC Kotlin (remplacée par pc/ en Rust) : plus lancée automatiquement.
 on:
-  push:
-    branches: [main, "claude/**"]
-    paths:
-      - "desktop/**"
-      - ".github/workflows/desktop.yml"
   workflow_dispatch:
 
 permissions:

@@ -715,11 +715,28 @@ impl App {
                         self.toast("Token enregistré");
                     }
                 });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Canal").font(bold(13.0)));
+                    let current = crate::config::channel();
+                    for c in [crate::config::Channel::Prod, crate::config::Channel::Dev] {
+                        if ui.selectable_label(current == c, c.label()).clicked() && current != c {
+                            self.updater.set_channel(c);
+                            self.toast(format!("Canal {} : recherche de la dernière version", c.label()));
+                        }
+                    }
+                });
+                ui.label(
+                    egui::RichText::new("Prod : versions stables (main). Dev : dernières nouveautés (dev), parfois instables.")
+                        .color(MUTED)
+                        .font(regular(12.0)),
+                );
+                ui.add_space(6.0);
                 if ui.button(format!("{}  Chercher une mise à jour", ph::ARROW_CLOCKWISE)).clicked() {
                     self.updater.check_now();
                 }
                 ui.add_space(12.0);
-                ui.label(egui::RichText::new(format!("MaMusique · build {}", crate::config::build_number())).color(MUTED).font(regular(12.0)));
+                ui.label(egui::RichText::new(format!("MaMusique · build {} · {}", crate::config::build_number(), crate::config::built_channel().label())).color(MUTED).font(regular(12.0)));
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if pill_button(ui, "Fermer", 140.0, true, true).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {

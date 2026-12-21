@@ -169,6 +169,21 @@ fun HomeScreen(
                                 text = { Text("Transitions : " + PlaybackSettings.LABELS[transition]) },
                                 onClick = { transition = PlaybackSettings.cycle(context) },
                             )
+                            val updater = com.ttroyal.mamusique.MaMusiqueApp.instance.updater
+                            val channel by updater.channel.collectAsState()
+                            DropdownMenuItem(
+                                text = { Text("Mises à jour : " + channel.label) },
+                                onClick = {
+                                    val next = if (channel == com.ttroyal.mamusique.update.UpdateChannel.PROD) com.ttroyal.mamusique.update.UpdateChannel.DEV else com.ttroyal.mamusique.update.UpdateChannel.PROD
+                                    updater.setChannel(next)
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        if (next == com.ttroyal.mamusique.update.UpdateChannel.DEV) "Canal Dev : dernières nouveautés, parfois instables"
+                                        else "Canal Prod : la prochaine version stable s'installera",
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                },
+                            )
                             DropdownMenuItem(text = { Text("Se déconnecter") }, onClick = { menu = false; onLogout() })
                         }
                     }
