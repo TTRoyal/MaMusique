@@ -109,6 +109,15 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
     }
     var showQueue by remember { mutableStateOf(false) }
 
+    // Précharge la pochette du titre suivant pour que le fondu se fasse sans attente.
+    LaunchedEffect(state.next?.thumbnail) {
+        val next = state.next?.thumbnail?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val loader = coil3.SingletonImageLoader.get(context)
+        for (u in listOfNotNull(com.ttroyal.mamusique.api.ImageUrl.hiRes(next), next).distinct()) {
+            loader.enqueue(coil3.request.ImageRequest.Builder(context).data(u).memoryCacheKey(u).build())
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -139,7 +148,13 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             // Pochette sur toute la largeur : alignée avec le titre, la barre et les boutons.
-            Artwork(track.thumbnail, minOf(maxWidth, maxHeight), seed = track.id)
+            // Changement de titre : l'ancienne pochette s'efface en fondu pendant que la nouvelle apparaît.
+            val side = minOf(maxWidth, maxHeight)
+            androidx.compose.animation.Crossfade(
+                targetState = track,
+                animationSpec = androidx.compose.animation.core.tween(500),
+                label = "cover",
+            ) { t -> Artwork(t.thumbnail, side, seed = t.id) }
         }
 
         Row(verticalAlignment = Alignment.Bottom) {

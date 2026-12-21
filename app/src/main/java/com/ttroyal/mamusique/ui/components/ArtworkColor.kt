@@ -32,7 +32,13 @@ private val colorCache = ConcurrentHashMap<String, Color>()
  */
 @Composable
 fun rememberArtworkColor(url: String?, fallback: Color = AppColors.Header): State<Color> {
-    var target by remember(url) { mutableStateOf(url?.let { colorCache[it] } ?: fallback) }
+    // La couleur n'est pas remise à zéro au changement d'image : on garde l'ancienne jusqu'à
+    // ce que la nouvelle soit prête, puis on passe de l'une à l'autre en fondu.
+    var target by remember { mutableStateOf(url?.let { colorCache[it] } ?: fallback) }
+    LaunchedEffect(url, fallback) {
+        val cached = url?.let { colorCache[it] }
+        if (cached != null) target = cached else if (url.isNullOrBlank()) target = fallback
+    }
     val context = LocalContext.current
     LaunchedEffect(url) {
         if (url.isNullOrBlank() || colorCache.containsKey(url)) return@LaunchedEffect
@@ -49,7 +55,7 @@ fun rememberArtworkColor(url: String?, fallback: Color = AppColors.Header): Stat
         colorCache[url] = color
         target = color
     }
-    return animateColorAsState(target, tween(400), label = "artworkColor")
+    return animateColorAsState(target, tween(600), label = "artworkColor")
 }
 
 private fun tint(rgb: Int): Color {
