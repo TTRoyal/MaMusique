@@ -253,13 +253,16 @@ private fun ArtistHeader(
         }
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            FollowButton(following, onFollow)
-            Spacer(Modifier.width(6.dp))
+            val canFollow = !com.ttroyal.mamusique.api.ArtistNames.isByName(id)
+            if (canFollow) {
+                FollowButton(following, onFollow)
+                Spacer(Modifier.width(6.dp))
+            }
             var menu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Options", tint = AppColors.OnHeaderMuted) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = AppColors.Surface) {
-                    DropdownMenuItem(
+                    if (canFollow) DropdownMenuItem(
                         text = { Text(if (following == true) "Ne plus suivre" else "Suivre") },
                         onClick = { menu = false; onFollow() },
                     )

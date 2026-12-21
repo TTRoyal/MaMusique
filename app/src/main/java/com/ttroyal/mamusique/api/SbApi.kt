@@ -142,7 +142,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         else AlbumPage(Album(id, track.album ?: track.title, track.artist, track.thumbnail), listOf(track))
     }
 
-    suspend fun artist(id: String): ArtistPage = coroutineScope {
+    suspend fun artist(id: String): ArtistPage = if (ArtistNames.isByName(id)) artistByName(ArtistNames.nameOf(id)) else coroutineScope {
         val e = enc(id)
         val a = async { call("/artists/$e") }
         val top = async { runCatching { call("/artists/$e/top-tracks") }.getOrNull() }
@@ -207,8 +207,29 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         throw ApiException(404, "Artiste introuvable : $name\n\n" + raw.toString().trim().take(6000))
     }
 
+    /**
+     * Page d'un artiste connu seulement par son nom : ses titres d'après la recherche (champ
+     * artist qui le contient), ses albums déduits, et les artistes avec qui il collabore.
+     */
+    suspend fun artistByName(name: String): ArtistPage {
+        val r = search(name, limit = 50)
+        val mine = r.tracks.filter { t -> ArtistNames.split(t.artist).any { ArtistNames.same(it, name) } }
+            .ifEmpty { r.tracks.filter { it.artist.contains(name, ignoreCase = true) } }
+            .distinctBy { it.title.lowercase() }
+        val albums = (r.albums.filter { a -> a.artist?.let { ArtistNames.split(it).any { n -> ArtistNames.same(n, name) } } == true } +
+            mine.filter { !it.albumId.isNullOrBlank() && !it.album.isNullOrBlank() }
+                .map { Album(it.albumId!!, it.album!!, name, it.thumbnail) })
+            .distinctBy { it.id }
+        val related = mine.flatMap { ArtistNames.split(it.artist) }
+            .filter { !ArtistNames.same(it, name) }
+            .distinctBy { it.lowercase() }
+            .take(12)
+            .map { Artist(ArtistNames.id(it), it) }
+        return ArtistPage(Artist(ArtistNames.id(name), name), mine.take(10), albums, related)
+    }
+
     /** L'artiste est-il suivi ? (`GET /me/following/contains`, sinon la liste des suivis). */
-    suspend fun isFollowing(id: String): Boolean =
+    suspend fun isFollowing(id: String): Boolean = if (ArtistNames.isByName(id)) false else
         runCatching { N.booleans(call("/me/following/contains?type=artist&ids=${enc(id)}"), listOf(id)).firstOrNull() }
             .getOrNull() ?: followedArtists().any { it.id == id }
 

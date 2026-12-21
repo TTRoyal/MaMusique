@@ -40,3 +40,22 @@ data class ArtistPage(
     val related: List<Artist> = emptyList(),
 )
 data class PlaylistPage(val playlist: Playlist, val tracks: List<Track>)
+
+/**
+ * SB'Music ne donne pas d'identifiant d'artiste avec les titres : la page d'un artiste
+ * peut alors être construite à partir de son nom (id « name:<nom> »).
+ */
+object ArtistNames {
+    const val PREFIX = "name:"
+    fun id(name: String) = PREFIX + name.trim()
+    fun isByName(id: String) = id.startsWith(PREFIX)
+    fun nameOf(id: String) = id.removePrefix(PREFIX)
+
+    /** « Tiësto & Tate McRae », « A feat. B », « A, B » → les artistes séparés. */
+    fun split(artist: String): List<String> =
+        artist.split(Regex("\\s*(,|&|\\bfeat\\.?|\\bft\\.?|\\bx\\b|\\bwith\\b|\\bet\\b)\\s*", RegexOption.IGNORE_CASE))
+            .map { it.trim() }.filter { it.isNotBlank() }.ifEmpty { listOf(artist.trim()) }
+
+    fun same(a: String, b: String) = a.trim().equals(b.trim(), ignoreCase = true)
+}
+
