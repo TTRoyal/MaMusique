@@ -601,7 +601,8 @@ impl App {
         ui.painter().rect_filled(rect, CornerRadius::ZERO, WINDOW);
         let panel = rect.shrink(GAP);
         ui.painter().rect_filled(panel, CornerRadius::same(24), tint);
-        let hover_bg = |r: &egui::Response| if r.hovered() { mix(MINI, TEXT, 0.08) } else { MINI };
+        // Boutons sans fond (voile blanc au survol) : ils vont avec n'importe quelle teinte de pochette.
+        let hover_bg = |r: &egui::Response| if r.hovered() { Color32::from_white_alpha(28) } else { Color32::TRANSPARENT };
 
         // Barre du haut : réduire, « Lecture depuis », options.
         let top = panel.top() + 24.0;
@@ -645,13 +646,15 @@ impl App {
             }
             let v = pl.volume();
             sr.widget_info(|| egui::WidgetInfo::slider(true, (v * 100.0).round() as f64, "Volume"));
-            let tr = Rect::from_min_size(pos2(slider.left() + 8.0, slider.center().y - 3.0), vec2(slider.width() - 16.0, 6.0));
-            ui.painter().rect_filled(tr, CornerRadius::same(3), TRACK);
+            // Curseur fin : piste blanche translucide, partie remplie blanche, rond seulement au survol.
+            let tr = Rect::from_min_size(pos2(slider.left() + 8.0, slider.center().y - 2.0), vec2(slider.width() - 16.0, 4.0));
+            ui.painter().rect_filled(tr, CornerRadius::same(2), Color32::from_white_alpha(56));
             let kx = tr.left() + tr.width() * v;
-            ui.painter().rect_filled(Rect::from_min_max(tr.min, pos2(kx, tr.bottom())), CornerRadius::same(3), ACCENT);
+            ui.painter().rect_filled(Rect::from_min_max(tr.min, pos2(kx, tr.bottom())), CornerRadius::same(2), TEXT);
             let grow = ui.ctx().animate_bool_with_time(ui.id().with("fp_vol_k"), sr.hovered() || sr.dragged(), 0.12);
-            let rad = 7.0 + 2.0 * grow;
-            ui.painter().circle(pos2(kx, tr.center().y), rad, HEADER, egui::Stroke::new(2.5, TEXT));
+            if grow > 0.0 {
+                ui.painter().circle_filled(pos2(kx, tr.center().y), 6.0 * grow, TEXT);
+            }
             if sr.hovered() || sr.dragged() {
                 ui.painter().text(pos2(kx, slider.bottom() + 4.0), Align2::CENTER_TOP, format!("{} %", (v * 100.0).round()), semibold(12.0), ON_HEADER_MUTED);
             }
@@ -784,14 +787,14 @@ impl App {
         let px = zone.left() + zone.width() * frac;
         wave_progress(ui, zone.left(), px, base_y, pl.is_playing());
         let track = Rect::from_min_size(pos2(zone.left(), base_y - 3.0), vec2(zone.width(), 6.0));
-        ui.painter().rect_filled(track, CornerRadius::same(3), TRACK);
+        ui.painter().rect_filled(track, CornerRadius::same(3), Color32::from_white_alpha(56));
         ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(px, track.bottom())), CornerRadius::same(3), ACCENT);
         let grow = ui.ctx().animate_bool_with_time(ui.id().with("fp_thumb"), br.dragged() || br.is_pointer_button_down_on(), 0.12);
         // Pouce : 18 px (22 px pendant le glisser), contour 2,5 px ; zone de clic inchangée.
         let rad = 9.0 + 2.0 * grow;
         let thumb = Rect::from_center_size(pos2(px, base_y), Vec2s::sq(rad * 2.0));
         ui.painter().add(egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(102) }.as_shape(thumb, CornerRadius::same(rad as u8)));
-        ui.painter().circle(thumb.center(), rad - 1.25, HEADER, egui::Stroke::new(2.5, TEXT));
+        ui.painter().circle(thumb.center(), rad - 1.25, tint, egui::Stroke::new(2.5, TEXT));
         if br.has_focus() {
             ui.painter().rect_stroke(hit.expand(2.0), CornerRadius::same(12), egui::Stroke::new(2.0, ACCENT), egui::StrokeKind::Outside);
         }
@@ -887,7 +890,7 @@ impl App {
                         continue;
                     }
                     if resp.hovered() {
-                        ui.painter().rect_filled(row, CornerRadius::same(14), MINI);
+                        ui.painter().rect_filled(row, CornerRadius::same(14), Color32::from_white_alpha(16));
                     }
                     let a = Rect::from_min_size(pos2(row.left() + 6.0, row.top() + 7.0), Vec2s::sq(40.0));
                     artwork_at(ui, &self.images, a, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 10.0, false, ph::MUSIC_NOTES);
