@@ -8,6 +8,7 @@
 use super::algo::{End, Listen};
 use crate::api::models::Track;
 use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -84,19 +85,113 @@ fn listen_json(l: &Listen) -> Value {
         "played": r(l.played), "duration": r(l.duration), "end": end })
 }
 
+fn outbox() -> PathBuf {
+    crate::store::data_dir().join("outbox.jsonl")
+}
+
+fn lines(p: &PathBuf) -> Vec<String> {
+    std::fs::read_to_string(p).unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect()
+}
+
+fn add(p: &PathBuf, lines: &[String]) -> std::io::Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    std::fs::OpenOptions::new().create(true).append(true).open(p)?.write_all((lines.join("\n") + "\n").as_bytes())
+}
+
+fn replace(p: &PathBuf, lines: &[String]) -> std::io::Result<()> {
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, lines.iter().map(|l| format!("{l}\n")).collect::<String>())?;
+    std::fs::rename(tmp, p)
+}
+
+/// Premier lancement avec la synchro : tout ce qui est déjà noté est à envoyer, ainsi que les
+/// « Je n'aime pas » d'avant le journal (sans date : `at` vaut 1, un choix plus récent gagne).
+fn prepare_outbox() {
+    if outbox().exists() {
+        return;
+    }
+    let mut all = lines(&file());
+    let s = parse(all.iter().map(String::as_str));
+    let old: Vec<String> = crate::api::disliked()
+        .into_iter()
+        .filter(|id| !s.disliked.iter().any(|t| t.id == *id))
+        .map(|id| {
+            let t = s.listens.iter().map(|l| &l.track).find(|t| t.id == id).cloned().unwrap_or(Track { id, ..Default::default() });
+            dislike_json(&t, true, 1).to_string()
+        })
+        .collect();
+    let _ = add(&file(), &old);
+    all.extend(old);
+    let _ = replace(&outbox(), &all);
+}
+
+/// Ajoute au journal et à ce qui reste à envoyer au serveur.
 fn append(v: Value) {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file()) {
-        let _ = f.write_all(format!("{v}\n").as_bytes());
+    prepare_outbox();
+    let l = [v.to_string()];
+    let _ = add(&file(), &l);
+    let _ = add(&outbox(), &l);
+}
+
+/// Les plus anciens événements pas encore envoyés.
+pub fn pending(max: usize) -> Vec<String> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    prepare_outbox();
+    lines(&outbox()).into_iter().take(max).collect()
+}
+
+/// Les `sent` premiers événements en attente sont arrivés au serveur ; `received` vient de lui.
+/// Rend les titres dont le « Je n'aime pas » a pu changer, avec leur état actuel.
+pub fn commit(sent: usize, received: &[Value]) -> std::io::Result<Vec<(String, bool)>> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let uid = |v: &Value| v.get("uid").and_then(Value::as_str).map(str::to_string);
+    let mut all = lines(&file());
+    let mut known: HashSet<String> = all.iter().filter_map(|l| serde_json::from_str(l).ok()).filter_map(|v: Value| uid(&v)).collect();
+    let fresh: Vec<&Value> = received.iter().filter(|v| uid(v).is_some_and(|u| known.insert(u))).collect();
+    let new: Vec<String> = fresh.iter().map(|v| v.to_string()).collect();
+    add(&file(), &new)?;
+    all.extend(new);
+    let states = dislike_states(all.iter().map(String::as_str));
+    let changed = fresh
+        .iter()
+        .filter(|v| v.get("type").and_then(Value::as_str) == Some("dislike"))
+        .filter_map(|v| v.get("track").and_then(track_from))
+        .filter_map(|t| states.get(&t.id).map(|s| (t.id, s.1)))
+        .collect();
+    if sent > 0 {
+        replace(&outbox(), &lines(&outbox())[sent..])?;
     }
+    Ok(changed)
+}
+
+/// Pour chaque titre, le « Je n'aime pas » le plus récent : (date, actif, titre).
+fn dislike_states<'a>(lines: impl Iterator<Item = &'a str>) -> HashMap<String, (i64, bool, Track)> {
+    let mut m: HashMap<String, (i64, bool, Track)> = HashMap::new();
+    for o in lines.filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|o| o.get("type").and_then(Value::as_str) == Some("dislike")) {
+        let Some(t) = o.get("track").and_then(track_from) else { continue };
+        let at = o.get("at").and_then(Value::as_i64).unwrap_or(0);
+        if m.get(&t.id).is_none_or(|s| s.0 <= at) {
+            m.insert(t.id.clone(), (at, o.get("on").and_then(Value::as_bool) == Some(true), t));
+        }
+    }
+    m
 }
 
 pub fn listen(l: &Listen) {
     append(listen_json(l));
+    super::sync::wake();
+}
+
+fn dislike_json(t: &Track, on: bool, at: i64) -> Value {
+    json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "dislike", "at": at, "track": track_json(t), "on": on })
 }
 
 pub fn dislike(t: &Track, on: bool) {
-    append(json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "dislike", "at": now_ms(), "track": track_json(t), "on": on }));
+    append(dislike_json(t, on, now_ms()));
+    super::sync::wake();
 }
 
 #[derive(Default)]
@@ -105,45 +200,38 @@ pub struct Snapshot {
     pub disliked: Vec<Track>,
 }
 
-fn parse<'a>(lines: impl Iterator<Item = &'a str>) -> Snapshot {
-    let mut s = Snapshot::default();
-    for line in lines {
-        let Ok(o) = serde_json::from_str::<Value>(line) else { continue };
-        let Some(track) = o.get("track").and_then(track_from) else { continue };
-        let num = |k: &str| o.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-        match o.get("type").and_then(Value::as_str) {
-            Some("listen") => {
-                let end = match o.get("end").and_then(Value::as_str) {
-                    Some("done") => End::Done,
-                    Some("skip") => End::Skip,
-                    _ => End::Stop,
-                };
-                s.listens.push(Listen { track, at: o.get("at").and_then(Value::as_i64).unwrap_or(0), played: num("played"), duration: num("duration"), end });
-            }
-            Some("dislike") => {
-                s.disliked.retain(|t| t.id != track.id);
-                if o.get("on").and_then(Value::as_bool) == Some(true) {
-                    s.disliked.push(track);
-                }
-            }
-            _ => {}
-        }
-    }
-    s
+fn parse<'a>(lines: impl Iterator<Item = &'a str> + Clone) -> Snapshot {
+    let listens = lines
+        .clone()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|o| o.get("type").and_then(Value::as_str) == Some("listen"))
+        .filter_map(|o| {
+            let num = |k: &str| o.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            let end = match o.get("end").and_then(Value::as_str) {
+                Some("done") => End::Done,
+                Some("skip") => End::Skip,
+                _ => End::Stop,
+            };
+            Some(Listen { track: o.get("track").and_then(track_from)?, at: o.get("at").and_then(Value::as_i64).unwrap_or(0), played: num("played"), duration: num("duration"), end })
+        })
+        .collect();
+    Snapshot { listens, disliked: dislike_states(lines).into_values().filter(|s| s.1).map(|s| s.2).collect() }
 }
 
 pub fn read() -> Snapshot {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let text = std::fs::read_to_string(file()).unwrap_or_default();
-    let mut lines: Vec<&str> = text.lines().collect();
-    if lines.len() > MAX {
-        lines.drain(..lines.len() - KEEP);
-        let tmp = file().with_extension("tmp");
-        if std::fs::write(&tmp, lines.join("\n") + "\n").is_ok() {
-            let _ = std::fs::rename(tmp, file());
-        }
+    let mut all = lines(&file());
+    if all.len() > MAX {
+        // On garde tous les « Je n'aime pas » et les écoutes les plus récentes (l'autre appareil
+        // peut en envoyer d'anciennes : l'ordre des lignes ne suffit pas).
+        let at = |l: &String| serde_json::from_str::<Value>(l).ok().filter(|o| o.get("type").and_then(Value::as_str) == Some("listen")).map(|o| o.get("at").and_then(Value::as_i64).unwrap_or(0));
+        let mut dates: Vec<i64> = all.iter().filter_map(at).collect();
+        dates.sort_unstable();
+        let from = dates[dates.len().saturating_sub(KEEP)..].first().copied().unwrap_or(0);
+        all.retain(|l| at(l).is_none_or(|a| a >= from));
+        let _ = replace(&file(), &all);
     }
-    parse(lines.into_iter())
+    parse(all.iter().map(String::as_str))
 }
 
 #[cfg(test)]
@@ -161,5 +249,10 @@ mod tests {
         assert_eq!((&s.listens[0].track, s.listens[0].at, s.listens[0].played, s.listens[0].end), (&t, l.at, 12.3, End::Skip));
         assert_eq!(s.disliked[0].id, "2");
         assert_eq!(uid().len(), 36);
+        // Le choix le plus récent gagne, quel que soit l'ordre d'arrivée.
+        let off = android.replace("\"at\":5", "\"at\":4").replace("true", "false");
+        assert_eq!(parse(format!("{android}\n{off}").lines()).disliked.len(), 1);
+        let off = off.replace("\"at\":4", "\"at\":6");
+        assert_eq!(parse(format!("{off}\n{android}").lines()).disliked.len(), 0);
     }
 }

@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 pub const BASE: &str = "https://mamusique.dev.tweastly.com";
-const TOKEN: &str = "server_token";
+/// Le même que la synchro (reco/sync.rs) : le serveur n'en garde qu'un par appareil, une nouvelle
+/// connexion annule le précédent.
+const TOKEN: &str = "server";
 
 /// Requête JSON. Une réponse d'erreur donne (statut, message) ; statut 0 = pas de réseau.
 pub fn send(api: &Api, method: reqwest::Method, path: &str, token: Option<&str>, body: Option<&Value>, timeout: Duration) -> Result<Value, (u16, String)> {

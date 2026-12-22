@@ -151,6 +151,7 @@ fn main() {
     if auth.require_current_scopes() {
         eprintln!("autorisations changées : reconnexion");
     }
+    reco::sync::start(client.clone(), auth.clone());
     let player = player::Player::new(api.clone(), resume);
     let images = Arc::new(images::Images::new(client.clone()));
     let updater = update::Updater::new(client);
