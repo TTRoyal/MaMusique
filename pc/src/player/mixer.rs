@@ -222,15 +222,18 @@ impl Player {
             return self.cancel_mix();
         }
         let pos = self.engine.position();
-        if pos >= p.start - 0.02 {
+        // On arme le départ un peu avant : le rendu audio le déclenche à l'échantillon près.
+        if pos >= p.start - 0.5 {
             if !self.engine.aux_ready() {
                 if pos > p.start + 2.0 {
                     self.cancel_mix();
                 }
                 return;
             }
-            self.engine.aux_start();
-            self.mix.lock().unwrap().phase = Phase::Mix;
+            self.engine.aux_start_at(p.start);
+            if pos >= p.start {
+                self.mix.lock().unwrap().phase = Phase::Mix;
+            }
         }
     }
 
@@ -265,8 +268,9 @@ impl Player {
 
     /// Garde les temps du titre suivant alignés sur ceux du titre en cours.
     fn sync_beats(&self, p: &Plan, speed: f64) -> f64 {
-        let (Some(a), Some(b), Some(aux_pos)) = (p.a, p.b, self.engine.aux_position()) else { return speed };
-        let main_beat = (self.engine.position() - a.offset()) / a.period();
+        let (main_pos, aux_pos) = self.engine.positions();
+        let (Some(a), Some(b), Some(aux_pos)) = (p.a, p.b, aux_pos) else { return speed };
+        let main_beat = (main_pos - a.offset()) / a.period();
         let aux_beat = (aux_pos - b.offset()) / b.period();
         let mut err = (aux_beat - aux_beat.floor()) - (main_beat - main_beat.floor());
         if err > 0.5 {
@@ -276,11 +280,12 @@ impl Player {
             err += 1.0;
         }
         // err > 0 : le titre suivant est en avance, on le ralentit un peu.
-        let target = (p.rate * (1.0 - 0.06 * err)).clamp(p.rate - 0.04, p.rate + 0.04);
+        // Correction douce et bornée (±1,5 %) : avant, la vitesse sautait par paliers jusqu'à ±4 %
+        // et faisait « tanguer » le son ; près d'un demi-temps d'écart, on ne corrige pas (sens incertain).
+        let err = if err.abs() > 0.4 { 0.0 } else { err };
+        let target = (p.rate * (1.0 - 0.03 * err)).clamp(p.rate * 0.985, p.rate * 1.015);
         let mut m = self.mix.lock().unwrap();
-        if (target - m.speed).abs() > 0.002 {
-            m.speed = target;
-        }
+        m.speed += (target - m.speed) * 0.15;
         m.speed
     }
 
