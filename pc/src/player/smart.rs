@@ -144,5 +144,6 @@ mod tests {
         let next: Vec<&str> = q.up_next().iter().map(|(_, t)| t.id.as_str()).collect();
         assert_eq!(next, ["b", "n"]);
         assert_eq!(q.current().unwrap().id, "x");
+        assert_eq!(q.before_auto(), 3);
     }
 }

@@ -47,6 +47,11 @@ impl Queue {
     pub fn up_next(&self) -> Vec<(usize, &Track)> {
         self.order.iter().enumerate().skip(self.pos + 1).filter_map(|(p, i)| self.tracks.get(*i).map(|t| (p, t))).collect()
     }
+    /// Où placer dans `order` un titre choisi par toi : à la fin, mais avant la suite automatique.
+    pub fn before_auto(&self) -> usize {
+        let n = self.order.len();
+        (self.pos + 1..n).find(|p| self.tracks.get(self.order[*p]).is_some_and(|t| self.auto.contains(&t.id))).unwrap_or(n)
+    }
     /// Ajoute une suite automatique. `replace` : à la place de celle qui restait à jouer.
     fn append_auto(&mut self, tracks: Vec<Track>, replace: bool) {
         if replace {
@@ -227,7 +232,8 @@ impl Player {
         }
         q.tracks.push(t);
         let idx = q.tracks.len() - 1;
-        q.order.push(idx);
+        let at = q.before_auto();
+        q.order.insert(at, idx);
         drop(q);
         self.save(true);
     }
