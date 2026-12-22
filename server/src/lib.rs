@@ -3,7 +3,9 @@
 //! les recommandations et la lecture restent dans les apps.
 
 mod auth;
+mod cover;
 mod error;
+mod mix;
 mod party;
 mod player;
 mod sync;
@@ -17,7 +19,7 @@ use error::Error;
 use std::{sync::Arc, time::Duration};
 use tokio_postgres::NoTls;
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_init.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_init.sql"), include_str!("../migrations/002_mixes.sql"), include_str!("../migrations/003_covers.sql")];
 
 pub struct Config {
     pub database_url: String,
@@ -64,6 +66,8 @@ pub async fn router(cfg: Config) -> Result<Router, BoxError> {
         .route("/health", get(health))
         .route("/v1/session", post(auth::login).delete(auth::logout))
         .route("/v1/sync", post(sync::sync))
+        .route("/v1/mix/{day}", get(mix::read).put(mix::publish))
+        .route("/v1/playlists/{id}/cover", get(cover::read).put(cover::publish).delete(cover::remove))
         .route("/v1/player", get(player::poll).post(player::publish))
         .route("/v1/player/cmd", post(player::command))
         .merge(party::router())

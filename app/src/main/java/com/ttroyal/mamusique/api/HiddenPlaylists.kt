@@ -17,6 +17,13 @@ object HiddenPlaylists {
     fun ids(): Set<String> = if (::prefs.isInitialized) prefs.getStringSet("ids", emptySet()).orEmpty() else emptySet()
 
     fun hide(id: String) {
-        prefs.edit().putStringSet("ids", ids() + id).apply()
+        com.ttroyal.mamusique.reco.EventLog.hide(id)
+        receive(id, true)
+    }
+
+    /** Choix fait sur l'autre appareil (déjà dans le journal). */
+    @Synchronized
+    fun receive(id: String, hidden: Boolean) {
+        prefs.edit().putStringSet("ids", if (hidden) ids() + id else ids() - id).apply()
     }
 }

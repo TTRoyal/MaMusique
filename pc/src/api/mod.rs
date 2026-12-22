@@ -351,6 +351,7 @@ impl Api {
     pub fn set_following(&self, id: &str, on: bool) -> R<()> {
         if let Some(name) = id.strip_prefix("name:") {
             set_followed_name(name, None, on);
+            crate::reco::log::follow(name, on);
             return Ok(());
         }
         let method = if on { "PUT" } else { "DELETE" };
@@ -636,7 +637,8 @@ impl Api {
         if !deleted {
             let _ = self.call(&format!("/playlists/{e}/tracks"), "PUT", Some(&serde_json::json!({ "ids": [] })));
         }
-        hide_playlist(id);
+        hide_playlist(id, true);
+        crate::reco::log::hide(id);
         Ok(deleted)
     }
 
@@ -755,9 +757,14 @@ pub fn hidden_playlists() -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn hide_playlist(id: &str) {
+/// Évite que la synchro et l'interface s'écrasent en modifiant ces listes au même moment.
+static LISTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub fn hide_playlist(id: &str, on: bool) {
+    let _g = LISTS.lock().unwrap_or_else(|e| e.into_inner());
     let mut list = hidden_playlists();
-    if !list.iter().any(|x| x == id) {
+    list.retain(|x| x != id);
+    if on {
         list.push(id.to_string());
     }
     crate::store::settings().set("hidden_playlists", list);
@@ -783,6 +790,7 @@ pub fn followed_names() -> Vec<Artist> {
 }
 
 pub fn set_followed_name(name: &str, image: Option<&str>, on: bool) {
+    let _g = LISTS.lock().unwrap_or_else(|e| e.into_inner());
     let name = &clean_artist_name(name);
     let mut list = followed_names();
     let key = name.trim().to_lowercase();
