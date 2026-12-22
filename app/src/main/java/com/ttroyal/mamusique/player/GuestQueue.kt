@@ -96,6 +96,23 @@ internal fun ExoPlayer.removeFromQueue(at: Int, id: String, committed: Boolean):
     return true
 }
 
+/**
+ * Lecture lancée depuis une page pendant une soirée : [tracks]`[index]` joue tout de suite, les
+ * titres choisis restent, et la suite de [tracks] remplace les suggestions.
+ */
+internal fun ExoPlayer.playInParty(tracks: List<Track>, index: Int) {
+    val chosen = tracks.getOrNull(index) ?: return
+    val at = if (mediaItemCount == 0) 0 else currentMediaItemIndex + 1
+    val known = hashSetOf(chosen.id)
+    val gone = (at until mediaItemCount).filterNot { i -> getMediaItemAt(i).let { !it.isAuto && known.add(it.mediaId) } }
+    gone.sortedDescending().forEach(::removeMediaItem)
+    addMediaItem(at, chosen.toMediaItem())
+    addMediaItems(tracks.drop(index + 1).take(100).filter { known.add(it.id) }.map { it.toMediaItem(auto = true) })
+    seekTo(at, 0L)
+    prepare()
+    play()
+}
+
 /** Retire tous ces titres à venir (invité retiré de la soirée). */
 internal fun ExoPlayer.removeUpcoming(ids: Set<String>, committed: Boolean) {
     val order = playOrder()

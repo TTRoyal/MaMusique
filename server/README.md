@@ -145,7 +145,7 @@ si l'appareil est hors ligne) :
 - `take` avec `state` : jouer cet état ici (« Envoyer vers… »).
 - Soirée : `state.party` = `{code, token, path, hop, host, since, control, guests, people, by, filling, offline,
   error}`, avec `by` = `{idTitre: [invité, prénom]}` et `since` en ms depuis 1970. Commandes, avec `code` :
-  `party_play` (`tracks`, `index`, `label`), `party_next` et `party_add` (`tracks`), `party_jump` et
+  `party_play` (`tracks`, `index` : ce titre tout de suite, la suite après les titres choisis), `party_next` et `party_add` (`tracks`), `party_jump` et
   `party_remove` (`id`), `party_move` (`id`, `before` = id du titre suivant, absent : à la fin), `party_guest`
   (`guest`, `control`, `blocked`), `party_control` (`value`), `party_fill`, `party_end`.
 - Reprendre une soirée : charger `state`, publier avec le même `code` et `hop` + 1. L'appareil qui voit un

@@ -120,8 +120,9 @@ impl App {
                 // Une commande est limitée en taille : les titres autour de celui choisi.
                 let from = index.saturating_sub(10).min(tracks.len());
                 let near: Vec<Value> = tracks[from..].iter().take(100).map(track_json).collect();
-                devices.send_party(&d, json!({ "action": "party_play", "tracks": near, "index": index - from, "label": label }));
+                devices.send_party(&d, json!({ "action": "party_play", "tracks": near, "index": index - from }));
             }
+            None if crate::party::active() => player.play_in_party(tracks, index),
             None => player.play_queue(tracks, index, label),
         }
     }

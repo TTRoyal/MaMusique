@@ -120,7 +120,7 @@ class PlayerConnection(context: Context) {
 
     fun playQueue(list: List<Track>, startIndex: Int = 0, source: String? = null, shuffle: Boolean = false) {
         val party = MaMusiqueApp.instance.party
-        if (if (shuffle) party.play(list.shuffled(), 0, source) else party.play(list, startIndex, source)) return
+        if (if (shuffle) party.play(list.shuffled(), 0) else party.play(list, startIndex)) return
         tracks = list
         val start = if (shuffle && list.isNotEmpty()) list.indices.random() else startIndex
         _state.value = _state.value.copy(queue = list, index = start, error = null, source = source)

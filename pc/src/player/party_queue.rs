@@ -50,6 +50,32 @@ impl Queue {
         at - self.pos
     }
 
+    /// `tracks[index]` devient le titre en cours ; les titres choisis restent, et la suite de
+    /// `tracks` remplace les suggestions.
+    fn play_over(&mut self, mut tracks: Vec<Track>, index: usize) {
+        let rest = tracks.split_off(index + 1);
+        let Some(chosen) = tracks.pop() else { return };
+        let at = if self.current().is_some() { self.pos + 1 } else { 0 };
+        let mut known = HashSet::from([chosen.id.clone()]);
+        let next = self.order.split_off(at.min(self.order.len()));
+        self.auto.remove(&chosen.id);
+        self.order.push(self.tracks.len());
+        self.tracks.push(chosen);
+        for i in next {
+            if self.tracks.get(i).is_some_and(|t| !self.auto.contains(&t.id) && known.insert(t.id.clone())) {
+                self.order.push(i);
+            }
+        }
+        for t in rest.into_iter().take(100) {
+            if known.insert(t.id.clone()) {
+                self.auto.insert(t.id.clone());
+                self.order.push(self.tracks.len());
+                self.tracks.push(t);
+            }
+        }
+        self.pos = at;
+    }
+
     /// Première position de `order` qu'on peut encore changer.
     fn first_free(&self, committed: bool) -> usize {
         (self.pos + 1 + usize::from(committed && self.pos + 1 < self.order.len())).min(self.order.len())
@@ -174,6 +200,16 @@ impl Player {
         }
     }
 
+    /// Lecture lancée depuis une page pendant une soirée : tout de suite, sans perdre les titres des invités.
+    pub fn play_in_party(self: &Arc<Self>, tracks: Vec<Track>, index: usize) {
+        if index >= tracks.len() {
+            return;
+        }
+        self.end_listen(End::Stop);
+        self.queue.lock().unwrap().play_over(tracks, index);
+        self.load_current(0.0, true);
+    }
+
     /// Reprend la soirée d'un autre de tes appareils, après `begin_party` ; `tracks` est dans l'ordre de lecture.
     pub fn join_party(self: &Arc<Self>, tracks: Vec<Track>, index: usize, position: f64, playing: bool, auto: HashSet<String>) {
         {
@@ -289,6 +325,21 @@ mod tests {
         // Remontée parmi les titres choisis, elle en devient un.
         assert!(q.shift(5, 2, "s3", false));
         assert!(!q.auto.contains("s3") && q.auto.contains("s1"));
+    }
+
+    #[test]
+    fn playing_from_a_page_keeps_the_guests_titles() {
+        let mut q = queue(&["a", "g1", "g2"]);
+        q.append_auto(vec![t("s1")], false);
+        q.play_over(vec![t("p1"), t("p2"), t("g2"), t("p3")], 1);
+        assert_eq!((q.current().unwrap().id.as_str(), next(&q)), ("p2", vec!["g1", "g2", "p3"]));
+        assert!(q.auto.contains("p3") && !q.auto.contains("g2"));
+        // Un titre d'invité lancé tout de suite n'est pas rejoué ensuite.
+        q.play_over(vec![t("g2")], 0);
+        assert_eq!((q.current().unwrap().id.as_str(), next(&q)), ("g2", vec!["g1"]));
+        let mut empty = Queue::default();
+        empty.play_over(vec![t("a"), t("b")], 0);
+        assert_eq!((empty.current().unwrap().id.as_str(), next(&empty)), ("a", vec!["b"]));
     }
 
     #[test]

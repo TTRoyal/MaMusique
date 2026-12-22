@@ -19,6 +19,7 @@ import com.ttroyal.mamusique.player.endParty
 import com.ttroyal.mamusique.player.joinParty
 import com.ttroyal.mamusique.player.leaveParty
 import com.ttroyal.mamusique.player.moveInQueue
+import com.ttroyal.mamusique.player.playInParty
 import com.ttroyal.mamusique.player.playOrder
 import com.ttroyal.mamusique.player.removeFromQueue
 import com.ttroyal.mamusique.player.removeUpcoming
@@ -299,11 +300,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
             "party_control" -> setControl(c.optBoolean("value", true))
             "party_fill" -> fill()
             "party_end" -> stop()
-            "party_play" -> if (tracks.isNotEmpty()) {
-                p.setMediaItems(tracks.map { it.toMediaItem() }, c.optInt("index").coerceIn(tracks.indices), 0L)
-                p.prepare()
-                p.play()
-            }
+            "party_play" -> p.playInParty(tracks, c.optInt("index"))
             "party_next" -> tracks.forEach { t ->
                 if (p.mediaItemCount == 0) p.addFromGuest(t, emptySet(), committed = false)
                 else p.addMediaItem((p.currentMediaItemIndex + 1).coerceAtMost(p.mediaItemCount), t.toMediaItem())
@@ -312,13 +309,18 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         }
     }
 
-    /** Lecture lancée depuis une page : va dans la soirée si elle joue sur un autre appareil. Faux : à jouer ici. */
-    fun play(tracks: List<Track>, index: Int, source: String?): Boolean {
+    /** Lecture lancée depuis une page : va dans la soirée, ici ou sur l'autre appareil. Faux : pas de soirée. */
+    fun play(tracks: List<Track>, index: Int): Boolean {
+        val p = player
+        if (active && p != null) {
+            p.playInParty(tracks, index)
+            return true
+        }
         if (!elsewhere || tracks.isEmpty()) return false
         // Une commande est limitée en taille : les titres autour de celui choisi.
         val from = (index - 10).coerceAtLeast(0)
         return command("party_play") {
-            put("tracks", JSONArray(tracks.drop(from).take(100).map { it.toJson() })).put("index", index - from).put("label", source.orEmpty())
+            put("tracks", JSONArray(tracks.drop(from).take(100).map { it.toJson() })).put("index", index - from)
         }
     }
 

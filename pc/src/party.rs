@@ -343,7 +343,7 @@ impl Party {
             "party_control" => self.set_control(c["value"] != false),
             "party_fill" => self.fill(),
             "party_end" => self.stop(),
-            "party_play" => self.player.play_queue(tracks(), c["index"].as_u64().unwrap_or(0) as usize, c["label"].as_str().unwrap_or("")),
+            "party_play" => self.player.play_in_party(tracks(), c["index"].as_u64().unwrap_or(0) as usize),
             "party_next" => tracks().into_iter().for_each(|t| self.player.play_next(t)),
             "party_add" => tracks().into_iter().for_each(|t| self.player.enqueue(t)),
             _ => {}
