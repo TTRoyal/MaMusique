@@ -1,0 +1,181 @@
+//! Tests de bout en bout sur un vrai PostgreSQL : TEST_DATABASE_URL doit pointer sur un serveur
+//! où l'on peut créer des bases (une base neuve par test).
+
+use axum::{http::HeaderMap, routing::get, Json, Router};
+use mamusique_server::{router, Config};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+async fn serve(app: Router) -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    url
+}
+
+/// Faux SB'Music : le jeton « jeton-X » appartient au compte X.
+async fn fake_sb() -> String {
+    serve(Router::new().route(
+        "/me",
+        get(|h: HeaderMap| async move {
+            match h["authorization"].to_str().unwrap().strip_prefix("Bearer jeton-") {
+                Some(id) => Ok(Json(json!({ "user": { "id": id } }))),
+                None => Err(axum::http::StatusCode::UNAUTHORIZED),
+            }
+        }),
+    ))
+    .await
+}
+
+struct Api {
+    url: String,
+    http: reqwest::Client,
+}
+
+impl Api {
+    async fn start() -> Api {
+        let admin = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+        let name = format!("t_{}", Uuid::new_v4().simple());
+        let (db, conn) = tokio_postgres::connect(&admin, tokio_postgres::NoTls).await.unwrap();
+        tokio::spawn(conn);
+        db.batch_execute(&format!("CREATE DATABASE {name}")).await.unwrap();
+        let base = admin.rsplit_once('/').unwrap().0;
+        let cfg = || async { Config { database_url: format!("{base}/{name}"), sb_api: fake_sb().await, max_users: 1 } };
+        let _ = router(cfg().await).await.unwrap(); // un second démarrage ne rejoue pas les migrations
+        Api { url: serve(router(cfg().await).await.unwrap()).await, http: reqwest::Client::new() }
+    }
+
+    async fn login(&self, sb: &str, device: Uuid) -> (u16, Value) {
+        let body = json!({ "sb_access_token": sb, "device": { "id": device, "name": "Test", "kind": "pc" } });
+        let r = self.http.post(format!("{}/v1/session", self.url)).json(&body).send().await.unwrap();
+        (r.status().as_u16(), r.json().await.unwrap())
+    }
+
+    async fn device(&self) -> String {
+        let (status, body) = self.login("jeton-matheo", Uuid::new_v4()).await;
+        assert_eq!(status, 200, "{body}");
+        body["token"].as_str().unwrap().into()
+    }
+
+    async fn raw_sync(&self, token: &str, body: Value) -> (u16, Value) {
+        let r = self.http.post(format!("{}/v1/sync", self.url)).bearer_auth(token).json(&body).send().await.unwrap();
+        (r.status().as_u16(), r.json().await.unwrap())
+    }
+
+    async fn sync(&self, token: &str, body: Value) -> Value {
+        let (status, body) = self.raw_sync(token, body).await;
+        assert_eq!(status, 200, "{body}");
+        body
+    }
+}
+
+fn listen(at: i64) -> Value {
+    json!({
+        "v": 1, "uid": Uuid::new_v4(), "device": "pc", "deviceId": Uuid::new_v4(), "type": "listen", "at": at,
+        "track": { "id": "t1", "title": "Été", "artist": "A & B", "duration": 201.5 },
+        "played": 187.4, "duration": 201.5, "end": "done"
+    })
+}
+
+#[tokio::test]
+async fn connexion() {
+    let api = Api::start().await;
+    assert_eq!(api.login("faux", Uuid::new_v4()).await.0, 401);
+    let id = Uuid::new_v4();
+    let old = api.login("jeton-matheo", id).await.1["token"].as_str().unwrap().to_string();
+    assert_eq!(api.login("jeton-intrus", Uuid::new_v4()).await.0, 403);
+    // Se reconnecter sur le même appareil remplace l'ancien jeton.
+    let new = api.login("jeton-matheo", id).await.1["token"].as_str().unwrap().to_string();
+    assert_eq!(api.raw_sync(&old, json!({})).await.0, 401);
+    assert_eq!(api.raw_sync(&new, json!({})).await.0, 200);
+    assert_eq!(api.raw_sync("", json!({})).await.0, 401);
+    let r = api.http.delete(format!("{}/v1/session", api.url)).bearer_auth(&new).send().await.unwrap();
+    assert_eq!(r.status(), 204);
+    assert_eq!(api.raw_sync(&new, json!({})).await.0, 401);
+}
+
+#[tokio::test]
+async fn evenements_partages_sans_doublon() {
+    let api = Api::start().await;
+    let (pc, tel) = (api.device().await, api.device().await);
+    let e = listen(1000);
+    let dislike = json!({ "v": 1, "uid": Uuid::new_v4(), "type": "dislike", "at": 5, "track": { "id": "t1" }, "on": true });
+    let first = api.sync(&pc, json!({ "events": [e, dislike] })).await;
+    // Renvoyer un événement déjà reçu ne crée rien.
+    let retry = api.sync(&pc, json!({ "events": [e], "cursor": first["cursor"] })).await;
+    assert_eq!(retry["events"], json!([]));
+    let got = api.sync(&tel, json!({})).await;
+    assert_eq!(got["events"], json!([e, dislike])); // rendus tels quels
+    assert_eq!(got["more"], false);
+    // Un événement ancien envoyé en retard arrive quand même aux autres.
+    let late = listen(1);
+    api.sync(&pc, json!({ "events": [late] })).await;
+    let next = api.sync(&tel, json!({ "cursor": got["cursor"] })).await;
+    assert_eq!(next["events"], json!([late]));
+    let idle = api.sync(&tel, json!({ "cursor": next["cursor"] })).await;
+    assert_eq!((&idle["events"], &idle["cursor"]), (&json!([]), &next["cursor"]));
+}
+
+#[tokio::test]
+async fn elements_invalides_isoles() {
+    let api = Api::start().await;
+    let pc = api.device().await;
+    let mut nul = listen(2);
+    nul["end"] = "a\0b".into();
+    let mut gros = listen(3);
+    gros["end"] = "x".repeat(9000).into();
+    let got = api.sync(&pc, json!({ "events": [listen(1), nul, gros, 5, { "uid": "non" }] })).await;
+    assert_eq!(got["events"].as_array().unwrap().len(), 1);
+    let idx: Vec<_> = got["rejected"].as_array().unwrap().iter().map(|r| r["index"].as_u64().unwrap()).collect();
+    assert_eq!(idx, [1, 2, 3, 4]);
+    let trop: Vec<_> = (0..501).map(listen).collect();
+    assert_eq!(api.raw_sync(&pc, json!({ "events": trop })).await.0, 413);
+}
+
+#[tokio::test]
+async fn synchros_simultanees_sans_perte() {
+    let api = Api::start().await;
+    let (pc, tel, lecteur) = (api.device().await, api.device().await, api.device().await);
+    let push = |token: String| {
+        let api = &api;
+        async move {
+            for _ in 0..30 {
+                let batch: Vec<_> = (0..10).map(listen).collect();
+                api.sync(&token, json!({ "events": batch })).await;
+            }
+        }
+    };
+    let read = async {
+        let (mut cursor, mut total) = (json!(0), 0);
+        while total < 600 {
+            let got = api.sync(&lecteur, json!({ "cursor": cursor })).await;
+            cursor = got["cursor"].clone();
+            total += got["events"].as_array().unwrap().len();
+        }
+        total
+    };
+    let all = async { tokio::join!(push(pc), push(tel), read) };
+    let ((), (), total) = tokio::time::timeout(std::time::Duration::from_secs(60), all).await.expect("événement perdu");
+    assert_eq!(total, 600);
+}
+
+#[tokio::test]
+async fn pagination_complete() {
+    let api = Api::start().await;
+    let (pc, tel) = (api.device().await, api.device().await);
+    for _ in 0..5 {
+        let batch: Vec<_> = (0..500).map(listen).collect();
+        api.sync(&pc, json!({ "events": batch })).await;
+    }
+    let (mut cursor, mut total, mut calls) = (json!(0), 0, 0);
+    loop {
+        let got = api.sync(&tel, json!({ "cursor": cursor })).await;
+        cursor = got["cursor"].clone();
+        total += got["events"].as_array().unwrap().len();
+        calls += 1;
+        if got["more"] == false {
+            break;
+        }
+    }
+    assert_eq!((total, calls), (2500, 3));
+}

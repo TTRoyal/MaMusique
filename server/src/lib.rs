@@ -1,0 +1,83 @@
+//! Serveur de synchronisation MaMusique : il garde le journal des écoutes et des « Je n'aime
+//! pas » d'un compte SB'Music et le redonne à ses autres appareils. Rien n'est calculé ici :
+//! les recommandations et la lecture restent dans les apps.
+
+mod auth;
+mod error;
+mod sync;
+
+use axum::{
+    routing::{get, post},
+    Router,
+};
+use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
+use error::Error;
+use std::{sync::Arc, time::Duration};
+use tokio_postgres::NoTls;
+
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_init.sql")];
+
+pub struct Config {
+    pub database_url: String,
+    /// Base de l'API SB'Music, qui confirme l'identité à la connexion.
+    pub sb_api: String,
+    /// Nombre de comptes acceptés. Le premier compte connecté prend la première place.
+    pub max_users: i64,
+}
+
+pub struct App {
+    pool: Pool,
+    http: reqwest::Client,
+    sb_api: String,
+    max_users: i64,
+    logins: auth::Limiter,
+}
+
+type Shared = Arc<App>;
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+pub async fn router(cfg: Config) -> Result<Router, BoxError> {
+    let manager = Manager::from_config(
+        cfg.database_url.parse()?,
+        NoTls, // la base n'est joignable que sur le réseau privé du projet
+        ManagerConfig { recycling_method: RecyclingMethod::Fast },
+    );
+    let pool = Pool::builder(manager).max_size(5).build()?;
+    migrate(&pool).await?;
+
+    let app = Arc::new(App {
+        pool,
+        http: reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            // Une redirection ne doit jamais emmener le jeton SB'Music ailleurs.
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?,
+        sb_api: cfg.sb_api,
+        max_users: cfg.max_users,
+        logins: auth::Limiter::default(),
+    });
+    Ok(Router::new()
+        .route("/health", get(health))
+        .route("/v1/session", post(auth::login).delete(auth::logout))
+        .route("/v1/sync", post(sync::sync))
+        .with_state(app))
+}
+
+async fn health(axum::extract::State(app): axum::extract::State<Shared>) -> Result<&'static str, Error> {
+    app.pool.get().await?.simple_query("SELECT 1").await?;
+    Ok("ok")
+}
+
+/// Applique les migrations manquantes, chacune dans sa transaction.
+async fn migrate(pool: &Pool) -> Result<(), BoxError> {
+    let mut db = pool.get().await?;
+    db.batch_execute("CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY)").await?;
+    let done: i32 = db.query_one("SELECT coalesce(max(version), 0) FROM schema_migrations", &[]).await?.get(0);
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(done as usize) {
+        let tx = db.transaction().await?;
+        tx.batch_execute(sql).await?;
+        tx.execute("INSERT INTO schema_migrations VALUES ($1)", &[&(i as i32 + 1)]).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}
