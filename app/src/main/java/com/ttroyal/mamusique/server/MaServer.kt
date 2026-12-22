@@ -5,6 +5,7 @@ import android.os.Build
 import android.provider.Settings
 import com.ttroyal.mamusique.auth.SecurePrefs
 import com.ttroyal.mamusique.auth.TokenStore
+import com.ttroyal.mamusique.playlists.coverPath
 import com.ttroyal.mamusique.reco.EventLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -57,18 +58,36 @@ class MaServer(context: Context, http: OkHttpClient, private val tokens: TokenSt
     }
 
     /** Appel au nom de ce téléphone : le connecte au serveur la première fois, ou s'il a été oublié. */
-    suspend fun call(method: String, path: String, body: JSONObject? = null): JSONObject {
+    suspend fun call(method: String, path: String, body: JSONObject? = null): JSONObject = signed { send(method, path, it, body) }
+
+    /** Photo d'une playlist : PUT ([jpeg]), GET (null si le serveur n'en a pas) ou DELETE. */
+    suspend fun cover(method: String, playlistId: String, jpeg: ByteArray? = null): ByteArray? = signed { token ->
+        val req = Request.Builder().url(BASE + coverPath(playlistId)).header("Authorization", "Bearer $token")
+            .method(method, jpeg?.toRequestBody("image/jpeg".toMediaType())).build()
+        val (code, bytes) = try {
+            runInterruptible(Dispatchers.IO) { http.newCall(req).execute().use { it.code to it.body.bytes() } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            throw ServerException(0, "Serveur MaMusique injoignable. Vérifie ta connexion.")
+        }
+        if (code == 404) return@signed null
+        if (code !in 200..299) throw ServerException(code, "Le serveur MaMusique a répondu $code.")
+        bytes
+    }
+
+    private suspend fun <T> signed(block: suspend (token: String) -> T): T {
         val old = prefs.getString(TOKEN)
         old?.let { t ->
             try {
-                return send(method, path, t, body)
+                return block(t)
             } catch (e: ServerException) {
                 if (e.status != 401) throw e
             }
         }
         // Un autre appel a pu renouveler le jeton entre-temps.
         val token = LOGIN.withLock { prefs.getString(TOKEN)?.takeIf { it != old } ?: login() }
-        return send(method, path, token, body)
+        return block(token)
     }
 
     private suspend fun login(): String {

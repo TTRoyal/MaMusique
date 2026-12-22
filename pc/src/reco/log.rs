@@ -6,6 +6,7 @@
 //!     {"v":1,"uid":"…","device":"pc","deviceId":"…","type":"dislike","at":<ms>,"track":{…},"on":true}
 //!     {…,"type":"hide","at":<ms>,"playlist":{"id":"…"},"on":true}
 //!     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
+//!     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}   (tous les réglages, voir playlists.rs)
 
 use super::algo::{End, Listen};
 use crate::api::models::Track;
@@ -174,6 +175,7 @@ fn choice(o: &Value) -> Option<Choice> {
         "dislike" => Some(("dislike", s("track", "id")?)),
         "hide" => Some(("hide", s("playlist", "id")?)),
         "follow" => Some(("follow", artist_key(&s("artist", "name")?))),
+        "playlist" => Some(("playlist", s("playlist", "id")?)),
         _ => None,
     }
 }
@@ -205,6 +207,10 @@ pub fn apply(list: &[Value]) {
         match choice(o) {
             Some(("dislike", id)) => crate::api::set_disliked(&id, is_on(o)),
             Some(("hide", id)) => crate::api::hide_playlist(&id, is_on(o)),
+            Some(("playlist", _)) => {
+                crate::playlists::receive(o);
+                continue;
+            }
             Some(("follow", _)) => {
                 let a = &o["artist"];
                 crate::api::set_followed_name(a["name"].as_str().unwrap_or(""), a["image"].as_str(), is_on(o));
@@ -226,7 +232,7 @@ fn share_lists() {
         return;
     }
     let mut known = choices(lines(&file()).iter().map(String::as_str));
-    known.retain(|c, _| c.0 != "dislike");
+    known.retain(|c, _| c.0 == "hide" || c.0 == "follow");
     let hidden = crate::api::hidden_playlists().into_iter().map(|id| hide_json(&id, 1));
     let followed = crate::api::followed_names().into_iter().map(|a| follow_json(&a.name, a.image.as_deref(), true, 1));
     let old: Vec<String> = hidden.chain(followed).filter(|o| choice(o).is_some_and(|c| !known.contains_key(&c))).map(|o| o.to_string()).collect();
@@ -275,6 +281,18 @@ pub fn follow(name: &str, on: bool) {
     let image = crate::api::followed_names().into_iter().find(|a| artist_key(&a.name) == key).and_then(|a| a.image);
     append(follow_json(name, image.as_deref(), on, now_ms()));
     super::sync::wake();
+}
+
+/// Tous les réglages d'une playlist.
+pub fn playlist(id: &str, settings: &crate::playlists::Style, at: i64) {
+    append(json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "playlist", "at": at, "playlist": { "id": id }, "settings": settings }));
+    super::sync::wake();
+}
+
+/// Les réglages de playlists déjà dans le journal, les plus récents seulement.
+pub fn playlist_events() -> Vec<Value> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    choices(lines(&file()).iter().map(String::as_str)).into_iter().filter(|(c, _)| c.0 == "playlist").map(|(_, o)| o).collect()
 }
 
 #[derive(Default)]

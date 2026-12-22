@@ -114,6 +114,11 @@ impl App {
 
     /// Lance une lecture depuis une page : dans la soirée si elle joue sur un autre appareil, sinon ici.
     pub fn starter(&self) -> impl Fn(Vec<Track>, usize, &str) + Send + 'static {
+        self.starter_from(None)
+    }
+
+    /// Comme `starter`, en disant de quelle playlist viennent les titres.
+    fn starter_from(&self, playlist: Option<String>) -> impl Fn(Vec<Track>, usize, &str) + Send + 'static {
         let (devices, player) = (self.devices.clone(), self.player.clone());
         move |tracks, index, label| match devices.party().filter(|d| d.online) {
             Some(d) => {
@@ -123,12 +128,16 @@ impl App {
                 devices.send_party(&d, json!({ "action": "party_play", "tracks": near, "index": index - from }));
             }
             None if crate::party::active() => player.play_in_party(tracks, index),
-            None => player.play_queue(tracks, index, label),
+            None => player.play_from(tracks, index, label, playlist.as_deref()),
         }
     }
 
     pub fn play_tracks(&self, tracks: Vec<Track>, index: usize, label: &str) {
         self.starter()(tracks, index, label);
+    }
+
+    pub fn play_playlist(&self, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<String>) {
+        self.starter_from(playlist)(tracks, index, label);
     }
 
     /// Titre à lire juste après celui en cours.
@@ -596,7 +605,7 @@ impl App {
         // La vague du lecteur, agrandie pour se voir de loin.
         let z = 1.6 * k;
         let base = y + 10.0 * z;
-        wave_progress(ui, x, x + w * f, base, playing, 2.4 * k, 0.7 * k);
+        wave_progress(ui, x, x + w * f, base, playing, 2.4 * k, 0.7 * k, ACCENT);
         let bar = Rect::from_min_size(pos2(x, base - 3.0 * z), vec2(w, 6.0 * z));
         let round = CornerRadius::same((3.0 * z) as u8);
         ui.painter().rect_filled(bar, round, TRACK);

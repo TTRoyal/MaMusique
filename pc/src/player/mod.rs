@@ -39,12 +39,20 @@ pub struct Queue {
     /// Titres ajoutés par la suite automatique (pas choisis par toi).
     #[serde(default)]
     pub auto: HashSet<String>,
+    /// Playlist d'où vient la file : ses réglages s'appliquent (transition, couleur, suite).
+    #[serde(default)]
+    pub playlist: Option<String>,
     /// Titres déplacés par toi : les ajouts des invités ne passent pas devant.
     #[serde(default)]
     pub placed: HashSet<String>,
 }
 
 impl Queue {
+    /// La playlist dont on joue un titre ; plus aucune une fois dans la suite automatique.
+    pub fn playing_playlist(&self) -> Option<&str> {
+        let t = self.current()?;
+        self.playlist.as_deref().filter(|_| !self.auto.contains(&t.id))
+    }
     pub fn current(&self) -> Option<&Track> {
         self.order.get(self.pos).and_then(|i| self.tracks.get(*i))
     }
@@ -52,7 +60,7 @@ impl Queue {
         self.order.iter().enumerate().skip(self.pos + 1).filter_map(|(p, i)| self.tracks.get(*i).map(|t| (p, t))).collect()
     }
     /// Remplace tout par cette liste, à partir de `index` ; aléatoire et répétition ne changent pas.
-    pub fn start(&mut self, tracks: Vec<Track>, index: usize, label: &str) {
+    pub fn start(&mut self, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<&str>) {
         let n = tracks.len();
         let index = index.min(n.saturating_sub(1));
         self.order = if self.shuffle && n > 0 { shuffled_order(n, index) } else { (0..n).collect() };
@@ -61,6 +69,7 @@ impl Queue {
         self.auto.clear();
         self.placed.clear();
         self.label = label.to_string();
+        self.playlist = playlist.map(str::to_string);
     }
     pub fn put_next(&mut self, t: Track) {
         self.order.insert((self.pos + 1).min(self.order.len()), self.tracks.len());
@@ -232,6 +241,12 @@ impl Player {
         !tracks.is_empty() && q.tracks.iter().filter(|t| !q.auto.contains(&t.id)).map(|t| &t.id).eq(tracks.iter().map(|t| &t.id))
     }
 
+    /// Réglages de la playlist en cours de lecture, si elle en a.
+    pub fn playlist_style(&self) -> Option<(String, crate::playlists::Style)> {
+        let id = self.queue.lock().unwrap().playing_playlist()?.to_string();
+        crate::playlists::get(&id).map(|s| (id, s))
+    }
+
     pub fn volume(&self) -> f32 {
         *self.volume.lock().unwrap()
     }
@@ -246,11 +261,16 @@ impl Player {
     }
 
     pub fn play_queue(self: &Arc<Self>, tracks: Vec<Track>, index: usize, label: &str) {
+        self.play_from(tracks, index, label, None);
+    }
+
+    /// Comme `play_queue`, en disant de quelle playlist viennent les titres.
+    pub fn play_from(self: &Arc<Self>, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<&str>) {
         if tracks.is_empty() {
             return;
         }
         self.end_listen(End::Stop);
-        self.queue.lock().unwrap().start(tracks, index, label);
+        self.queue.lock().unwrap().start(tracks, index, label, playlist);
         self.load_current(0.0, true);
     }
 

@@ -143,8 +143,20 @@ impl Player {
         self.mix_reset();
     }
 
+    /// Transition et durée du moment : celles de la playlist en cours, sinon celles de l'app.
+    fn transition(&self) -> (Transition, f64) {
+        use crate::playlists::Fade;
+        let style = self.playlist_style().map(|(_, s)| s).unwrap_or_default();
+        match style.transition {
+            Fade::App => (Transition::get(), Transition::seconds()),
+            Fade::Dj => (Transition::Dj, style.secs()),
+            Fade::Fade => (Transition::Fade, style.secs()),
+            Fade::Off => (Transition::Off, style.secs()),
+        }
+    }
+
     fn plan_if_needed(self: &Arc<Self>) {
-        let mode = Transition::get();
+        let (mode, secs) = self.transition();
         if mode == Transition::Off || !self.engine.is_playing() || *self.status.lock().unwrap() != Status::Ready {
             return;
         }
@@ -179,7 +191,6 @@ impl Player {
         };
         // Le titre suivant entre après son silence du début.
         let next_start = self.beats.levels(&next.id).map(|lv| lv.start()).filter(|s| *s > 0.05 && *s < 15.0).unwrap_or(0.0);
-        let secs = Transition::seconds();
         if duration - pos > secs + 17.0 || self.mix.lock().unwrap().skip_id == cur.id {
             return;
         }

@@ -1,5 +1,7 @@
 package com.ttroyal.mamusique.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.player.PlayerConnection
+import com.ttroyal.mamusique.playlists.rememberPlayerLook
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.QueueList
@@ -86,7 +89,12 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
     val track = state.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val bg by rememberArtworkColor(track?.thumbnail)
+    val artworkBg by rememberArtworkColor(track?.thumbnail)
+    // Playlist réglée sur « Teinter aussi le lecteur » : sa couleur passe devant celle de la pochette.
+    val look = rememberPlayerLook(state.playlist)
+    val lookBg by animateColorAsState(look.header ?: artworkBg, tween(450), label = "playerLook")
+    val bg = if (look.header != null) lookBg else artworkBg
+    val accent = look.accent ?: AppColors.Accent
 
     if (track == null) {
         Box(Modifier.fillMaxSize().background(AppColors.Header), contentAlignment = Alignment.Center) {
@@ -259,7 +267,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 Icon(
                     if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
                     if (isDisliked) "Annuler « Je n'aime pas »" else "Je n'aime pas",
-                    tint = if (isDisliked) AppColors.Accent else AppColors.Text,
+                    tint = if (isDisliked) accent else AppColors.Text,
                 )
             }
             liked?.let { isLiked ->
@@ -278,7 +286,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                     Icon(
                         if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                         if (isLiked) "Retirer des likes" else "Aimer",
-                        tint = if (isLiked) AppColors.Accent else AppColors.Text,
+                        tint = if (isLiked) accent else AppColors.Text,
                     )
                 }
             }
@@ -310,7 +318,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = player::toggleShuffle) {
-                Icon(Icons.Filled.Shuffle, if (state.shuffle) "Désactiver l’aléatoire" else "Aléatoire", tint = if (state.shuffle) AppColors.Accent else AppColors.Text)
+                Icon(Icons.Filled.Shuffle, if (state.shuffle) "Désactiver l’aléatoire" else "Aléatoire", tint = if (state.shuffle) accent else AppColors.Text)
             }
             IconButton(onClick = player::previous, modifier = Modifier.size(52.dp)) {
                 Icon(Icons.Filled.SkipPrevious, "Précédent", tint = AppColors.Text, modifier = Modifier.size(34.dp))
@@ -346,7 +354,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                     Player.REPEAT_MODE_ALL -> Icons.Filled.Repeat to "Répéter la file"
                     else -> Icons.Filled.Repeat to "Répéter"
                 }
-                Icon(icon, label, tint = if (state.repeatMode == Player.REPEAT_MODE_OFF) AppColors.Text else AppColors.Accent)
+                Icon(icon, label, tint = if (state.repeatMode == Player.REPEAT_MODE_OFF) AppColors.Text else accent)
             }
         }
 

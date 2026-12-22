@@ -4,9 +4,12 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.ttroyal.mamusique.MaMusiqueApp
+import com.ttroyal.mamusique.playlists.PlaylistCovers
+import kotlinx.coroutines.runBlocking
 import okhttp3.Request
 import java.io.File
 import java.io.FileNotFoundException
@@ -21,20 +24,22 @@ class ArtworkProvider : ContentProvider() {
     override fun onCreate() = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        val url = uri.getQueryParameter("u")?.takeIf { it.startsWith("http") }
+        val url = uri.getQueryParameter("u")?.takeIf { it.startsWith("http") || PlaylistCovers.isOwn(it) }
             ?: throw FileNotFoundException(uri.toString())
         val ctx = context ?: throw FileNotFoundException(uri.toString())
         val dir = File(ctx.cacheDir, "auto-art").apply { mkdirs() }
         val file = File(dir, sha1(url))
         if (!file.exists() || file.length() == 0L) {
             try {
-                val req = Request.Builder().url(url).build()
-                MaMusiqueApp.instance.http.newCall(req).execute().use { res ->
+                val tmp = File(dir, file.name + ".part")
+                if (PlaylistCovers.isOwn(url)) {
+                    val cover = runBlocking { PlaylistCovers.bitmap(ctx, url, 320) } ?: throw FileNotFoundException(url)
+                    tmp.outputStream().use { out -> cover.compress(Bitmap.CompressFormat.JPEG, 90, out) }
+                } else MaMusiqueApp.instance.http.newCall(Request.Builder().url(url).build()).execute().use { res ->
                     if (!res.isSuccessful) throw FileNotFoundException("HTTP ${res.code}")
-                    val tmp = File(dir, file.name + ".part")
                     tmp.outputStream().use { out -> res.body.byteStream().copyTo(out) }
-                    tmp.renameTo(file)
                 }
+                tmp.renameTo(file)
                 trim(dir)
             } catch (e: Exception) {
                 throw FileNotFoundException(e.message ?: url)

@@ -21,7 +21,15 @@ impl App {
         let side = Rect::from_min_max(top.min, pos2(top.left() + side_w, top.bottom()));
         // La page Soirée garde toujours son panneau : le QR code et les invités.
         let party = self.screen == Screen::Party;
-        let queue_w = if party { (full.width() * 0.25).clamp(290.0, 360.0) } else if self.show_queue && full.width() > 1180.0 { 300.0 } else { 0.0 };
+        let queue_w = if party {
+            (full.width() * 0.25).clamp(290.0, 360.0)
+        } else if self.editor.is_some() {
+            320.0
+        } else if self.show_queue && full.width() > 1180.0 {
+            300.0
+        } else {
+            0.0
+        };
         let right = Rect::from_min_max(pos2(top.right() - queue_w, top.top()), top.max);
         let main = Rect::from_min_max(pos2(side.right() + GAP, top.top()), pos2(if queue_w > 0.0 { right.left() - GAP } else { top.right() }, top.bottom()));
 
@@ -33,6 +41,9 @@ impl App {
         });
         if party {
             self.party_panel(ui, right);
+        } else if self.editor.is_some() && queue_w > 0.0 {
+            // Ouvert pendant cette image : la place du panneau n'est comptée qu'à la suivante.
+            self.editor_panel(ui, right);
         } else if queue_w > 0.0 {
             self.now_playing_panel(ui, right);
         }
@@ -145,16 +156,22 @@ impl App {
                         Err(e) => {
                             label(ui, &first_line(e), regular(12.0), MUTED);
                         }
-                        Ok(list) => {
-                            for p in list {
+                        Ok(_) => {
+                            for p in &self.my_playlists() {
+                                let cover = self.playlist_look(&p.id, p.image.as_deref()).0;
                                 let sub = p.count.map(|c| format!("Playlist · {c} titres")).unwrap_or_else(|| "Playlist".into());
                                 let active = matches!(&self.screen, Screen::Playlist(id, _) if *id == p.id);
-                                let resp = lib_item(ui, &self.images, p.image.as_deref(), &p.id, &p.name, &sub, false, None, ph::PLAYLIST, active);
+                                let resp = lib_item(ui, &self.images, cover.as_deref(), &p.id, &p.name, &sub, false, None, ph::PLAYLIST, active);
                                 if resp.clicked() {
                                     open = Some(Screen::Playlist(p.id.clone(), Some(p.clone())));
                                 }
                                 let p2 = p.clone();
                                 resp.context_menu(|ui| {
+                                    if ui.button("Personnaliser").clicked() {
+                                        self.edit_playlist(&p2.id, &p2.name);
+                                        self.open(Screen::Playlist(p2.id.clone(), Some(p2.clone())));
+                                        ui.close();
+                                    }
                                     if ui.button("Renommer").clicked() {
                                         self.dialog = Some(NameDialog::Rename { id: p2.id.clone(), text: p2.name.clone() });
                                         ui.close();
@@ -430,7 +447,10 @@ impl App {
     /* ---------- Barre de lecture ---------- */
 
     fn player_bar(&mut self, ui: &mut Ui, rect: Rect) {
-        ui.painter().rect_filled(rect, CornerRadius::same(24), MINI);
+        let color = self.here_color();
+        self.play_accent = color.map_or(ACCENT, crate::playlists::vivid);
+        let bar = faded_tint(ui, "bar_tint", color.map_or(MINI, crate::playlists::player_bar));
+        ui.painter().rect_filled(rect, CornerRadius::same(24), bar);
         let cur = self.player.current();
         let pl = self.player.clone();
         // Gauche : titre en cours
@@ -490,7 +510,7 @@ impl App {
         let right = Rect::from_min_max(pos2(rect.right() - rw - 20.0, rect.top()), pos2(rect.right() - 20.0, rect.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
             let mut vol = pl.volume();
-            if let Some(v) = slider_bar(ui, "vol", vol, 100.0, true) {
+            if let Some(v) = slider_bar(ui, "vol", vol, 100.0, true, self.bar_colors()) {
                 vol = v;
                 pl.set_volume(v);
             }
@@ -505,7 +525,7 @@ impl App {
                 let on = self.full_player;
                 self.set_os_fullscreen(ui.ctx(), on);
             }
-            let qc = if self.show_queue { ACCENT } else { TEXT };
+            let qc = if self.show_queue { self.play_accent } else { TEXT };
             if icon_button(ui, ph::QUEUE, 32.0, 18.0, None, qc, false).on_hover_text("File d'attente").clicked() {
                 self.show_queue = !self.show_queue;
                 crate::store::settings().set("show_queue", self.show_queue);
@@ -514,8 +534,14 @@ impl App {
         });
     }
 
+    /// Couleurs des barres de progression et de volume du lecteur.
+    pub fn bar_colors(&self) -> (Color32, Color32) {
+        if self.play_accent == ACCENT { BLUE } else { (Color32::from_white_alpha(48), self.play_accent) }
+    }
+
     /// Aléatoire, précédent, lecture, suivant, répéter (centrés).
     pub fn controls(&mut self, ui: &mut Ui, play_size: f32) {
+        let accent = self.play_accent;
         let pl = self.player.clone();
         let (shuffle, repeat) = pl.with_queue(|q| (q.shuffle, q.repeat));
         let status = pl.status();
@@ -523,14 +549,14 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
             ui.spacing_mut().item_spacing.x = 16.0;
-            if icon_button(ui, ph::SHUFFLE, 32.0, 18.0, None, if shuffle { ACCENT } else { TEXT }, false).on_hover_text("Aléatoire").clicked() {
+            if icon_button(ui, ph::SHUFFLE, 32.0, 18.0, None, if shuffle { accent } else { TEXT }, false).on_hover_text("Aléatoire").clicked() {
                 pl.toggle_shuffle();
             }
             if icon_button(ui, ph::SKIP_BACK, 32.0, 20.0, None, TEXT, true).clicked() {
                 pl.previous();
             }
             let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(play_size), Sense::click());
-            let bg = if resp.hovered() { mix(ACCENT, Color32::WHITE, 0.12) } else { ACCENT };
+            let bg = if resp.hovered() { mix(accent, Color32::WHITE, 0.12) } else { accent };
             ui.painter().rect_filled(rect, CornerRadius::same((play_size * 0.32) as u8), bg);
             if status == Status::Loading {
                 egui::Spinner::new().size(play_size * 0.45).color(ON_ACCENT).paint_at(ui, Rect::from_center_size(rect.center(), Vec2s::sq(play_size * 0.45)));
@@ -546,8 +572,8 @@ impl App {
             }
             let (ri, rc) = match repeat {
                 Repeat::Off => (ph::REPEAT, TEXT),
-                Repeat::All => (ph::REPEAT, ACCENT),
-                Repeat::One => (ph::REPEAT_ONCE, ACCENT),
+                Repeat::All => (ph::REPEAT, accent),
+                Repeat::One => (ph::REPEAT_ONCE, accent),
             };
             if icon_button(ui, ri, 32.0, 18.0, None, rc, false).on_hover_text("Répéter").clicked() {
                 pl.cycle_repeat();
@@ -573,7 +599,7 @@ impl App {
             let (r, _) = ui.allocate_exact_size(vec2(tw, 16.0), Sense::hover());
             ui.painter().text(pos2(r.right() - 6.0, r.center().y), Align2::RIGHT_CENTER, format_secs(pos), regular(11.5), ON_HEADER_MUTED);
             let frac = if dur > 0.0 { (pos / dur) as f32 } else { 0.0 };
-            if let Some(f) = seek_bar(ui, "seek", frac, w - tw * 2.0 - 16.0) {
+            if let Some(f) = seek_bar(ui, "seek", frac, w - tw * 2.0 - 16.0, self.bar_colors()) {
                 if dur > 0.0 {
                     pl.seek(f as f64 * dur);
                 }
@@ -595,7 +621,9 @@ impl App {
         };
         let pl = self.player.clone();
         let key = cur.album_id.clone().unwrap_or(cur.id.clone());
-        let tint = faded_tint(ui, "fp_tint", self.tint_for(cur.thumbnail.as_deref(), &key));
+        let color = self.here_color();
+        let accent = color.map_or(ACCENT, crate::playlists::vivid);
+        let tint = faded_tint(ui, "fp_tint", color.map_or_else(|| self.tint_for(cur.thumbnail.as_deref(), &key), crate::playlists::header));
         ui.painter().rect_filled(rect, CornerRadius::ZERO, WINDOW);
         let panel = rect.shrink(GAP);
         ui.painter().rect_filled(panel, CornerRadius::same(24), tint);
@@ -727,7 +755,7 @@ impl App {
         let hr = ui.interact(heart, ui.id().with("fp_heart"), Sense::click());
         ui.painter().rect_filled(heart, CornerRadius::same(18), hover_bg(&hr));
         let liked = self.is_liked(&cur.id);
-        icon_char(ui, heart.center(), ph::HEART, 24.0, ACCENT, liked);
+        icon_char(ui, heart.center(), ph::HEART, 24.0, accent, liked);
         if hr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if liked { "Retirer des titres likés" } else { "Ajouter aux titres likés" }).clicked() {
             self.toggle_like(&cur);
         }
@@ -735,7 +763,7 @@ impl App {
         let dr = ui.interact(thumb, ui.id().with("fp_dislike"), Sense::click());
         ui.painter().rect_filled(thumb, CornerRadius::same(18), hover_bg(&dr));
         let disliked = self.is_disliked(&cur.id);
-        icon_char(ui, thumb.center(), ph::THUMBS_DOWN, 24.0, if disliked { ACCENT } else { TEXT }, disliked);
+        icon_char(ui, thumb.center(), ph::THUMBS_DOWN, 24.0, if disliked { accent } else { TEXT }, disliked);
         if dr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if disliked { "Annuler « Je n'aime pas »" } else { "Je n'aime pas" }).clicked() {
             self.toggle_dislike(&cur);
         }
@@ -773,10 +801,10 @@ impl App {
         let shown = if br.dragged() || br.is_pointer_button_down_on() { frac as f64 * dur } else { pos };
         br.widget_info(|| egui::WidgetInfo::slider(true, shown, format!("Position dans le titre : {} sur {}", format_secs(shown), format_secs(dur))));
         let px = zone.left() + zone.width() * frac;
-        wave_progress(ui, zone.left(), px, base_y, pl.is_playing(), 1.0, 1.0);
+        wave_progress(ui, zone.left(), px, base_y, pl.is_playing(), 1.0, 1.0, accent);
         let track = Rect::from_min_size(pos2(zone.left(), base_y - 3.0), vec2(zone.width(), 6.0));
         ui.painter().rect_filled(track, CornerRadius::same(3), Color32::from_white_alpha(56));
-        ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(px, track.bottom())), CornerRadius::same(3), ACCENT);
+        ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(px, track.bottom())), CornerRadius::same(3), accent);
         let grow = ui.ctx().animate_bool_with_time(ui.id().with("fp_thumb"), br.dragged() || br.is_pointer_button_down_on(), 0.12);
         // Pouce : 18 px (22 px pendant le glisser), contour 2,5 px ; zone de clic inchangée.
         let rad = 9.0 + 2.0 * grow;
@@ -784,7 +812,7 @@ impl App {
         ui.painter().add(egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(102) }.as_shape(thumb, CornerRadius::same(rad as u8)));
         ui.painter().circle(thumb.center(), rad - 1.25, tint, egui::Stroke::new(2.5, TEXT));
         if br.has_focus() {
-            ui.painter().rect_stroke(hit.expand(2.0), CornerRadius::same(12), egui::Stroke::new(2.0, ACCENT), egui::StrokeKind::Outside);
+            ui.painter().rect_stroke(hit.expand(2.0), CornerRadius::same(12), egui::Stroke::new(2.0, accent), egui::StrokeKind::Outside);
         }
         let time_c = Color32::from_rgb(0xBC, 0xCB, 0xE6);
         ui.painter().text(pos2(x, zone.bottom() + 10.0), Align2::LEFT_TOP, format_secs(shown), semibold(13.0), time_c);
@@ -802,7 +830,7 @@ impl App {
         // Aléatoire
         let sr = Rect::from_center_size(pos2(slots[0], cy), Vec2s::sq(48.0));
         let resp = ui.interact(sr, ui.id().with("fp_shuffle"), Sense::click());
-        ui.painter().rect_filled(sr, CornerRadius::same(16), if shuffle { ACCENT } else { hover_bg(&resp) });
+        ui.painter().rect_filled(sr, CornerRadius::same(16), if shuffle { accent } else { hover_bg(&resp) });
         icon_char(ui, sr.center(), ph::SHUFFLE, 22.0, if shuffle { ON_ACCENT } else { TEXT }, false);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Aléatoire").clicked() {
             pl.toggle_shuffle();
@@ -823,7 +851,7 @@ impl App {
         // Lecture / pause
         let prr = Rect::from_center_size(pos2(slots[2], cy), Vec2s::sq(84.0));
         let resp = ui.interact(prr, ui.id().with("fp_play"), Sense::click());
-        ui.painter().rect_filled(prr, CornerRadius::same(28), if resp.hovered() { mix(ACCENT, Color32::WHITE, 0.12) } else { ACCENT });
+        ui.painter().rect_filled(prr, CornerRadius::same(28), if resp.hovered() { mix(accent, Color32::WHITE, 0.12) } else { accent });
         if status == Status::Loading {
             egui::Spinner::new().size(34.0).color(ON_ACCENT).paint_at(ui, Rect::from_center_size(prr.center(), Vec2s::sq(34.0)));
         } else {
@@ -837,7 +865,7 @@ impl App {
         let rr = Rect::from_center_size(pos2(slots[4], cy), Vec2s::sq(48.0));
         let resp = ui.interact(rr, ui.id().with("fp_repeat"), Sense::click());
         let on = repeat != Repeat::Off;
-        ui.painter().rect_filled(rr, CornerRadius::same(16), if on { ACCENT } else { hover_bg(&resp) });
+        ui.painter().rect_filled(rr, CornerRadius::same(16), if on { accent } else { hover_bg(&resp) });
         icon_char(ui, rr.center(), if repeat == Repeat::One { ph::REPEAT_ONCE } else { ph::REPEAT }, 22.0, if on { ON_ACCENT } else { TEXT }, false);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Répéter").clicked() {
             pl.cycle_repeat();
@@ -1130,7 +1158,7 @@ fn unused(_: &Playlist) {}
 
 /// Les 3 couches de vagues de la barre « Vague douce », sur la partie lue (de `x0` à `px`),
 /// posées sur la ligne de base, effacées en fondu sur les 90 derniers px. `scale` agrandit les vagues, `fade` leurs fondus.
-pub fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool, scale: f32, fade: f32) {
+pub fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool, scale: f32, fade: f32, accent: Color32) {
     if px - x0 < 2.0 {
         return;
     }
@@ -1148,11 +1176,8 @@ pub fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool, scale:
     if animate {
         ui.ctx().request_repaint();
     }
-    const LAYERS: [(f32, f32, [u8; 3], f32, f64); 3] = [
-        (64.0, 7.0, [0x5A, 0xB8, 0xFF], 0.75, 2.2),
-        (96.0, 10.0, [0x9B, 0xE7, 0xFF], 0.45, 3.4),
-        (140.0, 8.0, [0xF2, 0xF6, 0xFF], 0.30, 4.8),
-    ];
+    let light = if accent == ACCENT { Color32::from_rgb(0x9B, 0xE7, 0xFF) } else { mix(accent, Color32::WHITE, 0.45) };
+    let layers: [(f32, f32, Color32, f32, f64); 3] = [(64.0, 7.0, accent, 0.75, 2.2), (96.0, 10.0, light, 0.45, 3.4), (140.0, 8.0, TEXT, 0.30, 4.8)];
     // Les vagues s'aplatissent et s'effacent aux deux bouts (début de la barre, pouce).
     let fade_end = 90.0 * fade;
     // Zone de fondu du début : fixe, ancrée au bord gauche (ne suit pas le rond). En début
@@ -1163,7 +1188,7 @@ pub fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool, scale:
         let t = t.clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     };
-    for (l, a, rgb, op, period) in LAYERS {
+    for (l, a, rgb, op, period) in layers {
         let (l, a) = (l * scale, a * scale);
         let offset = ((t / period).fract() as f32) * l;
         let mut mesh = egui::Mesh::default();
@@ -1177,7 +1202,7 @@ pub fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool, scale:
             let u = ((x - x0 + offset) % l) / l;
             let h = a * 4.0 * u * (1.0 - u) * s0 * s0 * s1;
             let k = s0 * s1 * op;
-            let c = Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], (k * 255.0).round() as u8);
+            let c = Color32::from_rgba_unmultiplied(rgb.r(), rgb.g(), rgb.b(), (k * 255.0).round() as u8);
             let idx = mesh.vertices.len() as u32;
             mesh.colored_vertex(pos2(x, base - h - feather), Color32::TRANSPARENT);
             mesh.colored_vertex(pos2(x, base - h), c);

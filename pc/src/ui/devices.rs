@@ -11,7 +11,7 @@ impl App {
     pub fn devices_button(&mut self, ui: &mut Ui) {
         let from = self.devices.shown().filter(|d| d.reachable()).map(|d| d.name);
         let tip = from.as_ref().map_or("Tes appareils".to_string(), |n| format!("Le son sort de {n}"));
-        if icon_button(ui, ph::DEVICES, 32.0, 18.0, None, if from.is_some() { ACCENT } else { TEXT }, false).on_hover_text(tip).clicked() {
+        if icon_button(ui, ph::DEVICES, 32.0, 18.0, None, if from.is_some() { self.play_accent } else { TEXT }, false).on_hover_text(tip).clicked() {
             self.devices_open = true;
         }
     }

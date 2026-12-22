@@ -13,6 +13,9 @@ import com.ttroyal.mamusique.api.Playlist
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayHistory
 import com.ttroyal.mamusique.player.toMediaItem
+import com.ttroyal.mamusique.playlists.PlaylistCovers
+import com.ttroyal.mamusique.playlists.PlaylistImages
+import com.ttroyal.mamusique.playlists.PlaylistStyles
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import java.util.concurrent.ConcurrentHashMap
@@ -119,6 +122,8 @@ class AutoLibrary(private val context: Context) {
 
     /* ---------- Lecture ---------- */
 
+    private fun playlistOf(parentId: String) = parentId.removePrefix(PLAYLIST).takeIf { it != parentId }
+
     /** Ce que la file doit contenir quand Android Auto demande de jouer [mediaId]. */
     suspend fun resolve(mediaId: String): Pair<List<MediaItem>, Int>? {
         val parts = mediaId.split('|')
@@ -129,11 +134,12 @@ class AutoLibrary(private val context: Context) {
                 val id = parts.drop(2).joinToString("|")
                 val list = tracks(parent)
                 val index = list.indexOfFirst { it.id == id }
-                if (index < 0) null else list.map { it.toMediaItem() } to index
+                if (index < 0) null else list.map { it.toMediaItem(playlist = playlistOf(parent)) } to index
             }
             SHUFFLE -> {
-                val list = tracks(parts.drop(1).joinToString("|"))
-                if (list.isEmpty()) null else list.shuffled().map { it.toMediaItem() } to 0
+                val parent = parts.drop(1).joinToString("|")
+                val list = tracks(parent)
+                if (list.isEmpty()) null else list.shuffled().map { it.toMediaItem(playlist = playlistOf(parent)) } to 0
             }
             else -> null
         }
@@ -182,7 +188,10 @@ class AutoLibrary(private val context: Context) {
         folder(ALBUM + a.id, a.title, a.artist, a.image, group, style)
 
     private fun playlistItem(p: Playlist, group: String?) =
-        folder(PLAYLIST + p.id, p.name, p.count?.let { "$it titres" } ?: "Playlist", p.image, group)
+        folder(PLAYLIST + p.id, p.name, p.count?.let { "$it titres" } ?: "Playlist", coverOf(p), group)
+
+    private fun coverOf(p: Playlist) =
+        PlaylistStyles.get(p.id)?.coverUrl(p.id, p.image, PlaylistImages.thumbs.value[p.id].orEmpty()) ?: p.image
 
     private fun artistItem(a: Artist, group: String?) =
         folder(ARTIST + a.id, a.name, "Artiste", a.image, group, STYLE_LIST, round = true)
@@ -219,7 +228,7 @@ class AutoLibrary(private val context: Context) {
 
     /** Android Auto ne lit que des pochettes locales : on passe par [ArtworkProvider]. */
     private fun art(url: String?): Uri? {
-        if (url.isNullOrBlank() || !url.startsWith("http")) return null
+        if (url.isNullOrBlank() || !(url.startsWith("http") || PlaylistCovers.isOwn(url))) return null
         val uri = ArtworkProvider.uriFor(context, url)
         caller?.let { pkg ->
             runCatching { context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }

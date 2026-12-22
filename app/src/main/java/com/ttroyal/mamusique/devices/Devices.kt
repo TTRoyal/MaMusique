@@ -20,6 +20,7 @@ import com.ttroyal.mamusique.player.DjMixer
 import com.ttroyal.mamusique.player.PlaybackMemory
 import com.ttroyal.mamusique.player.isAuto
 import com.ttroyal.mamusique.player.playOrder
+import com.ttroyal.mamusique.player.playlistId
 import com.ttroyal.mamusique.player.toMediaItem
 import com.ttroyal.mamusique.player.toTrack
 import com.ttroyal.mamusique.reco.toJson
@@ -57,9 +58,14 @@ data class Playback(
     val auto: Set<String>,
     /** D'où vient la file (« Lecture depuis… »). */
     val source: String? = null,
+    /** Playlist d'où vient la file, s'il y en a une. */
+    val playlist: String? = null,
     /** Dernière fois que ce lecteur a joué ou changé (ms depuis 1970) : le plus récent de tes appareils fait foi. */
     val used: Long = System.currentTimeMillis(),
 ) {
+    /** La playlist dont on joue un titre (pas la suite automatique). */
+    val playingPlaylist: String? get() = playlist?.takeIf { track != null && track.id !in auto }
+
     val duration: Double get() = track?.duration ?: 0.0
 
     fun position(): Double {
@@ -125,6 +131,7 @@ data class Playback(
             .put("shuffle", shuffle)
             .put("repeat", repeatName(repeat))
             .putOpt("source", source)
+            .putOpt("playlist", playlist)
             .put("used", used)
             .put("track", track?.toJson() ?: JSONObject.NULL)
             .put("queue", JSONArray(lines))
@@ -165,6 +172,7 @@ data class Playback(
                 index = index,
                 auto = lines.filter { it.optBoolean("auto") }.map { it.getString("id") }.toSet(),
                 source = if (o.isNull("source")) null else o.optString("source").ifEmpty { null },
+                playlist = if (o.isNull("playlist")) null else o.optString("playlist").ifEmpty { null },
                 used = o.optLong("used"),
             )
         }
@@ -459,7 +467,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
         loadedSource = s.source
         p.repeatMode = s.repeat
         p.shuffleModeEnabled = s.shuffle
-        p.setMediaItems(s.queue.map { it.toMediaItem(auto = it.id in s.auto) }, s.index, (s.position() * 1000).toLong())
+        p.setMediaItems(s.queue.map { it.toMediaItem(auto = it.id in s.auto, playlist = s.playlist) }, s.index, (s.position() * 1000).toLong())
         // La file reçue est déjà dans l'ordre de lecture.
         if (s.shuffle) p.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(IntArray(s.queue.size) { it }, System.nanoTime()))
         p.prepare()
@@ -474,7 +482,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
         val next = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET && mixer?.nextCommitted == true }?.let(p::getMediaItemAt)
         // Le titre a pu changer entre-temps.
         val at = if (s.track?.id == current.mediaId) s.index else s.queue.indexOfFirst { it.id == current.mediaId }
-        val items = s.queue.map { it.toMediaItem(auto = it.id in s.auto) }
+        val items = s.queue.map { it.toMediaItem(auto = it.id in s.auto, playlist = s.playlist) }
         val before = if (at >= 0) items.take(at) else items.take(s.index)
         val after = (if (at >= 0) items.drop(at + 1) else items.drop(s.index)).toMutableList()
         if (next != null && after.firstOrNull()?.mediaId != next.mediaId) after.add(0, next)
@@ -505,6 +513,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             queue = items.map { it.toTrack() },
             index = order.indexOf(p.currentMediaItemIndex).coerceAtLeast(0),
             auto = items.filter { it.isAuto }.mapTo(HashSet()) { it.mediaId },
+            playlist = items.firstNotNullOfOrNull { it.playlistId },
             source = memory.source.takeIf { !party.active },
             used = if (running()) System.currentTimeMillis() else used,
         )

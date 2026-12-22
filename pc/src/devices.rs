@@ -41,6 +41,8 @@ pub struct Playback {
     auto: HashSet<String>,
     /// D'où vient la file (« Depuis … »).
     label: String,
+    /// Playlist d'où vient la file (pour ses réglages).
+    playlist: Option<String>,
     /// Voir `Player::used`.
     used: u64,
 }
@@ -60,6 +62,7 @@ impl Playback {
             index: q.pos,
             auto: q.auto,
             label: q.label,
+            playlist: q.playlist,
             used: now_ms(),
         }
     }
@@ -72,6 +75,7 @@ impl Playback {
             shuffle: self.shuffle,
             repeat: self.repeat,
             label: self.label.clone(),
+            playlist: self.playlist.clone(),
             auto: self.auto.clone(),
             ..Default::default()
         }
@@ -106,7 +110,7 @@ impl Playback {
         }
         json!({
             "playing": self.playing, "position": self.position(), "volume": self.volume,
-            "shuffle": self.shuffle, "repeat": repeat_name(self.repeat), "source": self.label, "used": self.used,
+            "shuffle": self.shuffle, "repeat": repeat_name(self.repeat), "source": self.label, "playlist": self.playlist, "used": self.used,
             "track": self.track.as_ref().map(track_json), "queue": lines, "index": index, "party": party,
         })
     }
@@ -150,6 +154,7 @@ impl Playback {
             index,
             auto: lines.iter().filter(|l| l["auto"] == true).filter_map(|l| l["id"].as_str().map(str::to_string)).collect(),
             label: v["source"].as_str().unwrap_or("").to_string(),
+            playlist: v["playlist"].as_str().map(str::to_string),
             used: v["used"].as_u64().unwrap_or(0),
         })
     }
@@ -639,11 +644,11 @@ mod tests {
     fn a_queue_survives_the_trip() {
         let t = |id: &str| Track { id: id.into(), title: id.into(), duration: Some(60.0), ..Default::default() };
         let mut q = Queue { repeat: Repeat::All, ..Default::default() };
-        q.start(["a", "b", "c"].map(t).to_vec(), 1, "un album");
+        q.start(["a", "b", "c"].map(t).to_vec(), 1, "un album", Some("p1"));
         q.put_next(t("n"));
         let mut s = Playback::parse(&Playback::of(q, true, 5.0, 0.5).json(), Duration::ZERO).unwrap();
         let ids: Vec<&str> = s.queue.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!((ids, s.index, s.label.as_str()), (vec!["a", "b", "n", "c"], 1, "un album"));
+        assert_eq!((ids, s.index, s.label.as_str(), s.playlist.as_deref()), (vec!["a", "b", "n", "c"], 1, "un album", Some("p1")));
         assert!(s.repeat == Repeat::All && s.used > 0);
         s.go(2);
         assert_eq!((s.track.as_ref().unwrap().id.as_str(), s.index), ("n", 2));

@@ -1,5 +1,6 @@
 //! Pochettes : téléchargées en arrière-plan (cache disque), décodées, réduites puis gardées en texture.
 
+use crate::api::Api;
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -8,14 +9,15 @@ use std::sync::{Arc, Mutex};
 enum Slot {
     Loading,
     Ready(TextureHandle),
-    Failed,
+    /// Une photo de playlist peut arriver plus tard sur le serveur : on réessaie.
+    Failed(std::time::Instant),
 }
 
 pub struct Images {
     slots: Mutex<HashMap<String, Slot>>,
     tx: Sender<(String, Option<ColorImage>)>,
     rx: Mutex<Receiver<(String, Option<ColorImage>)>>,
-    http: reqwest::blocking::Client,
+    api: Arc<Api>,
     pool: Arc<Mutex<Vec<(String, u32)>>>,
     workers: Arc<std::sync::atomic::AtomicUsize>,
     /// Meilleure texture déjà chargée pour chaque adresse (toutes tailles confondues) :
@@ -23,6 +25,10 @@ pub struct Images {
     by_url: Mutex<HashMap<String, (u32, TextureHandle)>>,
     /// Version haute résolution → miniature d'origine (affichée en attendant).
     aliases: Mutex<HashMap<String, String>>,
+    /// Couleur dominante de chaque image chargée.
+    tones: Mutex<HashMap<String, egui::Color32>>,
+    /// Covers dessinées les plus récentes (choisir une couleur en crée beaucoup).
+    drawn: Mutex<Vec<(String, TextureHandle)>>,
     /// Temps passé ce frame à lire des images du cache disque (frame, durée).
     budget: Mutex<(u64, std::time::Duration)>,
 }
@@ -47,12 +53,45 @@ fn decode(bytes: &[u8], max: u32) -> Option<ColorImage> {
     Some(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
 }
 
-fn fetch(http: &reqwest::blocking::Client, url: &str, max: u32) -> Option<ColorImage> {
+/// Quatre pochettes en carré. Il en manque une : rien, la cover habituelle reste affichée.
+fn mosaic(api: &Api, urls: &str, max: u32) -> Option<ColorImage> {
+    let half = (max / 2) as usize;
+    let mut out = ColorImage::filled([half * 2; 2], egui::Color32::BLACK);
+    for (i, url) in urls.split('\n').take(4).enumerate() {
+        let hi = crate::api::normalize::hi_res(url);
+        let img = (max > 512).then(|| fetch(api, &hi, max)).flatten().or_else(|| fetch(api, url, max))?;
+        // Recadrée au centre : certaines pochettes ne sont pas carrées.
+        let [w, h] = img.size();
+        let side = w.min(h);
+        let (x0, y0) = ((w - side) / 2, (h - side) / 2);
+        let whole = image::RgbaImage::from_raw(w as u32, h as u32, img.as_raw().to_vec())?;
+        let buf = image::imageops::crop_imm(&whole, x0 as u32, y0 as u32, side as u32, side as u32).to_image();
+        let buf = image::imageops::resize(&buf, half as u32, half as u32, image::imageops::FilterType::Triangle);
+        let (left, top) = ((i % 2) * half, (i / 2) * half);
+        for (x, y, p) in buf.enumerate_pixels() {
+            out.pixels_mut()[(top + y as usize) * half * 2 + left + x as usize] = egui::Color32::from_rgb(p[0], p[1], p[2]);
+        }
+    }
+    Some(out)
+}
+
+fn tone(img: &ColorImage) -> egui::Color32 {
+    let step = (img.pixels().len() / 4096).max(1) | 1;
+    crate::playlists::dominant(img.pixels().iter().step_by(step).copied())
+}
+
+fn fetch(api: &Api, url: &str, max: u32) -> Option<ColorImage> {
+    if let Some(urls) = url.strip_prefix("mosaic:") {
+        return mosaic(api, urls, max);
+    }
+    if url.starts_with("cover:") {
+        return decode(&crate::playlists::photo(api, url)?, max);
+    }
     let f = cache_file(url);
     let bytes = match std::fs::read(&f) {
         Ok(b) => b,
         Err(_) => {
-            let res = http.get(url).send().ok()?;
+            let res = api.http.get(url).send().ok()?;
             if !res.status().is_success() {
                 return None;
             }
@@ -65,17 +104,19 @@ fn fetch(http: &reqwest::blocking::Client, url: &str, max: u32) -> Option<ColorI
 }
 
 impl Images {
-    pub fn new(http: reqwest::blocking::Client) -> Self {
+    pub fn new(api: Arc<Api>) -> Self {
         let (tx, rx) = channel();
         Images {
             slots: Mutex::new(HashMap::new()),
             tx,
             rx: Mutex::new(rx),
-            http,
+            api,
             pool: Arc::new(Mutex::new(Vec::new())),
             workers: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             by_url: Mutex::new(HashMap::new()),
             aliases: Mutex::new(HashMap::new()),
+            tones: Mutex::new(HashMap::new()),
+            drawn: Mutex::new(Vec::new()),
             budget: Mutex::new((0, std::time::Duration::ZERO)),
         }
     }
@@ -83,9 +124,13 @@ impl Images {
     /// Texture de l'image (None tant qu'elle charge ou si elle a échoué).
     pub fn get(&self, ctx: &egui::Context, url: &str, max: u32) -> Option<TextureHandle> {
         let key = format!("{max}|{url}");
+        if url.starts_with("drawn:") {
+            return self.drawn(ctx, key, url, max);
+        }
         let mut slots = self.slots.lock().unwrap();
         match slots.get(&key) {
             Some(Slot::Ready(t)) => return Some(t.clone()),
+            Some(Slot::Failed(at)) if url.starts_with("cover:") && at.elapsed().as_secs() > 60 => {}
             Some(_) => return self.fallback(url),
             None => {}
         }
@@ -97,6 +142,7 @@ impl Images {
             let img = std::fs::read(&file).ok().and_then(|b| decode(&b, max));
             self.spend(t0.elapsed());
             if let Some(img) = img {
+                self.tones.lock().unwrap().entry(url.to_string()).or_insert_with(|| tone(&img));
                 let tex = ctx.load_texture(&key, img, TextureOptions::LINEAR);
                 slots.insert(key, Slot::Ready(tex.clone()));
                 drop(slots);
@@ -109,6 +155,27 @@ impl Images {
         self.pool.lock().unwrap().push((url.to_string(), max));
         self.spawn_worker(ctx);
         self.fallback(url)
+    }
+
+    fn drawn(&self, ctx: &egui::Context, key: String, url: &str, size: u32) -> Option<TextureHandle> {
+        let mut all = self.drawn.lock().unwrap();
+        if let Some(i) = all.iter().position(|d| d.0 == key) {
+            let d = all.remove(i);
+            let tex = d.1.clone();
+            all.push(d);
+            return Some(tex);
+        }
+        let tex = ctx.load_texture(&key, crate::playlists::draw(url, size)?, TextureOptions::LINEAR);
+        if all.len() >= 80 {
+            drop(all.remove(0));
+        }
+        all.push((key, tex.clone()));
+        Some(tex)
+    }
+
+    /// Couleur dominante d'une image, une fois chargée (par `get`).
+    pub fn tone(&self, url: &str) -> Option<egui::Color32> {
+        self.tones.lock().unwrap().get(url).copied()
     }
 
     /// Adresse haute résolution d'une pochette ; la miniature d'origine s'affiche en attendant.
@@ -152,7 +219,7 @@ impl Images {
     }
 
     pub fn failed(&self, url: &str, max: u32) -> bool {
-        matches!(self.slots.lock().unwrap().get(&format!("{max}|{url}")), Some(Slot::Failed))
+        matches!(self.slots.lock().unwrap().get(&format!("{max}|{url}")), Some(Slot::Failed(_)))
     }
 
     /// Jusqu'à 6 téléchargements en parallèle, les plus récents d'abord.
@@ -164,14 +231,14 @@ impl Images {
         self.workers.fetch_add(1, Ordering::Relaxed);
         let pool = self.pool.clone();
         let workers = self.workers.clone();
-        let http = self.http.clone();
+        let api = self.api.clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             loop {
                 let job = pool.lock().unwrap().pop();
                 let Some((url, max)) = job else { break };
-                let img = fetch(&http, &url, max);
+                let img = fetch(&api, &url, max);
                 let _ = tx.send((format!("{max}|{url}"), img));
                 ctx.request_repaint();
             }
@@ -186,13 +253,16 @@ impl Images {
         while let Ok((key, img)) = rx.try_recv() {
             let slot = match img {
                 Some(img) => {
+                    if let Some((_, url)) = key.split_once('|') {
+                        self.tones.lock().unwrap().entry(url.to_string()).or_insert_with(|| tone(&img));
+                    }
                     let tex = ctx.load_texture(&key, img, TextureOptions::LINEAR);
                     if let Some((m, url)) = key.split_once('|') {
                         self.remember(url, m.parse().unwrap_or(0), &tex);
                     }
                     Slot::Ready(tex)
                 }
-                None => Slot::Failed,
+                None => Slot::Failed(std::time::Instant::now()),
             };
             slots.insert(key, slot);
         }

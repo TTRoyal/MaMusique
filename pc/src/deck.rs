@@ -136,14 +136,15 @@ impl Deck {
         }
     }
 
-    pub fn play_queue(&self, tracks: Vec<Track>, index: usize, label: &str) {
+    /// `playlist` : celle d'où viennent les titres, pour ses réglages.
+    pub fn play_from(&self, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<&str>) {
         if tracks.is_empty() {
             return;
         }
         if let Some((d, s)) = self.there() {
             if d.reachable() {
                 let mut q = Queue { shuffle: s.shuffle, repeat: s.repeat, ..Default::default() };
-                q.start(tracks, index, label);
+                q.start(tracks, index, label, playlist);
                 self.devices.send(&d.id, json!({ "action": "take", "state": Playback::of(q, true, 0.0, s.volume).json() }));
                 return;
             }
@@ -151,7 +152,7 @@ impl Deck {
             (q.shuffle, q.repeat) = (s.shuffle, s.repeat);
         }
         self.here.touch();
-        self.here.play_queue(tracks, index, label);
+        self.here.play_from(tracks, index, label, playlist);
     }
 
     pub fn play_in_party(&self, tracks: Vec<Track>, index: usize) {

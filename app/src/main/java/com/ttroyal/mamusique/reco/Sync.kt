@@ -42,6 +42,9 @@ class Sync(
 
     fun wake() { wake.trySend(Unit) }
 
+    /** Fait avant chaque synchro : ce qui doit arriver au serveur avant les événements. */
+    @Volatile var before: suspend () -> Unit = {}
+
     /** Synchronise au lancement, après chaque écoute, et toutes les 5 min tant que l'app tourne. */
     fun start(loggedIn: () -> Boolean) {
         EventLog.onNew = ::wake
@@ -49,6 +52,7 @@ class Sync(
             while (true) {
                 if (loggedIn()) {
                     try {
+                        before()
                         sync()
                     } catch (e: Refused) {
                         if (e.status == 403) return@launch

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
 import org.json.JSONArray
@@ -15,9 +16,13 @@ private const val EXTRA_ALBUM_ID = "albumId"
 private const val EXTRA_DURATION = "duration"
 private const val EXTRA_AUTO = "auto"
 private const val EXTRA_PLACED = "placed"
+private const val EXTRA_PLAYLIST = "playlist"
 
 /** Titre ajouté par la suite automatique, pas choisi par toi. */
 internal val MediaItem.isAuto get() = mediaMetadata.extras?.getBoolean(EXTRA_AUTO) == true
+
+/** Playlist d'où vient le titre : ses réglages s'appliquent (transition, couleur, suite). */
+internal val MediaItem.playlistId get() = mediaMetadata.extras?.getString(EXTRA_PLAYLIST)?.takeIf { !isAuto }
 
 /** Titre déplacé par toi : les ajouts des invités ne passent pas devant. */
 internal val MediaItem.isPlaced get() = mediaMetadata.extras?.getBoolean(EXTRA_PLACED) == true
@@ -28,7 +33,7 @@ internal fun MediaItem.placed(): MediaItem {
     return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
 }
 
-internal fun Track.toMediaItem(auto: Boolean = false): MediaItem =
+internal fun Track.toMediaItem(auto: Boolean = false, playlist: String? = null): MediaItem =
     MediaItem.Builder()
         .setMediaId(id)
         .setUri(SbApi.streamUrl(id))
@@ -44,6 +49,7 @@ internal fun Track.toMediaItem(auto: Boolean = false): MediaItem =
                     putString(EXTRA_ALBUM_ID, albumId)
                     duration?.let { putDouble(EXTRA_DURATION, it) }
                     if (auto) putBoolean(EXTRA_AUTO, true)
+                    playlist?.let { putString(EXTRA_PLAYLIST, it) }
                 })
                 .build(),
         )
@@ -70,15 +76,23 @@ internal class PlaybackMemory(context: Context, name: String = "playback") {
 
     private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
 
-    class Saved(val tracks: List<Track>, val index: Int, val positionMs: Long, val source: String?, val shuffle: Boolean, val repeatMode: Int)
+    class Saved(val tracks: List<Track>, private val playlists: List<String?>, val index: Int, val positionMs: Long, val source: String?, val shuffle: Boolean, val repeatMode: Int) {
+        fun items() = tracks.mapIndexed { i, t -> t.toMediaItem(playlist = playlists[i]) }
+    }
 
-    fun save(tracks: List<Track>, index: Int, positionMs: Long, shuffle: Boolean, repeatMode: Int) {
-        if (tracks.isEmpty()) return clear()
+    /** Mémorise la file de [player]. */
+    fun save(player: Player) = save(
+        (0 until player.mediaItemCount).map(player::getMediaItemAt),
+        player.currentMediaItemIndex, player.currentPosition, player.shuffleModeEnabled, player.repeatMode,
+    )
+
+    private fun save(items: List<MediaItem>, index: Int, positionMs: Long, shuffle: Boolean, repeatMode: Int) {
+        if (items.isEmpty()) return clear()
         val arr = JSONArray()
         // On garde au plus 200 titres autour du titre en cours.
         val from = (index - 50).coerceAtLeast(0)
-        val slice = tracks.subList(from, minOf(tracks.size, from + 200))
-        slice.forEach { t ->
+        items.subList(from, minOf(items.size, from + 200)).forEach { item ->
+            val t = item.toTrack()
             arr.put(JSONObject().apply {
                 put("id", t.id); put("title", t.title); put("artist", t.artist)
                 t.artistId?.let { put("artistId", it) }
@@ -86,6 +100,7 @@ internal class PlaybackMemory(context: Context, name: String = "playback") {
                 t.albumId?.let { put("albumId", it) }
                 t.duration?.let { put("duration", it) }
                 t.thumbnail?.let { put("thumbnail", it) }
+                item.playlistId?.let { put("playlist", it) }
             })
         }
         prefs.edit()
@@ -121,6 +136,7 @@ internal class PlaybackMemory(context: Context, name: String = "playback") {
         if (tracks.isEmpty()) null
         else Saved(
             tracks,
+            tracks.indices.map { arr.getJSONObject(it).optString("playlist").ifEmpty { null } },
             prefs.getInt("index", 0).coerceIn(0, tracks.size - 1),
             prefs.getLong("position", 0L),
             source,

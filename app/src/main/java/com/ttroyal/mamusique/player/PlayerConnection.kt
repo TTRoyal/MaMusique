@@ -36,6 +36,8 @@ data class PlayerUiState(
     val order: List<Int> = emptyList(),
     /** Index des titres ajoutés par la suite automatique ou par « Remplir ». */
     val auto: Set<Int> = emptySet(),
+    /** La playlist dont on joue un titre ; plus aucune une fois dans la suite automatique. */
+    val playlist: String? = null,
 ) {
     val current: Track? get() = queue.getOrNull(index)
     val next: Track? get() = queue.getOrNull(nextIndex)
@@ -74,6 +76,7 @@ class PlayerConnection(context: Context) {
         repeatMode = s.repeat,
         nextIndex = if (s.index + 1 < s.queue.size) s.index + 1 else -1,
         source = s.source,
+        playlist = s.playingPlaylist,
         order = s.queue.indices.toList(),
         auto = s.queue.indices.filterTo(HashSet()) { s.queue[it].id in s.auto },
     )
@@ -128,6 +131,7 @@ class PlayerConnection(context: Context) {
             repeatMode = c.repeatMode,
             order = c.playOrder(),
             auto = (0 until c.mediaItemCount).filterTo(HashSet()) { c.getMediaItemAt(it).isAuto },
+            playlist = c.currentMediaItem?.playlistId,
             nextIndex = if (tracks.isEmpty()) -1 else c.nextMediaItemIndex,
             error = if (c.playerError == null) null else _state.value.error,
         )
@@ -142,24 +146,24 @@ class PlayerConnection(context: Context) {
     fun positionMs(): Long = devices.shown.value?.state?.let { (it.position() * 1000).toLong() } ?: controller?.currentPosition ?: 0L
     fun durationMs(): Long = devices.shown.value?.state?.let { (it.duration * 1000).toLong() } ?: controller?.duration?.takeIf { it > 0 } ?: 0L
 
-    fun playQueue(list: List<Track>, startIndex: Int = 0, source: String? = null, shuffle: Boolean = false) {
+    fun playQueue(list: List<Track>, startIndex: Int = 0, source: String? = null, shuffle: Boolean = false, playlist: String? = null) {
         if (if (shuffle) party.play(list.shuffled(), 0) else party.play(list, startIndex)) return
         val start = if (shuffle && list.isNotEmpty()) list.indices.random() else startIndex
         val d = devices.shown.value
         if (d?.state != null && d.reachable && list.isNotEmpty()) {
             val queue = if (shuffle) listOf(list[start]) + (list.take(start) + list.drop(start + 1)).shuffled() else list
             val i = if (shuffle) 0 else start.coerceIn(list.indices)
-            val s = d.state.movedTo(0.0).copy(playing = true, shuffle = shuffle, track = queue[i], queue = queue, index = i, auto = emptySet(), source = source)
+            val s = d.state.movedTo(0.0).copy(playing = true, shuffle = shuffle, track = queue[i], queue = queue, index = i, auto = emptySet(), source = source, playlist = playlist)
             devices.act("take") { put("state", s.toJson()) }
             return
         }
         devices.touch()
         tracks = list
-        _state.value = _state.value.copy(queue = list, index = start, error = null, source = source)
+        _state.value = _state.value.copy(queue = list, index = start, error = null, source = source, playlist = playlist)
         memory.source = source
         withController {
             shuffleModeEnabled = shuffle
-            setMediaItems(list.map { it.toMediaItem() }, start, 0L)
+            setMediaItems(list.map { it.toMediaItem(playlist = playlist) }, start, 0L)
             prepare()
             play()
         }
@@ -173,7 +177,7 @@ class PlayerConnection(context: Context) {
         if (c == null || tracks.isEmpty()) return playQueue(listOf(track))
         val at = (c.currentMediaItemIndex + 1).coerceAtMost(tracks.size)
         tracks = tracks.toMutableList().apply { add(at, track) }
-        c.addMediaItem(at, track.toMediaItem())
+        c.addMediaItem(at, track.toMediaItem(playlist = c.currentMediaItem?.playlistId))
     }
 
     /** La file en cours vient-elle de [source] (playlist, album, artiste, mix…) ? */

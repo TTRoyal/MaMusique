@@ -8,6 +8,7 @@ import com.ttroyal.mamusique.api.Dislikes
 import com.ttroyal.mamusique.api.HiddenPlaylists
 import com.ttroyal.mamusique.api.LocalFollows
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.playlists.PlaylistStyles
 import com.ttroyal.mamusique.ui.components.refreshPlaylists
 import org.json.JSONArray
 import org.json.JSONObject
@@ -45,6 +46,7 @@ internal fun trackFrom(o: JSONObject) = Track(
  *     {"v":1,"uid":"…","device":"android","deviceId":"…","type":"dislike","at":<ms>,"track":{…},"on":true}
  *     {…,"type":"hide","at":<ms>,"playlist":{"id":"…"},"on":true}
  *     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
+ *     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}  (tous les réglages, voir PlaylistStyle)
  */
 object EventLog {
     private const val MAX = 4000
@@ -82,6 +84,14 @@ object EventLog {
 
     /** Artiste suivi (ou plus suivi) par son nom, faute d'identifiant SB'Music. */
     fun follow(a: Artist, on: Boolean) = append(followJson(a, on, System.currentTimeMillis()))
+
+    /** Réglages d'une playlist (cover, couleur, transition…), tous à chaque fois. */
+    fun playlist(id: String, settings: JSONObject, at: Long) = append(json("playlist", at) {
+        put("playlist", JSONObject().put("id", id)); put("settings", settings)
+    })
+
+    /** Derniers réglages de playlist connus du journal (hors du thread principal). */
+    fun playlists(): List<JSONObject> = io.submit<List<JSONObject>> { choices(lines(file)).filterKeys { it.type == "playlist" }.values.toList() }.get()
 
     private fun dislikeJson(t: Track, on: Boolean, at: Long) = json("dislike", at) { put("track", t.toJson()); put("on", on) }
     private fun hideJson(id: String, at: Long) = json("hide", at) { put("playlist", JSONObject().put("id", id)); put("on", true) }
@@ -129,7 +139,7 @@ object EventLog {
      */
     private fun shareLists() {
         if (prefs.getBoolean("listsShared", false)) return
-        val known = choices(lines(file)).filterKeys { it.type != "dislike" }
+        val known = choices(lines(file)).filterKeys { it.type == "hide" || it.type == "follow" }
         val old = (HiddenPlaylists.ids().map { hideJson(it, 1) } + LocalFollows.all().map { followJson(it, true, 1) })
             .filter { choice(it) !in known }.map { it.toString() }
         apply(known.values)
@@ -175,7 +185,7 @@ object EventLog {
         val type = o.optString("type")
         val target = when (type) {
             "dislike" -> o.optJSONObject("track")?.optString("id")
-            "hide" -> o.optJSONObject("playlist")?.optString("id")
+            "hide", "playlist" -> o.optJSONObject("playlist")?.optString("id")
             "follow" -> o.optJSONObject("artist")?.optString("name")?.let { ArtistNames.clean(it).lowercase() }
             else -> null
         }
@@ -197,6 +207,7 @@ object EventLog {
         val (dislikes, lists) = choices.partition { it.optString("type") == "dislike" }
         Dislikes.receive(dislikes.associate { it.getJSONObject("track").getString("id") to it.optBoolean("on") })
         for (o in lists) when (o.optString("type")) {
+            "playlist" -> PlaylistStyles.receive(o)
             "hide" -> HiddenPlaylists.receive(o.getJSONObject("playlist").getString("id"), o.optBoolean("on"))
             "follow" -> {
                 val a = o.getJSONObject("artist")
@@ -204,7 +215,7 @@ object EventLog {
                 LocalFollows.receive(Artist(ArtistNames.id(name), name, a.optString("image").ifEmpty { null }), o.optBoolean("on"))
             }
         }
-        if (lists.isNotEmpty()) refreshPlaylists()
+        if (lists.any { it.optString("type") != "playlist" }) refreshPlaylists()
     }
 
     private fun snapshot(lines: List<String>): Snapshot {
