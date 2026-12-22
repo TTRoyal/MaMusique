@@ -452,6 +452,10 @@ impl Player {
     }
 
     fn push_history(&self, t: &Track) {
+        // L'historique nourrit les recommandations : on n'y met pas les titres d'une soirée.
+        if crate::party::active() {
+            return;
+        }
         let mut h = self.history.lock().unwrap();
         h.retain(|x| x.id != t.id);
         h.insert(0, t.clone());

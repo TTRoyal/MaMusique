@@ -178,7 +178,8 @@ class PlaybackService : MediaLibraryService() {
                 ) saveQueue(p)
                 // Historique local : chaque titre qui commence vraiment à jouer.
                 if (p.isPlaying && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-                    p.currentMediaItem?.let { PlayHistory.record(it.toTrack()) }
+                    // L'historique nourrit les recommandations : on n'y met pas les titres d'une soirée.
+                    if (!MaMusiqueApp.instance.party.active) p.currentMediaItem?.let { PlayHistory.record(it.toTrack()) }
                 }
                 if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
                     PlaybackStatus.playing.value = p.isPlaying
