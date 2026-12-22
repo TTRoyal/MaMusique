@@ -132,7 +132,7 @@ impl App {
             let recent: Vec<Track> = d.recent.iter().take(20).cloned().collect();
             let items: Vec<CardItem> = recent.iter().map(|t| CardItem { key: t.album_id.clone().unwrap_or(t.id.clone()), image: t.thumbnail.clone(), title: t.title.clone(), sub: t.artist.clone(), round: false }).collect();
             if let Some(i) = self.card_row(ui, "recent", &items, 170.0) {
-                self.player.play_queue(recent.clone(), i, "tes écoutes récentes");
+                self.play_tracks(recent.clone(), i, "tes écoutes récentes");
             }
         }
         if lists && !playlists.is_empty() {
@@ -252,7 +252,7 @@ impl App {
             if src {
                 self.player.toggle();
             } else {
-                self.player.play_queue(mix.to_vec(), 0, "ton mix du jour");
+                self.play_tracks(mix.to_vec(), 0, "ton mix du jour");
             }
         } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.mix = Some(Load::ready(mix.to_vec()));
@@ -412,13 +412,13 @@ impl App {
             icon_char(ui, play.center(), egui_phosphor::fill::PLAY, 22.0, ON_ACCENT, true);
             if pr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 let api = self.api.clone();
-                let pl = self.player.clone();
+                let play = self.starter();
                 let id = a.id.clone();
                 let name = a.name.clone();
                 std::thread::spawn(move || {
                     if let Ok(p) = api.artist(&id) {
                         if !p.top_tracks.is_empty() {
-                            pl.play_queue(p.top_tracks, 0, &name);
+                            play(p.top_tracks, 0, &name);
                         }
                     }
                 });
@@ -434,7 +434,7 @@ impl App {
             ui.painter().rect_filled(play, CornerRadius::same(18), ACCENT);
             icon_char(ui, play.center(), egui_phosphor::fill::PLAY, 22.0, ON_ACCENT, true);
             if pr.clicked() || resp.clicked() {
-                self.player.play_queue(r.tracks.clone(), 0, "ta recherche");
+                self.play_tracks(r.tracks.clone(), 0, "ta recherche");
             }
         }
     }
@@ -475,14 +475,14 @@ impl App {
                 if self.player.queue.lock().unwrap().shuffle {
                     self.player.toggle_shuffle();
                 }
-                self.player.play_queue(tracks.to_vec(), 0, label_src);
+                self.play_tracks(tracks.to_vec(), 0, label_src);
             }
             if icon_button(ui, ph::SHUFFLE, 44.0, 20.0, Some(SURFACE), TEXT, false).on_hover_text("Lecture aléatoire").clicked() && !tracks.is_empty() {
                 if !self.player.queue.lock().unwrap().shuffle {
                     self.player.toggle_shuffle();
                 }
                 let start = (crate::auth::now() as usize) % tracks.len();
-                self.player.play_queue(tracks.to_vec(), start, label_src);
+                self.play_tracks(tracks.to_vec(), start, label_src);
             }
             extra(self, ui);
         });
@@ -586,7 +586,7 @@ impl App {
                 if self.player.queue.lock().unwrap().shuffle {
                     self.player.toggle_shuffle();
                 }
-                self.player.play_queue(top.clone(), 0, &artist.name);
+                self.play_tracks(top.clone(), 0, &artist.name);
             }
             let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(48.0), Sense::click());
             ui.painter().rect_filled(rect, CornerRadius::same(16), if resp.hovered() { SURFACE2 } else { SURFACE });
@@ -596,7 +596,7 @@ impl App {
                     self.player.toggle_shuffle();
                 }
                 let start = (crate::auth::now() as usize) % top.len();
-                self.player.play_queue(top.clone(), start, &artist.name);
+                self.play_tracks(top.clone(), start, &artist.name);
             }
             // Suivre / Abonné (impossible sans id SB'Music)
             let can_follow = true;
@@ -650,13 +650,13 @@ impl App {
                 }
                 2 => {
                     for t in top.iter().rev() {
-                        self.player.play_next(t.clone());
+                        self.play_after(t.clone());
                     }
                     self.toast("Titres phares lus ensuite");
                 }
                 3 => {
                     for t in &top {
-                        self.player.enqueue(t.clone());
+                        self.play_later(t.clone());
                     }
                     self.toast("Titres phares ajoutés à la file d'attente");
                 }
@@ -999,13 +999,13 @@ impl App {
         if let Some((i, a)) = action {
             let t = tracks[i].clone();
             match a {
-                RowAction::Play => self.player.play_queue(tracks.to_vec(), i, label_src),
+                RowAction::Play => self.play_tracks(tracks.to_vec(), i, label_src),
                 RowAction::PlayNext => {
-                    self.player.play_next(t);
+                    self.play_after(t);
                     self.toast("Sera lu ensuite");
                 }
                 RowAction::Enqueue => {
-                    self.player.enqueue(t);
+                    self.play_later(t);
                     self.toast("Ajouté à la file d'attente");
                 }
                 RowAction::Like => self.toggle_like(&t),

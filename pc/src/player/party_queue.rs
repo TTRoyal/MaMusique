@@ -174,6 +174,37 @@ impl Player {
         }
     }
 
+    /// Reprend la soirée d'un autre de tes appareils, après `begin_party` ; `tracks` est dans l'ordre de lecture.
+    pub fn join_party(self: &Arc<Self>, tracks: Vec<Track>, index: usize, position: f64, playing: bool, auto: HashSet<String>) {
+        {
+            let mut q = self.queue.lock().unwrap();
+            let n = tracks.len();
+            // Ce qui n'est pas une suggestion a été choisi : les prochains ajouts passent après.
+            let placed = tracks.iter().skip(index + 1).filter(|t| !auto.contains(&t.id)).map(|t| t.id.clone()).collect();
+            *q = Queue { tracks, order: (0..n).collect(), pos: index.min(n.saturating_sub(1)), auto, placed, ..Default::default() };
+        }
+        self.load_current(position, playing);
+    }
+
+    /// La soirée continue sur un autre de tes appareils : silence ici, et la file d'avant revient.
+    pub fn leave_party(self: &Arc<Self>) {
+        self.cancel_mix();
+        self.load_gen.fetch_add(1, Ordering::SeqCst);
+        self.engine.stop();
+        self.autoplay.store(false, Ordering::Relaxed);
+        *self.status.lock().unwrap() = Status::Idle;
+        match take_aside() {
+            Some(a) => {
+                *self.queue.lock().unwrap() = a.queue;
+                self.load_current(a.position, false);
+            }
+            None => {
+                *self.queue.lock().unwrap() = Queue::default();
+                self.save(true);
+            }
+        }
+    }
+
     /// Ajoute des suggestions en fin de file (bouton « Remplir ») ; démarre s'il n'y avait rien.
     pub fn fill(self: &Arc<Self>, tracks: Vec<Track>) {
         let ended = self.ended();

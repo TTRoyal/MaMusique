@@ -1,13 +1,16 @@
 //! Page Soirée (mode party) : lancer, gérer la file et les invités, affichage télé.
 
 use super::app::App;
-use super::shell::{crossfade_art, faded_tint};
+use super::shell::{crossfade_art, faded_tint, wave_progress};
 use super::theme::*;
 use super::widgets::*;
 use crate::api::models::Track;
+use crate::devices::Device;
 use crate::party::{Person, Phase, View};
+use crate::reco::log::track_json;
 use egui::{Color32, CornerRadius, CursorIcon, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use egui_phosphor::regular as ph;
+use serde_json::{Value, json};
 
 pub fn guests_text(n: u64) -> String {
     match n {
@@ -71,14 +74,98 @@ fn switch_row(ui: &mut Ui, text: &str, on: bool) -> bool {
 }
 
 impl App {
+    /* ---------- La soirée d'ici, ou celle d'un autre de tes appareils ---------- */
+
+    /// La soirée en cours et l'appareil qui la joue (`None` : celui-ci).
+    pub fn party_view(&self) -> (View, Option<Device>) {
+        let here = self.party.view();
+        if here.phase != Phase::Off {
+            return (here, None);
+        }
+        match self.devices.party() {
+            Some(d) => (View::shared(d.party.as_ref().unwrap_or(&Value::Null), d.track().map(|t| t.id.as_str())), Some(d)),
+            None => (here, None),
+        }
+    }
+
+    pub fn party_on(&self) -> bool {
+        crate::party::active() || self.devices.party().is_some()
+    }
+
+    /// Nombre d'invités pendant une soirée.
+    pub fn party_guests_count(&self) -> Option<u64> {
+        let (v, _) = self.party_view();
+        (v.phase == Phase::On).then_some(v.guests)
+    }
+
+    fn party_set_control(&self, on: bool) {
+        match self.party_view().1 {
+            Some(d) => self.devices.send_party(&d, json!({ "action": "party_control", "value": on })),
+            None => self.party.set_control(on),
+        }
+    }
+
+    fn party_set_guest(&self, id: &str, control: Option<bool>, blocked: Option<bool>) {
+        match self.party_view().1 {
+            Some(d) => self.devices.send_party(&d, json!({ "action": "party_guest", "guest": id, "control": control, "blocked": blocked })),
+            None => self.party.set_guest(id, control, blocked),
+        }
+    }
+
+    /// Lance une lecture depuis une page : dans la soirée si elle joue sur un autre appareil, sinon ici.
+    pub fn starter(&self) -> impl Fn(Vec<Track>, usize, &str) + Send + 'static {
+        let (devices, player) = (self.devices.clone(), self.player.clone());
+        move |tracks, index, label| match devices.party().filter(|d| d.online) {
+            Some(d) => {
+                // Une commande est limitée en taille : les titres autour de celui choisi.
+                let from = index.saturating_sub(10).min(tracks.len());
+                let near: Vec<Value> = tracks[from..].iter().take(100).map(track_json).collect();
+                devices.send_party(&d, json!({ "action": "party_play", "tracks": near, "index": index - from, "label": label }));
+            }
+            None => player.play_queue(tracks, index, label),
+        }
+    }
+
+    pub fn play_tracks(&self, tracks: Vec<Track>, index: usize, label: &str) {
+        self.starter()(tracks, index, label);
+    }
+
+    /// Titre à lire juste après celui en cours.
+    pub fn play_after(&self, t: Track) {
+        match self.devices.party().filter(|d| d.online) {
+            Some(d) => self.devices.send_party(&d, json!({ "action": "party_next", "tracks": [track_json(&t)] })),
+            None => self.player.play_next(t),
+        }
+    }
+
+    /// Titre ajouté à la file, avant les suggestions.
+    pub fn play_later(&self, t: Track) {
+        match self.devices.party().filter(|d| d.online) {
+            Some(d) => self.devices.send_party(&d, json!({ "action": "party_add", "tracks": [track_json(&t)] })),
+            None => self.player.enqueue(t),
+        }
+    }
+
+    /// Place de la première suggestion parmi les titres à venir.
+    pub fn first_auto(&self, up_next: &[(usize, Track)], remote: Option<&Device>) -> usize {
+        let at = match remote.and_then(|d| d.state.as_ref()) {
+            Some(s) => up_next.iter().position(|(_, t)| s.is_auto(&t.id)),
+            None => {
+                let q = self.player.queue.lock().unwrap();
+                up_next.iter().position(|(_, t)| q.auto.contains(&t.id))
+            }
+        };
+        at.unwrap_or(up_next.len())
+    }
+
     pub fn party_page(&mut self, ui: &mut Ui) {
-        let v = self.party.view();
-        if v.phase == Phase::On { self.party_live(ui, &v) } else { self.party_launch(ui, &v) }
+        let (v, remote) = self.party_view();
+        if v.phase == Phase::On { self.party_live(ui, &v, remote.as_ref()) } else { self.party_launch(ui, &v) }
     }
 
     /// Panneau de droite de la page Soirée.
     pub fn party_panel(&mut self, ui: &mut Ui, rect: Rect) {
-        let v = self.party.view();
+        let v = self.party_view().0;
         let on = v.phase == Phase::On;
         ui.painter().rect_filled(rect, CornerRadius::same(24), if on { BG } else { HEADER });
         ui.scope_builder(UiBuilder::new().max_rect(rect.shrink(if on { 18.0 } else { 28.0 })), |ui| {
@@ -135,7 +222,7 @@ impl App {
 
     /* ---------- Soirée en cours ---------- */
 
-    fn party_live(&mut self, ui: &mut Ui, v: &View) {
+    fn party_live(&mut self, ui: &mut Ui, v: &View, remote: Option<&Device>) {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(20));
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
         let mut left = head.right();
@@ -144,28 +231,38 @@ impl App {
             if action(ui, None, "Terminer", None, SURFACE, TEXT).clicked() {
                 self.party_end = true;
             }
-            let tv = action(ui, Some(ph::CORNERS_OUT), if head.width() < 620.0 { "Télé" } else { "Afficher sur la télé" }, None, SURFACE2, TEXT);
+            let tv = action(ui, Some(ph::CORNERS_OUT), if head.width() < if remote.is_some() { 800.0 } else { 620.0 } { "Télé" } else { "Afficher sur la télé" }, None, SURFACE2, TEXT);
             left = tv.rect.left() - 16.0;
             if tv.on_hover_text("Le titre en cours et le QR code en grand, en plein écran").clicked() {
                 self.party_tv = true;
                 self.set_os_fullscreen(ui.ctx(), true);
             }
+            if let Some(d) = remote {
+                let here = action(ui, None, "Écouter ici", None, ACCENT, ON_ACCENT);
+                left = here.rect.left() - 16.0;
+                if here.on_hover_text("La musique continue sur ce PC. Le QR code et le lien ne changent pas.").clicked() {
+                    self.devices.take(d);
+                }
+            }
         });
         text_at(ui, head.min, &party_name(&v.host), extrabold(26.0), TEXT, left - head.left());
-        let (status, color) = if v.offline { ("Connexion au serveur perdue, nouvel essai…".to_string(), DANGER) } else { (since_text(v.since.elapsed().as_secs()), MUTED) };
+        let since = since_text(v.elapsed);
+        let (status, color) = match remote {
+            Some(d) if !d.online => (format!("{} ne répond plus. Continue la soirée avec « Écouter ici ».", d.name), DANGER),
+            _ if v.offline => ("Connexion au serveur perdue, nouvel essai…".to_string(), DANGER),
+            Some(d) => (format!("Sur {} · {since}", d.name), MUTED),
+            None => (since, MUTED),
+        };
         text_at(ui, head.min + vec2(0.0, 36.0), &status, regular(14.0), color, left - head.left());
         if let Some(e) = &v.error {
             ui.label(RichText::new(e).font(semibold(13.0)).color(DANGER));
         }
         ui.add_space(12.0);
-        self.party_current(ui);
+        self.party_current(ui, v, remote);
         ui.add_space(16.0);
 
-        let up_next = self.up_next();
-        let chosen = {
-            let q = self.player.queue.lock().unwrap();
-            up_next.iter().take_while(|(_, t)| !q.auto.contains(&t.id)).count()
-        };
+        let up_next = self.up_next(remote);
+        let chosen = self.first_auto(&up_next, remote);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
         text_at(ui, r.min + vec2(0.0, 5.0), "À suivre", extrabold(18.0), TEXT, r.width() - 160.0);
         if chosen > 0 {
@@ -178,13 +275,23 @@ impl App {
         self.queue_rows(ui, &up_next, true);
     }
 
-    fn up_next(&self) -> Vec<(usize, Track)> {
-        self.player.queue.lock().unwrap().up_next().into_iter().map(|(p, t)| (p, t.clone())).collect()
+    fn up_next(&self, remote: Option<&Device>) -> Vec<(usize, Track)> {
+        match remote {
+            Some(d) => d.state.iter().flat_map(|s| s.queue.iter().cloned().enumerate().skip(s.index + 1)).collect(),
+            None => self.player.queue.lock().unwrap().up_next().into_iter().map(|(p, t)| (p, t.clone())).collect(),
+        }
     }
 
-    fn party_current(&mut self, ui: &mut Ui) {
+    fn party_track(&self, remote: Option<&Device>) -> Option<Track> {
+        match remote {
+            Some(d) => d.track().cloned(),
+            None => self.player.current(),
+        }
+    }
+
+    fn party_current(&mut self, ui: &mut Ui, v: &View, remote: Option<&Device>) {
         let (card, _) = ui.allocate_exact_size(vec2(ui.available_width(), 124.0), Sense::hover());
-        let Some(cur) = self.player.current() else {
+        let Some(cur) = self.party_track(remote) else {
             ui.painter().rect_filled(card, CornerRadius::same(24), HEADER);
             let x = card.left() + 24.0;
             text_at(ui, pos2(x, card.center().y - 26.0), "La file est vide", extrabold(22.0), TEXT, card.width() - 48.0);
@@ -198,15 +305,14 @@ impl App {
         crossfade_art(ui, &self.images, "party_art", art, cur.thumbnail.as_deref(), &key, 18.0, false);
         let x = art.right() + 18.0;
         let w = card.right() - 16.0 - x;
-        self.chosen_by(ui, &cur, pos2(x, art.top() + 4.0), 1.0, w);
+        self.chosen_by(ui, v, &cur, pos2(x, art.top() + 4.0), 1.0, w);
         text_at(ui, pos2(x, art.top() + 32.0), &cur.title, extrabold(24.0), TEXT, w);
         text_at(ui, pos2(x, art.top() + 66.0), &cur.artist, regular(14.0), ON_HEADER_MUTED, w);
     }
 
     /// « Choisi par Léa », avec son rond de couleur ; `k` : agrandissement.
-    fn chosen_by(&self, ui: &Ui, t: &Track, at: egui::Pos2, k: f32, w: f32) {
-        let by = self.party.added_by();
-        let Some((guest, name)) = by.get(&t.id) else {
+    fn chosen_by(&self, ui: &Ui, v: &View, t: &Track, at: egui::Pos2, k: f32, w: f32) {
+        let Some((guest, name)) = v.added.get(&t.id) else {
             text_at(ui, at + vec2(0.0, 3.0 * k), "En ce moment", bold(13.0 * k), ON_HEADER_MUTED, w);
             return;
         };
@@ -231,13 +337,17 @@ impl App {
 
     /// « Remplir » : complète la file avec des suggestions de ton compte. Renvoie son bord gauche.
     pub fn fill_button(&mut self, ui: &mut Ui) -> f32 {
-        if self.party.view().filling {
+        let (v, remote) = self.party_view();
+        if v.filling {
             return action(ui, None, "Recherche…", None, SURFACE2, TEXT).rect.left();
         }
         let r = action(ui, Some(ph::SPARKLE), "Remplir", None, ACCENT, ON_ACCENT);
         let left = r.rect.left();
         if r.on_hover_text("Ajoute 20 suggestions de ton compte, après les titres des invités").clicked() {
-            self.party.fill();
+            match remote {
+                Some(d) => self.devices.send_party(&d, json!({ "action": "party_fill" })),
+                None => self.party.fill(),
+            }
         }
         left
     }
@@ -278,13 +388,12 @@ impl App {
         });
         ui.add_space(6.0);
         if switch_row(ui, "Les nouveaux invités peuvent piloter la lecture", v.control) {
-            self.party.set_control(!v.control);
+            self.party_set_control(!v.control);
         }
     }
 
     fn guest_row(&mut self, ui: &mut Ui, p: &Person) {
         let open = self.party_guest.as_ref() == Some(&p.id);
-        let party = self.party.clone();
         egui::Frame::new().fill(if open { SURFACE } else { Color32::TRANSPARENT }).corner_radius(CornerRadius::same(18)).show(ui, |ui| {
             let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 52.0), Sense::click());
             if resp.hovered() && !open {
@@ -308,15 +417,15 @@ impl App {
                 ui.set_max_width(w);
                 if p.blocked {
                     if action(ui, None, "Reprendre dans la soirée", Some(w), SURFACE2, TEXT).clicked() {
-                        party.set_guest(&p.id, None, Some(false));
+                        self.party_set_guest(&p.id, None, Some(false));
                     }
                     return;
                 }
                 if switch_row(ui, "Peut piloter la lecture", p.control) {
-                    party.set_guest(&p.id, Some(!p.control), None);
+                    self.party_set_guest(&p.id, Some(!p.control), None);
                 }
                 if action(ui, None, "Retirer de la soirée", Some(w), Color32::from_rgb(0x3A, 0x22, 0x30), Color32::from_rgb(0xFF, 0xB3, 0xB3)).on_hover_text("Ses titres en attente partent avec lui. Tu pourras le reprendre.").clicked() {
-                    party.set_guest(&p.id, None, Some(true));
+                    self.party_set_guest(&p.id, None, Some(true));
                 }
             });
         });
@@ -344,7 +453,15 @@ impl App {
             ui.horizontal(|ui| {
                 close = pill_button(ui, "Annuler", 130.0, false, true).clicked();
                 if pill_button(ui, "Terminer", ui.available_width(), true, true).clicked() {
-                    self.party.stop();
+                    match self.party_view().1 {
+                        Some(d) if d.online => self.devices.send_party(&d, json!({ "action": "party_end" })),
+                        // Il ne répond plus : on la reprend, le temps de la terminer.
+                        Some(d) => {
+                            self.devices.take(&d);
+                            self.party.stop();
+                        }
+                        None => self.party.stop(),
+                    }
                     self.party_guest = None;
                     self.toast("Soirée terminée");
                     close = true;
@@ -360,22 +477,22 @@ impl App {
 
     /// Plein écran lisible de loin : le titre en cours, les suivants et le QR code.
     pub fn party_tv_ui(&mut self, ui: &mut Ui) {
-        let v = self.party.view();
+        let (v, remote) = self.party_view();
         let full = ui.max_rect();
         let k = (full.width() / 1440.0).min(full.height() / 900.0).max(0.6);
         ui.painter().rect_filled(full, CornerRadius::ZERO, HEADER);
         let area = full.shrink2(vec2(64.0, 56.0) * k);
         let side = Rect::from_min_max(pos2(area.right() - 360.0 * k, area.top()), area.max);
-        let main = Rect::from_min_max(area.min, pos2(side.left() - 64.0 * k, area.bottom()));
+        let code = crate::store::settings().get_bool("party_tv_qr").unwrap_or(true);
+        let main = Rect::from_min_max(area.min, pos2(if code { side.left() - 64.0 * k } else { area.right() }, area.bottom()));
 
         let logo = Rect::from_min_size(main.min, vec2(40.0, 40.0) * k);
         app_logo_at(ui.painter(), logo);
-        let g = galley(ui, &party_name(&v.host), extrabold(22.0 * k), TEXT, main.width() - 60.0 * k);
+        let g = galley(ui, &party_name(&v.host), extrabold(22.0 * k), TEXT, main.width() - 60.0 * k - if code { 0.0 } else { 330.0 });
         ui.painter().galley(pos2(logo.right() + 12.0 * k, logo.center().y - g.size().y / 2.0), g, TEXT);
 
         // Les trois prochains titres.
-        let by = self.party.added_by();
-        let next: Vec<Track> = self.up_next().into_iter().take(3).map(|(_, t)| t).collect();
+        let next: Vec<Track> = self.up_next(remote.as_ref()).into_iter().take(3).map(|(_, t)| t).collect();
         let foot = main.bottom() - 102.0 * k;
         if !next.is_empty() {
             text_at(ui, pos2(main.left(), foot), "À suivre", extrabold(16.0 * k), ON_HEADER_MUTED, main.width());
@@ -385,20 +502,25 @@ impl App {
                 artwork_at(ui, &self.images, art, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 16.0 * k, false, ph::MUSIC_NOTES);
                 let (x, tw) = (art.right() + 14.0 * k, w - 78.0 * k);
                 text_at(ui, pos2(x, art.top() + 8.0 * k), &t.title, extrabold(18.0 * k), TEXT, tw);
-                let sub = by.get(&t.id).map_or(t.artist.clone(), |(_, name)| format!("{} · {name}", t.artist));
+                let sub = v.added.get(&t.id).map_or(t.artist.clone(), |(_, name)| format!("{} · {name}", t.artist));
                 text_at(ui, pos2(x, art.top() + 35.0 * k), &sub, regular(15.0 * k), ON_HEADER_MUTED, tw);
             }
         }
 
         let center = Rect::from_min_max(pos2(main.left(), logo.bottom()), pos2(main.right(), foot));
-        match self.player.current() {
-            Some(cur) => self.tv_current(ui, &cur, center, k),
+        match self.party_track(remote.as_ref()) {
+            Some(cur) => self.tv_current(ui, &v, remote.as_ref(), &cur, center, k),
             None => {
-                let g = headline(ui, "Scanne le code pour lancer la musique", 64.0 * k, center.width() * 0.85, 3);
+                let g = headline(ui, if code { "Scanne le code pour lancer la musique" } else { "La file est vide" }, 64.0 * k, center.width() * 0.85, 3);
                 ui.painter().galley(pos2(center.left(), center.center().y - g.size().y / 2.0), g, TEXT);
             }
         }
 
+        if !code {
+            let r = Rect::from_min_max(pos2(area.right() - 330.0, area.top()), pos2(area.right(), area.top() + 44.0));
+            self.tv_buttons(ui, r, egui::Layout::right_to_left(egui::Align::Center), code);
+            return;
+        }
         // Invitation à scanner.
         ui.painter().rect_filled(side, CornerRadius::same((36.0 * k) as u8), BG);
         let inner = side.shrink(32.0 * k);
@@ -425,14 +547,23 @@ impl App {
         let x = if present.is_empty() { x } else { x + 26.0 * k };
         ui.painter().galley(pos2(x, y + 25.0 * k - g.size().y / 2.0), g, TEXT);
         y += 50.0 * k + gap;
-        ui.scope_builder(UiBuilder::new().max_rect(Rect::from_min_size(pos2(inner.left(), y), vec2(140.0, 44.0))), |ui| {
+        let r = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width().max(280.0), 44.0));
+        self.tv_buttons(ui, r, egui::Layout::left_to_right(egui::Align::Center), code);
+    }
+
+    fn tv_buttons(&mut self, ui: &mut Ui, rect: Rect, layout: egui::Layout, code: bool) {
+        ui.scope_builder(UiBuilder::new().max_rect(rect).layout(layout), |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
             if action(ui, None, "Quitter", None, SURFACE, TEXT).on_hover_text("Revenir à l'app (Échap)").clicked() {
                 self.party_tv = false;
+            }
+            if action(ui, None, if code { "Masquer le QR" } else { "Afficher le QR code" }, None, SURFACE, TEXT).clicked() {
+                crate::store::settings().set("party_tv_qr", !code);
             }
         });
     }
 
-    fn tv_current(&self, ui: &mut Ui, cur: &Track, area: Rect, k: f32) {
+    fn tv_current(&self, ui: &mut Ui, v: &View, remote: Option<&Device>, cur: &Track, area: Rect, k: f32) {
         let side = (380.0 * k).min(area.height() - 48.0 * k);
         let art = Rect::from_min_size(pos2(area.left(), area.center().y - side / 2.0), vec2(side, side));
         let hi = cur.thumbnail.as_deref().map(|u| self.images.hi(u));
@@ -448,17 +579,26 @@ impl App {
         let title = headline(ui, &cur.title, size, w, 3);
         let height = 40.0 * k + 16.0 * k + title.size().y + 44.0 * k + 40.0 * k;
         let mut y = area.center().y - height / 2.0;
-        self.chosen_by(ui, cur, pos2(x, y), 1.55, w);
+        self.chosen_by(ui, v, cur, pos2(x, y), 1.55, w);
         y += 56.0 * k;
         ui.painter().galley(pos2(x, y), title.clone(), TEXT);
         y += title.size().y + 6.0 * k;
         text_at(ui, pos2(x, y), &cur.artist, semibold(28.0 * k), ON_HEADER_MUTED, w);
         y += 66.0 * k;
-        let (pos, dur) = (self.player.position(), self.player.duration());
+        let (pos, dur, playing) = match remote.and_then(|d| d.state.as_ref()) {
+            Some(s) => (s.position(), s.duration(), s.playing),
+            None => (self.player.position(), self.player.duration(), self.player.is_playing()),
+        };
         let f = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
-        let bar = Rect::from_min_size(pos2(x, y), vec2(w, 6.0 * k));
-        ui.painter().rect_filled(bar, CornerRadius::same(3), TRACK);
-        ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(w * f, bar.height())), CornerRadius::same(3), TEXT);
+        // La vague du lecteur, agrandie pour se voir de loin.
+        let z = 1.6 * k;
+        let base = y + 10.0 * z;
+        wave_progress(ui, x, x + w * f, base, playing, 2.4 * k, 0.7 * k);
+        let bar = Rect::from_min_size(pos2(x, base - 3.0 * z), vec2(w, 6.0 * z));
+        let round = CornerRadius::same((3.0 * z) as u8);
+        ui.painter().rect_filled(bar, round, TRACK);
+        ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(w * f, bar.height())), round, ACCENT);
+        ui.painter().circle(pos2(x + w * f, base), 8.0 * z, HEADER, Stroke::new(2.5 * z, TEXT));
     }
 }
 

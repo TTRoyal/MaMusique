@@ -52,7 +52,7 @@ impl App {
         app_logo_at(&p, logo);
         text_at(ui, pos2(logo.right() + 10.0, logo.top() + 4.0), "MaMusique", extrabold(18.0), TEXT, 200.0);
         let items = [(ph::HOUSE, "Accueil", Screen::Home), (ph::MAGNIFYING_GLASS, "Recherche", Screen::Search), (ph::USERS_THREE, "Soirée", Screen::Party)];
-        let guests = self.party.badge();
+        let guests = self.party_guests_count();
         for (i, (icon, name, target)) in items.into_iter().enumerate() {
             let r = Rect::from_min_size(nav.min + vec2(16.0, 70.0 + i as f32 * 46.0), vec2(nav.width() - 32.0, 42.0));
             let resp = ui.interact(r, ui.id().with(("nav", i)), Sense::click());
@@ -786,7 +786,7 @@ impl App {
         let shown = if br.dragged() || br.is_pointer_button_down_on() { frac as f64 * dur } else { pos };
         br.widget_info(|| egui::WidgetInfo::slider(true, shown, format!("Position dans le titre : {} sur {}", format_secs(shown), format_secs(dur))));
         let px = zone.left() + zone.width() * frac;
-        wave_progress(ui, zone.left(), px, base_y, pl.is_playing());
+        wave_progress(ui, zone.left(), px, base_y, pl.is_playing(), 1.0, 1.0);
         let track = Rect::from_min_size(pos2(zone.left(), base_y - 3.0), vec2(zone.width(), 6.0));
         ui.painter().rect_filled(track, CornerRadius::same(3), Color32::from_white_alpha(56));
         ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(px, track.bottom())), CornerRadius::same(3), ACCENT);
@@ -1145,8 +1145,8 @@ fn lib_item(ui: &mut Ui, images: &Arc<crate::images::Images>, image: Option<&str
 fn unused(_: &Playlist) {}
 
 /// Les 3 couches de vagues de la barre « Vague douce », sur la partie lue (de `x0` à `px`),
-/// posées sur la ligne de base, effacées en fondu sur les 90 derniers px.
-fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool) {
+/// posées sur la ligne de base, effacées en fondu sur les 90 derniers px. `scale` agrandit les vagues, `fade` leurs fondus.
+pub fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool, scale: f32, fade: f32) {
     if px - x0 < 2.0 {
         return;
     }
@@ -1170,16 +1170,17 @@ fn wave_progress(ui: &Ui, x0: f32, px: f32, base: f32, playing: bool) {
         (140.0, 8.0, [0xF2, 0xF6, 0xFF], 0.30, 4.8),
     ];
     // Les vagues s'aplatissent et s'effacent aux deux bouts (début de la barre, pouce).
-    let fade_end = 90.0f32;
+    let fade_end = 90.0 * fade;
     // Zone de fondu du début : fixe, ancrée au bord gauche (ne suit pas le rond). En début
     // de titre, les deux fondus se recouvrent et les vagues restent simplement basses.
-    let fade_start = 150.0f32;
+    let fade_start = 150.0 * fade;
     let feather = 1.0 / ui.ctx().pixels_per_point(); // bord anticrénelé d'un pixel
     let smooth = |t: f32| {
         let t = t.clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     };
     for (l, a, rgb, op, period) in LAYERS {
+        let (l, a) = (l * scale, a * scale);
         let offset = ((t / period).fract() as f32) * l;
         let mut mesh = egui::Mesh::default();
         let step = 1.0f32;

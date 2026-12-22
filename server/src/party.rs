@@ -16,6 +16,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::sync::{oneshot, watch};
+use uuid::Uuid;
 
 /// Durée d'une attente longue (sous les délais habituels des proxys).
 const WAIT: Duration = Duration::from_secs(25);
@@ -64,6 +65,9 @@ struct Guest {
 }
 
 struct Party {
+    /// Compte et appareil qui l'ont ouverte : une seule soirée par compte.
+    account: i64,
+    device: Uuid,
     token: String,
     created: Instant,
     host_seen: Instant,
@@ -126,10 +130,15 @@ impl Parties {
         m
     }
 
-    /// Ouvre une soirée. Au-delà du maximum, celle dont l'hôte est absent depuis le plus longtemps
-    /// (app fermée sans terminer) laisse sa place.
-    fn create(&self) -> (String, String) {
+    /// Ouvre une soirée ; `None` si le compte en a déjà une sur un autre appareil. Au-delà du
+    /// maximum, celle dont l'hôte est absent depuis le plus longtemps laisse sa place.
+    fn create(&self, user: &User) -> Option<(String, String)> {
         let mut m = self.lock();
+        if m.values().any(|p| p.account == user.id && p.device != user.device_id && p.host_seen.elapsed() < HOST_QUIET) {
+            return None;
+        }
+        // Abandonnée par cet appareil (plantage) ou par un autre qui n'est plus là.
+        m.retain(|_, p| p.account != user.id);
         if m.len() >= MAX_PARTIES {
             if let Some(oldest) = m.iter().min_by_key(|(_, p)| p.host_seen).map(|(c, _)| c.clone()) {
                 m.remove(&oldest);
@@ -140,6 +149,8 @@ impl Parties {
         m.insert(
             code.clone(),
             Party {
+                account: user.id,
+                device: user.device_id,
                 token: token.clone(),
                 created: now,
                 host_seen: now,
@@ -155,7 +166,7 @@ impl Parties {
                 last_skip: None,
             },
         );
-        (code, token)
+        Some((code, token))
     }
 }
 
@@ -176,9 +187,11 @@ pub fn router() -> Router<Shared> {
     Router::new().route("/party", post(create)).layer(Extension(parties)).merge(open)
 }
 
-async fn create(_: User, Extension(parties): Extension<Parties>) -> Json<Value> {
-    let (code, token) = parties.create();
-    Json(json!({ "path": format!("/p/{code}"), "code": code, "token": token }))
+async fn create(user: User, Extension(parties): Extension<Parties>) -> Response {
+    match parties.create(&user) {
+        Some((code, token)) => Json(json!({ "path": format!("/p/{code}"), "code": code, "token": token })).into_response(),
+        None => fail(StatusCode::CONFLICT, "Une soirée est déjà en cours sur un autre de tes appareils."),
+    }
 }
 
 /* ---------- Hôte ---------- */

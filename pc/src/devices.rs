@@ -4,6 +4,7 @@
 
 use crate::api::Api;
 use crate::api::models::Track;
+use crate::party::Party;
 use crate::player::{Player, Repeat, Status};
 use crate::reco::log::{track_from, track_json};
 use crate::server;
@@ -77,6 +78,38 @@ impl Playback {
         if self.duration() > 0.0 { p.min(self.duration()) } else { p }
     }
 
+    /// Reprend cette file ici, pendant une soirée.
+    pub fn load_party(&self, player: &Arc<Player>) {
+        if !self.queue.is_empty() {
+            player.join_party(self.queue.clone(), self.index, self.position(), self.playing, self.auto.clone());
+        }
+    }
+
+    /// Fait tout de suite ce que l'autre appareil fera de sa file.
+    fn expect(&mut self, cmd: &Value) {
+        let place = |q: &[Track], id: &Value| q.iter().enumerate().skip(self.index + 1).find(|(_, t)| *id == t.id.as_str()).map(|(i, _)| i);
+        let Some(from) = place(&self.queue, &cmd["id"]) else { return };
+        match cmd["action"].as_str() {
+            Some("party_remove") => {
+                self.queue.remove(from);
+            }
+            Some("party_move") => {
+                let t = self.queue.remove(from);
+                let to = place(&self.queue, &cmd["before"]).unwrap_or(self.queue.len());
+                // Une suggestion remontée parmi les titres choisis en devient un.
+                if to == self.index + 1 || !self.auto.contains(&self.queue[to - 1].id) {
+                    self.auto.remove(&t.id);
+                }
+                self.queue.insert(to, t);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn is_auto(&self, id: &str) -> bool {
+        self.auto.contains(id)
+    }
+
     fn move_to(&mut self, position: f64) {
         self.position = position;
         self.at = Instant::now();
@@ -106,9 +139,15 @@ pub struct Device {
     pub phone: bool,
     pub online: bool,
     pub state: Option<Playback>,
+    /// La soirée qui joue sur cet appareil (`Party::share`).
+    pub party: Option<Value>,
 }
 
 impl Device {
+    pub fn track(&self) -> Option<&Track> {
+        self.state.as_ref()?.track.as_ref()
+    }
+
     pub fn playing(&self) -> bool {
         self.online && self.state.as_ref().is_some_and(|s| s.playing)
     }
@@ -128,6 +167,7 @@ struct Inner {
 pub struct Devices {
     api: Arc<Api>,
     player: Arc<Player>,
+    party: Arc<Party>,
     ctx: egui::Context,
     inner: Mutex<Inner>,
     /// Le serveur a pu perdre notre état : à republier même sans changement.
@@ -135,8 +175,8 @@ pub struct Devices {
 }
 
 impl Devices {
-    pub fn start(ctx: &egui::Context, api: Arc<Api>, player: Arc<Player>) -> Arc<Self> {
-        let me = Arc::new(Devices { api, player, ctx: ctx.clone(), inner: Mutex::default(), republish: AtomicBool::new(true) });
+    pub fn start(ctx: &egui::Context, api: Arc<Api>, player: Arc<Player>, party: Arc<Party>) -> Arc<Self> {
+        let me = Arc::new(Devices { api, player, party, ctx: ctx.clone(), inner: Mutex::default(), republish: AtomicBool::new(true) });
         let (a, b) = (me.clone(), me.clone());
         std::thread::spawn(move || a.publish());
         std::thread::spawn(move || b.listen());
@@ -149,6 +189,22 @@ impl Devices {
 
     pub fn list(&self) -> Vec<Device> {
         self.lock().list.clone()
+    }
+
+    /// La soirée qui joue sur un autre appareil, s'il n'y en a pas ici.
+    pub fn party(&self) -> Option<Device> {
+        if crate::party::active() {
+            return None;
+        }
+        let i = self.lock();
+        // Le même code sur deux appareils : l'un vient de la reprendre à l'autre.
+        i.list.iter().filter(|d| d.party.is_some()).max_by_key(|d| (d.online, d.party.as_ref().and_then(|p| p["hop"].as_u64()))).cloned()
+    }
+
+    /// Commande pour la soirée qui joue sur `d`.
+    pub fn send_party(self: &Arc<Self>, d: &Device, mut cmd: Value) {
+        cmd["code"] = d.party.as_ref().map_or(Value::Null, |p| p["code"].clone());
+        self.send(&d.id, cmd);
     }
 
     /// Pourquoi les autres appareils n'apparaissent pas, s'il y a une raison.
@@ -194,7 +250,25 @@ impl Devices {
 
     /// Envoie une commande et montre tout de suite son effet attendu.
     pub fn send(self: &Arc<Self>, id: &str, cmd: Value) {
-        if let Some(s) = self.lock().list.iter_mut().find(|d| d.id == id).and_then(|d| d.state.as_mut()) {
+        let mut i = self.lock();
+        let mut target = i.list.iter_mut().find(|d| d.id == id);
+        if let Some(p) = target.as_mut().and_then(|d| d.party.as_mut()) {
+            match cmd["action"].as_str().unwrap_or("") {
+                "party_control" => p["control"] = cmd["value"].clone(),
+                "party_fill" => p["filling"] = json!(true),
+                "party_guest" => {
+                    for g in p["people"].as_array_mut().into_iter().flatten().filter(|g| g["id"] == cmd["guest"]) {
+                        for k in ["control", "blocked"] {
+                            if !cmd[k].is_null() {
+                                g[k] = cmd[k].clone();
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = target.and_then(|d| d.state.as_mut()) {
             match cmd["action"].as_str().unwrap_or("") {
                 a @ ("play" | "pause") => {
                     s.move_to(s.position());
@@ -204,9 +278,10 @@ impl Devices {
                 "volume" => s.volume = cmd["value"].as_f64().unwrap_or(1.0) as f32,
                 "shuffle" => s.shuffle = cmd["value"] == true,
                 "repeat" => s.repeat = parse_repeat(&cmd["value"]),
-                _ => {}
+                _ => s.expect(&cmd),
             }
         }
+        drop(i);
         let (me, body) = (self.clone(), json!({ "to": id, "cmd": cmd }));
         std::thread::spawn(move || {
             if server::call(&me.api, Method::POST, "/v1/player/cmd", Some(&body), 15).is_err() {
@@ -217,15 +292,21 @@ impl Devices {
         });
     }
 
-    /// « Écouter ici » : reprend la lecture de l'autre appareil, que le serveur met alors en pause.
+    /// « Écouter ici » : reprend la lecture de l'autre appareil, que le serveur met alors en pause,
+    /// et la soirée avec.
     pub fn take(&self, d: &Device) {
-        if let Some(s) = &d.state {
-            self.load(s);
+        match (&d.party, &d.state) {
+            (Some(p), Some(s)) => self.party.adopt(p, s),
+            (None, Some(s)) => self.load(s),
+            _ => {}
         }
     }
 
     /// « Envoyer » : l'autre appareil reprend la lecture d'ici.
     pub fn give(self: &Arc<Self>, d: &Device) {
+        if crate::party::active() {
+            return self.send(&d.id, json!({ "action": "party_take" }));
+        }
         let state = self.snapshot();
         self.send(&d.id, json!({ "action": "take", "state": state }));
     }
@@ -255,9 +336,11 @@ impl Devices {
         };
         let mut lines: Vec<Value> = tracks.iter().map(line).collect();
         let mut index = pos;
+        let party = self.party.share();
+        let max = MAX_BYTES - party.as_ref().map_or(0, |p| p.to_string().len()).min(MAX_BYTES / 2);
         let mut size: usize = lines.iter().map(|l| l.to_string().len() + 1).sum();
         // Trop long : on retire d'abord la fin, puis les titres déjà passés.
-        while size > MAX_BYTES && lines.len() > 1 {
+        while size > max && lines.len() > 1 {
             let gone = if lines.len() > index + 1 {
                 lines.pop()
             } else {
@@ -269,15 +352,16 @@ impl Devices {
         json!({
             "playing": self.player.is_playing(), "position": self.player.position(), "volume": self.player.volume(),
             "shuffle": shuffle, "repeat": repeat_name(repeat),
-            "track": tracks.get(pos).map(track_json), "queue": lines, "index": index,
+            "track": tracks.get(pos).map(track_json), "queue": lines, "index": index, "party": party,
         })
     }
 
     /// Ce dont un changement se publie, sauf la position, qui avance toute seule.
-    fn signature(&self) -> (bool, u32, bool, &'static str, usize, Vec<String>) {
+    fn signature(&self) -> (bool, u32, bool, &'static str, usize, Vec<String>, Option<Value>) {
+        let party = self.party.share();
         let q = self.player.queue.lock().unwrap();
         let ids = q.order.iter().filter_map(|i| q.tracks.get(*i)).map(|t| t.id.clone()).collect();
-        (self.player.is_playing(), (self.player.volume() * 100.0).round() as u32, q.shuffle, repeat_name(q.repeat), q.pos, ids)
+        (self.player.is_playing(), (self.player.volume() * 100.0).round() as u32, q.shuffle, repeat_name(q.repeat), q.pos, ids, party)
     }
 
     fn publish(self: Arc<Self>) {
@@ -349,6 +433,12 @@ impl Devices {
         }
     }
 
+    /// Une soirée laissée par un appareil éteint existe-t-elle encore ? Il n'a pas pu dire qu'elle est finie.
+    fn alive(&self, party: &Value) -> bool {
+        let path = format!("/party/{}", party["code"].as_str().unwrap_or(""));
+        !matches!(server::send(&self.api, Method::GET, &path, None, None, Duration::from_secs(10)), Err((410, _)))
+    }
+
     fn receive(&self, r: &Value) {
         let list = r["devices"].as_array().into_iter().flatten().map(|d| Device {
             id: d["id"].as_str().unwrap_or("").into(),
@@ -356,8 +446,12 @@ impl Devices {
             phone: d["kind"] == "android",
             online: d["online"] == true,
             state: Playback::parse(&d["state"], Duration::from_millis(d["age_ms"].as_u64().unwrap_or(0))),
+            party: Some(&d["state"]["party"]).filter(|p| p.is_object() && (d["online"] == true || self.alive(p))).cloned(),
         });
-        let list = list.collect();
+        let list: Vec<Device> = list.collect();
+        for p in list.iter().filter(|d| d.online).filter_map(|d| d.party.as_ref()) {
+            self.party.release_to(p["code"].as_str().unwrap_or(""), p["hop"].as_u64().unwrap_or(0));
+        }
         let mut i = self.lock();
         i.list = list;
         i.error = None;
@@ -370,10 +464,6 @@ impl Devices {
     }
 
     fn run(&self, c: &Value) {
-        // Pendant une soirée, l'hôte garde la main sur son lecteur.
-        if crate::party::active() {
-            return;
-        }
         let p = &self.player;
         match c["action"].as_str().unwrap_or("") {
             "play" if !p.is_playing() => p.toggle(),
@@ -397,7 +487,15 @@ impl Devices {
                 }
             }
             "repeat" => p.queue.lock().unwrap().repeat = parse_repeat(&c["value"]),
-            "take" => {
+            "party_take" => {
+                let from = self.lock().list.iter().find(|d| c["from"] == d.id.as_str()).cloned();
+                if let Some(d) = from.filter(|d| d.party.is_some()) {
+                    self.take(&d);
+                }
+            }
+            a if a.starts_with("party_") => self.party.command(c),
+            // La file d'une soirée ne se remplace pas par une autre.
+            "take" if !crate::party::active() => {
                 if let Some(s) = Playback::parse(&c["state"], Duration::ZERO) {
                     self.load(&s);
                 }

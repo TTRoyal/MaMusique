@@ -1,16 +1,22 @@
 //! Mode party, côté hôte : publie l'état du lecteur sur le serveur MaMusique et exécute les
 //! commandes des invités (page web ouverte par QR code). Même fonctionnement que PartyHost.kt.
+//!
+//! La soirée appartient au compte : l'appareil qui joue (l'hôte) la décrit dans la lecture partagée
+//! (devices.rs). Les autres l'affichent, la gèrent par des commandes `party_*`, et peuvent la
+//! reprendre (`adopt`) ; le lien des invités ne change pas.
 
 use crate::api::Api;
 use crate::api::models::Track;
+use crate::devices::Playback;
 use crate::player::Player;
+use crate::reco::log::track_from;
 use crate::server;
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Titres en attente par invité, pour que chacun ait sa place.
 const PER_GUEST: usize = 10;
@@ -37,6 +43,8 @@ pub enum Phase {
 struct Session {
     code: String,
     token: String,
+    /// Nombre de fois où la soirée a changé d'appareil : le plus grand est l'hôte actuel.
+    hop: u64,
 }
 
 /// Un invité, tel que l'hôte le voit.
@@ -64,7 +72,8 @@ struct Inner {
     /// Les nouveaux invités peuvent mettre en pause et changer de titre (sinon : ajouts seulement).
     /// Le serveur applique ensuite le droit de chacun.
     control: bool,
-    since: Instant,
+    /// Début, en ms depuis 1970 : la soirée peut changer d'appareil.
+    since: u64,
     /// Pas de nouvelles du serveur depuis la dernière requête.
     offline: bool,
     error: Option<String>,
@@ -81,18 +90,57 @@ pub struct Party {
     inner: Mutex<Inner>,
 }
 
-/// Ce que l'interface affiche.
+/// Ce que l'interface affiche, que la soirée joue ici ou sur un autre appareil.
 pub struct View {
     pub phase: Phase,
     pub url: String,
     pub host: String,
-    pub since: Instant,
+    /// Secondes depuis le début.
+    pub elapsed: u64,
     pub guests: u64,
     pub people: Vec<Person>,
     pub filling: bool,
     pub control: bool,
     pub offline: bool,
     pub error: Option<String>,
+    /// Qui a choisi les titres de la file : id du titre → (invité, prénom).
+    pub added: HashMap<String, (String, String)>,
+}
+
+impl View {
+    /// La soirée d'un autre appareil, telle qu'il la décrit (`Party::share`).
+    pub fn shared(v: &Value, current: Option<&str>) -> View {
+        let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        let added = added_from(v);
+        let people = v["people"].as_array().into_iter().flatten().map(person).map(|p| with_waiting(p, &added, current)).collect();
+        View {
+            phase: Phase::On,
+            url: format!("{}{}", server::BASE, text("path")),
+            host: text("host"),
+            elapsed: now_ms().saturating_sub(v["since"].as_u64().unwrap_or(u64::MAX)) / 1000,
+            guests: v["guests"].as_u64().unwrap_or(0),
+            people,
+            filling: v["filling"] == true,
+            control: v["control"] != false,
+            offline: v["offline"] == true,
+            error: v["error"].as_str().map(str::to_string),
+            added,
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+fn added_from(v: &Value) -> HashMap<String, (String, String)> {
+    let one = |w: &Value| Some((w[0].as_str()?.to_string(), w[1].as_str()?.to_string()));
+    v["by"].as_object().into_iter().flatten().filter_map(|(id, w)| Some((id.clone(), one(w)?))).collect()
+}
+
+fn with_waiting(p: Person, added: &HashMap<String, (String, String)>, current: Option<&str>) -> Person {
+    let waiting = added.iter().filter(|(id, (guest, _))| *guest == p.id && Some(id.as_str()) != current).count();
+    Person { waiting, ..p }
 }
 
 fn person(v: &Value) -> Person {
@@ -120,7 +168,7 @@ impl Party {
                 people: vec![],
                 filling: false,
                 control,
-                since: Instant::now(),
+                since: 0,
                 offline: false,
                 error: None,
                 found: HashMap::new(),
@@ -134,17 +182,22 @@ impl Party {
     }
 
     pub fn view(&self) -> View {
-        let i = self.lock();
         let current = self.player.current().map(|t| t.id);
-        let waiting = |p: &Person| i.added.iter().filter(|(id, (guest, _))| *guest == p.id && Some(*id) != current.as_ref()).count();
-        let people = i.people.iter().map(|p| Person { waiting: waiting(p), ..p.clone() }).collect();
-        View { phase: i.phase.clone(), url: i.url.clone(), host: i.host.clone(), since: i.since, guests: i.guests, people, filling: i.filling, control: i.control, offline: i.offline, error: i.error.clone() }
-    }
-
-    /// Nombre d'invités pendant une soirée.
-    pub fn badge(&self) -> Option<u64> {
         let i = self.lock();
-        (i.phase == Phase::On).then_some(i.guests)
+        let people = i.people.iter().map(|p| with_waiting(p.clone(), &i.added, current.as_deref())).collect();
+        View {
+            phase: i.phase.clone(),
+            url: i.url.clone(),
+            host: i.host.clone(),
+            elapsed: now_ms().saturating_sub(i.since) / 1000,
+            guests: i.guests,
+            people,
+            filling: i.filling,
+            control: i.control,
+            offline: i.offline,
+            error: i.error.clone(),
+            added: i.added.clone(),
+        }
     }
 
     pub fn set_control(&self, on: bool) {
@@ -171,7 +224,7 @@ impl Party {
         std::thread::spawn(move || {
             let made = server::call(&me.api, Method::POST, "/party", Some(&json!({})), 20).map_err(|e| e.1);
             let opened = made.and_then(|v| match (v["code"].as_str(), v["token"].as_str(), v["path"].as_str()) {
-                (Some(c), Some(t), Some(p)) => Ok((Session { code: c.into(), token: t.into() }, format!("{}{p}", server::BASE))),
+                (Some(c), Some(t), Some(p)) => Ok((Session { code: c.into(), token: t.into(), hop: 1 }, format!("{}{p}", server::BASE))),
                 _ => Err("Réponse inattendue du serveur MaMusique.".to_string()),
             });
             match opened {
@@ -182,22 +235,119 @@ impl Party {
                 }
                 Ok((s, url)) => {
                     me.player.begin_party();
-                    ACTIVE.store(true, Ordering::Relaxed);
                     {
                         let mut i = me.lock();
-                        i.session = Some(s.clone());
                         i.url = url;
-                        i.since = Instant::now();
-                        i.phase = Phase::On;
+                        i.since = now_ms();
                     }
-                    let (a, sa) = (me.clone(), s.clone());
-                    std::thread::spawn(move || a.publish(sa));
-                    let b = me.clone();
-                    std::thread::spawn(move || b.listen(s));
+                    me.open(s);
                 }
             }
             me.ctx.request_repaint();
         });
+    }
+
+    /// La soirée joue maintenant ici : la publie et écoute les invités.
+    fn open(self: &Arc<Self>, s: Session) {
+        ACTIVE.store(true, Ordering::Relaxed);
+        {
+            let mut i = self.lock();
+            i.session = Some(s.clone());
+            i.phase = Phase::On;
+        }
+        let (a, sa) = (self.clone(), s.clone());
+        std::thread::spawn(move || a.publish(sa));
+        let b = self.clone();
+        std::thread::spawn(move || b.listen(s));
+        self.ctx.request_repaint();
+    }
+
+    /* ---------- La même soirée sur tes autres appareils ---------- */
+
+    /// Ce que tes autres appareils doivent savoir de la soirée qui joue ici.
+    pub fn share(&self) -> Option<Value> {
+        let i = self.lock();
+        let s = i.session.as_ref()?;
+        let people: Vec<Value> = i.people.iter().map(|p| json!({ "id": p.id, "name": p.name, "control": p.control, "blocked": p.blocked })).collect();
+        let by: serde_json::Map<String, Value> = i.added.iter().map(|(t, (g, n))| (t.clone(), json!([g, n]))).collect();
+        Some(json!({
+            "code": s.code, "token": s.token, "hop": s.hop, "path": i.url.strip_prefix(server::BASE), "host": i.host, "since": i.since,
+            "control": i.control, "guests": i.guests, "people": people, "by": by, "filling": i.filling, "offline": i.offline, "error": i.error,
+        }))
+    }
+
+    /// Reprend ici la soirée d'un autre appareil (`info` : son `share`), avec sa file. L'autre la
+    /// lâche en voyant un `hop` plus grand que le sien.
+    pub fn adopt(self: &Arc<Self>, info: &Value, p: &Playback) {
+        let (Some(code), Some(token), Some(path)) = (info["code"].as_str(), info["token"].as_str(), info["path"].as_str()) else { return };
+        let s = Session { code: code.into(), token: token.into(), hop: info["hop"].as_u64().unwrap_or(1) + 1 };
+        {
+            let mut i = self.lock();
+            if i.phase != Phase::Off {
+                return;
+            }
+            i.phase = Phase::Starting;
+            i.url = format!("{}{path}", server::BASE);
+            i.host = info["host"].as_str().unwrap_or("").into();
+            i.since = info["since"].as_u64().unwrap_or_else(now_ms);
+            i.control = info["control"] != false;
+            i.guests = info["guests"].as_u64().unwrap_or(0);
+            i.people = info["people"].as_array().into_iter().flatten().map(person).collect();
+            i.added = added_from(info);
+            i.found.clear();
+            (i.filling, i.offline, i.error) = (false, false, None);
+        }
+        self.player.begin_party();
+        p.load_party(&self.player);
+        self.open(s);
+    }
+
+    /// Un autre de tes appareils a repris la soirée : ici, elle s'arrête sans la terminer.
+    pub fn release_to(&self, code: &str, hop: u64) {
+        let newer = self.lock().session.as_ref().is_some_and(|s| s.code == code && hop > s.hop);
+        if newer && self.close(None, false).is_some() {
+            self.player.leave_party();
+        }
+    }
+
+    /// Commande `party_*` d'un autre de tes appareils. Les titres sont désignés par leur id : la
+    /// file a pu avancer entre-temps.
+    pub fn command(self: &Arc<Self>, c: &Value) {
+        if self.lock().session.as_ref().is_none_or(|s| c["code"] != s.code.as_str()) {
+            return;
+        }
+        let id = c["id"].as_str().unwrap_or("");
+        let up_next: Vec<(usize, String)> = self.player.queue.lock().unwrap().up_next().into_iter().map(|(p, t)| (p, t.id.clone())).collect();
+        let find = |id: &str| up_next.iter().find(|(_, t)| t == id).map(|(p, _)| *p);
+        let tracks = || c["tracks"].as_array().into_iter().flatten().filter_map(track_from).collect::<Vec<Track>>();
+        match c["action"].as_str().unwrap_or("") {
+            "party_jump" => {
+                if let Some(p) = find(id) {
+                    self.player.jump_to(p);
+                }
+            }
+            "party_remove" => {
+                if let Some(p) = find(id) {
+                    self.player.remove_from_queue(p, id);
+                }
+            }
+            // `before` : le titre qui le suivra ; absent : à la fin.
+            "party_move" => {
+                let last = up_next.last().map(|(p, _)| *p);
+                let to = c["before"].as_str().map_or(last.map(|p| p + 1), find);
+                if let (Some(from), Some(to)) = (find(id), to) {
+                    self.player.move_in_queue(from, to - usize::from(to > from), id);
+                }
+            }
+            "party_guest" => self.set_guest(c["guest"].as_str().unwrap_or(""), c["control"].as_bool(), c["blocked"].as_bool()),
+            "party_control" => self.set_control(c["value"] != false),
+            "party_fill" => self.fill(),
+            "party_end" => self.stop(),
+            "party_play" => self.player.play_queue(tracks(), c["index"].as_u64().unwrap_or(0) as usize, c["label"].as_str().unwrap_or("")),
+            "party_next" => tracks().into_iter().for_each(|t| self.player.play_next(t)),
+            "party_add" => tracks().into_iter().for_each(|t| self.player.enqueue(t)),
+            _ => {}
+        }
     }
 
     /// Termine la soirée : le lien des invités cesse de marcher.
@@ -215,9 +365,9 @@ impl Party {
     }
 
     /// À la fermeture de l'app, sans la faire attendre longtemps. La file d'avant
-    /// sera rendue au prochain démarrage.
-    pub fn shutdown(&self) {
-        if let Some(s) = self.close(None, false) {
+    /// sera rendue au prochain démarrage. `keep` : un autre de tes appareils peut encore la reprendre.
+    pub fn shutdown(&self, keep: bool) {
+        if let Some(s) = self.close(None, false).filter(|_| !keep) {
             let _ = self.request(&s, Method::DELETE, "", None, 3);
         }
     }
@@ -267,11 +417,6 @@ impl Party {
     }
 
     /* ---------- L'hôte gère ses invités et la file ---------- */
-
-    /// Qui a choisi les titres de la file : id du titre → (invité, prénom).
-    pub fn added_by(&self) -> HashMap<String, (String, String)> {
-        self.lock().added.clone()
-    }
 
     /// Change les droits d'un invité, le retire de la soirée (avec ses titres en attente) ou le reprend.
     pub fn set_guest(self: &Arc<Self>, id: &str, control: Option<bool>, blocked: Option<bool>) {

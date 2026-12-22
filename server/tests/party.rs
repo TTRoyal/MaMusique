@@ -18,6 +18,8 @@ struct Party {
     url: String,
     code: String,
     token: String,
+    /// Jeton de l'appareil qui a ouvert la soirée.
+    device: String,
     http: reqwest::Client,
 }
 
@@ -31,17 +33,22 @@ impl Party {
         db.batch_execute(&format!("CREATE DATABASE {name}")).await.unwrap();
         let base = admin.rsplit_once('/').unwrap().0;
         let cfg = Config { database_url: format!("{base}/{name}"), sb_api: sb, max_users: 1 };
-        let mut p = Party { url: serve(router(cfg).await.unwrap()).await, code: String::new(), token: String::new(), http: reqwest::Client::new() };
+        let mut p = Party { url: serve(router(cfg).await.unwrap()).await, code: String::new(), token: String::new(), device: String::new(), http: reqwest::Client::new() };
 
         assert_eq!(p.call(Method::POST, "/party", "faux", json!({})).await.0, 401);
-        let device = json!({ "sb_access_token": "x", "device": { "id": Uuid::new_v4(), "name": "PC", "kind": "pc" } });
-        let session = p.call(Method::POST, "/v1/session", "", device).await.1;
-        let (status, made) = p.call(Method::POST, "/party", session["token"].as_str().unwrap(), json!({})).await;
+        p.device = p.login().await;
+        let (status, made) = p.call(Method::POST, "/party", &p.device, json!({})).await;
         assert_eq!(status, 200, "{made}");
         p.code = made["code"].as_str().unwrap().into();
         p.token = made["token"].as_str().unwrap().into();
         assert_eq!(p.host(Method::POST, "/state", json!({ "playing": true, "control": true })).await.0, 204);
         p
+    }
+
+    /// Connecte un nouvel appareil du même compte.
+    async fn login(&self) -> String {
+        let device = json!({ "sb_access_token": "x", "device": { "id": Uuid::new_v4(), "name": "PC", "kind": "pc" } });
+        self.call(Method::POST, "/v1/session", "", device).await.1["token"].as_str().unwrap().into()
     }
 
     async fn call(&self, m: Method, path: &str, token: &str, body: Value) -> (u16, Value) {
@@ -204,4 +211,22 @@ async fn droits_des_nouveaux_et_titres_a_soi() {
     let (status, peek) = p.call(Method::GET, &format!("/party/{}", p.code), "", json!({})).await;
     assert_eq!((status, peek), (200, json!({ "host": "Mathéo", "track": { "title": "Néon", "artist": "Lomepal", "cover": null } })));
     assert_eq!(p.call(Method::GET, "/party/inconnu", "", json!({})).await.0, 410);
+}
+
+#[tokio::test]
+async fn une_seule_soiree_par_compte() {
+    let p = Party::start().await;
+    let phone = p.login().await;
+    assert_eq!(p.call(Method::POST, "/party", &phone, json!({})).await.0, 409);
+    assert_eq!(p.call(Method::GET, &format!("/party/{}", p.code), "", json!({})).await.0, 200);
+
+    // Relancée par le même appareil (plantage) : elle remplace l'ancienne.
+    let (status, again) = p.call(Method::POST, "/party", &p.device, json!({})).await;
+    assert_eq!(status, 200);
+    assert_eq!(p.call(Method::GET, &format!("/party/{}", p.code), "", json!({})).await.0, 410);
+
+    // Terminée : l'autre appareil peut en lancer une.
+    let path = format!("/party/{}", again["code"].as_str().unwrap());
+    assert_eq!(p.call(Method::DELETE, &path, again["token"].as_str().unwrap(), json!({})).await.0, 204);
+    assert_eq!(p.call(Method::POST, "/party", &phone, json!({})).await.0, 200);
 }
