@@ -122,6 +122,11 @@ impl Player {
         m.plan = None;
     }
 
+    /// Une transition vers le titre suivant est prête ou en cours : il ne peut plus changer.
+    pub(super) fn next_committed(&self) -> bool {
+        matches!(self.mix.lock().unwrap().phase, Phase::Prep | Phase::Mix)
+    }
+
     pub(super) fn mix_step(self: &Arc<Self>) {
         let phase = self.mix.lock().unwrap().phase;
         match phase {

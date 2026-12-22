@@ -4,6 +4,7 @@ use super::load::Load;
 use super::theme;
 use crate::api::Api;
 use crate::api::models::*;
+use crate::party::Party;
 use crate::player::Player;
 use crate::update::Updater;
 use std::collections::{HashMap, HashSet};
@@ -48,6 +49,10 @@ pub struct App {
     pub player: Arc<Player>,
     pub images: Arc<crate::images::Images>,
     pub updater: Arc<Updater>,
+    pub party: Arc<Party>,
+    pub party_open: bool,
+    /// QR code affiché, avec le lien qu'il contient.
+    pub party_qr: Option<(String, egui::TextureHandle)>,
 
     pub logged_in: bool,
     pub login_busy: Arc<std::sync::atomic::AtomicBool>,
@@ -112,7 +117,11 @@ impl App {
     pub fn new(ctx: &egui::Context, api: Arc<Api>, player: Arc<Player>, images: Arc<crate::images::Images>, updater: Arc<Updater>) -> Self {
         let logged_in = api.auth.logged_in();
         let show_queue = crate::store::settings().get_bool("show_queue").unwrap_or(true);
+        let party = Party::new(ctx, api.clone(), player.clone());
         let mut app = App {
+            party,
+            party_open: false,
+            party_qr: None,
             api,
             player,
             images,
@@ -579,6 +588,8 @@ impl App {
     }
 
     pub fn logout(&mut self) {
+        self.party.stop();
+        crate::server::forget();
         self.player.shutdown();
         self.api.auth.logout();
         crate::reco::forget_account();

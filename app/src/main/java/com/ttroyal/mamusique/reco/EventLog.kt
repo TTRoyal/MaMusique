@@ -43,7 +43,8 @@ object EventLog {
     private lateinit var file: File
 
     /** Identifiant de cette installation, créé une fois. */
-    private lateinit var deviceId: String
+    lateinit var deviceId: String
+        private set
 
     fun init(context: Context) {
         file = File(context.filesDir, "events.jsonl")

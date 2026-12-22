@@ -34,7 +34,7 @@ fn uid() -> String {
 }
 
 /// Identifiant de cette installation, créé une fois.
-fn device_id() -> String {
+pub fn device_id() -> String {
     let mut s = crate::store::settings();
     s.get_str("device_id").unwrap_or_else(|| {
         let id = uid();

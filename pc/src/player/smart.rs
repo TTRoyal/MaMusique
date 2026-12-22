@@ -38,7 +38,10 @@ impl Player {
             s.skipped.clear();
         }
         drop(s);
-        reco::log::listen(&l);
+        // Pendant une soirée, ce sont aussi les goûts des invités.
+        if !crate::party::active() {
+            reco::log::listen(&l);
+        }
     }
 
     pub(super) fn smart_step(self: &Arc<Self>) {

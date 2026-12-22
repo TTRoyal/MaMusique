@@ -24,6 +24,10 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var reco: com.ttroyal.mamusique.reco.Recommender
         private set
+    lateinit var server: com.ttroyal.mamusique.server.MaServer
+        private set
+    lateinit var party: com.ttroyal.mamusique.party.PartyHost
+        private set
     lateinit var updater: Updater
         private set
 
@@ -43,6 +47,8 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         auth.requireCurrentScopes()
         api = SbApi(http, tokenStore)
         reco = com.ttroyal.mamusique.reco.Recommender(this, api)
+        server = com.ttroyal.mamusique.server.MaServer(this, http, tokenStore)
+        party = com.ttroyal.mamusique.party.PartyHost(this, api, server)
         updater = Updater(this, http)
         updater.startAutoCheck()
     }

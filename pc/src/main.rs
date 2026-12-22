@@ -7,8 +7,10 @@ mod fullscreen;
 mod images;
 mod installer;
 mod login_window;
+mod party;
 mod player;
 mod reco;
+mod server;
 mod tray;
 mod store;
 mod ui;
@@ -103,6 +105,7 @@ impl eframe::App for MainApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.app.party.shutdown();
         self.app.player.shutdown();
         self.app.updater.apply_on_exit();
     }

@@ -70,6 +70,12 @@ class DjMixer(
     private val handler = Handler(Looper.getMainLooper())
     private var phase = Phase.IDLE
     private var plan: Plan? = null
+
+    /** Une transition vers le titre suivant est prête ou en cours : il ne peut plus changer. */
+    val nextCommitted get() = phase == Phase.PREP || phase == Phase.MIX
+
+    /** Bascule en cours : le lecteur principal est en pause un instant, mais la musique joue. */
+    val handingOff get() = phase == Phase.HANDOFF
     private var handoffTarget = 0L
     private var handoffStart = 0L
     private var rampStart = 0L

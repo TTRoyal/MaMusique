@@ -105,6 +105,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.guava)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.zxing.core)
     implementation(libs.coil.compose)
     implementation(libs.coil.okhttp)
 }

@@ -7,6 +7,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
+import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.reco.End
 import com.ttroyal.mamusique.reco.EventLog
 import com.ttroyal.mamusique.reco.Listen
@@ -64,7 +65,8 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         val duration = if (durationMs > 0) durationMs / 1000.0 else t.duration ?: 0.0
         // La fin d'une transition DJ passe au titre suivant un peu avant la fin : c'est une écoute complète.
         val l = Listen(t, System.currentTimeMillis(), secs, duration, if (end == End.SKIP && duration > 0 && secs >= duration * 0.8) End.DONE else end)
-        EventLog.listen(l)
+        // Pendant une soirée, ce sont aussi les goûts des invités.
+        if (!MaMusiqueApp.instance.party.active) EventLog.listen(l)
         if (l.earlySkip && added) skipped += mainArtist(t) else if (l.weight > 0) skipped.clear()
     }
 
@@ -108,18 +110,10 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
     }
 
     /** Positions des titres à venir, dans l'ordre de lecture. */
-    private fun upcoming(): List<Int> = order().let { it.drop(it.indexOf(player.currentMediaItemIndex) + 1) }
-
-    private fun order(): List<Int> {
-        val t = player.currentTimeline
-        if (t.isEmpty) return emptyList()
-        return generateSequence(t.getFirstWindowIndex(player.shuffleModeEnabled)) { i ->
-            t.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled).takeIf { it != C.INDEX_UNSET }
-        }.toList()
-    }
+    private fun upcoming(): List<Int> = player.playOrder().let { it.drop(it.indexOf(player.currentMediaItemIndex) + 1) }
 
     private fun append(items: List<MediaItem>) {
-        val before = order()
+        val before = player.playOrder()
         val start = player.mediaItemCount
         val ended = player.playbackState == Player.STATE_ENDED
         player.addMediaItems(items)
