@@ -1,0 +1,83 @@
+package com.ttroyal.mamusique.server
+
+import android.content.Context
+import android.os.Build
+import com.ttroyal.mamusique.auth.SecurePrefs
+import com.ttroyal.mamusique.auth.TokenStore
+import com.ttroyal.mamusique.reco.EventLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Réponse d'erreur du serveur MaMusique ; [status] 0 = pas de réseau. */
+class ServerException(val status: Int, message: String) : IOException(message)
+
+/** Serveur MaMusique (dossier server/) : adresse et connexion de ce téléphone. */
+class MaServer(context: Context, http: OkHttpClient, private val tokens: TokenStore) {
+    private val prefs = SecurePrefs(context, "server")
+
+    // Au-delà des 25 s d'une attente longue.
+    private val http = http.newBuilder().readTimeout(40, TimeUnit.SECONDS).build()
+
+    /** Requête JSON, annulable. */
+    suspend fun send(method: String, path: String, token: String? = null, body: JSONObject? = null): JSONObject {
+        val req = Request.Builder().url(BASE + path)
+            .method(method, body?.toString()?.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .apply { if (token != null) header("Authorization", "Bearer $token") }
+            .build()
+        val (code, text) = try {
+            runInterruptible(Dispatchers.IO) { http.newCall(req).execute().use { it.code to it.body.string() } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            throw ServerException(0, "Serveur MaMusique injoignable. Vérifie ta connexion.")
+        }
+        val json = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+        if (code !in 200..299) throw ServerException(code, json.optString("error").ifEmpty { "Le serveur MaMusique a répondu $code." })
+        return json
+    }
+
+    /** Appel au nom de ce téléphone : le connecte au serveur la première fois, ou s'il a été oublié. */
+    suspend fun call(method: String, path: String, body: JSONObject): JSONObject {
+        prefs.getString(TOKEN)?.let { t ->
+            try {
+                return send(method, path, t, body)
+            } catch (e: ServerException) {
+                if (e.status != 401) throw e
+                forget()
+            }
+        }
+        return send(method, path, login(), body)
+    }
+
+    private suspend fun login(): String {
+        suspend fun attempt(sb: String) = send(
+            "POST", "/v1/session",
+            body = JSONObject().put("sb_access_token", sb)
+                .put("device", JSONObject().put("id", EventLog.deviceId).put("name", Build.MODEL).put("kind", "android")),
+        )
+        val sb = tokens.validAccessToken() ?: throw ServerException(401, "Connecte-toi d'abord à SB'Music.")
+        val r = try {
+            attempt(sb)
+        } catch (e: ServerException) {
+            val fresh = if (e.status == 401) tokens.refresh(sb)?.accessToken else null
+            attempt(fresh ?: throw e)
+        }
+        return r.getString("token").also { prefs.putString(TOKEN, it) }
+    }
+
+    /** À la déconnexion : un autre compte pourrait se connecter ensuite. */
+    fun forget() = prefs.putString(TOKEN, null)
+
+    companion object {
+        const val BASE = "https://mamusique.dev.tweastly.com"
+        private const val TOKEN = "token"
+    }
+}

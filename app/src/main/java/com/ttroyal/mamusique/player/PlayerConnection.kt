@@ -55,7 +55,10 @@ class PlayerConnection(context: Context) {
             val c = MediaController.Builder(context, token).buildAsync().await()
             controller = c
             c.addListener(object : Player.Listener {
-                override fun onEvents(player: Player, events: Player.Events) = sync()
+                override fun onEvents(player: Player, events: Player.Events) {
+                    if (events.contains(Player.EVENT_TIMELINE_CHANGED)) followQueue(c)
+                    sync()
+                }
                 override fun onPlayerError(error: PlaybackException) {
                     _state.value = _state.value.copy(error = "Lecture impossible (${error.errorCodeName})")
                 }
@@ -69,6 +72,14 @@ class PlayerConnection(context: Context) {
             pending = null
             sync()
         }
+    }
+
+    /** Le service a pu changer la file de lui-même (suite automatique, Android Auto) : on la relit. */
+    private fun followQueue(c: MediaController) {
+        val n = c.mediaItemCount
+        if (n == tracks.size && (0 until n).all { c.getMediaItemAt(it).mediaId == tracks[it].id }) return
+        val known = tracks.associateBy { it.id }
+        tracks = (0 until n).map { i -> c.getMediaItemAt(i).let { known[it.mediaId] ?: it.toTrack() } }
     }
 
     private fun sync() {

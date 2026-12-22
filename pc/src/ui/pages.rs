@@ -55,18 +55,17 @@ impl App {
         let api = self.api.clone();
         let history = self.player.history();
         self.home = Some(Load::spawn(&self.ctx, move || {
-            let (releases, recent, top_artists, top_tracks) = std::thread::scope(|s| {
+            let (releases, recent, top_artists) = std::thread::scope(|s| {
                 let a = s.spawn(|| api.new_releases().unwrap_or_default());
                 let b = s.spawn(|| api.recently_played(history.clone()));
                 let c = s.spawn(|| api.top_artists().unwrap_or_default());
-                let d = s.spawn(|| api.top_tracks().unwrap_or_default());
-                (a.join().unwrap_or_default(), b.join().unwrap_or_default(), c.join().unwrap_or_default(), d.join().unwrap_or_default())
+                (a.join().unwrap_or_default(), b.join().unwrap_or_default(), c.join().unwrap_or_default())
             });
             let seed = top_artists.first().cloned().or_else(|| {
                 recent.first().and_then(|t| t.artist_id.clone().map(|id| Artist { id, name: t.artist.clone(), image: None }))
             });
             let related = seed.as_ref().and_then(|s| api.related_artists(&s.id).ok()).unwrap_or_default();
-            let (mix, from_api) = build_mix(&api, &top_tracks, &top_artists, &recent);
+            let (mix, from_api) = crate::reco::mix(&api, &history);
             Ok(HomeData { releases, recent, top_artists, mix, mix_from_api: from_api, related_to: seed, related })
         }));
     }
@@ -862,9 +861,7 @@ impl App {
             let api = self.api.clone();
             let h = self.player.history();
             self.mix = Some(Load::spawn(&self.ctx, move || {
-                let tt = api.top_tracks().unwrap_or_default();
-                let ta = api.top_artists().unwrap_or_default();
-                Ok(build_mix(&api, &tt, &ta, &h).0)
+                Ok(crate::reco::mix(&api, &h).0)
             }));
         }
         if self.simple_list_page(ui, "Ton mix du jour", mix(ACCENT, HEADER, 0.3), ph::SPARKLE, self.mix.clone(), "ton mix du jour") {
@@ -1081,33 +1078,6 @@ fn mix_c(c: Color32, t: f32) -> Color32 {
 fn local_hour() -> u32 {
     use chrono::Timelike;
     chrono::Local::now().hour()
-}
-
-/// « Ton mix du jour » : recommandations, sinon tops + écoutes mélangés (graine du jour).
-fn build_mix(api: &crate::api::Api, top_tracks: &[Track], top_artists: &[Artist], recent: &[Track]) -> (Vec<Track>, bool) {
-    let mut seeds: Vec<String> = top_tracks.iter().map(|t| t.id.clone()).collect();
-    if seeds.is_empty() {
-        seeds = recent.iter().map(|t| t.id.clone()).collect();
-    }
-    let ta: Vec<String> = top_artists.iter().map(|a| a.id.clone()).collect();
-    let recs = api.recommendations(&seeds, &ta, 30);
-    if !recs.is_empty() {
-        return (recs, true);
-    }
-    let no = crate::api::disliked();
-    let mut pool: Vec<Track> = top_tracks.iter().chain(recent.iter()).filter(|t| !t.id.is_empty() && !no.contains(&t.id)).cloned().collect();
-    dedup_by(&mut pool, |t| t.id.clone());
-    if pool.len() < 10 {
-        pool.extend(api.liked_tracks().unwrap_or_default().into_iter().filter(|t| !no.contains(&t.id)));
-        dedup_by(&mut pool, |t| t.id.clone());
-    }
-    let mut seed = crate::auth::now() / 86400 + 7;
-    for i in (1..pool.len()).rev() {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        pool.swap(i, ((seed >> 33) % (i as u64 + 1)) as usize);
-    }
-    pool.truncate(30);
-    (pool, false)
 }
 
 /// « Album · 2024 », « Single · 2023 », « EP » : l'année seulement si l'API la donne.

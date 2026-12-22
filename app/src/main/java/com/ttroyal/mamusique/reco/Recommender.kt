@@ -1,0 +1,118 @@
+package com.ttroyal.mamusique.reco
+
+import android.content.Context
+import com.ttroyal.mamusique.api.Artist
+import com.ttroyal.mamusique.api.ArtistNames
+import com.ttroyal.mamusique.api.Dislikes
+import com.ttroyal.mamusique.api.SbApi
+import com.ttroyal.mamusique.api.Track
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+
+/** Mix du jour. [fromApi] : contient des recommandations de SB'Music ; [note] : pourquoi il n'y en a pas. */
+class Mix(val tracks: List<Track>, val fromApi: Boolean, val note: String? = null)
+
+/**
+ * Va chercher les candidats (recommandations, artistes proches, likes, tops, écoutes) puis
+ * laisse [compose] choisir. Sert au mix du jour (accueil, Android Auto) et à la suite automatique.
+ */
+class Recommender(context: Context, private val api: SbApi) {
+    private class Library(val liked: List<Track>, val top: List<Track>, val artists: List<Artist>, val recent: List<Track>, val at: Long)
+
+    private val store = MixStore(context)
+    private val mixLock = Mutex()
+    private val libraryLock = Mutex()
+    private var library: Library? = null
+
+    /** Likes, tops et écoutes récentes, relus au plus toutes les 30 min (limite de 40 requêtes / 30 s). */
+    private suspend fun library(): Library = libraryLock.withLock {
+        library?.takeIf { System.currentTimeMillis() - it.at < 30 * 60_000 } ?: coroutineScope {
+            val liked = async { runCatching { api.likedTracks() } }
+            val top = async { runCatching { api.topTracks() } }
+            val artists = async { runCatching { api.topArtists() } }
+            val recent = async { runCatching { api.recentlyPlayed() } }
+            Library(
+                liked.await().getOrDefault(emptyList()), top.await().getOrDefault(emptyList()),
+                artists.await().getOrDefault(emptyList()), recent.await().getOrDefault(emptyList()),
+                System.currentTimeMillis(),
+            ).also { if (liked.await().isSuccess && top.await().isSuccess) library = it }
+        }
+    }
+
+    private suspend fun profile(lib: Library): Profile {
+        val log = withContext(Dispatchers.IO) { EventLog.read() }
+        val disliked = Dislikes.ids.value
+        return Profile(
+            log.listens, disliked, log.dislikedTracks.filter { it.id in disliked },
+            lib.liked, lib.top, lib.artists, lib.recent, System.currentTimeMillis(),
+        )
+    }
+
+    private fun usable(id: String?) = !id.isNullOrEmpty() && !ArtistNames.isByName(id)
+
+    /** Titres phares de deux artistes proches de chacun de [ids]. */
+    private suspend fun nearArtists(ids: List<String>, seed: String): List<Track> = coroutineScope {
+        val near = ids.map { id -> async { runCatching { api.relatedArtists(id) }.getOrDefault(emptyList()) } }.awaitAll()
+            .flatMap { l -> l.filter { usable(it.id) }.sortedBy { noise(seed, it.id) }.take(2) }.distinctBy { it.id }
+        near.map { a -> async { runCatching { api.artistTopTracks(a.id) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
+    }
+
+    /** Le mix du jour : le même toute la journée, un nouveau le lendemain. */
+    suspend fun mix(): Mix = mixLock.withLock {
+        val day = LocalDate.now().toEpochDay()
+        val saved = withContext(Dispatchers.IO) { store.load() }
+        if (saved != null && saved.day == day) return@withLock Mix(Dislikes.filter(saved.tracks), saved.fromApi)
+
+        val seed = "mix:$day"
+        val lib = library()
+        val p = profile(lib)
+        val seeds = p.seeds(6, seed)
+        val artists = lib.artists.filter { usable(it.id) }.sortedBy { noise(seed, it.id) }.take(4).map { it.id }
+        val recs = ArrayList<Track>()
+        val near = coroutineScope {
+            // Deux points de départ différents, renouvelés chaque jour.
+            val calls = (0..1).map { k ->
+                async { runCatching { api.recommendations(seeds.drop(k * 3).take(3).map { it.id }, artists.drop(k * 2).take(2)) }.getOrDefault(emptyList()) }
+            }
+            val n = async { nearArtists(artists.take(2), seed) }
+            calls.forEach { recs += it.await() }
+            n.await()
+        }
+        val candidates = recs.map { Candidate(it, 0.5) } + near.map { Candidate(it, 0.35) } + p.known.values.map { Candidate(it, 0.0) }
+        val proposed = saved?.proposed.orEmpty().mapValues { (day - it.value).toInt() }
+        val tracks = compose(p, candidates, RecoConfig.MIX_SIZE, seed, proposed = proposed)
+        // SB'Music injoignable : on ne fige pas ce mix pour la journée.
+        if (tracks.size >= 10 && (recs.isNotEmpty() || near.isNotEmpty())) {
+            val recent = saved?.proposed.orEmpty().filterValues { day - it < RecoConfig.DISCOVERY_REST_DAYS }
+            withContext(Dispatchers.IO) { store.save(MixStore.Saved(day, recs.isNotEmpty(), tracks, recent + tracks.associate { it.id to day })) }
+        }
+        Mix(tracks, recs.isNotEmpty(), if (recs.isEmpty()) api.lastRecommendationError else null)
+    }
+
+    /**
+     * La suite d'une file qui se termine. [queue] : ce qui a été joué, le titre en cours en dernier.
+     * [avoid] : artistes que tu viens de passer ; s'il y en a, on repart de tes goûts plutôt que de la file.
+     */
+    suspend fun next(queue: List<Track>, exclude: Set<String>, avoid: Set<String> = emptySet()): List<Track> {
+        val seed = "radio:${System.currentTimeMillis()}"
+        val lib = library()
+        val p = profile(lib)
+        val from = if (avoid.isEmpty()) queue.takeLast(3).reversed().filter { !p.rejected(it) }.ifEmpty { p.seeds(3, seed) } else p.seeds(3, seed, avoid)
+        val ids = from.mapNotNull { t -> t.artistId?.takeIf(::usable) ?: lib.artists.firstOrNull { ArtistNames.same(it.name, ArtistNames.split(t.artist).first()) }?.id?.takeIf(::usable) }.distinct()
+        val (recs, near) = coroutineScope {
+            val r = async { runCatching { api.recommendations(from.map { it.id }, ids.take(2)) }.getOrDefault(emptyList()) }
+            val n = async { nearArtists(ids.take(1), seed) }
+            r.await() to n.await()
+        }
+        val close = from.map(::mainArtist).toSet() + near.map(::mainArtist)
+        val candidates = recs.map { Candidate(it, 0.8) } + near.map { Candidate(it, 0.6) } +
+            p.known.values.map { Candidate(it, if (mainArtist(it) in close) 0.8 else 0.0) }
+        return compose(p, candidates, RecoConfig.RADIO_SIZE, seed, exclude = exclude, avoidArtists = avoid, previous = queue.lastOrNull()?.let(::mainArtist))
+    }
+}

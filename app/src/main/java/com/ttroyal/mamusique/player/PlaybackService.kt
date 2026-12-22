@@ -57,11 +57,17 @@ class PlaybackService : MediaLibraryService() {
     private var currentLiked = false
     private lateinit var memory: PlaybackMemory
     private var mixer: DjMixer? = null
+    private var smartQueue: SmartQueue? = null
 
     /** Lecteur audio seul, avec les effets DJ dans la chaîne de sortie. */
     @OptIn(UnstableApi::class)
     private fun audioOnly(fx: DjAudioProcessor) = RenderersFactory { handler, _, audioListener, _, _ ->
-        val sink = DefaultAudioSink.Builder(this).setAudioProcessors(arrayOf(fx)).build()
+        // Vitesse appliquée par l'AudioTrack (étirement matériel) : les petits changements de tempo
+        // des transitions DJ ne vident plus la chaîne audio à chaque fois (source de saccades).
+        val sink = DefaultAudioSink.Builder(this)
+            .setAudioProcessors(arrayOf(fx))
+            .setEnableAudioTrackPlaybackParams(true)
+            .build()
         arrayOf(MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audioListener, sink))
     }
     private val handler = Handler(Looper.getMainLooper())
@@ -135,7 +141,8 @@ class PlaybackService : MediaLibraryService() {
             .setRenderersFactory(audioOnly(auxFx))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setLoadControl(
-                DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 500, 1_500).build(),
+                // Second lecteur (titre suivant du mix) : 2,5 s en mémoire avant de démarrer, pour ne pas hoqueter.
+                DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 2_500, 2_500).build(),
             )
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -144,6 +151,9 @@ class PlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         mixer = DjMixer(this, player, mainFx, auxPlayer, auxFx, BeatAnalyzer(this, dataSource))
+
+        smartQueue = SmartQueue(player, app.reco, scope).also(player::addListener)
+        app.party.attach(player, mixer)
 
         // Précharge le début du titre suivant de la file : il démarre instantanément.
         player.preloadConfiguration = ExoPlayer.PreloadConfiguration(10_000_000L)
@@ -168,7 +178,8 @@ class PlaybackService : MediaLibraryService() {
                 ) saveQueue(p)
                 // Historique local : chaque titre qui commence vraiment à jouer.
                 if (p.isPlaying && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-                    p.currentMediaItem?.let { PlayHistory.record(it.toTrack()) }
+                    // L'historique nourrit les recommandations : on n'y met pas les titres d'une soirée.
+                    if (!MaMusiqueApp.instance.party.active) p.currentMediaItem?.let { PlayHistory.record(it.toTrack()) }
                 }
                 if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
                     PlaybackStatus.playing.value = p.isPlaying
@@ -422,6 +433,9 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(savePositionTick)
+        (application as MaMusiqueApp).party.detach()
+        smartQueue?.release()
+        smartQueue = null
         mixer?.release()
         mixer = null
         session?.player?.let { if (it.mediaItemCount > 0) saveQueue(it) }

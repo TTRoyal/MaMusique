@@ -187,6 +187,7 @@ private fun MainApp(app: MaMusiqueApp) {
             Column(Modifier.background(AppColors.Bg).navigationBarsPadding()) {
                 // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
                 com.ttroyal.mamusique.update.UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
+                com.ttroyal.mamusique.party.PartyBanner(app.party, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
                 MiniPlayer(playerState, player) { playerOpen = true }
                 PillNavBar(tabs, current = route, onSelect = { pages.clear(); nav.switchTab(it.route) })
             }
@@ -205,7 +206,7 @@ private fun MainApp(app: MaMusiqueApp) {
             composable(Routes.HOME) {
                 TabRoot {
                     HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix,
-                        onLogout = { player.stopAndClear(); PageCache.clear(); app.auth.logout() })
+                        onLogout = { app.party.stop(); app.server.forget(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
                 }
             }
             composable(Routes.SEARCH) {
@@ -248,6 +249,7 @@ private fun MainApp(app: MaMusiqueApp) {
     ) {
         PlayerScreen(api, player, onClose = { playerOpen = false }, onArtist = { id, name, trackId -> openArtist(id, name, trackId) })
     }
+    com.ttroyal.mamusique.party.PartySheet(app.party)
     }
     }
     }

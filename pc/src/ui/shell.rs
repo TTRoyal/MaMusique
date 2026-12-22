@@ -218,9 +218,11 @@ impl App {
                     self.go_forward();
                 }
                 ui.add_space(4.0);
-                self.search_field(ui, (ui.available_width() - 60.0).min(380.0));
-                let rest = ui.available_width() - 44.0;
+                let pill = self.party_pill_width(ui);
+                self.search_field(ui, (ui.available_width() - 60.0 - pill).min(380.0));
+                let rest = ui.available_width() - 44.0 - pill;
                 ui.add_space(rest.max(0.0));
+                self.party_pill(ui, pill);
                 self.avatar_menu(ui);
             });
         });
@@ -329,6 +331,9 @@ impl App {
                         }
                     });
                 }
+            }
+            if ui.button(format!("{}  Mode party", ph::QR_CODE)).clicked() {
+                self.party_open = true;
             }
             if ui.button(format!("{}  Réglages", ph::GEAR)).clicked() {
                 self.settings_open = true;
@@ -920,6 +925,7 @@ impl App {
 
     fn dialogs(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        self.party_dialog(&ctx);
         if let Some(d) = &mut self.dialog {
             let mut close = false;
             let mut action: Option<Box<dyn FnOnce(&mut App)>> = None;

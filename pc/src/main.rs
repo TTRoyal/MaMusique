@@ -7,7 +7,10 @@ mod fullscreen;
 mod images;
 mod installer;
 mod login_window;
+mod party;
 mod player;
+mod reco;
+mod server;
 mod tray;
 mod store;
 mod ui;
@@ -102,6 +105,7 @@ impl eframe::App for MainApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.app.party.shutdown();
         self.app.player.shutdown();
         self.app.updater.apply_on_exit();
     }
@@ -147,6 +151,7 @@ fn main() {
     if auth.require_current_scopes() {
         eprintln!("autorisations changées : reconnexion");
     }
+    reco::sync::start(client.clone(), auth.clone());
     let player = player::Player::new(api.clone(), resume);
     let images = Arc::new(images::Images::new(client.clone()));
     let updater = update::Updater::new(client);

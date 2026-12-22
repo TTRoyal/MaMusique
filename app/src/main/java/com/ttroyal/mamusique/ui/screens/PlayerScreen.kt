@@ -245,7 +245,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             val isDisliked = track.id in disliked
             IconButton(onClick = {
                 val next = !isDisliked
-                com.ttroyal.mamusique.api.Dislikes.set(track.id, next)
+                com.ttroyal.mamusique.api.Dislikes.set(track, next)
                 if (next) {
                     if (liked == true) {
                         liked = false

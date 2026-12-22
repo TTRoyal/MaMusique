@@ -73,6 +73,7 @@ import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
+import com.ttroyal.mamusique.reco.Mix
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
@@ -113,9 +114,8 @@ fun HomeScreen(
             val recent = async { runCatching { api.recentlyPlayed() }.getOrDefault(emptyList()) }
             val playlists = async { runCatching { api.myPlaylists() }.getOrDefault(emptyList()) }
             val topArtists = async { runCatching { api.topArtists() }.getOrDefault(emptyList()) }
-            val topTracks = async { runCatching { api.topTracks() }.getOrDefault(emptyList()) }
             val artists = topArtists.await()
-            val mix = async { loadMix(api, topTracks.await(), artists.map { it.id }, recent.await()) }
+            val mix = async { loadMix() }
             // « Parce que tu écoutes X » : artistes proches de ton artiste n°1 (ou du dernier écouté).
             val seed = artists.firstOrNull() ?: recent.await().firstOrNull()?.let { t ->
                 t.artistId?.let { Artist(it, t.artist) }
@@ -204,6 +204,10 @@ fun HomeScreen(
                     Box {
                         InitialAvatar(data.name ?: "?", size = 40.dp) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Mode party") },
+                                onClick = { menu = false; com.ttroyal.mamusique.MaMusiqueApp.instance.party.sheet.value = true },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Transitions : " + PlaybackSettings.LABELS[transition]) },
                                 onClick = { transition = PlaybackSettings.cycle(context) },

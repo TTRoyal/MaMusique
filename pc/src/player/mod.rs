@@ -4,12 +4,15 @@ pub mod audio;
 pub mod beats;
 pub mod cache;
 pub mod mixer;
+mod smart;
 
 use crate::api::Api;
 use crate::api::models::Track;
+use crate::reco::algo::End;
 use audio::Engine;
 use cache::StreamCache;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -32,6 +35,9 @@ pub struct Queue {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub label: String,
+    /// Titres ajoutés par la suite automatique (pas choisis par toi).
+    #[serde(default)]
+    pub auto: HashSet<String>,
 }
 
 impl Queue {
@@ -40,6 +46,47 @@ impl Queue {
     }
     pub fn up_next(&self) -> Vec<(usize, &Track)> {
         self.order.iter().enumerate().skip(self.pos + 1).filter_map(|(p, i)| self.tracks.get(*i).map(|t| (p, t))).collect()
+    }
+    /// Où placer dans `order` un titre choisi par toi : à la fin, mais avant la suite automatique.
+    pub fn before_auto(&self) -> usize {
+        let n = self.order.len();
+        (self.pos + 1..n).find(|p| self.tracks.get(self.order[*p]).is_some_and(|t| self.auto.contains(&t.id))).unwrap_or(n)
+    }
+    /// Place `t` après le titre en cours et les titres d'invités qui le suivent ; s'il était déjà
+    /// à venir plus loin, il avance. `committed` : le titre suivant est déjà engagé dans une
+    /// transition, on ne passe pas devant. Renvoie sa place à venir (1 = le prochain).
+    fn insert_guest(&mut self, t: Track, guests: &HashSet<String>, committed: bool) -> usize {
+        let skip = usize::from(committed && self.pos + 1 < self.order.len());
+        let from = self.pos + 1 + skip;
+        if skip == 1 && self.tracks[self.order[self.pos + 1]].id == t.id {
+            return 1;
+        }
+        let (tracks, mut n) = (&self.tracks, 0);
+        self.order.retain(|i| {
+            n += 1;
+            n <= from || tracks.get(*i).is_none_or(|x| x.id != t.id)
+        });
+        let ahead = self.order[from..].iter().take_while(|i| self.tracks.get(**i).is_some_and(|x| guests.contains(&x.id))).count();
+        self.auto.remove(&t.id);
+        self.order.insert(from + ahead, self.tracks.len());
+        self.tracks.push(t);
+        skip + ahead + 1
+    }
+    /// Ajoute une suite automatique. `replace` : à la place de celle qui restait à jouer.
+    fn append_auto(&mut self, tracks: Vec<Track>, replace: bool) {
+        if replace {
+            let (tracks, auto, from) = (&self.tracks, &self.auto, self.pos + 1);
+            let mut at = 0;
+            self.order.retain(|i| {
+                at += 1;
+                at <= from || !tracks.get(*i).is_some_and(|t| auto.contains(&t.id))
+            });
+        }
+        for t in tracks {
+            self.auto.insert(t.id.clone());
+            self.order.push(self.tracks.len());
+            self.tracks.push(t);
+        }
     }
 }
 
@@ -70,6 +117,7 @@ pub struct Player {
     history: Mutex<Vec<Track>>,
     beats: Arc<beats::Beats>,
     mix: Mutex<mixer::MixState>,
+    smart: Mutex<smart::Smart>,
 }
 
 fn shuffled_order(n: usize, first: usize) -> Vec<usize> {
@@ -102,6 +150,7 @@ impl Player {
             history: Mutex::new(crate::store::read_json("history.json").unwrap_or_default()),
             beats: beats::Beats::new(),
             mix: Mutex::new(mixer::MixState::default()),
+            smart: Mutex::new(smart::Smart::default()),
         });
         // Reprend le dernier titre (en pause) là où il en était.
         if let Some(s) = saved {
@@ -143,7 +192,8 @@ impl Player {
     /// devient alors lecture/pause au lieu de relancer la liste.
     pub fn is_source(&self, tracks: &[Track]) -> bool {
         let q = self.queue.lock().unwrap();
-        !tracks.is_empty() && q.tracks.len() == tracks.len() && q.tracks.iter().zip(tracks).all(|(a, b)| a.id == b.id)
+        // Sans compter ce que la suite automatique a ajouté.
+        !tracks.is_empty() && q.tracks.iter().filter(|t| !q.auto.contains(&t.id)).map(|t| &t.id).eq(tracks.iter().map(|t| &t.id))
     }
 
     pub fn volume(&self) -> f32 {
@@ -163,6 +213,7 @@ impl Player {
         if tracks.is_empty() {
             return;
         }
+        self.end_listen(End::Stop);
         let index = index.min(tracks.len() - 1);
         {
             let mut q = self.queue.lock().unwrap();
@@ -170,6 +221,7 @@ impl Player {
             q.order = if q.shuffle { shuffled_order(n, index) } else { (0..n).collect() };
             q.pos = if q.shuffle { 0 } else { index };
             q.tracks = tracks;
+            q.auto.clear();
             q.label = label.to_string();
         }
         self.load_current(0.0, true);
@@ -200,12 +252,38 @@ impl Player {
         }
         q.tracks.push(t);
         let idx = q.tracks.len() - 1;
-        q.order.push(idx);
+        let at = q.before_auto();
+        q.order.insert(at, idx);
         drop(q);
         self.save(true);
     }
 
+    /// Titre ajouté par un invité (mode party) : passe avant la suite de ta file, mais après les
+    /// titres déjà ajoutés par les invités (`guests`). Renvoie sa place, 0 = joué tout de suite.
+    pub fn add_from_guest(self: &Arc<Self>, t: Track, guests: &HashSet<String>) -> usize {
+        // Plus rien ne joue parce que la file est finie : le titre démarre tout de suite.
+        let ended = !self.engine.is_playing() && self.engine.decoded().1 && self.position() >= self.duration() - 0.05;
+        let committed = self.next_committed();
+        let mut q = self.queue.lock().unwrap();
+        if q.current().is_none() {
+            drop(q);
+            self.play_queue(vec![t], 0, "");
+            return 0;
+        }
+        let place = q.insert_guest(t, guests, committed);
+        let start = ended && place == 1;
+        drop(q);
+        if start {
+            self.advance(true);
+            return 0;
+        }
+        self.save(true);
+        self.prefetch_next();
+        place
+    }
+
     pub fn jump_to(self: &Arc<Self>, order_pos: usize) {
+        self.end_listen(End::Stop);
         {
             let mut q = self.queue.lock().unwrap();
             if order_pos >= q.order.len() {
@@ -254,6 +332,7 @@ impl Player {
             self.engine.seek(0.0);
             return;
         }
+        self.end_listen(End::Stop);
         {
             let mut q = self.queue.lock().unwrap();
             if q.pos == 0 {
@@ -267,6 +346,7 @@ impl Player {
     }
 
     fn advance(self: &Arc<Self>, manual: bool) {
+        self.end_listen(if manual { End::Skip } else { End::Done });
         {
             let mut q = self.queue.lock().unwrap();
             if q.order.is_empty() {
@@ -372,6 +452,10 @@ impl Player {
     }
 
     fn push_history(&self, t: &Track) {
+        // L'historique nourrit les recommandations : on n'y met pas les titres d'une soirée.
+        if crate::party::active() {
+            return;
+        }
         let mut h = self.history.lock().unwrap();
         h.retain(|x| x.id != t.id);
         h.insert(0, t.clone());
@@ -395,6 +479,7 @@ impl Player {
                 }
             }
         }
+        self.smart_step();
         self.save(false);
     }
 
@@ -411,7 +496,33 @@ impl Player {
     }
 
     pub fn shutdown(&self) {
+        self.end_listen(End::Stop);
         self.save(true);
         self.engine.set_playing(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guests_play_in_turn_before_the_rest() {
+        let t = |id: &str| Track { id: id.into(), ..Default::default() };
+        let mut q = Queue { tracks: vec![t("a"), t("b"), t("c")], order: vec![0, 1, 2], ..Default::default() };
+        let mut guests = HashSet::new();
+        // « c » était déjà plus loin dans la file : il avance, sans doublon.
+        for (id, place) in [("x", 1), ("c", 2), ("y", 3)] {
+            assert_eq!(q.insert_guest(t(id), &guests, false), place);
+            guests.insert(id.to_string());
+        }
+        let next: Vec<&str> = q.up_next().iter().map(|(_, t)| t.id.as_str()).collect();
+        assert_eq!(next, ["x", "c", "y", "b"]);
+        assert_eq!(q.current().unwrap().id, "a");
+        // Transition déjà lancée vers « x » : rien ne passe devant lui.
+        assert_eq!(q.insert_guest(t("z"), &HashSet::new(), true), 2);
+        assert_eq!(q.insert_guest(t("x"), &guests, true), 1);
+        let next: Vec<&str> = q.up_next().iter().map(|(_, t)| t.id.as_str()).collect();
+        assert_eq!(next, ["x", "z", "c", "y", "b"]);
     }
 }

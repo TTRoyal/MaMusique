@@ -67,14 +67,15 @@ class AutoLibrary(private val context: Context) {
         val list = when {
             parentId == TAB_LIKED -> api.likedTracks()
             parentId == TAB_RECENT -> api.recentlyPlayed().take(50)
-            parentId == MIX -> mix()
+            parentId == MIX -> app.reco.mix().tracks
             parentId.startsWith(PLAYLIST) -> api.playlist(parentId.removePrefix(PLAYLIST)).tracks
             parentId.startsWith(ALBUM) -> api.album(parentId.removePrefix(ALBUM)).tracks
             parentId.startsWith(ARTIST) -> api.artist(parentId.removePrefix(ARTIST)).topTracks
             parentId.startsWith(SEARCH) -> api.search(parentId.removePrefix(SEARCH)).tracks
             else -> emptyList()
         }.filter { it.id.isNotEmpty() }.distinctBy { it.id }
-        tracksOf[parentId] = list
+        // Le mix est déjà gardé pour la journée, sans les « Je n'aime pas » : pas de copie ici.
+        if (parentId != MIX) tracksOf[parentId] = list
         return list
     }
 
@@ -98,13 +99,6 @@ class AutoLibrary(private val context: Context) {
             saved.await().take(8).forEach { add(albumItem(it, "Pour toi")) }
             fresh.await().take(10).forEach { add(albumItem(it, "Nouveautés")) }
         }
-    }
-
-    private suspend fun mix(): List<Track> {
-        val top = runCatching { api.topTracks() }.getOrDefault(emptyList())
-        val seeds = (PlayHistory.load().map { it.first } + top).map { it.id }.distinct().take(5)
-        val rec = runCatching { api.recommendations(seeds, emptyList(), 40) }.getOrDefault(emptyList())
-        return rec.ifEmpty { top }
     }
 
     private suspend fun searchItems(query: String): List<MediaItem> {

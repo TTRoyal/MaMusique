@@ -23,6 +23,36 @@ impl Source {
     fn frames(&self) -> usize {
         self.pcm.read().map(|p| p.len() / 2).unwrap_or(0)
     }
+
+    /// Ajoute du PCM décodé sans bloquer la lecture : quand le tampon doit grandir,
+    /// la copie (plusieurs Mo) se fait hors du verrou d'écriture, qui ne sert
+    /// ensuite qu'à échanger les tampons et à copier le petit morceau.
+    fn append(&self, chunk: &[i16]) {
+        if chunk.is_empty() {
+            return;
+        }
+        let grown = {
+            let Ok(p) = self.pcm.read() else { return };
+            if p.capacity() - p.len() >= chunk.len() {
+                None
+            } else {
+                // Seul le décodeur écrit : le contenu ne change pas entre cette copie et l'échange.
+                let mut v = Vec::with_capacity((p.len() + chunk.len()).max(p.capacity() * 2).max(48_000 * 2 * 60));
+                v.extend_from_slice(&p);
+                Some(v)
+            }
+        };
+        if let Ok(mut p) = self.pcm.write() {
+            if let Some(v) = grown {
+                let old = std::mem::replace(&mut *p, v);
+                p.extend_from_slice(chunk);
+                drop(p);
+                drop(old); // libéré hors du verrou
+            } else {
+                p.extend_from_slice(chunk);
+            }
+        }
+    }
 }
 
 /// Effets d'une voix (transitions DJ) : gain, basses coupées, passe-haut, vitesse.
@@ -34,13 +64,15 @@ struct Fx {
     bass: f32,
     hp_hz: f32,
     rate: f64,
+    /// Vitesse visée : `rate` la rejoint en douceur (~40 ms), sans à-coup de hauteur.
+    rate_t: f64,
     lp_bass: [f32; 2],
     lp_hp: [f32; 2],
 }
 
 impl Default for Fx {
     fn default() -> Self {
-        Fx { gain_t: 1.0, gain: 1.0, bass_t: 0.0, bass: 0.0, hp_hz: 0.0, rate: 1.0, lp_bass: [0.0; 2], lp_hp: [0.0; 2] }
+        Fx { gain_t: 1.0, gain: 1.0, bass_t: 0.0, bass: 0.0, hp_hz: 0.0, rate: 1.0, rate_t: 1.0, lp_bass: [0.0; 2], lp_hp: [0.0; 2] }
     }
 }
 
@@ -49,6 +81,7 @@ impl Fx {
     fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
         self.gain += (self.gain_t - self.gain) * 0.0015;
         self.bass += (self.bass_t - self.bass) * 0.0015;
+        self.rate += (self.rate_t - self.rate) * 0.0005;
         let mut x = [l, r];
         if self.bass > 0.001 {
             // Coupe les basses (~200 Hz, jusqu'à -26 dB).
@@ -78,6 +111,8 @@ struct Aux {
     source: Arc<Source>,
     pos: f64,
     playing: bool,
+    /// Démarrage calé à l'échantillon près : position du lecteur principal (trames) où entrer.
+    start_at: Option<f64>,
     fx: Fx,
 }
 
@@ -108,7 +143,7 @@ fn apply_set(fx: &mut Fx, s: FxSet) {
     fx.gain_t = s.gain;
     fx.bass_t = s.bass_cut;
     fx.hp_hz = s.hp_hz;
-    fx.rate = s.rate;
+    fx.rate_t = s.rate;
 }
 
 /// Lit une trame interpolée d'un PCM stéréo i16.
@@ -171,9 +206,11 @@ impl Engine {
     pub fn load(&self, file: PathBuf, start: f64, autoplay: bool) -> Arc<Source> {
         self.ensure_stream();
         let src = Arc::new(Source { pcm: RwLock::new(Vec::new()), done: AtomicBool::new(false), error: Mutex::new(None), info: Mutex::new(None), cancel: AtomicBool::new(false) });
+        let _old;
         {
             let mut p = self.play.lock().unwrap();
-            if let Some(old) = p.source.take() {
+            _old = p.source.take();
+            if let Some(old) = &_old {
                 old.cancel.store(true, Ordering::Relaxed);
             }
             p.source = Some(src.clone());
@@ -203,7 +240,7 @@ impl Engine {
         let mut fx = Fx::default();
         fx.gain = 0.0;
         fx.gain_t = 0.0;
-        p.aux = Some(Aux { source: src, pos: (entry.max(0.0) * RATE).floor(), playing: false, fx });
+        p.aux = Some(Aux { source: src, pos: (entry.max(0.0) * RATE).floor(), playing: false, start_at: None, fx });
     }
 
     /// Vrai quand le second lecteur a assez de son décodé pour démarrer.
@@ -216,6 +253,23 @@ impl Engine {
         self.play.lock().unwrap().aux.is_some()
     }
 
+    /// Lance le second lecteur quand le principal atteint `secs` (calé dans le rendu audio,
+    /// pas au rythme du mixeur) : les temps tombent juste dès l'entrée.
+    pub fn aux_start_at(&self, secs: f64) {
+        if let Some(a) = self.play.lock().unwrap().aux.as_mut() {
+            if !a.playing {
+                a.start_at = Some(secs * RATE);
+            }
+        }
+    }
+
+    /// Positions du principal et du second lecteur lues ensemble (secondes).
+    pub fn positions(&self) -> (f64, Option<f64>) {
+        let p = self.play.lock().unwrap();
+        (p.pos / RATE, p.aux.as_ref().map(|a| a.pos / RATE))
+    }
+
+    #[allow(dead_code)]
     pub fn aux_start(&self) {
         if let Some(a) = self.play.lock().unwrap().aux.as_mut() {
             a.playing = true;
@@ -236,23 +290,28 @@ impl Engine {
     }
 
     pub fn set_rate(&self, rate: f64) {
-        self.play.lock().unwrap().fx.rate = rate;
+        self.play.lock().unwrap().fx.rate_t = rate;
     }
 
     /// Le second lecteur devient le lecteur principal (fin du mix), sans coupure.
     pub fn promote_aux(&self) -> bool {
         let mut p = self.play.lock().unwrap();
         let Some(a) = p.aux.take() else { return false };
-        if let Some(old) = p.source.take() {
+        // L'ancien PCM (dizaines de Mo) est libéré après le verrou, pas pendant le rendu.
+        let old = p.source.take();
+        if let Some(old) = &old {
             old.cancel.store(true, Ordering::Relaxed);
         }
         p.source = Some(a.source);
         p.pos = a.pos;
-        let rate = a.fx.rate;
+        let (rate, rate_t) = (a.fx.rate, a.fx.rate_t);
         p.fx = Fx::default();
         p.fx.rate = rate;
+        p.fx.rate_t = rate_t;
         p.fx.gain = a.fx.gain;
         p.playing = true;
+        drop(p);
+        drop(old);
         self.ended.store(false, Ordering::Relaxed);
         self.generation.fetch_add(1, Ordering::Relaxed);
         true
@@ -552,15 +611,11 @@ fn decode_any(file: &PathBuf, src: &Source) -> Result<(), String> {
         }
         rs.push(&frames, &mut chunk);
         if chunk.len() >= 96_000 {
-            if let Ok(mut p) = src.pcm.write() {
-                p.extend_from_slice(&chunk);
-            }
+            src.append(&chunk);
             chunk.clear();
         }
     }
-    if let Ok(mut p) = src.pcm.write() {
-        p.extend_from_slice(&chunk);
-    }
+    src.append(&chunk);
     if src.frames() == 0 {
         return Err("aucun son décodé".into());
     }
@@ -578,9 +633,7 @@ fn decode_ogg_opus(file: &PathBuf, src: &Source) -> Result<(), String> {
     let mut chunk: Vec<i16> = Vec::with_capacity(48_000);
     let to_i16 = |x: f32| (x.clamp(-1.0, 1.0) * 32767.0) as i16;
     let flush = |chunk: &mut Vec<i16>| {
-        if let Ok(mut p) = src.pcm.write() {
-            p.extend_from_slice(chunk);
-        }
+        src.append(chunk);
         chunk.clear();
     };
     for packet in reader.packets() {
@@ -613,17 +666,44 @@ fn decode_ogg_opus(file: &PathBuf, src: &Source) -> Result<(), String> {
     Ok(())
 }
 
+/// Limiteur doux : linéaire jusqu'à 0,9, puis courbe qui tend vers 1 sans jamais le dépasser.
+#[inline]
+fn soft_clip(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.9 {
+        x
+    } else {
+        let over = (a - 0.9) / 0.1;
+        (0.9 + 0.1 * over / (1.0 + over)).copysign(x)
+    }
+}
+
 /// Mélange le lecteur principal et le second lecteur (transitions) dans `out`.
 fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, ended: &AtomicBool) {
     if !p.playing {
         return;
     }
     let Some(src) = p.source.clone() else { return };
-    let Ok(pcm) = src.pcm.try_read() else { return };
+    // Lecture bloquante : le décodeur ne tient le verrou que le temps d'ajouter un petit morceau
+    // (try_read rendait un tampon entier de silence au moindre conflit : saccades).
+    let Ok(pcm) = src.pcm.read() else { return };
     let done = src.done.load(Ordering::Relaxed);
     let vol = p.volume * p.volume; // courbe plus naturelle
+    // Entrée calée du second lecteur : s'il démarre en retard (tampon audio), on l'avance d'autant.
+    let main_pos = p.pos;
+    let main_rate = p.fx.rate;
+    if let Some(a) = p.aux.as_mut() {
+        if let Some(at) = a.start_at {
+            if main_pos >= at {
+                a.start_at = None;
+                a.playing = true;
+                let late = ((main_pos - at) / main_rate.max(0.01)).max(0.0);
+                a.pos += late * a.fx.rate_t;
+            }
+        }
+    }
     let aux_src = p.aux.as_ref().filter(|a| a.playing).map(|a| a.source.clone());
-    let aux_pcm = aux_src.as_ref().and_then(|s| s.pcm.try_read().ok());
+    let aux_pcm = aux_src.as_ref().and_then(|s| s.pcm.read().ok());
     let mut main_alive = true;
     for frame in out.chunks_mut(out_channels) {
         let (mut l, mut r) = (0.0f32, 0.0f32);
@@ -655,7 +735,8 @@ fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, en
         if !main_alive && aux_pcm.is_none() {
             break; // fin du titre ou en attente du décodage
         }
-        let (l, r) = (l * vol, r * vol);
+        // Pendant un mix, deux titres s'additionnent : on arrondit les crêtes au lieu d'écrêter (craquements).
+        let (l, r) = (soft_clip(l * vol), soft_clip(r * vol));
         if out_channels == 1 {
             frame[0] = (l + r) * 0.5;
         } else {
@@ -685,7 +766,9 @@ fn build_stream(play: Arc<Mutex<Play>>, ended: Arc<AtomicBool>, ok: Arc<AtomicBo
     // Remplit `out` (f32 entrelacé, out_channels) ; renvoyé à chaque format de sortie.
     let render = move |out: &mut [f32]| {
         out.fill(0.0);
-        let Ok(mut guard) = play.try_lock() else { return };
+        // Verrou bloquant : l'interface et le mixeur ne le tiennent que quelques microsecondes ;
+        // try_lock sautait tout le tampon (silence) dès qu'ils le tenaient, surtout pendant les transitions.
+        let Ok(mut guard) = play.lock() else { return };
         render_into(&mut guard, out, out_channels, step, &ended);
     };
 
@@ -747,7 +830,8 @@ mod tests {
         fx.gain = 0.5;
         fx.gain_t = 0.5;
         fx.rate = 1.05;
-        p.aux = Some(Aux { source: src_of(96_000, 16_000), pos: 100.0, playing: true, fx });
+        fx.rate_t = 1.05;
+        p.aux = Some(Aux { source: src_of(96_000, 16_000), pos: 100.0, playing: true, start_at: None, fx });
         apply_set(&mut p.fx, FxSet { gain: 0.0, ..FxSet::NEUTRAL });
         let mut out = vec![0f32; 2 * 48_000];
         render_into(&mut p, &mut out, 2, 1.0, &ended);
@@ -763,11 +847,24 @@ mod tests {
         p.pos = a.pos;
         p.fx = Fx::default();
         p.fx.rate = a.fx.rate;
+        p.fx.rate_t = a.fx.rate_t;
         let before = p.pos;
         let mut out = vec![0f32; 2 * 100];
         render_into(&mut p, &mut out, 2, 1.0, &ended);
         assert!((p.pos - before - 105.0).abs() < 0.01);
         assert!(out[0] > 0.4);
+    }
+
+    #[test]
+    fn aux_starts_on_the_sample() {
+        let ended = AtomicBool::new(false);
+        let mut p = Play { source: Some(src_of(48_000, 0)), pos: 1000.0, playing: true, volume: 1.0, fx: Fx::default(), aux: None };
+        p.aux = Some(Aux { source: src_of(48_000, 0), pos: 0.0, playing: false, start_at: Some(900.0), fx: Fx::default() });
+        let mut out = vec![0f32; 2 * 480];
+        render_into(&mut p, &mut out, 2, 1.0, &ended);
+        // Armé avec 100 trames de retard : le second lecteur a été avancé d'autant.
+        let a = p.aux.as_ref().unwrap();
+        assert!(a.playing && (a.pos - 580.0).abs() < 1.0, "{}", a.pos);
     }
 
     #[test]

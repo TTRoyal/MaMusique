@@ -230,7 +230,7 @@ fun RecentScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
 
 @Composable
 fun MixScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
-    val load = rememberLoad("mix") { loadMix(api) }
+    val load = rememberLoad("mix") { loadMix() }
     val tracks = load.data?.tracks.orEmpty()
     val info = HeaderInfo(
         image = tracks.firstOrNull()?.thumbnail,
