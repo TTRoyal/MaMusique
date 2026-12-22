@@ -82,6 +82,16 @@ class DjMixer(
     private var rampFrom = 1f
     private var internalSeek = false
     private var speed = 1f
+    private var lastSpeedChange = 0L
+
+    /** Change la vitesse rarement et par paliers : chaque changement coûte au moteur audio. */
+    private fun setSpeed(p: ExoPlayer, s: Float, force: Boolean = false): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && (now - lastSpeedChange < 400 || abs(p.playbackParameters.speed - s) < 0.004f)) return false
+        lastSpeedChange = now
+        p.playbackParameters = PlaybackParameters(s)
+        return true
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -146,7 +156,7 @@ class DjMixer(
         // devient presque muette (analyse sur le téléphone), pas à la toute fin du fichier.
         val musicEnd = mediaId(main.currentMediaItemIndex)?.let(analyzer::musicEnd)
             ?.takeIf { duration - it > 1_000 }?.coerceIn(duration / 2, duration) ?: duration
-        if (musicEnd - pos > 25_000) { requestAnalysis(); return }
+        if (musicEnd - pos > 32_000) { requestAnalysis(); return }
         // Durée choisie, limitée au tiers du titre.
         val wanted = (PlaybackSettings.durationSec(context) * 1000L).coerceAtMost(musicEnd / 3)
 
@@ -170,7 +180,7 @@ class DjMixer(
             Plan(next, musicEnd - wanted - 400, wanted, lead, 1f, null, null)
         }
         if (p.start <= pos + 300) return // trop tard pour ce titre
-        if (p.start - pos > 3_000) return // on préparera plus tard
+        if (p.start - pos > 8_000) return // on préparera plus tard (8 s d'avance : le temps de remplir le tampon)
         plan = p
         aux.setMediaItem(main.getMediaItemAt(next), p.entry)
         aux.playbackParameters = PlaybackParameters(p.rate)
@@ -237,12 +247,13 @@ class DjMixer(
         var err = (auxBeat - floor(auxBeat)) - (mainBeat - floor(mainBeat))
         if (err > 0.5) err -= 1.0
         if (err < -0.5) err += 1.0
+        // Près d'un demi-temps d'écart, le sens de la correction est ambigu : on ne touche à rien
+        // (sinon la vitesse fait des allers-retours audibles). Correction douce, bornée à ±1,5 %
+        // (même règle que sur PC).
+        if (abs(err) > 0.4) return
         // err > 0 : le titre suivant est en avance, on le ralentit un peu.
-        val target = (p.rate * (1 - 0.06 * err)).toFloat().coerceIn(p.rate - 0.04f, p.rate + 0.04f)
-        if (abs(target - speed) > 0.002f) {
-            speed = target
-            aux.playbackParameters = PlaybackParameters(speed)
-        }
+        val target = (p.rate * (1 - 0.03 * err)).toFloat().coerceIn(p.rate * 0.985f, p.rate * 1.015f)
+        if (setSpeed(aux, target)) speed = target
     }
 
     /* ---------- Bascule vers le lecteur principal ---------- */
@@ -285,7 +296,7 @@ class DjMixer(
     private fun ramp() {
         val t = ((SystemClock.elapsedRealtime() - rampStart) / 8_000f).coerceIn(0f, 1f)
         val s = rampFrom + (1f - rampFrom) * smooth(0f, 1f, t)
-        main.playbackParameters = PlaybackParameters(s)
+        setSpeed(main, s, force = t >= 1f)
         if (t >= 1f) phase = Phase.IDLE
     }
 

@@ -62,7 +62,12 @@ class PlaybackService : MediaLibraryService() {
     /** Lecteur audio seul, avec les effets DJ dans la chaîne de sortie. */
     @OptIn(UnstableApi::class)
     private fun audioOnly(fx: DjAudioProcessor) = RenderersFactory { handler, _, audioListener, _, _ ->
-        val sink = DefaultAudioSink.Builder(this).setAudioProcessors(arrayOf(fx)).build()
+        // Vitesse appliquée par l'AudioTrack (étirement matériel) : les petits changements de tempo
+        // des transitions DJ ne vident plus la chaîne audio à chaque fois (source de saccades).
+        val sink = DefaultAudioSink.Builder(this)
+            .setAudioProcessors(arrayOf(fx))
+            .setEnableAudioTrackPlaybackParams(true)
+            .build()
         arrayOf(MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audioListener, sink))
     }
     private val handler = Handler(Looper.getMainLooper())
@@ -136,7 +141,8 @@ class PlaybackService : MediaLibraryService() {
             .setRenderersFactory(audioOnly(auxFx))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setLoadControl(
-                DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 500, 1_500).build(),
+                // Second lecteur (titre suivant du mix) : 2,5 s en mémoire avant de démarrer, pour ne pas hoqueter.
+                DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 2_500, 2_500).build(),
             )
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
