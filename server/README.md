@@ -68,6 +68,46 @@ termine les soirées en cours. La recherche est faite par l'app de l'hôte.
 - `action` : `play`, `pause`, `next`, `previous`, `search` (avec `q`, → `{tracks}`) ou `add` (avec `id`).
 - `410` : soirée terminée, par l'hôte, après 10 min sans lui ou après 12 h.
 
+## Lecture partagée : `/v1/player`
+
+Chaque appareil connecté voit ce que jouent les autres, les pilote et peut reprendre leur lecture. Tout
+est en mémoire. Un seul appareil joue : quand l'un démarre, le serveur envoie `pause` aux autres.
+
+**Publier** son lecteur, `POST /v1/player` (`204`), à chaque changement (titre, lecture ou pause, saut,
+volume, file) et après chaque reconnexion, mais pas à intervalle régulier :
+
+```json
+{ "playing": true, "position": 83.5, "volume": 0.8, "shuffle": false, "repeat": "off",
+  "track": { "id": "…", "title": "…", "artist": "…", "duration": 215.0, "thumbnail": "https://…" },
+  "queue": [ { "id": "…", "title": "…", "artist": "…" } ], "index": 3 }
+```
+
+Le serveur ne lit que `playing`. `track` a la forme du journal, les temps sont en secondes, `queue` a
+200 titres au plus autour de `index`, le tout fait 64 Ko au plus.
+
+**Écouter** en continu, `GET /v1/player?rev=N` : répond dès qu'il y a du nouveau, sinon après 25 s
+(délai client : 35 s). Rappeler aussitôt avec le `rev` reçu, `0` la première fois.
+
+```json
+{ "rev": 1797948000042,
+  "devices": [ { "id": "…", "name": "PC de Mathéo", "kind": "pc", "online": true, "age_ms": 1200, "state": { } } ],
+  "commands": [ { "seq": 1797948000041, "cmd": { "action": "pause", "from": "<deviceId>" } } ] }
+```
+
+- `devices` : les autres appareils. `state` vaut `null` avant leur première publication. Position
+  actuelle = `position` + `age_ms` / 1000 si `playing` et `online`. Un appareil hors ligne reste 24 h.
+- `commands` : à exécuter dans l'ordre, en ignorant un `seq` déjà vu, puis republier son lecteur. Une
+  commande non reçue en 15 s est abandonnée.
+
+**Piloter**, `POST /v1/player/cmd` avec `{ "to": "<id>", "cmd": { "action": "…" } }` (`204`, ou `404`
+si l'appareil est hors ligne) :
+
+- `play`, `pause`, `next`, `previous` ; `seek` avec `position` ; `volume` avec `value` (0 à 1) ;
+  `shuffle` et `repeat` avec `value`.
+- `take` avec `state` : jouer cet état ici (« Envoyer vers… »).
+- « Écouter ici » ne demande aucune commande : charger le `state` de l'autre, se placer à la position
+  actuelle, démarrer et publier. Le serveur met l'autre en pause.
+
 `GET /health` répond `ok` si la base répond.
 
 ## Développement

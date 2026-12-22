@@ -143,6 +143,9 @@ fn hash(token: &str) -> Vec<u8> {
 /// Appareil authentifié par `Authorization: Bearer <jeton>`.
 pub struct User {
     pub id: i64,
+    pub device_id: Uuid,
+    pub name: String,
+    pub kind: String,
     token_hash: Vec<u8>,
 }
 
@@ -155,9 +158,12 @@ impl FromRequestParts<Shared> for User {
         let token_hash = hash(header.strip_prefix("Bearer ").ok_or(DENIED)?);
         let db = app.pool.get().await?;
         let row = db
-            .query_opt("UPDATE devices SET last_seen_at = now() WHERE token_hash = $1 RETURNING user_id", &[&token_hash])
+            .query_opt(
+                "UPDATE devices SET last_seen_at = now() WHERE token_hash = $1 RETURNING user_id, device_id, name, kind",
+                &[&token_hash],
+            )
             .await?
             .ok_or(DENIED)?;
-        Ok(User { id: row.get(0), token_hash })
+        Ok(User { id: row.get(0), device_id: row.get(1), name: row.get(2), kind: row.get(3), token_hash })
     }
 }

@@ -5,6 +5,7 @@
 mod auth;
 mod error;
 mod party;
+mod player;
 mod sync;
 
 use axum::{
@@ -32,6 +33,7 @@ pub struct App {
     sb_api: String,
     max_users: i64,
     logins: auth::Limiter,
+    players: player::Players,
 }
 
 type Shared = Arc<App>;
@@ -56,11 +58,14 @@ pub async fn router(cfg: Config) -> Result<Router, BoxError> {
         sb_api: cfg.sb_api,
         max_users: cfg.max_users,
         logins: auth::Limiter::default(),
+        players: player::Players::default(),
     });
     Ok(Router::new()
         .route("/health", get(health))
         .route("/v1/session", post(auth::login).delete(auth::logout))
         .route("/v1/sync", post(sync::sync))
+        .route("/v1/player", get(player::poll).post(player::publish))
+        .route("/v1/player/cmd", post(player::command))
         .merge(party::router())
         .with_state(app))
 }
