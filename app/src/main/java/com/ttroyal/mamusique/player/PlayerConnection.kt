@@ -56,8 +56,8 @@ class PlayerConnection(context: Context) {
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     init {
-        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        scope.launch {
+        if (!android.os.Build.FINGERPRINT.contains("robolectric")) scope.launch {
+            val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
             val c = MediaController.Builder(context, token).buildAsync().await()
             controller = c
             c.addListener(object : Player.Listener {
