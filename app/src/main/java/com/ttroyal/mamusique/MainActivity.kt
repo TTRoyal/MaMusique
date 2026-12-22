@@ -92,6 +92,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.devices.setForeground(true)
+    }
+
+    override fun onStop() {
+        app.devices.setForeground(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
@@ -188,7 +198,9 @@ private fun MainApp(app: MaMusiqueApp) {
                 // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
                 com.ttroyal.mamusique.update.UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
                 com.ttroyal.mamusique.party.PartyBanner(app.party, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
-                MiniPlayer(playerState, player) { playerOpen = true }
+                val remote by app.devices.followed.collectAsState()
+                remote?.let { com.ttroyal.mamusique.devices.RemoteMiniPlayer(it, app.devices) }
+                    ?: MiniPlayer(playerState, player, onDevices = { app.devices.sheet.value = true }) { playerOpen = true }
                 PillNavBar(tabs, current = route, onSelect = { pages.clear(); nav.switchTab(it.route) })
             }
         },
@@ -206,7 +218,7 @@ private fun MainApp(app: MaMusiqueApp) {
             composable(Routes.HOME) {
                 TabRoot {
                     HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix,
-                        onLogout = { app.party.stop(); app.server.forget(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
+                        onLogout = { app.party.stop(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
                 }
             }
             composable(Routes.SEARCH) {
@@ -250,6 +262,7 @@ private fun MainApp(app: MaMusiqueApp) {
         PlayerScreen(api, player, onClose = { playerOpen = false }, onArtist = { id, name, trackId -> openArtist(id, name, trackId) })
     }
     com.ttroyal.mamusique.party.PartySheet(app.party)
+    com.ttroyal.mamusique.devices.DevicesSheet(app.devices, playerState)
     }
     }
     }

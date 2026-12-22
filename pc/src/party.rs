@@ -127,7 +127,7 @@ impl Party {
         }
         let me = self.clone();
         std::thread::spawn(move || {
-            let made = server::call(&me.api, Method::POST, "/party", &json!({}));
+            let made = server::call(&me.api, Method::POST, "/party", Some(&json!({})), 20).map_err(|e| e.1);
             let opened = made.and_then(|v| match (v["code"].as_str(), v["token"].as_str(), v["path"].as_str()) {
                 (Some(c), Some(t), Some(p)) => Ok((Session { code: c.into(), token: t.into() }, format!("{}{p}", server::BASE))),
                 _ => Err("Réponse inattendue du serveur MaMusique.".to_string()),

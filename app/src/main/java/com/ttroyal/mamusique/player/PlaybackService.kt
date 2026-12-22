@@ -154,6 +154,7 @@ class PlaybackService : MediaLibraryService() {
 
         smartQueue = SmartQueue(player, app.reco, scope).also(player::addListener)
         app.party.attach(player, mixer)
+        app.devices.attach(player, mixer)
 
         // Précharge le début du titre suivant de la file : il démarre instantanément.
         player.preloadConfiguration = ExoPlayer.PreloadConfiguration(10_000_000L)
@@ -434,6 +435,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         handler.removeCallbacks(savePositionTick)
         (application as MaMusiqueApp).party.detach()
+        (application as MaMusiqueApp).devices.detach()
         smartQueue?.release()
         smartQueue = null
         mixer?.release()

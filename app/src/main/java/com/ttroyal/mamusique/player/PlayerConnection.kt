@@ -80,6 +80,11 @@ class PlayerConnection(context: Context) {
         if (n == tracks.size && (0 until n).all { c.getMediaItemAt(it).mediaId == tracks[it].id }) return
         val known = tracks.associateBy { it.id }
         tracks = (0 until n).map { i -> c.getMediaItemAt(i).let { known[it.mediaId] ?: it.toTrack() } }
+        // File entièrement nouvelle (reprise d'un autre appareil) : elle ne vient plus de la page d'avant.
+        if (known.isNotEmpty() && tracks.none { it.id in known }) {
+            memory.source = null
+            _state.value = _state.value.copy(source = null)
+        }
     }
 
     private fun sync() {

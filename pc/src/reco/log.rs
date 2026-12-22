@@ -44,7 +44,7 @@ pub fn device_id() -> String {
     })
 }
 
-fn track_json(t: &Track) -> Value {
+pub fn track_json(t: &Track) -> Value {
     let mut m = Map::new();
     m.insert("id".into(), json!(t.id));
     m.insert("title".into(), json!(t.title));
@@ -60,7 +60,7 @@ fn track_json(t: &Track) -> Value {
     Value::Object(m)
 }
 
-fn track_from(v: &Value) -> Option<Track> {
+pub fn track_from(v: &Value) -> Option<Track> {
     let s = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
     Some(Track {
         id: s("id")?,

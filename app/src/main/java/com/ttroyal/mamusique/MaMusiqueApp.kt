@@ -28,6 +28,8 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var party: com.ttroyal.mamusique.party.PartyHost
         private set
+    lateinit var devices: com.ttroyal.mamusique.devices.Devices
+        private set
     lateinit var sync: com.ttroyal.mamusique.reco.Sync
         private set
     lateinit var updater: Updater
@@ -51,6 +53,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         reco = com.ttroyal.mamusique.reco.Recommender(this, api)
         server = com.ttroyal.mamusique.server.MaServer(this, http, tokenStore)
         party = com.ttroyal.mamusique.party.PartyHost(this, api, server)
+        devices = com.ttroyal.mamusique.devices.Devices(this, server, party) { tokenStore.tokens.value != null }
         val secrets = com.ttroyal.mamusique.auth.SecurePrefs(this, "server")
         val syncPrefs = getSharedPreferences("sync", MODE_PRIVATE)
         sync = com.ttroyal.mamusique.reco.Sync(
@@ -63,7 +66,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
                     get() = syncPrefs.getLong("cursor", 0)
                     set(v) { syncPrefs.edit().putLong("cursor", v).apply() }
             },
-            android.os.Build.MODEL,
+            server.deviceName,
         ) { tokenStore.validAccessToken() }
         sync.start { tokenStore.tokens.value != null }
         updater = Updater(this, http)

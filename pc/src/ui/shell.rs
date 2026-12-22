@@ -360,6 +360,10 @@ impl App {
                 }
             });
             ui.add_space(8.0);
+            if let Some((d, s)) = self.devices.followed().and_then(|d| d.state.clone().map(|s| (d, s))) {
+                self.remote_panel(ui, &d, &s);
+                return;
+            }
             let Some(cur) = self.player.current() else {
                 center_message(ui, "Rien en lecture pour l'instant.", None);
                 return;
@@ -451,6 +455,10 @@ impl App {
 
     fn player_bar(&mut self, ui: &mut Ui, rect: Rect) {
         ui.painter().rect_filled(rect, CornerRadius::same(24), MINI);
+        if let Some((d, s)) = self.devices.followed().and_then(|d| d.state.clone().map(|s| (d, s))) {
+            self.remote_bar(ui, rect, &d, &s);
+            return;
+        }
         let cur = self.player.current();
         let pl = self.player.clone();
         // Gauche : titre en cours
@@ -506,7 +514,7 @@ impl App {
         });
 
         // Droite : file, plein écran, volume
-        let rw = 230.0;
+        let rw = 270.0;
         let right = Rect::from_min_max(pos2(rect.right() - rw - 20.0, rect.top()), pos2(rect.right() - 20.0, rect.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
             let mut vol = pl.volume();
@@ -530,6 +538,7 @@ impl App {
                 self.show_queue = !self.show_queue;
                 crate::store::settings().set("show_queue", self.show_queue);
             }
+            self.devices_button(ui, false);
         });
     }
 
@@ -926,6 +935,7 @@ impl App {
     fn dialogs(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.party_dialog(&ctx);
+        self.devices_dialog(&ctx);
         if let Some(d) = &mut self.dialog {
             let mut close = false;
             let mut action: Option<Box<dyn FnOnce(&mut App)>> = None;

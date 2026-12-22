@@ -2,12 +2,15 @@ package com.ttroyal.mamusique.server
 
 import android.content.Context
 import android.os.Build
+import android.provider.Settings
 import com.ttroyal.mamusique.auth.SecurePrefs
 import com.ttroyal.mamusique.auth.TokenStore
 import com.ttroyal.mamusique.reco.EventLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -22,6 +25,15 @@ class ServerException(val status: Int, message: String) : IOException(message)
 /** Serveur MaMusique (dossier server/) : adresse et connexion de ce téléphone. */
 class MaServer(context: Context, http: OkHttpClient, private val tokens: TokenStore) {
     private val prefs = SecurePrefs(context, "server")
+
+    /** Le nom que tu as donné au téléphone (« Galaxy S24 »), sinon son modèle (« SM-S921B »). */
+    val deviceName: String = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL
+
+    init {
+        // Les premières bêtas se connectaient sous le nom de modèle : on se reconnecte une fois.
+        val plain = context.getSharedPreferences("server", Context.MODE_PRIVATE)
+        if (!plain.getBoolean("named", false)) plain.edit().remove(TOKEN).putBoolean("named", true).apply()
+    }
 
     // Au-delà des 25 s d'une attente longue.
     private val http = http.newBuilder().readTimeout(40, TimeUnit.SECONDS).build()
@@ -45,23 +57,25 @@ class MaServer(context: Context, http: OkHttpClient, private val tokens: TokenSt
     }
 
     /** Appel au nom de ce téléphone : le connecte au serveur la première fois, ou s'il a été oublié. */
-    suspend fun call(method: String, path: String, body: JSONObject): JSONObject {
-        prefs.getString(TOKEN)?.let { t ->
+    suspend fun call(method: String, path: String, body: JSONObject? = null): JSONObject {
+        val old = prefs.getString(TOKEN)
+        old?.let { t ->
             try {
                 return send(method, path, t, body)
             } catch (e: ServerException) {
                 if (e.status != 401) throw e
-                forget()
             }
         }
-        return send(method, path, login(), body)
+        // Un autre appel a pu renouveler le jeton entre-temps.
+        val token = LOGIN.withLock { prefs.getString(TOKEN)?.takeIf { it != old } ?: login() }
+        return send(method, path, token, body)
     }
 
     private suspend fun login(): String {
         suspend fun attempt(sb: String) = send(
             "POST", "/v1/session",
             body = JSONObject().put("sb_access_token", sb)
-                .put("device", JSONObject().put("id", EventLog.deviceId).put("name", Build.MODEL).put("kind", "android")),
+                .put("device", JSONObject().put("id", EventLog.deviceId).put("name", deviceName).put("kind", "android")),
         )
         val sb = tokens.validAccessToken() ?: throw ServerException(401, "Connecte-toi d'abord à SB'Music.")
         val r = try {
@@ -79,5 +93,8 @@ class MaServer(context: Context, http: OkHttpClient, private val tokens: TokenSt
     companion object {
         const val BASE = "https://mamusique.dev.tweastly.com"
         private const val TOKEN = "token"
+
+        /** Une seule connexion à la fois (synchro comprise) : chacune annule le jeton de la précédente. */
+        val LOGIN = Mutex()
     }
 }

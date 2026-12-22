@@ -68,14 +68,14 @@ fn exchange(http: &reqwest::blocking::Client, base: &str, token: &str) -> Result
 }
 
 fn sync(http: &reqwest::blocking::Client, base: &str, sb_token: impl Fn() -> Option<String>) -> Result<(), Fail> {
-    if let Some(t) = crate::store::secret_get("server") {
-        match exchange(http, base, &t) {
-            Err(Fail::Denied) => crate::store::secret_put("server", None),
+    let old = crate::store::secret_get(crate::server::TOKEN);
+    if let Some(t) = &old {
+        match exchange(http, base, t) {
+            Err(Fail::Denied) => {}
             r => return r,
         }
     }
-    let t = session(http, base, &sb_token().ok_or(Fail::Later)?)?;
-    crate::store::secret_put("server", Some(&t));
+    let t = crate::server::renew(old, || session(http, base, &sb_token().ok_or(Fail::Later)?))?;
     exchange(http, base, &t)
 }
 

@@ -4,6 +4,7 @@ use super::load::Load;
 use super::theme;
 use crate::api::Api;
 use crate::api::models::*;
+use crate::devices::Devices;
 use crate::party::Party;
 use crate::player::Player;
 use crate::update::Updater;
@@ -50,6 +51,8 @@ pub struct App {
     pub images: Arc<crate::images::Images>,
     pub updater: Arc<Updater>,
     pub party: Arc<Party>,
+    pub devices: Arc<Devices>,
+    pub devices_open: bool,
     pub party_open: bool,
     /// QR code affiché, avec le lien qu'il contient.
     pub party_qr: Option<(String, egui::TextureHandle)>,
@@ -118,8 +121,11 @@ impl App {
         let logged_in = api.auth.logged_in();
         let show_queue = crate::store::settings().get_bool("show_queue").unwrap_or(true);
         let party = Party::new(ctx, api.clone(), player.clone());
+        let devices = Devices::start(ctx, api.clone(), player.clone());
         let mut app = App {
             party,
+            devices,
+            devices_open: false,
             party_open: false,
             party_qr: None,
             api,

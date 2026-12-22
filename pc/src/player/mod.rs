@@ -13,7 +13,7 @@ use audio::Engine;
 use cache::StreamCache;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -113,6 +113,8 @@ pub struct Player {
     pub status: Mutex<Status>,
     volume: Mutex<f32>,
     load_gen: AtomicU64,
+    /// Le titre en cours de chargement démarrera tout seul.
+    autoplay: AtomicBool,
     last_save: Mutex<Instant>,
     history: Mutex<Vec<Track>>,
     beats: Arc<beats::Beats>,
@@ -146,6 +148,7 @@ impl Player {
             status: Mutex::new(Status::Idle),
             volume: Mutex::new(volume),
             load_gen: AtomicU64::new(0),
+            autoplay: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
             history: Mutex::new(crate::store::read_json("history.json").unwrap_or_default()),
             beats: beats::Beats::new(),
@@ -168,6 +171,11 @@ impl Player {
 
     pub fn is_playing(&self) -> bool {
         self.engine.is_playing()
+    }
+
+    /// Joue, ou va jouer dès que le titre est chargé.
+    pub fn wants_play(&self) -> bool {
+        self.is_playing() || (self.autoplay.load(Ordering::Relaxed) && *self.status.lock().unwrap() == Status::Loading)
     }
 
     pub fn position(&self) -> f64 {
@@ -225,6 +233,17 @@ impl Player {
             q.label = label.to_string();
         }
         self.load_current(0.0, true);
+    }
+
+    /// Reprend la lecture d'un autre de tes appareils ; `tracks` est déjà dans l'ordre de lecture.
+    pub fn take(self: &Arc<Self>, tracks: Vec<Track>, index: usize, position: f64, shuffle: bool, repeat: Repeat, auto: HashSet<String>) {
+        self.end_listen(End::Stop);
+        {
+            let mut q = self.queue.lock().unwrap();
+            let n = tracks.len();
+            *q = Queue { tracks, order: (0..n).collect(), pos: index.min(n.saturating_sub(1)), shuffle, repeat, label: String::new(), auto };
+        }
+        self.load_current(position, true);
     }
 
     /// Joue un titre seul, ou l'ajoute après le titre en cours.
@@ -413,6 +432,7 @@ impl Player {
         let Some(track) = self.current() else { return };
         let generation = self.load_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.mix_reset();
+        self.autoplay.store(autoplay, Ordering::Relaxed);
         *self.status.lock().unwrap() = Status::Loading;
         self.engine.stop();
         if autoplay {

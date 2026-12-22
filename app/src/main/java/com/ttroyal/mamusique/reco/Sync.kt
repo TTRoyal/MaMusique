@@ -1,12 +1,14 @@
 package com.ttroyal.mamusique.reco
 
 import com.ttroyal.mamusique.api.Dislikes
+import com.ttroyal.mamusique.server.MaServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -62,19 +64,24 @@ class Sync(
     }
 
     suspend fun sync() {
-        store.token?.let {
+        val old = store.token
+        if (old != null) {
             try {
-                return exchange(it)
+                return exchange(old)
             } catch (e: Refused) {
                 if (e.status != 401) throw e
-                store.token = null
             }
         }
+        // Le mode party et la lecture partagée ont pu renouveler le jeton entre-temps.
+        exchange(MaServer.LOGIN.withLock { store.token?.takeIf { it != old } ?: login() })
+    }
+
+    private suspend fun login(): String {
         val sb = sbToken() ?: throw IOException("Non connecté")
         val device = JSONObject().put("id", EventLog.deviceId).put("name", deviceName).put("kind", "android")
         val token = post("/v1/session", null, JSONObject().put("sb_access_token", sb).put("device", device)).getString("token")
         store.token = token
-        exchange(token)
+        return token
     }
 
     /** Envoie ce qui attend et reçoit le reste, jusqu'à être à jour. */
