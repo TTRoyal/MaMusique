@@ -96,6 +96,23 @@ internal fun ExoPlayer.removeFromQueue(at: Int, id: String, committed: Boolean):
     return true
 }
 
+/**
+ * Lecture lancée depuis une page pendant une soirée : [tracks]`[index]` joue tout de suite, les
+ * titres choisis restent, et la suite de [tracks] remplace les suggestions.
+ */
+internal fun ExoPlayer.playInParty(tracks: List<Track>, index: Int) {
+    val chosen = tracks.getOrNull(index) ?: return
+    val at = if (mediaItemCount == 0) 0 else currentMediaItemIndex + 1
+    val known = hashSetOf(chosen.id)
+    val gone = (at until mediaItemCount).filterNot { i -> getMediaItemAt(i).let { !it.isAuto && known.add(it.mediaId) } }
+    gone.sortedDescending().forEach(::removeMediaItem)
+    addMediaItem(at, chosen.toMediaItem())
+    addMediaItems(tracks.drop(index + 1).take(100).filter { known.add(it.id) }.map { it.toMediaItem(auto = true) })
+    seekTo(at, 0L)
+    prepare()
+    play()
+}
+
 /** Retire tous ces titres à venir (invité retiré de la soirée). */
 internal fun ExoPlayer.removeUpcoming(ids: Set<String>, committed: Boolean) {
     val order = playOrder()
@@ -137,6 +154,28 @@ internal fun ExoPlayer.beginParty(aside: PlaybackMemory, playing: Boolean) {
         stop()
         clearMediaItems()
     }
+}
+
+/**
+ * Reprend la soirée d'un autre de tes appareils, après [beginParty] ; [tracks] est dans l'ordre de lecture.
+ * Ce qui n'est pas une suggestion a été choisi : les prochains ajouts passent après.
+ */
+internal fun ExoPlayer.joinParty(tracks: List<Track>, index: Int, positionMs: Long, playing: Boolean, auto: Set<String>) {
+    val items = tracks.mapIndexed { i, t ->
+        val item = t.toMediaItem(auto = t.id in auto)
+        if (i > index && t.id !in auto) item.placed() else item
+    }
+    setMediaItems(items, index, positionMs)
+    prepare()
+    playWhenReady = playing
+}
+
+/** La soirée continue sur un autre de tes appareils : silence ici, et la file d'avant revient. */
+internal fun ExoPlayer.leaveParty(aside: PlaybackMemory) {
+    pause()
+    stop()
+    clearMediaItems()
+    endParty(aside, playing = false)
 }
 
 /** Fin de soirée : la file d'avant revient, après le titre en cours s'il joue, sinon en pause. */

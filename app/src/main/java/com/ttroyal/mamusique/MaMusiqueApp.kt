@@ -73,6 +73,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         sync.before = { com.ttroyal.mamusique.playlists.PlaylistStyles.pushPhotos(server) }
         sync.start { tokenStore.tokens.value != null }
         updater = Updater(this, http)
+        updater.startAutoCheck()
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

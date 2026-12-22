@@ -54,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.ttroyal.mamusique.api.Track
-import com.ttroyal.mamusique.party.PartyHost
 import com.ttroyal.mamusique.player.PlayerUiState
 import com.ttroyal.mamusique.ui.theme.AppColors
 import kotlinx.coroutines.delay
@@ -130,12 +129,14 @@ private class QueueDrag(val list: LazyListState) {
 
 /**
  * Les titres à venir : on les glisse par la poignée et on les retire avec la croix.
+ * [onMove] et [onRemove] sont faux si le titre ne peut plus changer.
  * [addedBy] : prénom de l'invité par titre. [suggestions] : titre affiché avant les suggestions.
  */
 @Composable
 fun QueueList(
     state: PlayerUiState,
-    party: PartyHost,
+    onMove: (from: Int, to: Int, id: String) -> Boolean,
+    onRemove: (at: Int, id: String) -> Boolean,
     addedBy: Map<String, String>,
     modifier: Modifier = Modifier,
     padding: PaddingValues = PaddingValues(start = 18.dp, end = 10.dp, bottom = 24.dp),
@@ -169,7 +170,7 @@ fun QueueList(
             drag.rows = null
             return
         }
-        if (!party.move(row.place, to, row.track.id)) {
+        if (!onMove(row.place, to, row.track.id)) {
             drag.rows = null
             tooLate()
             return
@@ -185,9 +186,9 @@ fun QueueList(
     val split = rows.indexOfFirst { it.auto && it.key != drag.key }.let { if (it < 0) rows.size else it }
     LazyColumn(modifier.fillMaxWidth(), state = list, contentPadding = padding) {
         header?.let { h -> item(key = "header") { h(split) } }
-        items(rows.take(split), key = { it.key }) { row -> QueueLine(row, drag, rows, addedBy[row.track.id], onPlay, ::drop) { if (!party.remove(row.place, row.track.id)) tooLate() } }
+        items(rows.take(split), key = { it.key }) { row -> QueueLine(row, drag, rows, addedBy[row.track.id], onPlay, ::drop) { if (!onRemove(row.place, row.track.id)) tooLate() } }
         suggestions?.let { s -> item(key = "suggestions") { s() } }
-        items(rows.drop(split), key = { it.key }) { row -> QueueLine(row, drag, rows, addedBy[row.track.id], onPlay, ::drop) { if (!party.remove(row.place, row.track.id)) tooLate() } }
+        items(rows.drop(split), key = { it.key }) { row -> QueueLine(row, drag, rows, addedBy[row.track.id], onPlay, ::drop) { if (!onRemove(row.place, row.track.id)) tooLate() } }
     }
 }
 

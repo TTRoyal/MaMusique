@@ -49,7 +49,6 @@ class SecurePrefs(context: Context, name: String) {
             prefs.edit().remove(k).apply()
             return
         }
-        if (android.os.Build.FINGERPRINT.contains("robolectric")) return
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val out = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))

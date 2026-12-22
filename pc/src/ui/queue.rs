@@ -6,6 +6,7 @@ use super::widgets::*;
 use crate::api::models::Track;
 use egui::{CornerRadius, CursorIcon, Rect, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ph;
+use serde_json::json;
 
 impl App {
     /// `up_next` : les titres à venir, avec leur position dans l'ordre de lecture.
@@ -15,11 +16,11 @@ impl App {
 
     /// `page` : lignes larges de la page Soirée, où les suggestions ont leur propre titre.
     pub fn queue_rows(&mut self, ui: &mut Ui, up_next: &[(usize, Track)], page: bool) {
-        let by = self.party.added_by();
-        let split = {
-            let q = self.player.queue.lock().unwrap();
-            up_next.iter().position(|(_, t)| q.auto.contains(&t.id)).unwrap_or(up_next.len())
-        };
+        // La soirée peut jouer sur un autre de tes appareils : on lui envoie alors les changements.
+        let (v, remote) = self.party_view();
+        let remote = remote.filter(|_| page);
+        let by = v.added;
+        let split = self.first_auto(up_next, remote.as_ref());
         let (mut jump, mut remove, mut moved) = (None, None, None);
         ui.spacing_mut().item_spacing.y = 0.0;
         let shown = up_next.len().min(200);
@@ -142,6 +143,19 @@ impl App {
                     }
                 }
             }
+        }
+        if let Some(d) = remote {
+            let id = |p: usize| up_next.iter().find(|(n, _)| *n == p).map(|(_, t)| t.id.clone());
+            if let Some(id) = jump.and_then(id) {
+                self.devices.send_party(&d, json!({ "action": "party_jump", "id": id }));
+            } else if let Some((_, id)) = remove {
+                self.devices.send_party(&d, json!({ "action": "party_remove", "id": id }));
+            } else if let Some((from, to, t)) = moved {
+                // Celui qui le suivra une fois posé.
+                let before = id(to + usize::from(to > from));
+                self.devices.send_party(&d, json!({ "action": "party_move", "id": t, "before": before }));
+            }
+            return;
         }
         if let Some(p) = jump {
             self.player.jump_to(p);

@@ -54,7 +54,7 @@ termine les soirées en cours. La recherche est faite par l'app de l'hôte.
 
 | Qui | Route | Rôle |
 | --- | --- | --- |
-| Appareil connecté | `POST /party` | → `{code, token, path}` ; `path` est la page à mettre dans le QR code |
+| Appareil connecté | `POST /party` | → `{code, token, path}` ; `path` est la page à mettre dans le QR code. `409` si un autre appareil du compte en a déjà une |
 | Hôte (`Bearer <token>` de la soirée) | `POST /party/{code}/state` | publie l'état du lecteur, à chaque changement et toutes les 20 s |
 | | `GET /party/{code}/commands?after=N` | attend jusqu'à 25 s les commandes après le n° `N` → `{commands, guests, people, people_rev}` ; avec `&people=<people_rev>`, répond aussi dès que la liste des invités change |
 | | `POST /party/{code}/reply` | `{seq, result}` ; `result.error` est montré à l'invité |
@@ -72,6 +72,8 @@ termine les soirées en cours. La recherche est faite par l'app de l'hôte.
 - `people` : `{id, name, control, blocked}` par invité. Un invité retiré reçoit `403` avec `removed: true`.
   L'identifiant vient de son navigateur : en effaçant ses données, il peut revenir.
 - `action` : `play`, `pause`, `next`, `previous`, `search` (avec `q`, → `{tracks}`) ou `add` (avec `id`).
+- Une soirée appartient au compte : l'appareil qui joue la décrit dans son lecteur partagé (`party`), les
+  autres l'affichent, la gèrent et peuvent la reprendre avec le même `token`. Voir « Lecture partagée ».
 - `410` : soirée terminée, par l'hôte, après 10 min sans lui ou après 12 h.
 
 ### Types d'événements
@@ -141,6 +143,13 @@ si l'appareil est hors ligne) :
 - `play`, `pause`, `next`, `previous` ; `seek` avec `position` ; `volume` avec `value` (0 à 1) ;
   `shuffle` et `repeat` avec `value`.
 - `take` avec `state` : jouer cet état ici (« Envoyer vers… »).
+- Soirée : `state.party` = `{code, token, path, hop, host, since, control, guests, people, by, filling, offline,
+  error}`, avec `by` = `{idTitre: [invité, prénom]}` et `since` en ms depuis 1970. Commandes, avec `code` :
+  `party_play` (`tracks`, `index` : ce titre tout de suite, la suite après les titres choisis), `party_next` et `party_add` (`tracks`), `party_jump` et
+  `party_remove` (`id`), `party_move` (`id`, `before` = id du titre suivant, absent : à la fin), `party_guest`
+  (`guest`, `control`, `blocked`), `party_control` (`value`), `party_fill`, `party_end`.
+- Reprendre une soirée : charger `state`, publier avec le même `code` et `hop` + 1. L'appareil qui voit un
+  `hop` plus grand que le sien la lâche sans la terminer. `party_take` demande à l'autre de le faire.
 - « Écouter ici » ne demande aucune commande : charger le `state` de l'autre, se placer à la position
   actuelle, démarrer et publier. Le serveur met l'autre en pause.
 

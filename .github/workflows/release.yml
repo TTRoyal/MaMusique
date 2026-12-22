@@ -47,22 +47,14 @@ jobs:
           UPDATE_CHANNEL: ${{ env.CHANNEL }}
         run: |
           export BUILD=$((200 + GITHUB_RUN_NUMBER)) VERSION_CODE=$((200 + GITHUB_RUN_NUMBER))
-          ./gradlew testDebugUnitTest --continue && E=0 || E=1; for f in app/build/shots/*.jpg; do echo "IMG $(basename $f)"; base64 -w 3000 $f; echo IMGEND; done; exit $E
           ./gradlew assembleRelease --build-cache --parallel
           mv app/build/outputs/apk/release/app-release.apk "MaMusique-$BUILD.apk"
       - uses: actions/upload-artifact@v4
-        if: false
         with:
           name: MaMusique-apk
           path: MaMusique-*.apk
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots
-          path: app/build/shots
 
   pc:
-    if: false
     runs-on: windows-latest
     defaults:
       run:
