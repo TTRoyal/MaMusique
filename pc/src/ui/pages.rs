@@ -455,10 +455,12 @@ impl App {
         let tx = art.right() + 28.0;
         let tw = r.right() - tx - 28.0;
         // Avec une description, tout remonte d'une ligne.
-        let top = r.top() + if desc.is_empty() { 92.0 } else { 68.0 };
-        text_at(ui, pos2(tx, top), kind, bold(13.0), ON_HEADER_MUTED, tw);
         let tg = wrapped(ui, title, extrabold(if title.len() > 28 { 32.0 } else { 44.0 }), TEXT, tw, 2);
         let th = tg.size().y;
+        // Un titre sur deux lignes ne doit pas pousser la dernière ligne hors de l'en-tête.
+        let below = 30.0 + th + if desc.is_empty() { 20.0 } else { 44.0 };
+        let top = (r.top() + if desc.is_empty() { 92.0 } else { 68.0 }).min(r.bottom() - 28.0 - below);
+        text_at(ui, pos2(tx, top), kind, bold(13.0), ON_HEADER_MUTED, tw);
         ui.painter().galley(pos2(tx, top + 22.0), tg, TEXT);
         let mut y = top + 30.0 + th;
         if !desc.is_empty() {

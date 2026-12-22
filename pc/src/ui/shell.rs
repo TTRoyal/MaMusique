@@ -41,7 +41,8 @@ impl App {
         });
         if party {
             self.party_panel(ui, right);
-        } else if self.editor.is_some() {
+        } else if self.editor.is_some() && queue_w > 0.0 {
+            // Ouvert pendant cette image : la place du panneau n'est comptée qu'à la suivante.
             self.editor_panel(ui, right);
         } else if queue_w > 0.0 {
             self.now_playing_panel(ui, right);
