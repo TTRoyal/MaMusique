@@ -11,6 +11,8 @@ const SERVER: &str = "https://mamusique.dev.tweastly.com";
 const BATCH: usize = 200;
 /// Du nouveau à envoyer.
 static DIRTY: AtomicBool = AtomicBool::new(true);
+/// Des playlists masquées ou des artistes suivis sont arrivés de l'autre appareil.
+pub static LISTS_CHANGED: AtomicBool = AtomicBool::new(false);
 
 pub fn wake() {
     DIRTY.store(true, Ordering::Relaxed);
@@ -56,9 +58,7 @@ fn exchange(http: &reqwest::blocking::Client, base: &str, token: &str) -> Result
         let v = post(http, format!("{base}/v1/sync"), Some(token), &json!({ "cursor": cursor, "events": events }))?;
         let next = v.get("cursor").and_then(Value::as_i64).ok_or(Fail::Later)?;
         let received = v.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
-        for (id, on) in log::commit(lines.len(), &received).map_err(|_| Fail::Later)? {
-            crate::api::set_disliked(&id, on);
-        }
+        log::apply(&log::commit(lines.len(), &received).map_err(|_| Fail::Later)?);
         // Seulement une fois les événements écrits.
         crate::store::settings().set("sync_cursor", next);
         if v.get("more").and_then(Value::as_bool) != Some(true) && lines.len() < BATCH {
@@ -117,10 +117,25 @@ mod tests {
     #[ignore]
     fn round_trip() {
         let base = std::env::var("SYNC_URL").unwrap();
+        // Choix à faire avant, par exemple SYNC_DO="follow:Ninho unfollow:Jul hide:p1".
+        for c in std::env::var("SYNC_DO").unwrap_or_default().split_whitespace() {
+            let (what, target) = c.split_once(':').unwrap();
+            if what == "hide" {
+                crate::api::hide_playlist(target, true);
+                super::log::hide(target);
+            } else {
+                crate::api::set_followed_name(target, None, what == "follow");
+                super::log::follow(target, what == "follow");
+            }
+        }
         super::sync(&reqwest::blocking::Client::new(), &base, || Some("jeton-matheo".into())).unwrap();
         let s = super::log::read();
         let mut no: Vec<String> = crate::api::disliked().into_iter().collect();
         no.sort();
-        println!("ÉTAT listens={} disliked={no:?} pending={}", s.listens.len(), super::log::pending(9999).len());
+        let mut follows: Vec<String> = crate::api::followed_names().into_iter().map(|a| a.name).collect();
+        follows.sort();
+        let mut hidden = crate::api::hidden_playlists();
+        hidden.sort();
+        println!("ÉTAT listens={} disliked={no:?} follows={follows:?} hidden={hidden:?} pending={}", s.listens.len(), super::log::pending(9999).len());
     }
 }

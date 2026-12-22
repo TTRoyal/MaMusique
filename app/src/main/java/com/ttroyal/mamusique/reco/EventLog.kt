@@ -1,8 +1,14 @@
 package com.ttroyal.mamusique.reco
 
 import android.content.Context
+import android.content.SharedPreferences
+import com.ttroyal.mamusique.api.Artist
+import com.ttroyal.mamusique.api.ArtistNames
 import com.ttroyal.mamusique.api.Dislikes
+import com.ttroyal.mamusique.api.HiddenPlaylists
+import com.ttroyal.mamusique.api.LocalFollows
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.ui.components.refreshPlaylists
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -37,6 +43,8 @@ internal fun trackFrom(o: JSONObject) = Track(
  *
  *     {"v":1,"uid":"…","device":"android","deviceId":"…","type":"listen","at":<ms>,"track":{…},"played":<s>,"duration":<s>,"end":"done|skip|stop"}
  *     {"v":1,"uid":"…","device":"android","deviceId":"…","type":"dislike","at":<ms>,"track":{…},"on":true}
+ *     {…,"type":"hide","at":<ms>,"playlist":{"id":"…"},"on":true}
+ *     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
  */
 object EventLog {
     private const val MAX = 4000
@@ -44,6 +52,7 @@ object EventLog {
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var file: File
     private lateinit var outbox: File
+    private lateinit var prefs: SharedPreferences
 
     /** Appelé quand il y a du nouveau à envoyer. */
     @Volatile var onNew: (() -> Unit)? = null
@@ -55,21 +64,35 @@ object EventLog {
     fun init(context: Context) {
         file = File(context.filesDir, "events.jsonl")
         outbox = File(context.filesDir, "outbox.jsonl")
-        val prefs = context.getSharedPreferences("device", Context.MODE_PRIVATE)
+        prefs = context.getSharedPreferences("device", Context.MODE_PRIVATE)
         deviceId = prefs.getString("id", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("id", it).apply() }
     }
 
-    fun listen(l: Listen) = append("listen", l.at, l.track) {
+    fun listen(l: Listen) = append(json("listen", l.at) {
+        put("track", l.track.toJson())
         put("played", Math.round(l.played * 10) / 10.0)
         put("duration", Math.round(l.duration * 10) / 10.0)
         put("end", l.end.name.lowercase())
+    })
+
+    fun dislike(t: Track, on: Boolean) = append(dislikeJson(t, on, System.currentTimeMillis()))
+
+    /** Playlist masquée parce que SB'Music ne permet pas de la supprimer. */
+    fun hide(playlistId: String) = append(hideJson(playlistId, System.currentTimeMillis()))
+
+    /** Artiste suivi (ou plus suivi) par son nom, faute d'identifiant SB'Music. */
+    fun follow(a: Artist, on: Boolean) = append(followJson(a, on, System.currentTimeMillis()))
+
+    private fun dislikeJson(t: Track, on: Boolean, at: Long) = json("dislike", at) { put("track", t.toJson()); put("on", on) }
+    private fun hideJson(id: String, at: Long) = json("hide", at) { put("playlist", JSONObject().put("id", id)); put("on", true) }
+    private fun followJson(a: Artist, on: Boolean, at: Long) = json("follow", at) {
+        put("artist", JSONObject().put("name", a.name).apply { a.image?.let { put("image", it) } })
+        put("on", on)
     }
 
-    fun dislike(t: Track, on: Boolean) = append("dislike", System.currentTimeMillis(), t) { put("on", on) }
-
-    private fun json(type: String, at: Long, t: Track, more: JSONObject.() -> Unit) = JSONObject().apply {
+    private fun json(type: String, at: Long, more: JSONObject.() -> Unit) = JSONObject().apply {
         put("v", 1); put("uid", UUID.randomUUID().toString()); put("device", "android"); put("deviceId", deviceId)
-        put("type", type); put("at", at); put("track", t.toJson())
+        put("type", type); put("at", at)
         more()
     }
 
@@ -87,20 +110,38 @@ object EventLog {
      * « Je n'aime pas » d'avant le journal (sans date : `at` vaut 1, un choix plus récent gagne).
      */
     private fun prepareOutbox() {
-        if (outbox.exists()) return
+        if (outbox.exists()) return shareLists()
         val all = lines(file)
         val s = snapshot(all)
         val old = Dislikes.ids.value.filter { id -> s.dislikedTracks.none { it.id == id } }.map { id ->
             val t = s.listens.firstOrNull { it.track.id == id }?.track ?: Track(id, "", "")
-            json("dislike", 1, t) { put("on", true) }.toString()
+            dislikeJson(t, true, 1).toString()
         }
         add(file, old)
         replace(outbox, all + old)
+        shareLists()
+    }
+
+    /**
+     * Une seule fois : réunit les playlists masquées et les artistes suivis d'avant leur partage.
+     * Ceux d'ici partent avec `at` à 1 (date inconnue), et ceux que l'autre appareil a envoyés
+     * quand cette app ne les comprenait pas encore sont repris du journal.
+     */
+    private fun shareLists() {
+        if (prefs.getBoolean("listsShared", false)) return
+        val known = choices(lines(file)).filterKeys { it.type != "dislike" }
+        val old = (HiddenPlaylists.ids().map { hideJson(it, 1) } + LocalFollows.all().map { followJson(it, true, 1) })
+            .filter { choice(it) !in known }.map { it.toString() }
+        apply(known.values)
+        // D'abord ce qui part : une coupure entre les deux ferait au pire un envoi en double.
+        add(outbox, old)
+        add(file, old)
+        prefs.edit().putBoolean("listsShared", true).apply()
     }
 
     /** Ajoute au journal et à ce qui reste à envoyer au serveur. */
-    private fun append(type: String, at: Long, t: Track, more: JSONObject.() -> Unit) {
-        val line = listOf(json(type, at, t, more).toString())
+    private fun append(event: JSONObject) {
+        val line = listOf(event.toString())
         io.execute {
             runCatching { prepareOutbox(); add(file, line); add(outbox, line) }
             onNew?.invoke()
@@ -112,33 +153,58 @@ object EventLog {
 
     /**
      * Les [sent] premiers événements en attente sont arrivés au serveur ; [received] vient de lui.
-     * Rend les titres dont le « Je n'aime pas » a pu changer, avec leur état actuel.
+     * Rend les choix qui ont pu changer, dans leur état actuel, pour [apply].
      */
-    fun commit(sent: Int, received: List<JSONObject>): Map<String, Boolean> = io.submit<Map<String, Boolean>> {
+    fun commit(sent: Int, received: List<JSONObject>): List<JSONObject> = io.submit<List<JSONObject>> {
         val all = lines(file)
         val known = all.mapNotNullTo(HashSet()) { parse(it)?.optString("uid") }
         val fresh = received.filter { it.optString("uid").isNotEmpty() && known.add(it.optString("uid")) }
         val new = fresh.map { it.toString() }
         add(file, new)
-        val states = dislikeStates(all + new)
+        val latest = choices(all + new)
         if (sent > 0) replace(outbox, lines(outbox).drop(sent))
-        fresh.filter { it.optString("type") == "dislike" }.mapNotNull { o ->
-            val id = o.optJSONObject("track")?.optString("id")
-            states[id]?.let { it.track.id to it.on }
-        }.toMap()
+        fresh.mapNotNull(::choice).distinct().mapNotNull { latest[it] }
     }.get()
 
     class Snapshot(val listens: List<Listen>, val dislikedTracks: List<Track>)
-    private class Dislike(val at: Long, val on: Boolean, val track: Track)
 
-    /** Pour chaque titre, le « Je n'aime pas » le plus récent. */
-    private fun dislikeStates(lines: List<String>): Map<String, Dislike> {
-        val m = LinkedHashMap<String, Dislike>()
-        for (o in lines.mapNotNull(::parse)) if (o.optString("type") == "dislike") runCatching {
-            val d = Dislike(o.getLong("at"), o.getBoolean("on"), trackFrom(o.getJSONObject("track")))
-            if ((m[d.track.id]?.at ?: Long.MIN_VALUE) <= d.at) m[d.track.id] = d
+    /** Un choix que chaque appareil peut faire et défaire : le plus récent gagne. */
+    private data class Choice(val type: String, val target: String)
+
+    private fun choice(o: JSONObject): Choice? {
+        val type = o.optString("type")
+        val target = when (type) {
+            "dislike" -> o.optJSONObject("track")?.optString("id")
+            "hide" -> o.optJSONObject("playlist")?.optString("id")
+            "follow" -> o.optJSONObject("artist")?.optString("name")?.let { ArtistNames.clean(it).lowercase() }
+            else -> null
+        }
+        return if (target.isNullOrEmpty()) null else Choice(type, target)
+    }
+
+    /** Pour chaque choix, son événement le plus récent. */
+    private fun choices(lines: List<String>): Map<Choice, JSONObject> {
+        val m = LinkedHashMap<Choice, JSONObject>()
+        for (o in lines.mapNotNull(::parse)) {
+            val c = choice(o) ?: continue
+            if ((m[c]?.optLong("at") ?: Long.MIN_VALUE) <= o.optLong("at")) m[c] = o
         }
         return m
+    }
+
+    /** Applique dans l'app des choix venus du journal. */
+    fun apply(choices: Collection<JSONObject>) {
+        val (dislikes, lists) = choices.partition { it.optString("type") == "dislike" }
+        Dislikes.receive(dislikes.associate { it.getJSONObject("track").getString("id") to it.optBoolean("on") })
+        for (o in lists) when (o.optString("type")) {
+            "hide" -> HiddenPlaylists.receive(o.getJSONObject("playlist").getString("id"), o.optBoolean("on"))
+            "follow" -> {
+                val a = o.getJSONObject("artist")
+                val name = ArtistNames.clean(a.getString("name"))
+                LocalFollows.receive(Artist(ArtistNames.id(name), name, a.optString("image").ifEmpty { null }), o.optBoolean("on"))
+            }
+        }
+        if (lists.isNotEmpty()) refreshPlaylists()
     }
 
     private fun snapshot(lines: List<String>): Snapshot {
@@ -147,7 +213,8 @@ object EventLog {
                 Listen(trackFrom(o.getJSONObject("track")), o.getLong("at"), o.getDouble("played"), o.getDouble("duration"), End.valueOf(o.getString("end").uppercase()))
             }.getOrNull()
         }
-        return Snapshot(listens, dislikeStates(lines).values.filter { it.on }.map { it.track })
+        val disliked = choices(lines).filter { (c, o) -> c.type == "dislike" && o.optBoolean("on") }.values
+        return Snapshot(listens, disliked.map { trackFrom(it.getJSONObject("track")) })
     }
 
     /** Lit le journal (à appeler hors du thread principal). */

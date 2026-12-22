@@ -56,17 +56,53 @@ termine les soirées en cours. La recherche est faite par l'app de l'hôte.
 | --- | --- | --- |
 | Appareil connecté | `POST /party` | → `{code, token, path}` ; `path` est la page à mettre dans le QR code |
 | Hôte (`Bearer <token>` de la soirée) | `POST /party/{code}/state` | publie l'état du lecteur, à chaque changement et toutes les 20 s |
-| | `GET /party/{code}/commands?after=N` | attend jusqu'à 25 s les commandes après le n° `N` → `{commands, guests}` |
+| | `GET /party/{code}/commands?after=N` | attend jusqu'à 25 s les commandes après le n° `N` → `{commands, guests, people, people_rev}` ; avec `&people=<people_rev>`, répond aussi dès que la liste des invités change |
 | | `POST /party/{code}/reply` | `{seq, result}` ; `result.error` est montré à l'invité |
+| | `POST /party/{code}/guest` | `{guest, control?, blocked?}` : droits d'un invité, le retirer (`blocked`) ou le reprendre |
 | | `DELETE /party/{code}` | termine la soirée |
 | Invité | `GET /p/{code}` | la page |
-| | `GET /party/{code}/state?guest=…&rev=N` | attend jusqu'à 25 s un état plus récent que `N` |
+| | `GET /party/{code}` | avant d'entrer : `{host, track}` |
+| | `GET /party/{code}/state?guest=…&name=…&rev=N` | attend jusqu'à 25 s un état plus récent que `N` |
 | | `POST /party/{code}/cmd` | `{guest, name, action, q, id}` → la réponse de l'hôte |
 
 - État : `{host, playing, position, control, track, queue}`, avec `{id, title, artist, duration, cover, by}`
-  pour chaque titre, en secondes. `control: false` réserve la lecture à l'hôte.
+  pour chaque titre, en secondes. `control: false` réserve la lecture à l'hôte ; `join_control: false` la
+  refuse seulement aux nouveaux invités, que l'hôte règle ensuite un par un. Un titre envoyé avec `guest`
+  (l'identifiant de l'invité) arrive chez chacun avec `mine` à la place.
+- `people` : `{id, name, control, blocked}` par invité. Un invité retiré reçoit `403` avec `removed: true`.
+  L'identifiant vient de son navigateur : en effaçant ses données, il peut revenir.
 - `action` : `play`, `pause`, `next`, `previous`, `search` (avec `q`, → `{tracks}`) ou `add` (avec `id`).
 - `410` : soirée terminée, par l'hôte, après 10 min sans lui ou après 12 h.
+
+### Types d'événements
+
+Le plus grand `at` gagne pour une même cible ; `on: false` annule. Le détail est en tête de
+`pc/src/reco/log.rs`.
+
+| `type` | Cible | Sens |
+| --- | --- | --- |
+| `listen` | | une écoute |
+| `dislike` | `track.id` | « Je n'aime pas » |
+| `hide` | `playlist.id` | playlist masquée, faute de pouvoir la supprimer sur SB'Music |
+| `follow` | `artist.name` | artiste suivi par son nom, faute d'identifiant SB'Music |
+| `playlist` | `playlist.id` | tous les réglages d'une playlist, dans `settings` |
+
+## Mix du jour : `/v1/mix/{day}`
+
+Le premier appareil qui calcule le mix le fixe pour tous. `day` est le nombre de jours depuis le
+1er janvier 1970, à la date locale de l'appareil.
+
+- `GET` : le mix tel qu'il a été envoyé, ou `404` s'il n'existe pas encore.
+- `PUT` avec le mix (objet JSON, 64 Ko au plus) : rend le mix gardé, celui de l'autre appareil s'il est
+  arrivé avant. `400` si `day` est à plus d'un jour de la date du serveur. Gardé 30 jours.
+
+## Cover d'une playlist : `/v1/playlists/{id}/cover`
+
+Une image JPEG par playlist, réduite par l'app (100 Ko au plus).
+
+- `PUT` avec l'image en corps : remplace l'ancienne, `204`.
+- `GET` : l'image, ou `404`.
+- `DELETE` : `204`, même s'il n'y en avait pas.
 
 ## Lecture partagée : `/v1/player`
 

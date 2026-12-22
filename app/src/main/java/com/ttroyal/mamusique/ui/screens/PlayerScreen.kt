@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ThumbDown
@@ -73,6 +71,7 @@ import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.PageCache
+import com.ttroyal.mamusique.ui.components.QueueList
 import com.ttroyal.mamusique.ui.components.TrackRow
 import com.ttroyal.mamusique.ui.components.rememberArtworkColor
 import com.ttroyal.mamusique.ui.theme.AppColors
@@ -371,12 +370,10 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             containerColor = AppColors.Surface,
         ) {
             Text("File d’attente", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) { // s'ajuste au nombre de titres
-                itemsIndexed(state.queue) { i, t ->
-                    TrackRow(t, onClick = { player.playIndex(i) }, active = i == state.index)
-                }
-                item { Spacer(Modifier.height(24.dp)) }
-            }
+            state.current?.let { TrackRow(it, onClick = {}, active = true) }
+            val party = com.ttroyal.mamusique.MaMusiqueApp.instance.party
+            val addedBy by party.state.collectAsState()
+            QueueList(state, party, addedBy.addedBy, Modifier.heightIn(max = 480.dp), onPlay = player::playIndex)
         }
     }
 }

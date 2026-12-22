@@ -206,8 +206,8 @@ fun HomeScreen(
                         InitialAvatar(data.name ?: "?", size = 40.dp) { menu = true }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(
-                                text = { Text("Mode party") },
-                                onClick = { menu = false; com.ttroyal.mamusique.MaMusiqueApp.instance.party.sheet.value = true },
+                                text = { Text("Soirée") },
+                                onClick = { menu = false; com.ttroyal.mamusique.MaMusiqueApp.instance.party.screen.value = true },
                             )
                             DropdownMenuItem(
                                 text = { Text("Transitions : " + PlaybackSettings.LABELS[transition]) },

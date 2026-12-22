@@ -88,7 +88,7 @@ fn uid(event: &Value) -> Result<Uuid, &'static str> {
     Ok(uid)
 }
 
-fn has_nul(v: &Value) -> bool {
+pub fn has_nul(v: &Value) -> bool {
     match v {
         Value::String(s) => s.contains('\0'),
         Value::Array(a) => a.iter().any(has_nul),

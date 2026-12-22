@@ -19,7 +19,9 @@ impl App {
         let top = Rect::from_min_max(full.min, pos2(full.right(), bar.top() - GAP));
         let side_w = (full.width() * 0.19).clamp(240.0, 300.0);
         let side = Rect::from_min_max(top.min, pos2(top.left() + side_w, top.bottom()));
-        let queue_w = if self.show_queue && full.width() > 1180.0 { 300.0 } else { 0.0 };
+        // La page Soirée garde toujours son panneau : le QR code et les invités.
+        let party = self.screen == Screen::Party;
+        let queue_w = if party { (full.width() * 0.25).clamp(290.0, 360.0) } else if self.show_queue && full.width() > 1180.0 { 300.0 } else { 0.0 };
         let right = Rect::from_min_max(pos2(top.right() - queue_w, top.top()), top.max);
         let main = Rect::from_min_max(pos2(side.right() + GAP, top.top()), pos2(if queue_w > 0.0 { right.left() - GAP } else { top.right() }, top.bottom()));
 
@@ -29,7 +31,9 @@ impl App {
             ui.set_clip_rect(main);
             self.main_area(ui, main);
         });
-        if queue_w > 0.0 {
+        if party {
+            self.party_panel(ui, right);
+        } else if queue_w > 0.0 {
             self.now_playing_panel(ui, right);
         }
         self.player_bar(ui, bar);
@@ -40,14 +44,15 @@ impl App {
     /* ---------- Barre latérale ---------- */
 
     fn sidebar(&mut self, ui: &mut Ui, rect: Rect) {
-        let nav = Rect::from_min_size(rect.min, vec2(rect.width(), 168.0));
+        let nav = Rect::from_min_size(rect.min, vec2(rect.width(), 214.0));
         ui.painter().rect_filled(nav, CornerRadius::same(24), BG);
         let p = ui.painter().clone();
         // Logo
         let logo = Rect::from_min_size(nav.min + vec2(24.0, 20.0), vec2(32.0, 32.0));
         app_logo_at(&p, logo);
         text_at(ui, pos2(logo.right() + 10.0, logo.top() + 4.0), "MaMusique", extrabold(18.0), TEXT, 200.0);
-        let items = [(ph::HOUSE, "Accueil", Screen::Home), (ph::MAGNIFYING_GLASS, "Recherche", Screen::Search)];
+        let items = [(ph::HOUSE, "Accueil", Screen::Home), (ph::MAGNIFYING_GLASS, "Recherche", Screen::Search), (ph::USERS_THREE, "Soirée", Screen::Party)];
+        let guests = self.party.badge();
         for (i, (icon, name, target)) in items.into_iter().enumerate() {
             let r = Rect::from_min_size(nav.min + vec2(16.0, 70.0 + i as f32 * 46.0), vec2(nav.width() - 32.0, 42.0));
             let resp = ui.interact(r, ui.id().with(("nav", i)), Sense::click());
@@ -59,6 +64,12 @@ impl App {
             icon_char(ui, pos2(r.left() + 22.0, r.center().y), icon, 20.0, c, false);
             let g = galley(ui, name, bold(14.0), c, 200.0);
             p.galley(pos2(r.left() + 44.0, r.center().y - g.size().y / 2.0), g, c);
+            if let Some(n) = guests.filter(|_| target == Screen::Party) {
+                let g = galley(ui, &super::party::guests_text(n), extrabold(12.0), ON_ACCENT, 120.0);
+                let b = Rect::from_center_size(pos2(r.right() - 10.0 - g.size().x / 2.0 - 8.0, r.center().y), g.size() + vec2(16.0, 6.0));
+                p.rect_filled(b, CornerRadius::same(8), ACCENT);
+                p.galley(b.center() - g.size() / 2.0, g, ON_ACCENT);
+            }
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 if target == Screen::Search {
                     self.focus_search = true;
@@ -218,11 +229,9 @@ impl App {
                     self.go_forward();
                 }
                 ui.add_space(4.0);
-                let pill = self.party_pill_width(ui);
-                self.search_field(ui, (ui.available_width() - 60.0 - pill).min(380.0));
-                let rest = ui.available_width() - 44.0 - pill;
+                self.search_field(ui, (ui.available_width() - 60.0).min(380.0));
+                let rest = ui.available_width() - 44.0;
                 ui.add_space(rest.max(0.0));
-                self.party_pill(ui, pill);
                 self.avatar_menu(ui);
             });
         });
@@ -332,9 +341,6 @@ impl App {
                     });
                 }
             }
-            if ui.button(format!("{}  Mode party", ph::QR_CODE)).clicked() {
-                self.party_open = true;
-            }
             if ui.button(format!("{}  Réglages", ph::GEAR)).clicked() {
                 self.settings_open = true;
                 self.gh_token_input.clear();
@@ -364,8 +370,14 @@ impl App {
                 self.remote_panel(ui, &d, &s);
                 return;
             }
+            let party = crate::party::active();
             let Some(cur) = self.player.current() else {
-                center_message(ui, "Rien en lecture pour l'instant.", None);
+                if party {
+                    center_message(ui, "La file est vide : ajoute des titres, ou laisse tes invités choisir.", None);
+                    ui.vertical_centered(|ui| self.fill_button(ui));
+                } else {
+                    center_message(ui, "Rien en lecture pour l'instant.", None);
+                }
                 return;
             };
             let w = ui.available_width();
@@ -405,49 +417,19 @@ impl App {
                 let w = ui.available_width();
                 let (r, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
                 text_at(ui, r.min, "File d'attente", bold(14.0), TEXT, w - 80.0);
-                let n = format!("{} titres", up_next.len());
+                let n = format!("{} titre{}", up_next.len(), if up_next.len() > 1 { "s" } else { "" });
                 let g = galley(ui, &n, regular(12.0), MUTED, 80.0);
                 ui.painter().galley(pos2(r.right() - g.size().x, r.top() + 2.0), g, MUTED);
             });
             if !label_src.is_empty() {
                 label(ui, &format!("Depuis {label_src}"), regular(12.0), MUTED);
             }
+            if party {
+                ui.add_space(4.0);
+                self.fill_button(ui);
+            }
             ui.add_space(4.0);
-            let mut jump = None;
-            let mut remove = None;
-            egui::ScrollArea::vertical().id_salt("queue").auto_shrink([false, false]).show(ui, |ui| {
-                for (pos, t) in up_next.iter().take(200) {
-                    let (r, resp) = hover_row(ui, 52.0, 12, false);
-                    let art = Rect::from_min_size(pos2(r.left() + 6.0, r.top() + 6.0), Vec2s::sq(40.0));
-                    artwork_at(ui, &self.images, art, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 8.0, false, ph::MUSIC_NOTES);
-                    let tw = r.width() - 104.0;
-                    text_at(ui, pos2(art.right() + 10.0, r.top() + 8.0), &t.title, bold(13.0), TEXT, tw);
-                    text_at(ui, pos2(art.right() + 10.0, r.top() + 27.0), &t.artist, regular(12.0), MUTED, tw);
-                    if let Some(d) = t.duration {
-                        let g = galley(ui, &format_secs(d), regular(12.0), MUTED, 60.0);
-                        ui.painter().galley(pos2(r.right() - 8.0 - g.size().x, r.center().y - g.size().y / 2.0), g, MUTED);
-                    }
-                    if resp.clicked() {
-                        jump = Some(*pos);
-                    }
-                    resp.context_menu(|ui| {
-                        if ui.button("Lire maintenant").clicked() {
-                            jump = Some(*pos);
-                            ui.close();
-                        }
-                        if ui.button("Retirer de la file").clicked() {
-                            remove = Some(*pos);
-                            ui.close();
-                        }
-                    });
-                }
-            });
-            if let Some(p) = jump {
-                self.player.jump_to(p);
-            }
-            if let Some(p) = remove {
-                self.player.remove_from_queue(p);
-            }
+            self.queue_list(ui, &up_next);
         });
     }
 
@@ -934,7 +916,7 @@ impl App {
 
     fn dialogs(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        self.party_dialog(&ctx);
+        self.party_end_dialog(&ctx);
         self.devices_dialog(&ctx);
         if let Some(d) = &mut self.dialog {
             let mut close = false;
@@ -1127,6 +1109,7 @@ pub fn screen_key(s: &Screen) -> String {
         Screen::Liked => "liked".into(),
         Screen::Recent => "recent".into(),
         Screen::Mix => "mix".into(),
+        Screen::Party => "party".into(),
     }
 }
 
@@ -1288,7 +1271,7 @@ fn ease(t: f32) -> f32 {
 }
 
 /// Couleur de fond qui passe en fondu à sa nouvelle valeur.
-fn faded_tint(ui: &Ui, name: &str, target: Color32) -> Color32 {
+pub(super) fn faded_tint(ui: &Ui, name: &str, target: Color32) -> Color32 {
     let id = egui::Id::new(name);
     let now = ui.input(|i| i.time);
     // (couleur de départ, couleur visée, début du fondu)
@@ -1313,7 +1296,7 @@ fn faded_tint(ui: &Ui, name: &str, target: Color32) -> Color32 {
 }
 
 /// Pochette qui passe en fondu à la suivante quand le titre change.
-fn crossfade_art(ui: &mut Ui, images: &crate::images::Images, name: &str, rect: Rect, url: Option<&str>, key: &str, radius: f32, round: bool) {
+pub(super) fn crossfade_art(ui: &mut Ui, images: &crate::images::Images, name: &str, rect: Rect, url: Option<&str>, key: &str, radius: f32, round: bool) {
     #[derive(Clone)]
     struct Swap {
         prev: Option<(Option<String>, String)>,

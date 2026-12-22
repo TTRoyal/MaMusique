@@ -70,6 +70,10 @@ impl Player {
     }
 
     fn continue_if_needed(self: &Arc<Self>, cur: &Track) {
+        // En soirée, c'est l'hôte qui remplit la file.
+        if crate::party::active() {
+            return;
+        }
         // Pris avant la file : end_listen verrouille dans l'ordre inverse.
         let skips = self.smart.lock().unwrap().skipped.len();
         let (heard, in_queue, is_auto) = {

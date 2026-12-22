@@ -22,6 +22,7 @@ pub enum Screen {
     Liked,
     Recent,
     Mix,
+    Party,
 }
 
 pub struct HomeData {
@@ -53,7 +54,14 @@ pub struct App {
     pub party: Arc<Party>,
     pub devices: Arc<Devices>,
     pub devices_open: bool,
-    pub party_open: bool,
+    /// Affichage « télé » de la soirée, en plein écran.
+    pub party_tv: bool,
+    /// Confirmation avant de terminer la soirée.
+    pub party_end: bool,
+    /// Invité déplié dans la liste.
+    pub party_guest: Option<String>,
+    /// Titre de la file en train d'être déplacé : sa position et son id.
+    pub queue_drag: Option<(usize, String)>,
     /// QR code affiché, avec le lien qu'il contient.
     pub party_qr: Option<(String, egui::TextureHandle)>,
 
@@ -127,7 +135,10 @@ impl App {
             party,
             devices,
             devices_open: false,
-            party_open: false,
+            party_tv: false,
+            party_end: false,
+            party_guest: None,
+            queue_drag: None,
             party_qr: None,
             api,
             player,
@@ -569,6 +580,12 @@ impl App {
         }
         for id in std::mem::take(&mut *self.follow_failed.lock().unwrap()) {
             self.follow_override.remove(&id);
+        }
+        if crate::reco::sync::LISTS_CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.follow_override.retain(|id, _| !id.starts_with("name:"));
+            let api = self.api.clone();
+            self.followed = Some(Load::spawn(&self.ctx, move || api.followed_artists().map_err(|e| e.message)));
+            self.reload_playlists();
         }
         if let Some(d) = &self.pending_playlists_reload {
             if d.load(std::sync::atomic::Ordering::Relaxed) {
