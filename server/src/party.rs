@@ -1,0 +1,415 @@
+//! Mode party : relais en mémoire entre l'app de l'hôte et les pages web des invités.
+//!
+//! Rien n'est écrit en base. L'hôte publie l'état de son lecteur et attend les commandes
+//! (attente longue) ; un invité envoie une commande et reçoit la réponse de l'hôte. La recherche
+//! est faite par l'app de l'hôte : aucun jeton SB'Music ne passe par ici.
+
+use crate::{auth::User, Shared};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Extension, Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use tokio::sync::{oneshot, watch};
+
+/// Durée d'une attente longue (sous les délais habituels des proxys).
+const WAIT: Duration = Duration::from_secs(25);
+/// Temps laissé à l'app de l'hôte pour répondre à une commande.
+const REPLY: Duration = Duration::from_secs(12);
+/// Sans nouvelles de l'hôte : signalé aux invités, puis soirée fermée.
+const HOST_QUIET: Duration = Duration::from_secs(45);
+const HOST_GONE: Duration = Duration::from_secs(10 * 60);
+const MAX_AGE: Duration = Duration::from_secs(12 * 3600);
+const MAX_PARTIES: usize = 5;
+const MAX_GUESTS: usize = 100;
+const MAX_PENDING: usize = 40;
+/// Un invité compte comme présent s'il a donné signe de vie depuis moins longtemps que ça.
+const GUEST_SEEN: Duration = Duration::from_secs(60);
+
+/// Seau à jetons : `rate` actions par seconde, `burst` d'affilée.
+struct Bucket {
+    left: f64,
+    at: Instant,
+}
+
+impl Bucket {
+    fn new(burst: f64) -> Self {
+        Bucket { left: burst, at: Instant::now() }
+    }
+    fn take(&mut self, rate: f64, burst: f64) -> bool {
+        self.left = (self.left + self.at.elapsed().as_secs_f64() * rate).min(burst);
+        self.at = Instant::now();
+        if self.left < 1.0 {
+            return false;
+        }
+        self.left -= 1.0;
+        true
+    }
+}
+
+struct Guest {
+    seen: Instant,
+    bucket: Bucket,
+}
+
+struct Party {
+    token: String,
+    created: Instant,
+    host_seen: Instant,
+    state: Value,
+    state_at: Instant,
+    state_rev: watch::Sender<u64>,
+    commands: VecDeque<(u64, Value)>,
+    command_seq: watch::Sender<u64>,
+    replies: HashMap<u64, oneshot::Sender<Value>>,
+    guests: HashMap<String, Guest>,
+    searches: Bucket,
+    last_skip: Option<Instant>,
+}
+
+impl Party {
+    fn expired(&self) -> bool {
+        self.host_seen.elapsed() > HOST_GONE || self.created.elapsed() > MAX_AGE
+    }
+    fn present(&self) -> usize {
+        self.guests.values().filter(|g| g.seen.elapsed() < GUEST_SEEN).count()
+    }
+}
+
+#[derive(Clone, Default)]
+struct Parties(Arc<Mutex<HashMap<String, Party>>>);
+
+type Map<'a> = MutexGuard<'a, HashMap<String, Party>>;
+
+fn fail(code: StatusCode, message: &str) -> Response {
+    (code, Json(json!({ "error": message }))).into_response()
+}
+
+fn ended() -> Response {
+    fail(StatusCode::GONE, "Cette soirée est terminée.")
+}
+
+/// Identifiant aléatoire sans caractères ambigus (5 bits par caractère).
+fn random_id(len: usize) -> String {
+    const ALPHABET: &[u8; 32] = b"abcdefghjkmnpqrstuvwxyz234567892";
+    let mut raw = vec![0u8; len];
+    getrandom::fill(&mut raw).expect("aléa du système");
+    raw.iter().map(|b| ALPHABET[(b & 31) as usize] as char).collect()
+}
+
+impl Parties {
+    fn lock(&self) -> Map<'_> {
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        m.retain(|_, p| !p.expired());
+        m
+    }
+
+    /// Ouvre une soirée. Au-delà du maximum, celle dont l'hôte est absent depuis le plus longtemps
+    /// (app fermée sans terminer) laisse sa place.
+    fn create(&self) -> (String, String) {
+        let mut m = self.lock();
+        if m.len() >= MAX_PARTIES {
+            if let Some(oldest) = m.iter().min_by_key(|(_, p)| p.host_seen).map(|(c, _)| c.clone()) {
+                m.remove(&oldest);
+            }
+        }
+        let (code, token) = (random_id(12), random_id(40));
+        let now = Instant::now();
+        m.insert(
+            code.clone(),
+            Party {
+                token: token.clone(),
+                created: now,
+                host_seen: now,
+                state: json!({}),
+                state_at: now,
+                state_rev: watch::channel(1).0,
+                commands: VecDeque::new(),
+                command_seq: watch::channel(0).0,
+                replies: HashMap::new(),
+                guests: HashMap::new(),
+                searches: Bucket::new(10.0),
+                last_skip: None,
+            },
+        );
+        (code, token)
+    }
+}
+
+/// Ouvrir une soirée demande un appareil connecté ; ensuite, l'hôte utilise le jeton de la soirée
+/// et les invités son code.
+pub fn router() -> Router<Shared> {
+    let parties = Parties::default();
+    let open = Router::new()
+        .route("/p/{code}", get(page))
+        .route("/party/{code}", delete(end))
+        .route("/party/{code}/state", get(guest_state).post(host_state))
+        .route("/party/{code}/commands", get(host_commands))
+        .route("/party/{code}/reply", post(host_reply))
+        .route("/party/{code}/cmd", post(guest_cmd))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        .with_state(parties.clone());
+    Router::new().route("/party", post(create)).layer(Extension(parties)).merge(open)
+}
+
+async fn create(_: User, Extension(parties): Extension<Parties>) -> Json<Value> {
+    let (code, token) = parties.create();
+    Json(json!({ "path": format!("/p/{code}"), "code": code, "token": token }))
+}
+
+/* ---------- Hôte ---------- */
+
+/// Vérifie le jeton de la soirée et note que l'hôte est là.
+fn host<'a>(m: &'a mut Map<'_>, code: &str, headers: &HeaderMap) -> Result<&'a mut Party, Response> {
+    let p = m.get_mut(code).ok_or_else(ended)?;
+    let given = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
+    let same = given.len() == p.token.len() && given.bytes().zip(p.token.bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0;
+    if !same {
+        return Err(fail(StatusCode::UNAUTHORIZED, "Jeton de soirée refusé."));
+    }
+    p.host_seen = Instant::now();
+    Ok(p)
+}
+
+async fn host_state(State(ps): State<Parties>, Path(code): Path<String>, headers: HeaderMap, Json(state): Json<Value>) -> Response {
+    let mut m = ps.lock();
+    let p = match host(&mut m, &code, &headers) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    if !state.is_object() {
+        return fail(StatusCode::BAD_REQUEST, "État invalide.");
+    }
+    p.state = state;
+    p.state_at = Instant::now();
+    p.state_rev.send_modify(|r| *r += 1);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+struct After {
+    #[serde(default)]
+    after: u64,
+}
+
+async fn host_commands(State(ps): State<Parties>, Path(code): Path<String>, Query(q): Query<After>, headers: HeaderMap) -> Response {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let mut rx = {
+            let mut m = ps.lock();
+            let p = match host(&mut m, &code, &headers) {
+                Ok(p) => p,
+                Err(r) => return r,
+            };
+            // Tout ce qui est avant `after` a été reçu.
+            while p.commands.front().is_some_and(|(seq, _)| *seq <= q.after) {
+                p.commands.pop_front();
+            }
+            if !p.commands.is_empty() || tokio::time::Instant::now() >= deadline {
+                let list: Vec<&Value> = p.commands.iter().map(|(_, c)| c).collect();
+                return Json(json!({ "commands": list, "guests": p.present() })).into_response();
+            }
+            p.command_seq.subscribe()
+        };
+        // Err = soirée supprimée : le tour suivant répond 410.
+        let _ = tokio::time::timeout_at(deadline, rx.changed()).await;
+    }
+}
+
+#[derive(Deserialize)]
+struct Reply {
+    seq: u64,
+    result: Value,
+}
+
+async fn host_reply(State(ps): State<Parties>, Path(code): Path<String>, headers: HeaderMap, Json(r): Json<Reply>) -> Response {
+    let mut m = ps.lock();
+    let p = match host(&mut m, &code, &headers) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    if let Some(tx) = p.replies.remove(&r.seq) {
+        let _ = tx.send(r.result);
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn end(State(ps): State<Parties>, Path(code): Path<String>, headers: HeaderMap) -> Response {
+    let mut m = ps.lock();
+    if let Err(r) = host(&mut m, &code, &headers) {
+        return r;
+    }
+    m.remove(&code);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/* ---------- Invités ---------- */
+
+#[derive(Deserialize)]
+struct GuestPoll {
+    #[serde(default)]
+    guest: String,
+    #[serde(default)]
+    rev: u64,
+}
+
+fn valid_guest(id: &str) -> bool {
+    (8..=40).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Note la présence d'un invité ; faux si la soirée est pleine.
+fn seen<'a>(p: &'a mut Party, id: &str) -> Option<&'a mut Guest> {
+    if !p.guests.contains_key(id) {
+        if p.guests.len() >= MAX_GUESTS {
+            p.guests.retain(|_, g| g.seen.elapsed() < GUEST_SEEN);
+        }
+        if p.guests.len() >= MAX_GUESTS {
+            return None;
+        }
+        p.guests.insert(id.to_string(), Guest { seen: Instant::now(), bucket: Bucket::new(8.0) });
+    }
+    let g = p.guests.get_mut(id)?;
+    g.seen = Instant::now();
+    Some(g)
+}
+
+async fn guest_state(State(ps): State<Parties>, Path(code): Path<String>, Query(q): Query<GuestPoll>) -> Response {
+    if !valid_guest(&q.guest) {
+        return fail(StatusCode::BAD_REQUEST, "Invité invalide.");
+    }
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let mut rx = {
+            let mut m = ps.lock();
+            let Some(p) = m.get_mut(&code) else { return ended() };
+            if seen(p, &q.guest).is_none() {
+                return fail(StatusCode::SERVICE_UNAVAILABLE, "La soirée est complète.");
+            }
+            let rx = p.state_rev.subscribe();
+            let rev = *rx.borrow();
+            if rev != q.rev || tokio::time::Instant::now() >= deadline {
+                return Json(json!({
+                    "rev": rev,
+                    // Âge de l'état : la page en déduit la position sans comparer les horloges.
+                    "age_ms": p.state_at.elapsed().as_millis() as u64,
+                    "online": p.host_seen.elapsed() < HOST_QUIET,
+                    "guests": p.present(),
+                    "state": p.state,
+                }))
+                .into_response();
+            }
+            rx
+        };
+        let _ = tokio::time::timeout_at(deadline, rx.changed()).await;
+    }
+}
+
+#[derive(Deserialize)]
+struct Cmd {
+    guest: String,
+    #[serde(default)]
+    name: String,
+    action: String,
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    id: String,
+}
+
+fn clean(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
+}
+
+async fn guest_cmd(State(ps): State<Parties>, Path(code): Path<String>, Json(c): Json<Cmd>) -> Response {
+    if !valid_guest(&c.guest) {
+        return fail(StatusCode::BAD_REQUEST, "Invité invalide.");
+    }
+    let (q, id) = (clean(&c.q, 100), clean(&c.id, 100));
+    let ok = match c.action.as_str() {
+        "play" | "pause" | "next" | "previous" => true,
+        "search" => !q.is_empty(),
+        "add" => !id.is_empty(),
+        _ => false,
+    };
+    if !ok {
+        return fail(StatusCode::BAD_REQUEST, "Commande inconnue.");
+    }
+    let (seq, rx) = {
+        let mut m = ps.lock();
+        let Some(p) = m.get_mut(&code) else { return ended() };
+        let Some(g) = seen(p, &c.guest) else {
+            return fail(StatusCode::SERVICE_UNAVAILABLE, "La soirée est complète.");
+        };
+        if !g.bucket.take(1.5, 8.0) {
+            return fail(StatusCode::TOO_MANY_REQUESTS, "Doucement, réessaie dans un instant.");
+        }
+        if p.host_seen.elapsed() >= HOST_QUIET {
+            return fail(StatusCode::SERVICE_UNAVAILABLE, "L'appareil de l'hôte est hors ligne.");
+        }
+        // Réglage de l'hôte : ajouts seulement.
+        if matches!(c.action.as_str(), "play" | "pause" | "next" | "previous") && p.state["control"] == json!(false) {
+            return fail(StatusCode::FORBIDDEN, "L'hôte garde la main sur la lecture.");
+        }
+        // SB'Music limite l'hôte à 40 requêtes par 30 s : on lui en laisse pour écouter.
+        if c.action == "search" && !p.searches.take(0.5, 10.0) {
+            return fail(StatusCode::TOO_MANY_REQUESTS, "Beaucoup de recherches en cours, réessaie dans un instant.");
+        }
+        if matches!(c.action.as_str(), "next" | "previous") {
+            // Deux invités qui passent le même titre en même temps ne doivent pas en sauter deux.
+            if p.last_skip.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+                return fail(StatusCode::TOO_MANY_REQUESTS, "Quelqu'un vient de changer de titre.");
+            }
+            p.last_skip = Some(Instant::now());
+        }
+        if p.replies.len() >= MAX_PENDING {
+            return fail(StatusCode::TOO_MANY_REQUESTS, "Trop de demandes en cours, réessaie dans un instant.");
+        }
+        let seq = *p.command_seq.borrow() + 1;
+        let cmd = json!({ "seq": seq, "guest": c.guest, "name": clean(&c.name, 24), "action": c.action, "q": q, "id": id });
+        p.commands.push_back((seq, cmd));
+        let (tx, rx) = oneshot::channel();
+        p.replies.insert(seq, tx);
+        p.command_seq.send_replace(seq);
+        (seq, rx)
+    };
+    match tokio::time::timeout(REPLY, rx).await {
+        Ok(Ok(v)) => {
+            let code = if v.get("error").is_some() { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
+            (code, Json(v)).into_response()
+        }
+        // Soirée terminée pendant l'attente.
+        Ok(Err(_)) => ended(),
+        Err(_) => {
+            // On retire la commande : elle ne doit pas s'exécuter plus tard, par surprise.
+            if let Some(p) = ps.lock().get_mut(&code) {
+                p.replies.remove(&seq);
+                p.commands.retain(|(s, _)| *s != seq);
+            }
+            fail(StatusCode::GATEWAY_TIMEOUT, "L'appareil de l'hôte ne répond pas.")
+        }
+    }
+}
+
+async fn page(State(ps): State<Parties>, Path(code): Path<String>) -> Response {
+    let known = ps.lock().contains_key(&code);
+    let status = if known { StatusCode::OK } else { StatusCode::NOT_FOUND };
+    (
+        status,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::REFERRER_POLICY, "no-referrer"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; img-src https: data:; font-src https://fonts.gstatic.com; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            ),
+        ],
+        Html(include_str!("party.html")),
+    )
+        .into_response()
+}
