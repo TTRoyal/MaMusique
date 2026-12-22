@@ -90,6 +90,7 @@ pub struct App {
     pub playlist_pages: HashMap<String, Load<PlaylistPage>>,
     pub recent: Option<Load<Vec<Track>>>,
     pub mix: Option<Load<Vec<Track>>>,
+    pub home_day: i64,
 
     pub search_q: String,
     pub search_edited: Option<Instant>,
@@ -174,6 +175,7 @@ impl App {
             playlist_pages: HashMap::new(),
             recent: None,
             mix: None,
+            home_day: 0,
             search_q: String::new(),
             search_edited: None,
             search: None,

@@ -52,8 +52,8 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         auth = AuthManager(this, tokenStore, http)
         auth.requireCurrentScopes()
         api = SbApi(http, tokenStore)
-        reco = com.ttroyal.mamusique.reco.Recommender(this, api)
         server = com.ttroyal.mamusique.server.MaServer(this, http, tokenStore)
+        reco = com.ttroyal.mamusique.reco.Recommender(this, api, server)
         party = com.ttroyal.mamusique.party.PartyHost(this, api, server, reco)
         devices = com.ttroyal.mamusique.devices.Devices(this, server, party) { tokenStore.tokens.value != null }
         val secrets = com.ttroyal.mamusique.auth.SecurePrefs(this, "server")

@@ -268,14 +268,15 @@ fun RecentScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
 @Composable
 fun MixScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
     val load = rememberLoad("mix") { loadMix() }
-    val tracks = load.data?.tracks.orEmpty()
+    val mix = load.data?.withoutDisliked()
+    val tracks = mix?.tracks.orEmpty()
     val info = HeaderInfo(
         image = tracks.firstOrNull()?.thumbnail,
         title = "Ton mix du jour",
-        subtitle = load.data?.let { m -> "${m.tracks.size} titres · " + if (m.fromApi) "recommandés pour toi" else "tirés de tes écoutes" } ?: "Pour toi",
+        subtitle = mix?.let { m -> "${m.tracks.size} titres · " + if (m.fromApi) "recommandés pour toi" else "tirés de tes écoutes" } ?: "Pour toi",
     )
-    CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "ton mix du jour") { m ->
-        trackList(m.tracks, player, numbered = false, source = "ton mix du jour")
+    CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "ton mix du jour") {
+        trackList(tracks, player, numbered = false, source = "ton mix du jour")
     }
 }
 

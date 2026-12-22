@@ -131,6 +131,7 @@ fun HomeScreen(
         load.error != null -> return ErrorView(load.error, load.reload)
         data == null -> return
     }
+    val mix = data.mix.withoutDisliked()
     // Filtre : 0 = Tout, 1 = Musique, 2 = Playlists
     var filter by rememberSaveable { mutableStateOf(0) }
     var menu by remember { mutableStateOf(false) }
@@ -254,17 +255,17 @@ fun HomeScreen(
                 ChipRow(listOf("Tout", "Musique", "Playlists"), filter, { filter = it ?: 0 }, allowNone = false)
             }
             item {
-                ShortcutGrid(data.playlists, data.mix, onLiked = onLiked, onRecent = onRecent, onMix = onMix, onPlaylist = { p ->
+                ShortcutGrid(data.playlists, mix, onLiked = onLiked, onRecent = onRecent, onMix = onMix, onPlaylist = { p ->
                     Previews.playlists[p.id] = p
                     onPlaylist(p.id)
                 })
             }
-            if (music && data.mix.tracks.isNotEmpty()) {
+            if (music && mix.tracks.isNotEmpty()) {
                 item {
                     val st by player.state.collectAsState()
                     val mixPlaying = st.source == "ton mix du jour" && st.queue.isNotEmpty() && st.isPlaying
-                    MixCard(data.mix, onOpen = onMix, playing = mixPlaying) {
-                        player.playOrToggle("ton mix du jour") { player.playQueue(data.mix.tracks, 0, source = "ton mix du jour") }
+                    MixCard(mix, onOpen = onMix, playing = mixPlaying) {
+                        player.playOrToggle("ton mix du jour") { player.playQueue(mix.tracks, 0, source = "ton mix du jour") }
                     }
                 }
             }
@@ -281,11 +282,11 @@ fun HomeScreen(
                 }
             }
             if (music) {
-                val picks = data.mix.tracks.take(15)
+                val picks = mix.tracks.take(15)
                 item { SectionTitle("Pour toi", if (picks.isEmpty()) null else "Tout voir", onMix) }
                 if (picks.isEmpty()) item {
                     EmptyText("Écoute ou like quelques titres et tes recommandations apparaîtront ici." +
-                        (data.mix.note?.let { "\n(Recommandations SB'Music indisponibles : $it)" } ?: ""))
+                        (mix.note?.let { "\n(Recommandations SB'Music indisponibles : $it)" } ?: ""))
                 } else item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         itemsIndexed(picks, key = { i, t -> "r-${t.id}-$i" }) { i, t ->
@@ -326,7 +327,7 @@ fun HomeScreen(
                     }
                 }
             }
-            if (data.releases.isEmpty() && recentShown.isEmpty() && data.playlists.isEmpty() && data.mix.tracks.isEmpty()) {
+            if (data.releases.isEmpty() && recentShown.isEmpty() && data.playlists.isEmpty() && mix.tracks.isEmpty()) {
                 item { Text("Rien à afficher pour l'instant. Va voir l'onglet Recherche !", color = AppColors.TextMuted, modifier = Modifier.padding(18.dp)) }
             }
         }

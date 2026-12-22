@@ -11,6 +11,7 @@ use crate::api::{Api, dedup_by, disliked};
 use algo::{Profile, Rules, Tastes, candidates, compose, main_artist, noise};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -33,9 +34,14 @@ struct SavedMix {
     from_api: bool,
     tracks: Vec<Track>,
     proposed: HashMap<String, i64>,
+    /// C'est le mix enregistré sur le serveur, le même sur tous tes appareils.
+    #[serde(default)]
+    shared: bool,
 }
 
-fn today() -> i64 {
+type Mix = (Vec<Track>, bool);
+
+pub fn today() -> i64 {
     (chrono::Local::now().date_naive() - NaiveDate::default()).num_days()
 }
 
@@ -116,20 +122,75 @@ fn ids(tracks: &[Track]) -> Vec<String> {
     tracks.iter().map(|t| t.id.clone()).collect()
 }
 
-/// Le mix du jour : le même toute la journée, un nouveau le lendemain.
+/// Mix d'un jour sur le serveur. Ok(None) : personne n'en a encore envoyé. Err : serveur injoignable.
+fn remote_mix(api: &Api, method: reqwest::Method, day: i64, body: Option<&Value>) -> Result<Option<Mix>, ()> {
+    match crate::server::call(api, method, &format!("/v1/mix/{day}"), body, 5) {
+        Ok(v) => {
+            let tracks: Vec<Track> = v["tracks"].as_array().ok_or(())?.iter().filter_map(log::track_from).collect();
+            Ok(Some((tracks, v["fromApi"].as_bool() == Some(true))).filter(|m| !m.0.is_empty()))
+        }
+        Err((404, _)) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+/// Propose ce mix au serveur, qui rend celui du jour : le premier arrivé, peut-être celui du téléphone.
+fn share(api: &Api, day: i64, m: &Mix) -> Option<Mix> {
+    static RETRY: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut failed = RETRY.lock().unwrap_or_else(|e| e.into_inner());
+    if failed.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+        return None;
+    }
+    let body = json!({ "day": day, "fromApi": m.1, "tracks": m.0.iter().map(log::track_json).collect::<Vec<_>>() });
+    let r = remote_mix(api, reqwest::Method::PUT, day, Some(&body)).ok().flatten();
+    *failed = if r.is_none() { Some(Instant::now()) } else { None };
+    r
+}
+
+/// Le mix du jour : le même toute la journée et sur tous tes appareils, un nouveau le lendemain.
 /// Le booléen dit s'il contient des recommandations de SB'Music.
-pub fn mix(api: &Api, history: &[Track]) -> (Vec<Track>, bool) {
+pub fn mix(api: &Api, history: &[Track]) -> Mix {
     let _g = MIX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let day = today();
     let saved: Option<SavedMix> = crate::store::read_json("mix.json");
-    let mut proposed = HashMap::new();
-    if let Some(s) = saved {
-        if s.day == day {
-            let no = disliked();
-            return (s.tracks.into_iter().filter(|t| !no.contains(&t.id)).collect(), s.from_api);
+    let mut before = saved.as_ref().map(|s| s.proposed.clone()).unwrap_or_default();
+    before.retain(|_, d| *d != day && day - *d < algo::DISCOVERY_REST_DAYS);
+    let without_disliked = |m: Mix| {
+        let no = disliked();
+        (m.0.into_iter().filter(|t| !no.contains(&t.id)).collect(), m.1)
+    };
+    let keep = |m: Mix, shared: bool| {
+        let mut proposed = before.clone();
+        proposed.extend(m.0.iter().map(|t| (t.id.clone(), day)));
+        crate::store::write_json("mix.json", &SavedMix { day, from_api: m.1, tracks: m.0.clone(), proposed, shared });
+        without_disliked(m)
+    };
+    if let Some(s) = saved.filter(|s| s.day == day) {
+        let mine = (s.tracks, s.from_api);
+        if !s.shared {
+            if let Some(common) = share(api, day, &mine) {
+                return keep(common, true);
+            }
         }
-        proposed = s.proposed;
+        return without_disliked(mine);
     }
+    let remote = remote_mix(api, reqwest::Method::GET, day, None);
+    if let Ok(Some(m)) = remote {
+        return keep(m, true);
+    }
+    let (mine, complete) = compute(api, history, day, &before);
+    // SB'Music injoignable : on ne fige pas ce mix pour la journée.
+    if !complete {
+        return mine;
+    }
+    match remote.ok().and_then(|_| share(api, day, &mine)) {
+        Some(common) => keep(common, true),
+        None => keep(mine, false),
+    }
+}
+
+/// Calcule un mix ; le booléen dit s'il est assez bon pour toute la journée.
+fn compute(api: &Api, history: &[Track], day: i64, before: &HashMap<String, i64>) -> (Mix, bool) {
     let seed = format!("mix:{day}");
     let lib = library(api, history);
     let p = profile(&lib);
@@ -148,18 +209,12 @@ pub fn mix(api: &Api, history: &[Track]) -> (Vec<Track>, bool) {
     let rules = Rules {
         size: algo::MIX_SIZE,
         share: algo::DISCOVERY_SHARE,
-        proposed: proposed.iter().map(|(id, d)| (id.clone(), day - d)).collect(),
+        proposed: before.iter().map(|(id, d)| (id.clone(), day - d)).collect(),
         ..Default::default()
     };
     let tracks = compose(&p, cands, &seed, &rules);
-    let from_api = !recs.is_empty();
-    // SB'Music injoignable : on ne fige pas ce mix pour la journée.
-    if tracks.len() >= 10 && (from_api || !near.is_empty()) {
-        proposed.retain(|_, d| day - *d < algo::DISCOVERY_REST_DAYS);
-        proposed.extend(tracks.iter().map(|t| (t.id.clone(), day)));
-        crate::store::write_json("mix.json", &SavedMix { day, from_api, tracks: tracks.clone(), proposed });
-    }
-    (tracks, from_api)
+    let complete = tracks.len() >= 10 && (!recs.is_empty() || !near.is_empty());
+    ((tracks, !recs.is_empty()), complete)
 }
 
 /// La suite d'une file qui se termine. `queue` : ce qui a été joué, le titre en cours en dernier.
