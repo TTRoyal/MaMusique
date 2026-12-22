@@ -8,28 +8,39 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.devices.Device
+import com.ttroyal.mamusique.devices.Playback
 import com.ttroyal.mamusique.player.DjMixer
 import com.ttroyal.mamusique.player.PlaybackMemory
 import com.ttroyal.mamusique.player.addFromGuest
 import com.ttroyal.mamusique.player.appendAuto
 import com.ttroyal.mamusique.player.beginParty
 import com.ttroyal.mamusique.player.endParty
+import com.ttroyal.mamusique.player.joinParty
+import com.ttroyal.mamusique.player.leaveParty
 import com.ttroyal.mamusique.player.moveInQueue
 import com.ttroyal.mamusique.player.playOrder
 import com.ttroyal.mamusique.player.removeFromQueue
 import com.ttroyal.mamusique.player.removeUpcoming
+import com.ttroyal.mamusique.player.toMediaItem
 import com.ttroyal.mamusique.player.toTrack
 import com.ttroyal.mamusique.reco.Recommender
+import com.ttroyal.mamusique.reco.toJson
+import com.ttroyal.mamusique.reco.trackFrom
 import com.ttroyal.mamusique.server.MaServer
 import com.ttroyal.mamusique.server.ServerException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -57,17 +68,34 @@ data class PartyState(
     /** Pas de nouvelles du serveur depuis la dernière requête. */
     val offline: Boolean = false,
     val error: String? = null,
+    /** L'autre appareil sur lequel joue la soirée ; null : celui-ci. */
+    val place: String? = null,
+    /** [place] répond encore. */
+    val placeOnline: Boolean = true,
 ) {
     enum class Phase { OFF, STARTING, ON }
 }
+
+private fun person(o: JSONObject) =
+    Person(o.getString("id"), o.optString("name").ifEmpty { "Invité" }, o.optBoolean("control", true), o.optBoolean("blocked"))
+
+private fun JSONArray?.people(): List<Person> = if (this == null) emptyList() else (0 until length()).map { person(getJSONObject(it)) }
+
+/** Début donné en ms depuis 1970, ramené à l'horloge du téléphone. */
+private fun sinceBoot(epoch: Long) = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - epoch).coerceAtLeast(0)
 
 /**
  * Mode party, côté hôte : publie l'état du lecteur sur le serveur MaMusique et exécute les
  * commandes des invités (page web ouverte par QR code). Même fonctionnement que pc/src/party.rs.
  * Tout se passe sur le thread principal, sauf le réseau.
+ *
+ * La soirée appartient au compte : l'appareil qui joue (l'hôte) la décrit dans la lecture partagée
+ * ([share], voir Devices). Les autres l'affichent ([remote]), la gèrent par des commandes
+ * `party_*`, et peuvent la reprendre ([adopt]) ; le lien des invités ne change pas.
  */
 class PartyHost(context: Context, private val api: SbApi, private val server: MaServer, private val reco: Recommender) {
-    private class Session(val code: String, val token: String)
+    /** [hop] : nombre de fois où la soirée a changé d'appareil ; le plus grand est l'hôte actuel. */
+    private class Session(val code: String, val token: String, val path: String, val hop: Long, val since: Long)
     private class Guest(val id: String, val name: String)
 
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -77,7 +105,18 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mamusique:party").apply { setReferenceCounted(false) }
 
     private val _state = MutableStateFlow(PartyState(control = prefs.getBoolean("partyControl", true)))
-    val state: StateFlow<PartyState> = _state.asStateFlow()
+
+    /** La soirée d'ici seulement. */
+    val here: StateFlow<PartyState> = _state.asStateFlow()
+
+    /** L'appareil qui joue la soirée, quand ce n'est pas celui-ci ; tenu à jour par Devices, comme [send] et [othersOnline]. */
+    val remote = MutableStateFlow<Device?>(null)
+    var send: (Device, JSONObject) -> Unit = { _, _ -> }
+    var othersOnline: () -> Boolean = { false }
+
+    /** La soirée à montrer : celle d'ici, ou celle d'un autre de tes appareils. */
+    val state: StateFlow<PartyState> = combine(_state, remote) { s, d -> if (s.phase == PartyState.Phase.OFF && d != null) shared(d) else s }
+        .stateIn(scope, SharingStarted.Eagerly, _state.value)
 
     /** L'écran Soirée est ouvert. */
     val screen = MutableStateFlow(false)
@@ -104,12 +143,14 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
     }
 
     fun detach() {
-        stop()
+        // Un autre de tes appareils peut reprendre la soirée.
+        if (othersOnline()) close(null) else stopHere()
         player = null
         mixer = null
     }
 
     fun setControl(on: Boolean) {
+        if (command("party_control") { put("value", on) }) return
         prefs.edit().putBoolean("partyControl", on).apply()
         _state.update { it.copy(control = on) }
     }
@@ -123,15 +164,11 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
             try {
                 host = runCatching { api.me().name }.getOrDefault("")
                 val r = server.call("POST", "/party", JSONObject())
-                val s = Session(r.getString("code"), r.getString("token"))
+                val s = Session(r.getString("code"), r.getString("token"), r.getString("path"), hop = 1, since = System.currentTimeMillis())
                 found.clear()
                 added.clear()
                 player?.let { it.beginParty(aside, it.running()) }
-                session = s
-                wakeLock.acquire(MAX_MS)
-                _state.update { it.copy(phase = PartyState.Phase.ON, url = MaServer.BASE + r.getString("path"), host = host, since = SystemClock.elapsedRealtime()) }
-                launch { publish(s) }
-                listen(s)
+                open(s)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -140,8 +177,172 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         }
     }
 
+    /** La soirée joue maintenant ici : la publie et écoute les invités. */
+    @SuppressLint("WakelockTimeout")
+    private suspend fun open(s: Session) = coroutineScope {
+        session = s
+        wakeLock.acquire(MAX_MS)
+        _state.update { it.copy(phase = PartyState.Phase.ON, url = MaServer.BASE + s.path, host = host, since = sinceBoot(s.since)) }
+        launch { publish(s) }
+        listen(s)
+    }
+
+    /* ---------- La même soirée sur tes autres appareils ---------- */
+
+    /** Ce que tes autres appareils doivent savoir de la soirée qui joue ici. */
+    fun share(): JSONObject? {
+        val s = session ?: return null
+        val st = _state.value
+        return JSONObject()
+            .put("code", s.code).put("token", s.token).put("hop", s.hop).put("path", s.path).put("since", s.since)
+            .put("host", host).put("control", st.control).put("guests", st.guests)
+            .put("people", JSONArray(st.people.map { JSONObject().put("id", it.id).put("name", it.name).put("control", it.control).put("blocked", it.blocked) }))
+            .put("by", JSONObject().apply { added.forEach { (id, g) -> put(id, JSONArray(listOf(g.id, g.name))) } })
+            .put("filling", st.filling).put("offline", st.offline).putOpt("error", st.error)
+    }
+
+    private fun addedFrom(info: JSONObject): Map<String, Guest> {
+        val by = info.optJSONObject("by") ?: return emptyMap()
+        return by.keys().asSequence().associateWith { id -> by.getJSONArray(id).let { Guest(it.getString(0), it.getString(1)) } }
+    }
+
+    /** La soirée de [d], telle qu'il la décrit. */
+    private fun shared(d: Device): PartyState {
+        val info = d.party ?: return _state.value
+        val by = addedFrom(info)
+        val waiting = by.filterKeys { it != d.state?.track?.id }.values.groupingBy { it.id }.eachCount()
+        return PartyState(
+            phase = PartyState.Phase.ON,
+            url = MaServer.BASE + info.optString("path"),
+            host = info.optString("host"),
+            since = sinceBoot(info.optLong("since", System.currentTimeMillis())),
+            guests = info.optInt("guests"),
+            people = info.optJSONArray("people").people().map { it.copy(waiting = waiting[it.id] ?: 0) },
+            addedBy = by.mapValues { it.value.name },
+            filling = info.optBoolean("filling"),
+            control = info.optBoolean("control", true),
+            offline = info.optBoolean("offline"),
+            error = if (info.isNull("error")) null else info.optString("error"),
+            place = d.name,
+            placeOnline = d.online,
+        )
+    }
+
+    /** Envoie la commande à l'appareil qui joue la soirée ; faux si c'est celui-ci. */
+    private fun command(action: String, args: JSONObject.() -> Unit = {}): Boolean {
+        val d = remote.value ?: return false
+        send(d, JSONObject().put("action", action).put("code", d.party?.optString("code")).apply(args))
+        return true
+    }
+
+    /** « Écouter ici » : la soirée continue sur ce téléphone, avec sa file, ses invités et son lien. */
+    fun takeHere() {
+        val d = remote.value ?: return
+        adopt(d.party ?: return, d.state ?: return)
+    }
+
+    /** L'autre appareil la lâche en voyant un `hop` plus grand que le sien. */
+    fun adopt(info: JSONObject, from: Playback) {
+        val p = player ?: return
+        if (_state.value.phase != PartyState.Phase.OFF) return
+        val s = Session(info.getString("code"), info.getString("token"), info.getString("path"), info.optLong("hop", 1) + 1, info.optLong("since", System.currentTimeMillis()))
+        host = info.optString("host")
+        found.clear()
+        added.clear()
+        added.putAll(addedFrom(info))
+        _state.update {
+            it.copy(
+                phase = PartyState.Phase.STARTING, error = null, offline = false, filling = false, control = info.optBoolean("control", true),
+                guests = info.optInt("guests"), people = info.optJSONArray("people").people(),
+            )
+        }
+        remote.value = null
+        p.beginParty(aside, p.running())
+        if (from.queue.isNotEmpty()) p.joinParty(from.queue, from.index, (from.position() * 1000).toLong(), from.playing, from.auto)
+        refresh()
+        job = scope.launch { open(s) }
+    }
+
+    /** Un autre de tes appareils a repris la soirée : ici, elle s'arrête sans la terminer. */
+    fun releaseTo(code: String, hop: Long) {
+        val s = session ?: return
+        if (s.code == code && hop > s.hop) close(null, leave = true)
+    }
+
+    /**
+     * Commande `party_*` d'un autre de tes appareils. Les titres sont désignés par leur id : la
+     * file a pu avancer entre-temps.
+     */
+    fun run(action: String, c: JSONObject) {
+        val s = session ?: return
+        val p = player ?: return
+        if (c.optString("code") != s.code) return
+        val id = c.optString("id")
+        val order = p.playOrder()
+        val from = order.indexOf(p.currentMediaItemIndex) + 1
+        fun place(id: String) = (from until order.size).firstOrNull { p.getMediaItemAt(order[it]).mediaId == id }
+        val tracks = c.optJSONArray("tracks")?.let { a -> (0 until a.length()).map { trackFrom(a.getJSONObject(it)) } }.orEmpty()
+        when (action) {
+            "party_jump" -> place(id)?.let { p.seekTo(order[it], 0L); p.play() }
+            "party_remove" -> place(id)?.let { remove(it, id) }
+            // `before` : le titre qui le suivra ; absent : à la fin.
+            "party_move" -> {
+                val at = place(id) ?: return
+                val to = (if (c.isNull("before")) order.size else place(c.optString("before"))) ?: return
+                move(at, if (to > at) to - 1 else to, id)
+            }
+            "party_guest" -> setGuest(
+                c.optString("guest"),
+                control = if (c.isNull("control")) null else c.optBoolean("control"),
+                blocked = if (c.isNull("blocked")) null else c.optBoolean("blocked"),
+            )
+            "party_control" -> setControl(c.optBoolean("value", true))
+            "party_fill" -> fill()
+            "party_end" -> stop()
+            "party_play" -> if (tracks.isNotEmpty()) {
+                p.setMediaItems(tracks.map { it.toMediaItem() }, c.optInt("index").coerceIn(tracks.indices), 0L)
+                p.prepare()
+                p.play()
+            }
+            "party_next" -> tracks.forEach { t ->
+                if (p.mediaItemCount == 0) p.addFromGuest(t, emptySet(), committed = false)
+                else p.addMediaItem((p.currentMediaItemIndex + 1).coerceAtMost(p.mediaItemCount), t.toMediaItem())
+            }
+            "party_add" -> tracks.forEach { p.addFromGuest(it, added.keys.toSet(), mixer?.nextCommitted == true) }
+        }
+    }
+
+    /** Lecture lancée depuis une page : va dans la soirée si elle joue sur un autre appareil. Faux : à jouer ici. */
+    fun play(tracks: List<Track>, index: Int, source: String?): Boolean {
+        if (!elsewhere || tracks.isEmpty()) return false
+        // Une commande est limitée en taille : les titres autour de celui choisi.
+        val from = (index - 10).coerceAtLeast(0)
+        return command("party_play") {
+            put("tracks", JSONArray(tracks.drop(from).take(100).map { it.toJson() })).put("index", index - from).put("label", source.orEmpty())
+        }
+    }
+
+    fun playNext(track: Track) = elsewhere && command("party_next") { put("tracks", JSONArray(listOf(track.toJson()))) }
+
+    /** Une soirée joue sur un autre de tes appareils, et il répond. */
+    val elsewhere get() = remote.value?.online == true
+
+    fun toggle(playing: Boolean) = command(if (playing) "pause" else "play")
+    fun next() = command("next")
+
     /** Termine la soirée : le lien des invités cesse de marcher. */
     fun stop() {
+        if (elsewhere) {
+            command("party_end")
+            return
+        }
+        // Son appareil ne répond plus : on la reprend, le temps de la terminer.
+        if (remote.value != null) takeStopped()
+        stopHere()
+    }
+
+    /** Termine la soirée qui joue ici, s'il y en a une. */
+    fun stopHere() {
         val s = close(null) ?: return
         scope.launch {
             repeat(3) {
@@ -156,9 +357,16 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         }
     }
 
-    private fun close(error: String?): Session? {
+    private fun takeStopped() {
+        val info = remote.value?.party ?: return
+        remote.value = null
+        session = Session(info.getString("code"), info.getString("token"), info.getString("path"), info.optLong("hop") + 1, info.optLong("since"))
+    }
+
+    /** [leave] : la soirée continue sur un autre appareil. */
+    private fun close(error: String?, leave: Boolean = false): Session? {
         val s = session
-        if (s != null) player?.let { it.endParty(aside, it.running()) }
+        if (s != null) player?.let { if (leave) it.leaveParty(aside) else it.endParty(aside, it.running()) }
         session = null
         job?.cancel()
         job = null
@@ -189,6 +397,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
 
     /** Change les droits d'un invité, le retire de la soirée (avec ses titres en attente) ou le reprend. */
     fun setGuest(id: String, control: Boolean? = null, blocked: Boolean? = null) {
+        if (command("party_guest") { put("guest", id).putOpt("control", control).putOpt("blocked", blocked) }) return
         val s = session ?: return
         _state.update { st ->
             st.copy(people = st.people.map { if (it.id == id) it.copy(control = control ?: it.control, blocked = blocked ?: it.blocked) else it })
@@ -204,6 +413,15 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         }
     }
 
+    /** [move] et [remove] sur l'appareil qui joue la soirée. */
+    fun moveShown(from: Int, to: Int, id: String): Boolean {
+        val d = remote.value ?: return move(from, to, id)
+        val others = d.state?.queue.orEmpty().filterIndexed { i, _ -> i != from }
+        return command("party_move") { put("id", id).putOpt("before", others.getOrNull(to)?.id) }
+    }
+
+    fun removeShown(at: Int, id: String) = command("party_remove") { put("id", id) } || remove(at, id)
+
     /** Déplace un titre de la file (places dans l'ordre de lecture) ; faux s'il ne peut plus bouger. */
     fun move(from: Int, to: Int, id: String) = player?.moveInQueue(from, to, id, mixer?.nextCommitted == true) == true
 
@@ -211,6 +429,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
 
     /** « Remplir » : ajoute des suggestions de ton compte en fin de file. */
     fun fill() {
+        if (command("party_fill")) return
         val s = session ?: return
         if (_state.value.filling) return
         _state.update { it.copy(filling = true, error = null) }
@@ -303,16 +522,8 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
                 continue
             }
             peopleRev = r.optLong("people_rev")
-            val people = r.optJSONArray("people") ?: JSONArray()
-            _state.update { st ->
-                st.copy(
-                    guests = r.optInt("guests"),
-                    people = (0 until people.length()).map { i ->
-                        val o = people.getJSONObject(i)
-                        Person(o.getString("id"), o.optString("name").ifEmpty { "Invité" }, o.optBoolean("control", true), o.optBoolean("blocked"))
-                    },
-                )
-            }
+            val people = r.optJSONArray("people").people()
+            _state.update { it.copy(guests = r.optInt("guests"), people = people) }
             refresh()
             val list = r.optJSONArray("commands") ?: continue
             for (i in 0 until list.length()) {

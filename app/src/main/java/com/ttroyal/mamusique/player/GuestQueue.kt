@@ -139,6 +139,28 @@ internal fun ExoPlayer.beginParty(aside: PlaybackMemory, playing: Boolean) {
     }
 }
 
+/**
+ * Reprend la soirée d'un autre de tes appareils, après [beginParty] ; [tracks] est dans l'ordre de lecture.
+ * Ce qui n'est pas une suggestion a été choisi : les prochains ajouts passent après.
+ */
+internal fun ExoPlayer.joinParty(tracks: List<Track>, index: Int, positionMs: Long, playing: Boolean, auto: Set<String>) {
+    val items = tracks.mapIndexed { i, t ->
+        val item = t.toMediaItem(auto = t.id in auto)
+        if (i > index && t.id !in auto) item.placed() else item
+    }
+    setMediaItems(items, index, positionMs)
+    prepare()
+    playWhenReady = playing
+}
+
+/** La soirée continue sur un autre de tes appareils : silence ici, et la file d'avant revient. */
+internal fun ExoPlayer.leaveParty(aside: PlaybackMemory) {
+    pause()
+    stop()
+    clearMediaItems()
+    endParty(aside, playing = false)
+}
+
 /** Fin de soirée : la file d'avant revient, après le titre en cours s'il joue, sinon en pause. */
 internal fun ExoPlayer.endParty(aside: PlaybackMemory, playing: Boolean) {
     val old = aside.load()

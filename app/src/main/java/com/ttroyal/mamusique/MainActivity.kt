@@ -218,7 +218,7 @@ private fun MainApp(app: MaMusiqueApp) {
             composable(Routes.HOME) {
                 TabRoot {
                     HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix,
-                        onLogout = { app.party.stop(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
+                        onLogout = { app.party.stopHere(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
                 }
             }
             composable(Routes.SEARCH) {

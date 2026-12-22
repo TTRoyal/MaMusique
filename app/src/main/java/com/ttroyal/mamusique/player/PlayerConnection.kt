@@ -6,6 +6,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Track
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -118,6 +119,8 @@ class PlayerConnection(context: Context) {
     fun durationMs(): Long = controller?.duration?.takeIf { it > 0 } ?: 0L
 
     fun playQueue(list: List<Track>, startIndex: Int = 0, source: String? = null, shuffle: Boolean = false) {
+        val party = MaMusiqueApp.instance.party
+        if (if (shuffle) party.play(list.shuffled(), 0, source) else party.play(list, startIndex, source)) return
         tracks = list
         val start = if (shuffle && list.isNotEmpty()) list.indices.random() else startIndex
         _state.value = _state.value.copy(queue = list, index = start, error = null, source = source)
@@ -132,6 +135,7 @@ class PlayerConnection(context: Context) {
 
     /** Ajoute un titre juste après celui en cours (ou lance la lecture si rien ne joue). */
     fun playNext(track: Track) {
+        if (MaMusiqueApp.instance.party.playNext(track)) return
         val c = controller
         if (c == null || tracks.isEmpty()) return playQueue(listOf(track))
         val at = (c.currentMediaItemIndex + 1).coerceAtMost(tracks.size)
@@ -143,7 +147,7 @@ class PlayerConnection(context: Context) {
     fun isFrom(source: String?): Boolean = source != null && _state.value.source == source && _state.value.queue.isNotEmpty()
 
     /** Bouton lecture d'une page : pause/reprise si la file vient déjà de cette page, sinon [start]. */
-    fun playOrToggle(source: String?, start: () -> Unit) { if (isFrom(source)) toggle() else start() }
+    fun playOrToggle(source: String?, start: () -> Unit) { if (isFrom(source) && !MaMusiqueApp.instance.party.elsewhere) toggle() else start() }
 
     fun toggle() = withController { if (isPlaying) pause() else { if (playbackState == Player.STATE_IDLE) prepare(); play() } }
     fun next() = withController { if (hasNextMediaItem()) seekToNextMediaItem() }

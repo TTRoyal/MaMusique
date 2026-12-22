@@ -372,8 +372,8 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             Text("File d’attente", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
             state.current?.let { TrackRow(it, onClick = {}, active = true) }
             val party = com.ttroyal.mamusique.MaMusiqueApp.instance.party
-            val addedBy by party.state.collectAsState()
-            QueueList(state, party, addedBy.addedBy, Modifier.heightIn(max = 480.dp), onPlay = player::playIndex)
+            val here by party.here.collectAsState()
+            QueueList(state, party::move, party::remove, here.addedBy, Modifier.heightIn(max = 480.dp), onPlay = player::playIndex)
         }
     }
 }

@@ -121,7 +121,7 @@ fun PartyBanner(party: PartyHost, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(Icons.Filled.QrCode2, null, tint = AppColors.Accent, modifier = Modifier.size(22.dp))
-        Text("Soirée en cours", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(s.place?.let { "Soirée sur $it" } ?: "Soirée en cours", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         Text(if (s.offline) "Hors ligne" else guestsText(s.guests), fontSize = 13.sp, color = if (s.offline) AppColors.Danger else AppColors.TextMuted)
     }
 }
@@ -141,7 +141,15 @@ fun PartyScreen(party: PartyHost, player: PlayerConnection, state: PlayerUiState
     ) {
         // On vient de la lancer : le QR code d'abord. Rouverte plus tard : la file.
         var tab by remember { mutableIntStateOf(if (s.phase == PartyState.Phase.ON) 0 else 2) }
-        if (s.phase == PartyState.Phase.ON) LiveParty(party, s, player, state, tab) { tab = it } else {
+        // La soirée peut jouer sur un autre de tes appareils : on montre alors sa file.
+        val remote by party.remote.collectAsState()
+        val shown = remote?.takeIf { s.place != null }?.state?.let { r ->
+            PlayerUiState(
+                queue = r.queue, index = if (r.track == null) -1 else r.index, isPlaying = r.playing, hasNext = r.index + 1 < r.queue.size,
+                order = r.queue.indices.toList(), auto = r.queue.indices.filterTo(HashSet()) { r.queue[it].id in r.auto },
+            )
+        }
+        if (s.phase == PartyState.Phase.ON) LiveParty(party, s, player, shown ?: state, tab) { tab = it } else {
             LaunchParty(party, s)
         }
     }
@@ -249,6 +257,19 @@ private fun LiveParty(party: PartyHost, s: PartyState, player: PlayerConnection,
             }
             BigButton("Terminer", height = 44, background = AppColors.Surface) { ending = true }
         }
+        s.place?.let { place ->
+            Row(
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(AppColors.Header).padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    if (s.placeOnline) "La musique joue sur $place" else "$place ne répond plus",
+                    fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (s.placeOnline) AppColors.Text else AppColors.Danger,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                BigButton("Écouter ici", height = 44, background = AppColors.Accent, color = AppColors.OnAccent, onClick = party::takeHere)
+            }
+        }
         Row(
             Modifier.padding(horizontal = 20.dp, vertical = 16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(AppColors.Surface).padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -261,7 +282,7 @@ private fun LiveParty(party: PartyHost, s: PartyState, player: PlayerConnection,
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
                 0 -> QueueList(
-                    state, party, s.addedBy, Modifier.fillMaxSize(),
+                    state, party::moveShown, party::removeShown, s.addedBy, Modifier.fillMaxSize(),
                     header = { chosen -> QueueHeader(chosen) },
                     suggestions = { SuggestionsHeader(party, s) },
                 )
@@ -269,7 +290,7 @@ private fun LiveParty(party: PartyHost, s: PartyState, player: PlayerConnection,
                 else -> Invite(s)
             }
         }
-        NowPlaying(state, player, s)
+        NowPlaying(state, player, party, s)
     }
     if (ending) AlertDialog(
         onDismissRequest = { ending = false },
@@ -414,7 +435,7 @@ private fun Invite(s: PartyState) {
 
 /** Le titre en cours, sous les trois onglets. */
 @Composable
-private fun NowPlaying(state: PlayerUiState, player: PlayerConnection, s: PartyState) {
+private fun NowPlaying(state: PlayerUiState, player: PlayerConnection, party: PartyHost, s: PartyState) {
     val t = state.current ?: return
     Row(
         Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(AppColors.MiniPlayer).padding(10.dp),
@@ -426,10 +447,10 @@ private fun NowPlaying(state: PlayerUiState, player: PlayerConnection, s: PartyS
             val by = s.addedBy[t.id]?.let { " · choisi par $it" }.orEmpty()
             Text(t.artist + by, fontSize = 13.sp, color = AppColors.MiniPlayerMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = player::toggle) {
+        IconButton(onClick = { if (s.place == null) player.toggle() else party.toggle(state.isPlaying) }) {
             Icon(if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (state.isPlaying) "Pause" else "Lecture", tint = AppColors.Text)
         }
-        IconButton(onClick = player::next, enabled = state.hasNext) {
+        IconButton(onClick = { if (s.place == null) player.next() else party.next() }, enabled = state.hasNext) {
             Icon(Icons.Filled.SkipNext, "Titre suivant", tint = if (state.hasNext) AppColors.Text else AppColors.MiniPlayerMuted)
         }
     }
