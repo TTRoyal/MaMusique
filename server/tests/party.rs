@@ -147,7 +147,7 @@ async fn hote_gere_les_invites() {
     let _host = p.answer(json!({ "ok": true }));
     let list = |after: Value| {
         let p = p.clone();
-        async move { p.host(Method::GET, &format!("/commands?after=999&people={}", after["people_rev"]), json!({})).await.1 }
+        async move { p.host(Method::GET, &format!("/commands?after=0&people={}", after["people_rev"]), json!({})).await.1 }
     };
     let first = list(json!({ "people_rev": 0 })).await;
     assert_eq!(first["people"], json!([]));
