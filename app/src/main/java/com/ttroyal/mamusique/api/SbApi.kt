@@ -116,7 +116,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     private suspend fun albumById(id: String): AlbumPage = coroutineScope {
         val a = async { call("/albums/${enc(id)}") }
-        val t = async { runCatching { call("/albums/${enc(id)}/tracks") }.getOrNull() }
+        val t = async { runCatching { JsonArray(allPages("/albums/${enc(id)}/tracks", "tracks")) }.getOrNull() }
         val albumJson = a.await()
         val info = N.album(N.unwrap(albumJson, "album") ?: JsonObject(emptyMap())).let { if (it.id.isEmpty()) it.copy(id = id) else it }
         // Les titres peuvent venir de /albums/:id/tracks ou être inclus dans /albums/:id.
@@ -290,9 +290,10 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val out = mutableListOf<JsonElement>()
         val seen = HashSet<String>()
         var offset = 0
+        var nextPath: String? = null
         while (out.size < max) {
             val res = try {
-                call("$path${sep}limit=50&offset=$offset")
+                call(nextPath ?: "$path${sep}limit=50&offset=$offset")
             } catch (e: ApiException) {
                 // Paramètres refusés : une seule page, comme avant.
                 if (offset == 0 && (e.status == 400 || e.status == 422)) return N.items(call(path), *keys)
@@ -300,7 +301,13 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             }
             val page = N.items(res, *keys)
             if (page.isEmpty()) break
-            val fresh = page.filter { el -> seen.add(el.toString()) }
+            // Dédoublonnage par id (aussi pour les éléments { track: … }), comme sur PC.
+            val fresh = page.filter { el ->
+                val o = el as? JsonObject
+                val inner = (o?.get("track") ?: o?.get("album") ?: o?.get("artist")) as? JsonObject
+                val key = ((inner ?: o)?.get("id") as? JsonPrimitive)?.content ?: el.toString()
+                seen.add(key)
+            }
             out += fresh
             if (fresh.isEmpty()) break
             val meta = (res as? JsonObject)?.let { o -> keys.firstNotNullOfOrNull { o[it] as? JsonObject } ?: o }
@@ -308,6 +315,16 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             val next = meta?.get("next")
             if (total != null && out.size >= total) break
             if (next is JsonNull) break
+            // Lien « next » fourni : on le suit tel quel.
+            val nextUrl = (next as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != "null" }
+            if (nextUrl != null) {
+                nextPath = when {
+                    nextUrl.startsWith(Config.API_BASE) -> nextUrl.removePrefix(Config.API_BASE)
+                    nextUrl.startsWith("/") -> nextUrl
+                    else -> null
+                }
+                if (nextPath != null) continue
+            }
             if (total == null && next == null && page.size < 20) break
             offset += page.size
         }
