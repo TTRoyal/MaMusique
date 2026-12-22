@@ -50,9 +50,13 @@ impl App {
     /* ---------- Accueil ---------- */
 
     fn ensure_home(&mut self) {
-        if self.home.is_some() {
+        // L'app peut rester ouverte plusieurs jours : nouveau mix le lendemain.
+        let day = crate::reco::today();
+        if self.home.is_some() && self.home_day == day {
             return;
         }
+        self.home_day = day;
+        self.mix = None;
         let api = self.api.clone();
         let history = self.player.history();
         self.home = Some(Load::spawn(&self.ctx, move || {
@@ -97,7 +101,10 @@ impl App {
         });
         ui.add_space(14.0);
         let data = self.home.as_ref().and_then(|l| l.get());
-        let mix_tracks: Vec<Track> = data.as_ref().and_then(|r| r.as_ref().as_ref().ok().map(|d| d.mix.clone())).unwrap_or_default();
+        // Un « Je n'aime pas » fait sur un autre appareil retire aussi le titre d'ici.
+        let mut mix_tracks: Vec<Track> = data.as_ref().and_then(|r| r.as_ref().as_ref().ok().map(|d| d.mix.clone())).unwrap_or_default();
+        let no = crate::api::disliked();
+        mix_tracks.retain(|t| !no.contains(&t.id));
         self.shortcut_grid(ui, !mix_tracks.is_empty());
         let Some(data) = data else {
             spinner(ui);
@@ -121,9 +128,9 @@ impl App {
         }
         let music = self.home_filter != 2;
         let lists = self.home_filter != 1;
-        if music && !d.mix.is_empty() {
+        if music && !mix_tracks.is_empty() {
             ui.add_space(18.0);
-            self.mix_card(ui, &d.mix);
+            self.mix_card(ui, &mix_tracks);
         }
         if music && !d.recent.is_empty() {
             if section_title(ui, "Récemment écoutés", Some("Tout voir")) {
@@ -858,6 +865,11 @@ impl App {
     }
 
     fn mix_page(&mut self, ui: &mut Ui) {
+        let no = crate::api::disliked();
+        let stale = self.mix.as_ref().and_then(|l| l.get()).is_some_and(|r| r.as_ref().as_ref().is_ok_and(|v| v.iter().any(|t| no.contains(&t.id))));
+        if stale {
+            self.mix = None;
+        }
         if self.mix.is_none() {
             let api = self.api.clone();
             let h = self.player.history();

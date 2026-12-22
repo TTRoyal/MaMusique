@@ -236,7 +236,8 @@ object EventLog {
 internal class MixStore(context: Context) {
     private val file = File(context.filesDir, "mix.json")
 
-    class Saved(val day: Long, val fromApi: Boolean, val tracks: List<Track>, val proposed: Map<String, Long>)
+    /** [shared] : c'est le mix enregistré sur le serveur, le même sur tous tes appareils. */
+    class Saved(val day: Long, val fromApi: Boolean, val tracks: List<Track>, val proposed: Map<String, Long>, val shared: Boolean)
 
     fun load(): Saved? = runCatching {
         val o = JSONObject(file.readText())
@@ -246,13 +247,14 @@ internal class MixStore(context: Context) {
             o.getLong("day"), o.getBoolean("fromApi"),
             (0 until arr.length()).map { trackFrom(arr.getJSONObject(it)) },
             p.keys().asSequence().associateWith { p.getLong(it) },
+            o.optBoolean("shared"),
         )
     }.getOrNull()
 
     fun save(s: Saved) {
         runCatching {
             file.writeText(JSONObject().apply {
-                put("day", s.day); put("fromApi", s.fromApi)
+                put("day", s.day); put("fromApi", s.fromApi); put("shared", s.shared)
                 put("tracks", JSONArray().apply { s.tracks.forEach { put(it.toJson()) } })
                 put("proposed", JSONObject(s.proposed))
             }.toString())

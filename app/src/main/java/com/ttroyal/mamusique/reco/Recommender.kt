@@ -6,6 +6,8 @@ import com.ttroyal.mamusique.api.ArtistNames
 import com.ttroyal.mamusique.api.Dislikes
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.server.MaServer
+import com.ttroyal.mamusique.server.ServerException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -13,6 +15,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 import java.time.LocalDate
 
 /** Mix du jour. [fromApi] : contient des recommandations de SB'Music ; [note] : pourquoi il n'y en a pas. */
@@ -22,7 +28,7 @@ class Mix(val tracks: List<Track>, val fromApi: Boolean, val note: String? = nul
  * Va chercher les candidats (recommandations, artistes proches, likes, tops, écoutes) puis
  * laisse [compose] choisir. Sert au mix du jour (accueil, Android Auto) et à la suite automatique.
  */
-class Recommender(context: Context, private val api: SbApi) {
+class Recommender(context: Context, private val api: SbApi, private val server: MaServer) {
     private class Library(val liked: List<Track>, val top: List<Track>, val artists: List<Artist>, val recent: List<Track>, val at: Long)
 
     private val store = MixStore(context)
@@ -63,12 +69,57 @@ class Recommender(context: Context, private val api: SbApi) {
         near.map { a -> async { runCatching { api.artistTopTracks(a.id) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
     }
 
-    /** Le mix du jour : le même toute la journée, un nouveau le lendemain. */
+    /** Appel au serveur sans faire attendre l'affichage : null s'il ne répond pas vite. */
+    private suspend fun remoteMix(method: String, day: Long, body: JSONObject? = null): RemoteMix = try {
+        withTimeoutOrNull(5_000) {
+            val o = server.call(method, "/v1/mix/$day", body)
+            val a = o.getJSONArray("tracks")
+            RemoteMix(Mix((0 until a.length()).map { trackFrom(a.getJSONObject(it)) }, o.optBoolean("fromApi")).takeIf { it.tracks.isNotEmpty() }, true)
+        } ?: RemoteMix(null, false)
+    } catch (e: ServerException) {
+        RemoteMix(null, e.status == 404)
+    } catch (e: JSONException) {
+        RemoteMix(null, false)
+    }
+
+    /** [mix] null et [reached] : personne n'a encore envoyé de mix ce jour-là. */
+    private class RemoteMix(val mix: Mix?, val reached: Boolean)
+
+    private var retryShareAt = 0L
+
+    /** Propose ce mix au serveur, qui rend celui du jour : le premier arrivé, peut-être celui du PC. */
+    private suspend fun share(day: Long, m: Mix): Mix? {
+        if (System.currentTimeMillis() < retryShareAt) return null
+        val body = JSONObject().put("day", day).put("fromApi", m.fromApi).put("tracks", JSONArray(m.tracks.map { it.toJson() }))
+        return remoteMix("PUT", day, body).mix.also { if (it == null) retryShareAt = System.currentTimeMillis() + 60_000 }
+    }
+
+    /** Le mix du jour : le même toute la journée et sur tous tes appareils, un nouveau le lendemain. */
     suspend fun mix(): Mix = mixLock.withLock {
         val day = LocalDate.now().toEpochDay()
         val saved = withContext(Dispatchers.IO) { store.load() }
-        if (saved != null && saved.day == day) return@withLock Mix(Dislikes.filter(saved.tracks), saved.fromApi)
+        val before = saved?.proposed.orEmpty().filterValues { it != day && day - it < RecoConfig.DISCOVERY_REST_DAYS }
+        suspend fun keep(m: Mix, shared: Boolean): Mix {
+            withContext(Dispatchers.IO) { store.save(MixStore.Saved(day, m.fromApi, m.tracks, before + m.tracks.associate { it.id to day }, shared)) }
+            return Mix(Dislikes.filter(m.tracks), m.fromApi)
+        }
+        if (saved != null && saved.day == day) {
+            val mine = Mix(saved.tracks, saved.fromApi)
+            if (!saved.shared) share(day, mine)?.let { return@withLock keep(it, true) }
+            return@withLock Mix(Dislikes.filter(mine.tracks), mine.fromApi)
+        }
+        val remote = remoteMix("GET", day)
+        remote.mix?.let { return@withLock keep(it, true) }
 
+        val (mine, complete) = compute(day, before)
+        // SB'Music injoignable : on ne fige pas ce mix pour la journée.
+        if (!complete) return@withLock mine
+        val common = if (remote.reached) share(day, mine) else null
+        keep(common ?: mine, common != null)
+    }
+
+    /** Calcule un mix ; le booléen dit s'il est assez bon pour toute la journée. */
+    private suspend fun compute(day: Long, before: Map<String, Long>): Pair<Mix, Boolean> {
         val seed = "mix:$day"
         val lib = library()
         val p = profile(lib)
@@ -85,14 +136,9 @@ class Recommender(context: Context, private val api: SbApi) {
             n.await()
         }
         val candidates = recs.map { Candidate(it, 0.5) } + near.map { Candidate(it, 0.35) } + p.known.values.map { Candidate(it, 0.0) }
-        val proposed = saved?.proposed.orEmpty().mapValues { (day - it.value).toInt() }
-        val tracks = compose(p, candidates, RecoConfig.MIX_SIZE, seed, proposed = proposed)
-        // SB'Music injoignable : on ne fige pas ce mix pour la journée.
-        if (tracks.size >= 10 && (recs.isNotEmpty() || near.isNotEmpty())) {
-            val recent = saved?.proposed.orEmpty().filterValues { day - it < RecoConfig.DISCOVERY_REST_DAYS }
-            withContext(Dispatchers.IO) { store.save(MixStore.Saved(day, recs.isNotEmpty(), tracks, recent + tracks.associate { it.id to day })) }
-        }
-        Mix(tracks, recs.isNotEmpty(), if (recs.isEmpty()) api.lastRecommendationError else null)
+        val tracks = compose(p, candidates, RecoConfig.MIX_SIZE, seed, proposed = before.mapValues { (day - it.value).toInt() })
+        val mix = Mix(tracks, recs.isNotEmpty(), if (recs.isEmpty()) api.lastRecommendationError else null)
+        return mix to (tracks.size >= 10 && (recs.isNotEmpty() || near.isNotEmpty()))
     }
 
     /**
