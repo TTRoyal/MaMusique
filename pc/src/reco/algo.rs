@@ -155,7 +155,7 @@ impl Profile {
         for (i, a) in t.top_artists.iter().enumerate() {
             p.artist(&a.name, 1.5 - i as f64 / t.top_artists.len() as f64);
         }
-        for x in t.disliked_tracks {
+        for x in t.disliked_tracks.iter().filter(|x| !x.artist.is_empty()) {
             p.artists(x, -1.5);
         }
         p

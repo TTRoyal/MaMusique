@@ -95,7 +95,7 @@ class Profile(
         for (t in top) { track(t, 1.0); artists(t, 0.3) }
         for (t in recent) { track(t, 0.2); artists(t, 0.2) }
         topArtists.forEachIndexed { i, a -> artist(a.name, 1.5 - i.toDouble() / topArtists.size) }
-        for (t in dislikedTracks) artists(t, -1.5)
+        for (t in dislikedTracks) if (t.artist.isNotEmpty()) artists(t, -1.5)
     }
 
     private fun days(at: Long) = (now - at) / 86_400_000.0

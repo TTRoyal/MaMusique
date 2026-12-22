@@ -4,6 +4,7 @@
 
 pub mod algo;
 pub mod log;
+pub mod sync;
 
 use crate::api::models::{Artist, Track};
 use crate::api::{Api, dedup_by, disliked};
@@ -41,6 +42,7 @@ fn today() -> i64 {
 /// À la déconnexion : le compte suivant ne doit pas hériter de ces listes.
 pub fn forget_account() {
     *LIBRARY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    sync::forget();
     let _ = std::fs::remove_file(crate::store::data_dir().join("mix.json"));
 }
 

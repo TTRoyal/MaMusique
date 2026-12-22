@@ -22,10 +22,20 @@ object Dislikes {
 
     fun contains(id: String) = id in _ids.value
 
+    @Synchronized
     fun set(track: Track, disliked: Boolean) {
         val id = track.id
         com.ttroyal.mamusique.reco.EventLog.dislike(track, disliked)
         val next = if (disliked) _ids.value + id else _ids.value - id
+        _ids.value = next
+        if (::prefs.isInitialized) prefs.edit().putStringSet("ids", next).apply()
+    }
+
+    /** Choix faits sur l'autre appareil (déjà dans le journal). */
+    @Synchronized
+    fun receive(states: Map<String, Boolean>) {
+        if (states.isEmpty()) return
+        val next = _ids.value - states.filterValues { !it }.keys + states.filterValues { it }.keys
         _ids.value = next
         if (::prefs.isInitialized) prefs.edit().putStringSet("ids", next).apply()
     }

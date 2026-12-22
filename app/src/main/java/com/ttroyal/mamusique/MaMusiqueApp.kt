@@ -24,6 +24,8 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var reco: com.ttroyal.mamusique.reco.Recommender
         private set
+    lateinit var sync: com.ttroyal.mamusique.reco.Sync
+        private set
     lateinit var updater: Updater
         private set
 
@@ -43,6 +45,21 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         auth.requireCurrentScopes()
         api = SbApi(http, tokenStore)
         reco = com.ttroyal.mamusique.reco.Recommender(this, api)
+        val secrets = com.ttroyal.mamusique.auth.SecurePrefs(this, "server")
+        val syncPrefs = getSharedPreferences("sync", MODE_PRIVATE)
+        sync = com.ttroyal.mamusique.reco.Sync(
+            http,
+            object : com.ttroyal.mamusique.reco.Sync.Store {
+                override var token: String?
+                    get() = secrets.getString("token")
+                    set(v) = secrets.putString("token", v)
+                override var cursor: Long
+                    get() = syncPrefs.getLong("cursor", 0)
+                    set(v) { syncPrefs.edit().putLong("cursor", v).apply() }
+            },
+            android.os.Build.MODEL,
+        ) { tokenStore.validAccessToken() }
+        sync.start { tokenStore.tokens.value != null }
         updater = Updater(this, http)
         updater.startAutoCheck()
     }
