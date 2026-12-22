@@ -13,8 +13,12 @@ import org.json.JSONObject
 private const val EXTRA_ARTIST_ID = "artistId"
 private const val EXTRA_ALBUM_ID = "albumId"
 private const val EXTRA_DURATION = "duration"
+private const val EXTRA_AUTO = "auto"
 
-internal fun Track.toMediaItem(): MediaItem =
+/** Titre ajouté par la suite automatique, pas choisi par toi. */
+internal val MediaItem.isAuto get() = mediaMetadata.extras?.getBoolean(EXTRA_AUTO) == true
+
+internal fun Track.toMediaItem(auto: Boolean = false): MediaItem =
     MediaItem.Builder()
         .setMediaId(id)
         .setUri(SbApi.streamUrl(id))
@@ -29,6 +33,7 @@ internal fun Track.toMediaItem(): MediaItem =
                     putString(EXTRA_ARTIST_ID, artistId)
                     putString(EXTRA_ALBUM_ID, albumId)
                     duration?.let { putDouble(EXTRA_DURATION, it) }
+                    if (auto) putBoolean(EXTRA_AUTO, true)
                 })
                 .build(),
         )

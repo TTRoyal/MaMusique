@@ -499,6 +499,9 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     suspend fun relatedArtists(id: String): List<Artist> =
         N.items(call("/artists/${enc(id)}/related-artists"), "artists").map(N::artist)
 
+    suspend fun artistTopTracks(id: String): List<Track> =
+        hydrate(N.items(call("/artists/${enc(id)}/top-tracks"), "tracks").map(N::track)).filter { it.id.isNotEmpty() }
+
     /**
      * Recommandations (`GET /recommendations`, paramètres non documentés). On passe des
      * « graines » façon Spotify ; si l'API refuse, on réessaie sans paramètre.

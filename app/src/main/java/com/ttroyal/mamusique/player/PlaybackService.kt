@@ -57,6 +57,7 @@ class PlaybackService : MediaLibraryService() {
     private var currentLiked = false
     private lateinit var memory: PlaybackMemory
     private var mixer: DjMixer? = null
+    private var smartQueue: SmartQueue? = null
 
     /** Lecteur audio seul, avec les effets DJ dans la chaîne de sortie. */
     @OptIn(UnstableApi::class)
@@ -144,6 +145,8 @@ class PlaybackService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         mixer = DjMixer(this, player, mainFx, auxPlayer, auxFx, BeatAnalyzer(this, dataSource))
+
+        smartQueue = SmartQueue(player, app.reco, scope).also(player::addListener)
 
         // Précharge le début du titre suivant de la file : il démarre instantanément.
         player.preloadConfiguration = ExoPlayer.PreloadConfiguration(10_000_000L)
@@ -422,6 +425,8 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(savePositionTick)
+        smartQueue?.release()
+        smartQueue = null
         mixer?.release()
         mixer = null
         session?.player?.let { if (it.mediaItemCount > 0) saveQueue(it) }

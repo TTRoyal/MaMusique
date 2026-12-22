@@ -4,12 +4,15 @@ pub mod audio;
 pub mod beats;
 pub mod cache;
 pub mod mixer;
+mod smart;
 
 use crate::api::Api;
 use crate::api::models::Track;
+use crate::reco::algo::End;
 use audio::Engine;
 use cache::StreamCache;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -32,6 +35,9 @@ pub struct Queue {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub label: String,
+    /// Titres ajoutés par la suite automatique (pas choisis par toi).
+    #[serde(default)]
+    pub auto: HashSet<String>,
 }
 
 impl Queue {
@@ -40,6 +46,22 @@ impl Queue {
     }
     pub fn up_next(&self) -> Vec<(usize, &Track)> {
         self.order.iter().enumerate().skip(self.pos + 1).filter_map(|(p, i)| self.tracks.get(*i).map(|t| (p, t))).collect()
+    }
+    /// Ajoute une suite automatique. `replace` : à la place de celle qui restait à jouer.
+    fn append_auto(&mut self, tracks: Vec<Track>, replace: bool) {
+        if replace {
+            let (tracks, auto, from) = (&self.tracks, &self.auto, self.pos + 1);
+            let mut at = 0;
+            self.order.retain(|i| {
+                at += 1;
+                at <= from || !tracks.get(*i).is_some_and(|t| auto.contains(&t.id))
+            });
+        }
+        for t in tracks {
+            self.auto.insert(t.id.clone());
+            self.order.push(self.tracks.len());
+            self.tracks.push(t);
+        }
     }
 }
 
@@ -70,6 +92,7 @@ pub struct Player {
     history: Mutex<Vec<Track>>,
     beats: Arc<beats::Beats>,
     mix: Mutex<mixer::MixState>,
+    smart: Mutex<smart::Smart>,
 }
 
 fn shuffled_order(n: usize, first: usize) -> Vec<usize> {
@@ -102,6 +125,7 @@ impl Player {
             history: Mutex::new(crate::store::read_json("history.json").unwrap_or_default()),
             beats: beats::Beats::new(),
             mix: Mutex::new(mixer::MixState::default()),
+            smart: Mutex::new(smart::Smart::default()),
         });
         // Reprend le dernier titre (en pause) là où il en était.
         if let Some(s) = saved {
@@ -143,7 +167,8 @@ impl Player {
     /// devient alors lecture/pause au lieu de relancer la liste.
     pub fn is_source(&self, tracks: &[Track]) -> bool {
         let q = self.queue.lock().unwrap();
-        !tracks.is_empty() && q.tracks.len() == tracks.len() && q.tracks.iter().zip(tracks).all(|(a, b)| a.id == b.id)
+        // Sans compter ce que la suite automatique a ajouté.
+        !tracks.is_empty() && q.tracks.iter().filter(|t| !q.auto.contains(&t.id)).map(|t| &t.id).eq(tracks.iter().map(|t| &t.id))
     }
 
     pub fn volume(&self) -> f32 {
@@ -163,6 +188,7 @@ impl Player {
         if tracks.is_empty() {
             return;
         }
+        self.end_listen(End::Stop);
         let index = index.min(tracks.len() - 1);
         {
             let mut q = self.queue.lock().unwrap();
@@ -170,6 +196,7 @@ impl Player {
             q.order = if q.shuffle { shuffled_order(n, index) } else { (0..n).collect() };
             q.pos = if q.shuffle { 0 } else { index };
             q.tracks = tracks;
+            q.auto.clear();
             q.label = label.to_string();
         }
         self.load_current(0.0, true);
@@ -206,6 +233,7 @@ impl Player {
     }
 
     pub fn jump_to(self: &Arc<Self>, order_pos: usize) {
+        self.end_listen(End::Stop);
         {
             let mut q = self.queue.lock().unwrap();
             if order_pos >= q.order.len() {
@@ -254,6 +282,7 @@ impl Player {
             self.engine.seek(0.0);
             return;
         }
+        self.end_listen(End::Stop);
         {
             let mut q = self.queue.lock().unwrap();
             if q.pos == 0 {
@@ -267,6 +296,7 @@ impl Player {
     }
 
     fn advance(self: &Arc<Self>, manual: bool) {
+        self.end_listen(if manual { End::Skip } else { End::Done });
         {
             let mut q = self.queue.lock().unwrap();
             if q.order.is_empty() {
@@ -395,6 +425,7 @@ impl Player {
                 }
             }
         }
+        self.smart_step();
         self.save(false);
     }
 
@@ -411,6 +442,7 @@ impl Player {
     }
 
     pub fn shutdown(&self) {
+        self.end_listen(End::Stop);
         self.save(true);
         self.engine.set_playing(false);
     }

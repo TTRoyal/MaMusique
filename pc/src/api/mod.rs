@@ -669,6 +669,11 @@ impl Api {
         Ok(n::items(&self.get(&format!("/artists/{}/related-artists", enc(id)))?, &["artists"]).iter().map(n::artist).collect())
     }
 
+    pub fn artist_top_tracks(&self, id: &str) -> R<Vec<Track>> {
+        let l = n::items(&self.get(&format!("/artists/{}/top-tracks", enc(id)))?, &["tracks"]).iter().map(n::track).collect();
+        Ok(self.hydrate(l).into_iter().filter(|t| !t.id.is_empty()).collect())
+    }
+
     pub fn recommendations(&self, seed_tracks: &[String], seed_artists: &[String], limit: u32) -> Vec<Track> {
         let mut params = vec![];
         if !seed_tracks.is_empty() {

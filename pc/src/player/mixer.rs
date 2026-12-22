@@ -9,6 +9,7 @@ use super::audio::FxSet;
 use super::beats::BeatGrid;
 use super::{Player, Repeat, Status};
 use crate::api::models::Track;
+use crate::reco::algo::End;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -291,6 +292,7 @@ impl Player {
         }
         self.engine.set_fx(FxSet { rate, ..FxSet::NEUTRAL }, None);
         self.load_gen.fetch_add(1, Ordering::SeqCst);
+        self.end_listen(End::Done);
         {
             let mut q = self.queue.lock().unwrap();
             if p.next_pos < q.order.len() {

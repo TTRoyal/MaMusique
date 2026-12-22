@@ -22,6 +22,8 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var api: SbApi
         private set
+    lateinit var reco: com.ttroyal.mamusique.reco.Recommender
+        private set
     lateinit var updater: Updater
         private set
 
@@ -35,10 +37,12 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         com.ttroyal.mamusique.api.HiddenPlaylists.init(this)
         com.ttroyal.mamusique.api.LocalFollows.init(this)
         com.ttroyal.mamusique.api.Dislikes.init(this)
+        com.ttroyal.mamusique.reco.EventLog.init(this)
         tokenStore = TokenStore(this, http)
         auth = AuthManager(this, tokenStore, http)
         auth.requireCurrentScopes()
         api = SbApi(http, tokenStore)
+        reco = com.ttroyal.mamusique.reco.Recommender(this, api)
         updater = Updater(this, http)
         updater.startAutoCheck()
     }

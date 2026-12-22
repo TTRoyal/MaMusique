@@ -8,6 +8,7 @@ mod images;
 mod installer;
 mod login_window;
 mod player;
+mod reco;
 mod tray;
 mod store;
 mod ui;

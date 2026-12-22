@@ -302,6 +302,7 @@ impl App {
     pub fn toggle_dislike(&mut self, t: &Track) {
         let on = !self.is_disliked(&t.id);
         crate::api::set_disliked(&t.id, on);
+        crate::reco::log::dislike(t, on);
         if on {
             if self.is_liked(&t.id) {
                 self.toggle_like(t);
@@ -580,6 +581,8 @@ impl App {
     pub fn logout(&mut self) {
         self.player.shutdown();
         self.api.auth.logout();
+        crate::reco::forget_account();
+        self.mix = None;
         self.logged_in = false;
         self.home = None;
         self.albums.clear();

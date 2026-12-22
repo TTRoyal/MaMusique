@@ -22,7 +22,9 @@ object Dislikes {
 
     fun contains(id: String) = id in _ids.value
 
-    fun set(id: String, disliked: Boolean) {
+    fun set(track: Track, disliked: Boolean) {
+        val id = track.id
+        com.ttroyal.mamusique.reco.EventLog.dislike(track, disliked)
         val next = if (disliked) _ids.value + id else _ids.value - id
         _ids.value = next
         if (::prefs.isInitialized) prefs.edit().putStringSet("ids", next).apply()
