@@ -61,11 +61,14 @@ termine les soirées en cours. La recherche est faite par l'app de l'hôte.
 | | `POST /party/{code}/guest` | `{guest, control?, blocked?}` : droits d'un invité, le retirer (`blocked`) ou le reprendre |
 | | `DELETE /party/{code}` | termine la soirée |
 | Invité | `GET /p/{code}` | la page |
+| | `GET /party/{code}` | avant d'entrer : `{host, track}` |
 | | `GET /party/{code}/state?guest=…&name=…&rev=N` | attend jusqu'à 25 s un état plus récent que `N` |
 | | `POST /party/{code}/cmd` | `{guest, name, action, q, id}` → la réponse de l'hôte |
 
 - État : `{host, playing, position, control, track, queue}`, avec `{id, title, artist, duration, cover, by}`
-  pour chaque titre, en secondes. `control: false` réserve la lecture à l'hôte.
+  pour chaque titre, en secondes. `control: false` réserve la lecture à l'hôte ; `join_control: false` la
+  refuse seulement aux nouveaux invités, que l'hôte règle ensuite un par un. Un titre envoyé avec `guest`
+  (l'identifiant de l'invité) arrive chez chacun avec `mine` à la place.
 - `people` : `{id, name, control, blocked}` par invité. Un invité retiré reçoit `403` avec `removed: true`.
   L'identifiant vient de son navigateur : en effaçant ses données, il peut revenir.
 - `action` : `play`, `pause`, `next`, `previous`, `search` (avec `q`, → `{tracks}`) ou `add` (avec `id`).

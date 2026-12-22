@@ -64,9 +64,14 @@ impl Queue {
         }
         let i = self.order.remove(from);
         self.order.insert(to.clamp(first, self.order.len()), i);
-        // Choisi par l'hôte : il garde sa place devant les prochains ajouts et la suite automatique.
-        self.auto.remove(id);
-        self.placed.insert(id.to_string());
+        // Choisi par l'hôte : il garde sa place devant les prochains ajouts et la suite automatique,
+        // sauf une suggestion seulement changée de place parmi les autres.
+        let at = to.clamp(first, self.order.len() - 1);
+        let after_auto = at > first && self.tracks.get(self.order[at - 1]).is_some_and(|t| self.auto.contains(&t.id));
+        if !(after_auto && self.auto.contains(id)) {
+            self.auto.remove(id);
+            self.placed.insert(id.to_string());
+        }
         true
     }
 

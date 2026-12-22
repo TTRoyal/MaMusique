@@ -8,7 +8,7 @@ use crate::{auth::User, Shared};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -165,7 +165,7 @@ pub fn router() -> Router<Shared> {
     let parties = Parties::default();
     let open = Router::new()
         .route("/p/{code}", get(page))
-        .route("/party/{code}", delete(end))
+        .route("/party/{code}", get(peek).delete(end))
         .route("/party/{code}/state", get(guest_state).post(host_state))
         .route("/party/{code}/commands", get(host_commands))
         .route("/party/{code}/reply", post(host_reply))
@@ -331,8 +331,10 @@ fn seen<'a>(p: &'a mut Party, id: &str, name: &str) -> Result<&'a mut Guest, Res
         if p.guests.len() >= MAX_GUESTS {
             return Err(full());
         }
+        // Droit donné par l'hôte aux nouveaux invités ; il règle ensuite chacun d'eux.
+        let control = p.state["join_control"] != json!(false);
         let rank = p.guests.values().map(|g| g.rank + 1).max().unwrap_or(0);
-        p.guests.insert(id.to_string(), Guest { seen: Instant::now(), bucket: Bucket::new(8.0), name: name.clone(), rank, control: true, blocked: false });
+        p.guests.insert(id.to_string(), Guest { seen: Instant::now(), bucket: Bucket::new(8.0), name: name.clone(), rank, control, blocked: false });
     }
     if p.guests.get(id).is_some_and(|g| g.blocked) {
         return Err((StatusCode::FORBIDDEN, Json(json!({ "error": "L'hôte t'a retiré de la soirée.", "removed": true }))).into_response());
@@ -344,6 +346,31 @@ fn seen<'a>(p: &'a mut Party, id: &str, name: &str) -> Result<&'a mut Guest, Res
     g.seen = Instant::now();
     g.name = name;
     Ok(g)
+}
+
+/// Les titres portent l'identifiant de l'invité qui les a choisis (`guest`) : chacun ne voit que
+/// `mine` sur les siens, jamais l'identifiant des autres.
+fn mark_own(state: &mut Value, guest: &str) {
+    let mark = |t: &mut Value| {
+        if let Some(owner) = t.as_object_mut().and_then(|t| t.remove("guest")) {
+            t["mine"] = json!(owner == guest);
+        }
+    };
+    if let Some(t) = state.get_mut("track") {
+        mark(t);
+    }
+    if let Some(q) = state.get_mut("queue").and_then(Value::as_array_mut) {
+        q.iter_mut().for_each(mark);
+    }
+}
+
+/// Ce que voit un invité avant de donner son prénom : chez qui il arrive et ce qui joue.
+async fn peek(State(ps): State<Parties>, Path(code): Path<String>) -> Response {
+    let m = ps.lock();
+    let Some(p) = m.get(&code) else { return ended() };
+    let t = &p.state["track"];
+    let track = if t.is_object() { json!({ "title": t["title"], "artist": t["artist"], "cover": t["cover"] }) } else { Value::Null };
+    Json(json!({ "host": p.state["host"], "track": track })).into_response()
 }
 
 async fn guest_state(State(ps): State<Parties>, Path(code): Path<String>, Query(q): Query<GuestPoll>) -> Response {
@@ -363,6 +390,7 @@ async fn guest_state(State(ps): State<Parties>, Path(code): Path<String>, Query(
             let rev = *rx.borrow();
             if rev != q.rev || tokio::time::Instant::now() >= deadline {
                 let mut state = p.state.clone();
+                mark_own(&mut state, &q.guest);
                 if !control {
                     state["control"] = json!(false);
                 }

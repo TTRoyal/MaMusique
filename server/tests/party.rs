@@ -179,3 +179,29 @@ async fn hote_gere_les_invites() {
     assert_eq!(p.host(Method::POST, "/guest", json!({ "guest": "inconnu1", "blocked": true })).await.0, 404);
     assert_eq!(p.call(Method::POST, &format!("/party/{}/guest", p.code), "faux", json!({ "guest": "invite02", "blocked": true })).await.0, 401);
 }
+
+#[tokio::test]
+async fn droits_des_nouveaux_et_titres_a_soi() {
+    let p = Party::start().await;
+    let _host = p.answer(json!({ "ok": true }));
+    assert_eq!(p.guest("invite01", "pause", json!({})).await.0, 200);
+    let title = |guest: &str| json!({ "id": "t1", "title": "Néon", "artist": "Lomepal", "by": "Léa", "guest": guest });
+    let state = json!({ "host": "Mathéo", "control": true, "join_control": false, "track": title("invite01"), "queue": [title("invite02"), { "id": "t2" }] });
+    p.host(Method::POST, "/state", state).await;
+
+    // Le réglage ne vaut que pour ceux qui arrivent ; l'hôte peut donner la main à l'un d'eux.
+    assert_eq!(p.guest("invite01", "pause", json!({})).await.0, 200);
+    assert_eq!(p.guest("invite02", "pause", json!({})).await.0, 403);
+    p.host(Method::POST, "/guest", json!({ "guest": "invite02", "control": true })).await;
+    assert_eq!(p.guest("invite02", "pause", json!({})).await.0, 200);
+
+    // Chacun reconnaît ses titres, sans voir l'identifiant des autres.
+    let s = p.call(Method::GET, &format!("/party/{}/state?guest=invite02&name=L%C3%A9a&rev=0", p.code), "", json!({})).await.1;
+    assert_eq!((&s["state"]["track"]["mine"], &s["state"]["queue"][0]["mine"]), (&json!(false), &json!(true)));
+    assert!(!s.to_string().contains("invite0"), "{s}");
+
+    // Avant d'entrer : chez qui, et ce qui joue.
+    let (status, peek) = p.call(Method::GET, &format!("/party/{}", p.code), "", json!({})).await;
+    assert_eq!((status, peek), (200, json!({ "host": "Mathéo", "track": { "title": "Néon", "artist": "Lomepal", "cover": null } })));
+    assert_eq!(p.call(Method::GET, "/party/inconnu", "", json!({})).await.0, 410);
+}

@@ -61,8 +61,10 @@ struct Inner {
     people: Vec<Person>,
     /// Recherche de suggestions en cours (bouton « Remplir »).
     filling: bool,
-    /// Les invités peuvent mettre en pause et changer de titre (sinon : ajouts seulement).
+    /// Les nouveaux invités peuvent mettre en pause et changer de titre (sinon : ajouts seulement).
+    /// Le serveur applique ensuite le droit de chacun.
     control: bool,
+    since: Instant,
     /// Pas de nouvelles du serveur depuis la dernière requête.
     offline: bool,
     error: Option<String>,
@@ -83,6 +85,8 @@ pub struct Party {
 pub struct View {
     pub phase: Phase,
     pub url: String,
+    pub host: String,
+    pub since: Instant,
     pub guests: u64,
     pub people: Vec<Person>,
     pub filling: bool,
@@ -116,6 +120,7 @@ impl Party {
                 people: vec![],
                 filling: false,
                 control,
+                since: Instant::now(),
                 offline: false,
                 error: None,
                 found: HashMap::new(),
@@ -133,7 +138,13 @@ impl Party {
         let current = self.player.current().map(|t| t.id);
         let waiting = |p: &Person| i.added.iter().filter(|(id, (guest, _))| *guest == p.id && Some(*id) != current.as_ref()).count();
         let people = i.people.iter().map(|p| Person { waiting: waiting(p), ..p.clone() }).collect();
-        View { phase: i.phase.clone(), url: i.url.clone(), guests: i.guests, people, filling: i.filling, control: i.control, offline: i.offline, error: i.error.clone() }
+        View { phase: i.phase.clone(), url: i.url.clone(), host: i.host.clone(), since: i.since, guests: i.guests, people, filling: i.filling, control: i.control, offline: i.offline, error: i.error.clone() }
+    }
+
+    /// Nombre d'invités pendant une soirée.
+    pub fn badge(&self) -> Option<u64> {
+        let i = self.lock();
+        (i.phase == Phase::On).then_some(i.guests)
     }
 
     pub fn set_control(&self, on: bool) {
@@ -176,6 +187,7 @@ impl Party {
                         let mut i = me.lock();
                         i.session = Some(s.clone());
                         i.url = url;
+                        i.since = Instant::now();
                         i.phase = Phase::On;
                     }
                     let (a, sa) = (me.clone(), s.clone());
@@ -256,9 +268,9 @@ impl Party {
 
     /* ---------- L'hôte gère ses invités et la file ---------- */
 
-    /// Qui a ajouté les titres de la file : id du titre → prénom.
-    pub fn added_by(&self) -> HashMap<String, String> {
-        self.lock().added.iter().map(|(id, (_, name))| (id.clone(), name.clone())).collect()
+    /// Qui a choisi les titres de la file : id du titre → (invité, prénom).
+    pub fn added_by(&self) -> HashMap<String, (String, String)> {
+        self.lock().added.clone()
     }
 
     /// Change les droits d'un invité, le retire de la soirée (avec ses titres en attente) ou le reprend.
@@ -355,13 +367,14 @@ impl Party {
         i.added.retain(|id, _| alive.contains(id.as_str()));
         let line = |t: &Track| {
             let mut v = track_json(t);
-            if let Some((_, name)) = i.added.get(&t.id) {
+            if let Some((guest, name)) = i.added.get(&t.id) {
                 v["by"] = json!(name);
+                v["guest"] = json!(guest);
             }
             v
         };
         json!({
-            "host": i.host, "control": i.control, "playing": playing,
+            "host": i.host, "control": true, "join_control": i.control, "playing": playing,
             "track": track.as_ref().map(line),
             "queue": next.iter().take(30).map(line).collect::<Vec<_>>(),
         })
@@ -455,9 +468,6 @@ impl Party {
         if action == "add" {
             return self.add(&s("id"), s("guest"), s("name"));
         }
-        if !self.lock().control {
-            return Err("L'hôte garde la main sur la lecture.".into());
-        }
         match action.as_str() {
             "play" if !self.player.is_playing() => self.player.toggle(),
             "pause" if self.player.is_playing() => self.player.toggle(),
@@ -501,8 +511,8 @@ impl Party {
         let ahead = self.player.add_from_guest(track, &guests);
         Ok(json!({ "message": match ahead {
             0 => "C'est parti !".to_string(),
-            1 => "Ajouté : c'est le prochain titre".to_string(),
-            n => format!("Ajouté : il passe dans {n} titres"),
+            1 => "Ajouté, c'est le prochain titre".to_string(),
+            n => format!("Ajouté, passe dans {n} titres"),
         } }))
     }
 }
