@@ -127,7 +127,7 @@ impl Api {
     fn album_by_id(&self, id: &str) -> R<AlbumPage> {
         let e = enc(id);
         let (a, t) = std::thread::scope(|s| {
-            let t = s.spawn(|| self.get(&format!("/albums/{e}/tracks")).ok());
+            let t = s.spawn(|| self.all_pages(&format!("/albums/{e}/tracks"), &["tracks"], None).ok().map(Value::Array));
             (self.get(&format!("/albums/{e}")), t.join().ok().flatten())
         });
         let a = a?;
@@ -210,8 +210,75 @@ impl Api {
         Ok(n::user(&self.get("/me")?))
     }
 
+    /// Toutes les pages d'une liste (SB'Music renvoie 20 éléments par défaut).
+    /// Suit `next` quand il est donné, sinon avance l'offset du nombre reçu (l'API peut plafonner
+    /// `limit`) ; s'arrête sur `total`, une page vide ou une page sans rien de nouveau.
+    /// `first` : première page déjà reçue (ex. titres inclus dans /playlists/:id).
+    fn all_pages(&self, path: &str, keys: &[&str], first: Option<Value>) -> R<Vec<Value>> {
+        let sep = if path.contains('?') { '&' } else { '?' };
+        let mut with_limit = true;
+        let first = match first {
+            Some(v) => v,
+            None => match self.get(&format!("{path}{sep}limit=50")) {
+                Ok(v) => v,
+                Err(e) if matches!(e.status, 400 | 422) => {
+                    with_limit = false;
+                    self.get(path)?
+                }
+                Err(e) => return Err(e),
+            },
+        };
+        let key_of = |v: &Value| -> String {
+            let inner = ["track", "album", "artist", "playlist"].iter().find_map(|k| v.get(*k).filter(|x| x.is_object())).unwrap_or(v);
+            match inner.get("id") {
+                Some(Value::String(s)) => s.clone(),
+                Some(x) => x.to_string(),
+                None => v.to_string(),
+            }
+        };
+        // (total, lien suivant, « next » présent mais vide = dernière page)
+        let meta = |v: &Value| -> (Option<usize>, Option<String>, bool) {
+            let holder = keys.iter().find_map(|k| v.get(*k).filter(|x| x.is_object())).unwrap_or(v);
+            let total = holder.get("total").or_else(|| v.get("total")).and_then(|t| t.as_u64()).map(|t| t as usize);
+            let raw = holder.get("next").or_else(|| v.get("next"));
+            let next = raw.and_then(|t| t.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+            let last = raw.is_some() && next.is_none();
+            (total, next, last)
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut all: Vec<Value> = Vec::new();
+        let mut page = first;
+        for _ in 0..200 {
+            let items = n::items(&page, keys);
+            let got = items.len();
+            let mut fresh = 0;
+            for it in items {
+                if seen.insert(key_of(&it)) {
+                    all.push(it);
+                    fresh += 1;
+                }
+            }
+            let (total, next, last) = meta(&page);
+            // Sans total ni lien, une page de moins de 20 éléments est la dernière (même règle qu'Android).
+            let short = total.is_none() && next.is_none() && got < 20;
+            if got == 0 || fresh == 0 || last || short || total.is_some_and(|t| all.len() >= t) {
+                break;
+            }
+            let url = match next {
+                Some(n) => n.strip_prefix(config::API_BASE).map(str::to_string).unwrap_or(n),
+                None if with_limit => format!("{path}{sep}limit=50&offset={}", all.len()),
+                None => format!("{path}{sep}offset={}", all.len()),
+            };
+            page = match self.get(&url) {
+                Ok(v) => v,
+                Err(_) => break, // on garde ce qu'on a déjà
+            };
+        }
+        Ok(all)
+    }
+
     pub fn liked_tracks(&self) -> R<Vec<Track>> {
-        Ok(self.hydrate(n::items(&self.get("/me/tracks")?, &["tracks"]).iter().map(n::track).collect()))
+        Ok(self.hydrate(self.all_pages("/me/tracks", &["tracks"], None)?.iter().map(n::track).collect()))
     }
 
     /// Complète les titres qui n'ont qu'un id (GET /tracks?ids=, puis /tracks/:id).
@@ -307,7 +374,7 @@ impl Api {
     }
 
     pub fn saved_albums(&self) -> R<Vec<Album>> {
-        Ok(n::items(&self.get("/me/albums")?, &["albums"]).iter().map(|v| n::album(v.get("album").unwrap_or(v))).collect())
+        Ok(self.all_pages("/me/albums", &["albums"], None)?.iter().map(|v| n::album(v.get("album").unwrap_or(v))).collect())
     }
 
     pub fn set_album_saved(&self, id: &str, save: bool) -> R<()> {
@@ -325,8 +392,8 @@ impl Api {
     /// Artistes suivis : ceux de SB'Music, plus ceux suivis par leur nom (gardés dans l'app).
     pub fn followed_artists(&self) -> R<Vec<Artist>> {
         let mut list = followed_names();
-        match self.get("/me/following?type=artist") {
-            Ok(v) => list.extend(n::items(&v, &["artists"]).iter().map(|v| n::artist(v.get("artist").unwrap_or(v)))),
+        match self.all_pages("/me/following?type=artist", &["artists"], None) {
+            Ok(v) => list.extend(v.iter().map(|v| n::artist(v.get("artist").unwrap_or(v)))),
             Err(e) if list.is_empty() => return Err(e),
             Err(_) => {}
         }
@@ -370,28 +437,8 @@ impl Api {
     /// Toutes les playlists, page par page (50 à la fois) ; repli sans paramètres si refusé.
     pub fn my_playlists(&self) -> R<Vec<Playlist>> {
         let hidden = hidden_playlists();
-        let mut all: Vec<Playlist> = Vec::new();
-        let mut offset = 0;
-        loop {
-            let page = match self.get(&format!("/me/playlists?limit=50&offset={offset}")) {
-                Ok(v) => n::items(&v, &["playlists"]).iter().map(n::playlist).collect::<Vec<_>>(),
-                Err(e) if offset == 0 && matches!(e.status, 400 | 422) => {
-                    all = n::items(&self.get("/me/playlists")?, &["playlists"]).iter().map(n::playlist).collect();
-                    break;
-                }
-                Err(e) if offset == 0 => return Err(e),
-                Err(_) => break,
-            };
-            let count = page.len();
-            let before = all.len();
-            all.extend(page);
-            dedup_by(&mut all, |p| p.id.clone());
-            // Page incomplète, ou l'API ignore l'offset (rien de nouveau) : fini.
-            if count < 50 || all.len() == before || offset >= 2000 {
-                break;
-            }
-            offset += 50;
-        }
+        let mut all: Vec<Playlist> = self.all_pages("/me/playlists", &["playlists"], None)?.iter().map(n::playlist).collect();
+        dedup_by(&mut all, |p| p.id.clone());
         all.retain(|p| !hidden.contains(&p.id));
         Ok(all)
     }
@@ -536,6 +583,17 @@ impl Api {
         let mut list = p.get("tracks").map(|t| n::items(t, &["tracks"])).unwrap_or_default();
         if list.is_empty() {
             list = n::items(&res, &["tracks"]);
+        }
+        // Les titres inclus ne sont qu'une première page : on demande la suite à /playlists/:id/tracks.
+        let embedded_total = p.get("tracks").and_then(|t| t.get("total")).or_else(|| p.get("total_tracks")).or_else(|| p.get("track_count")).and_then(|t| t.as_u64());
+        if list.len() >= 20 && embedded_total.is_none_or(|t| (t as usize) > list.len()) {
+            let path = format!("/playlists/{}/tracks", enc(id));
+            let first = serde_json::json!({ "tracks": list.clone(), "total": embedded_total });
+            if let Ok(more) = self.all_pages(&path, &["tracks"], Some(first)) {
+                if more.len() > list.len() {
+                    list = more;
+                }
+            }
         }
         let mut pl = n::playlist(p);
         if pl.id.is_empty() {
