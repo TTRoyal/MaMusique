@@ -4,6 +4,7 @@
 
 mod auth;
 mod error;
+mod party;
 mod sync;
 
 use axum::{
@@ -60,6 +61,7 @@ pub async fn router(cfg: Config) -> Result<Router, BoxError> {
         .route("/health", get(health))
         .route("/v1/session", post(auth::login).delete(auth::logout))
         .route("/v1/sync", post(sync::sync))
+        .merge(party::router())
         .with_state(app))
 }
 

@@ -46,6 +46,28 @@ forme `{"error": "…"}`.
 - `rejected` : événements invalides de l'envoi, à ne plus renvoyer.
 - `401` : appareil déconnecté, refaire `POST /v1/session`.
 
+## Mode party
+
+L'hôte ouvre une soirée depuis une app et affiche un QR code ; ses invités pilotent sa musique depuis
+une page web, sans compte. Le serveur ne fait que relayer, en mémoire (`src/party.rs`) : un redémarrage
+termine les soirées en cours. La recherche est faite par l'app de l'hôte.
+
+| Qui | Route | Rôle |
+| --- | --- | --- |
+| Appareil connecté | `POST /party` | → `{code, token, path}` ; `path` est la page à mettre dans le QR code |
+| Hôte (`Bearer <token>` de la soirée) | `POST /party/{code}/state` | publie l'état du lecteur, à chaque changement et toutes les 20 s |
+| | `GET /party/{code}/commands?after=N` | attend jusqu'à 25 s les commandes après le n° `N` → `{commands, guests}` |
+| | `POST /party/{code}/reply` | `{seq, result}` ; `result.error` est montré à l'invité |
+| | `DELETE /party/{code}` | termine la soirée |
+| Invité | `GET /p/{code}` | la page |
+| | `GET /party/{code}/state?guest=…&rev=N` | attend jusqu'à 25 s un état plus récent que `N` |
+| | `POST /party/{code}/cmd` | `{guest, name, action, q, id}` → la réponse de l'hôte |
+
+- État : `{host, playing, position, control, track, queue}`, avec `{id, title, artist, duration, cover, by}`
+  pour chaque titre, en secondes. `control: false` réserve la lecture à l'hôte.
+- `action` : `play`, `pause`, `next`, `previous`, `search` (avec `q`, → `{tracks}`) ou `add` (avec `id`).
+- `410` : soirée terminée, par l'hôte, après 10 min sans lui ou après 12 h.
+
 `GET /health` répond `ok` si la base répond.
 
 ## Développement
