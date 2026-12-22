@@ -45,7 +45,6 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Waves
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -358,17 +357,19 @@ private fun ColorSliders(color: Int, onPick: (Int) -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Curseur posé sur un dégradé qui montre ce qu'on obtient à chaque endroit. */
 @Composable
 private fun RampSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, colors: List<Color>, onChange: (Float) -> Unit) {
-    Slider(
-        value = value.coerceIn(range),
-        onValueChange = onChange,
-        valueRange = range,
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
-        thumb = { Box(Modifier.size(24.dp).clip(CircleShape).background(Color.White)) },
-        track = { Box(Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).background(Brush.horizontalGradient(colors))) },
-    )
+    Box(contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).background(Brush.horizontalGradient(colors)))
+        Slider(
+            value = value.coerceIn(range),
+            onValueChange = onChange,
+            valueRange = range,
+            modifier = Modifier.semantics { contentDescription = label },
+            colors = SliderDefaults.colors(thumbColor = AppColors.Text, activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent),
+        )
+    }
 }
 
 @Composable
