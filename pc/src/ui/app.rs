@@ -54,6 +54,8 @@ pub struct App {
     pub devices: Arc<Devices>,
     pub devices_open: bool,
     pub party_open: bool,
+    /// Titre de la file en train d'être déplacé : sa position et son id.
+    pub queue_drag: Option<(usize, String)>,
     /// QR code affiché, avec le lien qu'il contient.
     pub party_qr: Option<(String, egui::TextureHandle)>,
 
@@ -127,6 +129,7 @@ impl App {
             devices,
             devices_open: false,
             party_open: false,
+            queue_drag: None,
             party_qr: None,
             api,
             player,

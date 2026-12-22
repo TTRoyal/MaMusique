@@ -137,7 +137,7 @@ impl Player {
         }
     }
 
-    fn cancel_mix(&self) {
+    pub(super) fn cancel_mix(&self) {
         self.engine.aux_cancel();
         self.engine.set_rate(1.0);
         self.mix_reset();

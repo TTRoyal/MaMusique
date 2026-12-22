@@ -19,7 +19,7 @@ fn cover(app: &App, ui: &Ui, rect: Rect, t: &Track, radius: f32) {
 }
 
 /// Petit bouton pilule d'une ligne.
-fn small_pill(ui: &mut Ui, text: &str, primary: bool) -> egui::Response {
+pub fn small_pill(ui: &mut Ui, text: &str, primary: bool) -> egui::Response {
     let (bg, fg) = if primary { (ACCENT, ON_ACCENT) } else { (SURFACE2, TEXT) };
     let g = galley(ui, text, bold(13.0), fg, 160.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 28.0, 36.0), Sense::click());

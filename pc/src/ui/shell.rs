@@ -364,8 +364,14 @@ impl App {
                 self.remote_panel(ui, &d, &s);
                 return;
             }
+            let party = crate::party::active();
             let Some(cur) = self.player.current() else {
-                center_message(ui, "Rien en lecture pour l'instant.", None);
+                if party {
+                    center_message(ui, "La file est vide : ajoute des titres, ou laisse tes invités choisir.", None);
+                    ui.vertical_centered(|ui| self.fill_button(ui));
+                } else {
+                    center_message(ui, "Rien en lecture pour l'instant.", None);
+                }
                 return;
             };
             let w = ui.available_width();
@@ -405,49 +411,19 @@ impl App {
                 let w = ui.available_width();
                 let (r, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
                 text_at(ui, r.min, "File d'attente", bold(14.0), TEXT, w - 80.0);
-                let n = format!("{} titres", up_next.len());
+                let n = format!("{} titre{}", up_next.len(), if up_next.len() > 1 { "s" } else { "" });
                 let g = galley(ui, &n, regular(12.0), MUTED, 80.0);
                 ui.painter().galley(pos2(r.right() - g.size().x, r.top() + 2.0), g, MUTED);
             });
             if !label_src.is_empty() {
                 label(ui, &format!("Depuis {label_src}"), regular(12.0), MUTED);
             }
+            if party {
+                ui.add_space(4.0);
+                self.fill_button(ui);
+            }
             ui.add_space(4.0);
-            let mut jump = None;
-            let mut remove = None;
-            egui::ScrollArea::vertical().id_salt("queue").auto_shrink([false, false]).show(ui, |ui| {
-                for (pos, t) in up_next.iter().take(200) {
-                    let (r, resp) = hover_row(ui, 52.0, 12, false);
-                    let art = Rect::from_min_size(pos2(r.left() + 6.0, r.top() + 6.0), Vec2s::sq(40.0));
-                    artwork_at(ui, &self.images, art, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 8.0, false, ph::MUSIC_NOTES);
-                    let tw = r.width() - 104.0;
-                    text_at(ui, pos2(art.right() + 10.0, r.top() + 8.0), &t.title, bold(13.0), TEXT, tw);
-                    text_at(ui, pos2(art.right() + 10.0, r.top() + 27.0), &t.artist, regular(12.0), MUTED, tw);
-                    if let Some(d) = t.duration {
-                        let g = galley(ui, &format_secs(d), regular(12.0), MUTED, 60.0);
-                        ui.painter().galley(pos2(r.right() - 8.0 - g.size().x, r.center().y - g.size().y / 2.0), g, MUTED);
-                    }
-                    if resp.clicked() {
-                        jump = Some(*pos);
-                    }
-                    resp.context_menu(|ui| {
-                        if ui.button("Lire maintenant").clicked() {
-                            jump = Some(*pos);
-                            ui.close();
-                        }
-                        if ui.button("Retirer de la file").clicked() {
-                            remove = Some(*pos);
-                            ui.close();
-                        }
-                    });
-                }
-            });
-            if let Some(p) = jump {
-                self.player.jump_to(p);
-            }
-            if let Some(p) = remove {
-                self.player.remove_from_queue(p);
-            }
+            self.queue_list(ui, &up_next);
         });
     }
 

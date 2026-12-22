@@ -4,6 +4,7 @@ pub mod audio;
 pub mod beats;
 pub mod cache;
 pub mod mixer;
+mod party_queue;
 mod smart;
 
 use crate::api::Api;
@@ -38,6 +39,9 @@ pub struct Queue {
     /// Titres ajoutés par la suite automatique (pas choisis par toi).
     #[serde(default)]
     pub auto: HashSet<String>,
+    /// Titres déplacés par toi : les ajouts des invités ne passent pas devant.
+    #[serde(default)]
+    pub placed: HashSet<String>,
 }
 
 impl Queue {
@@ -51,26 +55,6 @@ impl Queue {
     pub fn before_auto(&self) -> usize {
         let n = self.order.len();
         (self.pos + 1..n).find(|p| self.tracks.get(self.order[*p]).is_some_and(|t| self.auto.contains(&t.id))).unwrap_or(n)
-    }
-    /// Place `t` après le titre en cours et les titres d'invités qui le suivent ; s'il était déjà
-    /// à venir plus loin, il avance. `committed` : le titre suivant est déjà engagé dans une
-    /// transition, on ne passe pas devant. Renvoie sa place à venir (1 = le prochain).
-    fn insert_guest(&mut self, t: Track, guests: &HashSet<String>, committed: bool) -> usize {
-        let skip = usize::from(committed && self.pos + 1 < self.order.len());
-        let from = self.pos + 1 + skip;
-        if skip == 1 && self.tracks[self.order[self.pos + 1]].id == t.id {
-            return 1;
-        }
-        let (tracks, mut n) = (&self.tracks, 0);
-        self.order.retain(|i| {
-            n += 1;
-            n <= from || tracks.get(*i).is_none_or(|x| x.id != t.id)
-        });
-        let ahead = self.order[from..].iter().take_while(|i| self.tracks.get(**i).is_some_and(|x| guests.contains(&x.id))).count();
-        self.auto.remove(&t.id);
-        self.order.insert(from + ahead, self.tracks.len());
-        self.tracks.push(t);
-        skip + ahead + 1
     }
     /// Ajoute une suite automatique. `replace` : à la place de celle qui restait à jouer.
     fn append_auto(&mut self, tracks: Vec<Track>, replace: bool) {
@@ -155,8 +139,10 @@ impl Player {
             mix: Mutex::new(mixer::MixState::default()),
             smart: Mutex::new(smart::Smart::default()),
         });
+        // Soirée interrompue par la fermeture de l'app : on rend la file d'avant.
+        let aside = party_queue::take_aside().map(|a| Saved { queue: a.queue, position: a.position, volume });
         // Reprend le dernier titre (en pause) là où il en était.
-        if let Some(s) = saved {
+        if let Some(s) = aside.or(saved) {
             if s.queue.current().is_some() {
                 *p.queue.lock().unwrap() = s.queue;
                 p.load_current(s.position, resume_playing);
@@ -230,6 +216,7 @@ impl Player {
             q.pos = if q.shuffle { 0 } else { index };
             q.tracks = tracks;
             q.auto.clear();
+            q.placed.clear();
             q.label = label.to_string();
         }
         self.load_current(0.0, true);
@@ -241,7 +228,7 @@ impl Player {
         {
             let mut q = self.queue.lock().unwrap();
             let n = tracks.len();
-            *q = Queue { tracks, order: (0..n).collect(), pos: index.min(n.saturating_sub(1)), shuffle, repeat, label: String::new(), auto };
+            *q = Queue { tracks, order: (0..n).collect(), pos: index.min(n.saturating_sub(1)), shuffle, repeat, label: String::new(), auto, ..Default::default() };
         }
         self.load_current(position, true);
     }
@@ -277,11 +264,10 @@ impl Player {
         self.save(true);
     }
 
-    /// Titre ajouté par un invité (mode party) : passe avant la suite de ta file, mais après les
-    /// titres déjà ajoutés par les invités (`guests`). Renvoie sa place, 0 = joué tout de suite.
+    /// Titre ajouté par un invité (mode party), après ceux des autres invités (`guests`). Renvoie sa place, 0 = joué tout de suite.
     pub fn add_from_guest(self: &Arc<Self>, t: Track, guests: &HashSet<String>) -> usize {
-        // Plus rien ne joue parce que la file est finie : le titre démarre tout de suite.
-        let ended = !self.engine.is_playing() && self.engine.decoded().1 && self.position() >= self.duration() - 0.05;
+        // File finie : le titre démarre tout de suite.
+        let ended = self.ended();
         let committed = self.next_committed();
         let mut q = self.queue.lock().unwrap();
         if q.current().is_none() {
@@ -311,13 +297,6 @@ impl Player {
             q.pos = order_pos;
         }
         self.load_current(0.0, true);
-    }
-
-    pub fn remove_from_queue(&self, order_pos: usize) {
-        let mut q = self.queue.lock().unwrap();
-        if order_pos > q.pos && order_pos < q.order.len() {
-            q.order.remove(order_pos);
-        }
     }
 
     pub fn toggle(self: &Arc<Self>) {
@@ -519,30 +498,5 @@ impl Player {
         self.end_listen(End::Stop);
         self.save(true);
         self.engine.set_playing(false);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn guests_play_in_turn_before_the_rest() {
-        let t = |id: &str| Track { id: id.into(), ..Default::default() };
-        let mut q = Queue { tracks: vec![t("a"), t("b"), t("c")], order: vec![0, 1, 2], ..Default::default() };
-        let mut guests = HashSet::new();
-        // « c » était déjà plus loin dans la file : il avance, sans doublon.
-        for (id, place) in [("x", 1), ("c", 2), ("y", 3)] {
-            assert_eq!(q.insert_guest(t(id), &guests, false), place);
-            guests.insert(id.to_string());
-        }
-        let next: Vec<&str> = q.up_next().iter().map(|(_, t)| t.id.as_str()).collect();
-        assert_eq!(next, ["x", "c", "y", "b"]);
-        assert_eq!(q.current().unwrap().id, "a");
-        // Transition déjà lancée vers « x » : rien ne passe devant lui.
-        assert_eq!(q.insert_guest(t("z"), &HashSet::new(), true), 2);
-        assert_eq!(q.insert_guest(t("x"), &guests, true), 1);
-        let next: Vec<&str> = q.up_next().iter().map(|(_, t)| t.id.as_str()).collect();
-        assert_eq!(next, ["x", "z", "c", "y", "b"]);
     }
 }

@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 /// Titres en attente par invité, pour que chacun ait sa place.
 const PER_GUEST: usize = 10;
+/// Titres ajoutés par « Remplir ».
+const FILL: usize = 20;
 const MAX_HOURS: u64 = 12;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -37,12 +39,28 @@ struct Session {
     token: String,
 }
 
+/// Un invité, tel que l'hôte le voit.
+#[derive(Clone, PartialEq)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    /// Peut mettre en pause et changer de titre.
+    pub control: bool,
+    /// Retiré de la soirée.
+    pub blocked: bool,
+    /// Titres qu'il a en attente.
+    pub waiting: usize,
+}
+
 struct Inner {
     phase: Phase,
     session: Option<Session>,
     url: String,
     host: String,
     guests: u64,
+    people: Vec<Person>,
+    /// Recherche de suggestions en cours (bouton « Remplir »).
+    filling: bool,
     /// Les invités peuvent mettre en pause et changer de titre (sinon : ajouts seulement).
     control: bool,
     /// Pas de nouvelles du serveur depuis la dernière requête.
@@ -66,9 +84,16 @@ pub struct View {
     pub phase: Phase,
     pub url: String,
     pub guests: u64,
+    pub people: Vec<Person>,
+    pub filling: bool,
     pub control: bool,
     pub offline: bool,
     pub error: Option<String>,
+}
+
+fn person(v: &Value) -> Person {
+    let name = v["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Invité");
+    Person { id: v["id"].as_str().unwrap_or("").into(), name: name.into(), control: v["control"] != false, blocked: v["blocked"] == true, waiting: 0 }
 }
 
 fn track_json(t: &Track) -> Value {
@@ -88,6 +113,8 @@ impl Party {
                 url: String::new(),
                 host: String::new(),
                 guests: 0,
+                people: vec![],
+                filling: false,
                 control,
                 offline: false,
                 error: None,
@@ -103,7 +130,10 @@ impl Party {
 
     pub fn view(&self) -> View {
         let i = self.lock();
-        View { phase: i.phase.clone(), url: i.url.clone(), guests: i.guests, control: i.control, offline: i.offline, error: i.error.clone() }
+        let current = self.player.current().map(|t| t.id);
+        let waiting = |p: &Person| i.added.iter().filter(|(id, (guest, _))| *guest == p.id && Some(*id) != current.as_ref()).count();
+        let people = i.people.iter().map(|p| Person { waiting: waiting(p), ..p.clone() }).collect();
+        View { phase: i.phase.clone(), url: i.url.clone(), guests: i.guests, people, filling: i.filling, control: i.control, offline: i.offline, error: i.error.clone() }
     }
 
     pub fn set_control(&self, on: bool) {
@@ -121,6 +151,7 @@ impl Party {
             i.error = None;
             i.offline = false;
             i.guests = 0;
+            i.people.clear();
             i.host = host;
             i.found.clear();
             i.added.clear();
@@ -139,13 +170,14 @@ impl Party {
                     i.error = Some(e);
                 }
                 Ok((s, url)) => {
+                    me.player.begin_party();
+                    ACTIVE.store(true, Ordering::Relaxed);
                     {
                         let mut i = me.lock();
                         i.session = Some(s.clone());
                         i.url = url;
                         i.phase = Phase::On;
                     }
-                    ACTIVE.store(true, Ordering::Relaxed);
                     let (a, sa) = (me.clone(), s.clone());
                     std::thread::spawn(move || a.publish(sa));
                     let b = me.clone();
@@ -158,7 +190,7 @@ impl Party {
 
     /// Termine la soirée : le lien des invités cesse de marcher.
     pub fn stop(self: &Arc<Self>) {
-        let Some(s) = self.close(None) else { return };
+        let Some(s) = self.close(None, true) else { return };
         let me = self.clone();
         std::thread::spawn(move || {
             for _ in 0..3 {
@@ -170,20 +202,25 @@ impl Party {
         });
     }
 
-    /// À la fermeture de l'app, sans la faire attendre longtemps.
+    /// À la fermeture de l'app, sans la faire attendre longtemps. La file d'avant
+    /// sera rendue au prochain démarrage.
     pub fn shutdown(&self) {
-        if let Some(s) = self.close(None) {
+        if let Some(s) = self.close(None, false) {
             let _ = self.request(&s, Method::DELETE, "", None, 3);
         }
     }
 
-    fn close(&self, error: Option<String>) -> Option<Session> {
+    /// `restore` : rend la file d'avant la soirée.
+    fn close(&self, error: Option<String>, restore: bool) -> Option<Session> {
         let mut i = self.lock();
         let s = i.session.take()?;
         i.phase = Phase::Off;
         i.error = error;
-        ACTIVE.store(false, Ordering::Relaxed);
         drop(i);
+        if restore {
+            self.player.end_party();
+        }
+        ACTIVE.store(false, Ordering::Relaxed);
         self.ctx.request_repaint();
         Some(s)
     }
@@ -206,7 +243,7 @@ impl Party {
             Err((code, _)) => {
                 if self.is_current(s) {
                     if matches!(code, 401 | 410) {
-                        self.close(Some("La soirée s'est terminée côté serveur. Tu peux en relancer une.".into()));
+                        self.close(Some("La soirée s'est terminée côté serveur. Tu peux en relancer une.".into()), true);
                     } else {
                         self.lock().offline = true;
                         self.ctx.request_repaint();
@@ -215,6 +252,92 @@ impl Party {
                 None
             }
         }
+    }
+
+    /* ---------- L'hôte gère ses invités et la file ---------- */
+
+    /// Qui a ajouté les titres de la file : id du titre → prénom.
+    pub fn added_by(&self) -> HashMap<String, String> {
+        self.lock().added.iter().map(|(id, (_, name))| (id.clone(), name.clone())).collect()
+    }
+
+    /// Change les droits d'un invité, le retire de la soirée (avec ses titres en attente) ou le reprend.
+    pub fn set_guest(self: &Arc<Self>, id: &str, control: Option<bool>, blocked: Option<bool>) {
+        let (s, theirs) = {
+            let mut i = self.lock();
+            let Some(s) = i.session.clone() else { return };
+            if let Some(p) = i.people.iter_mut().find(|p| p.id == id) {
+                p.control = control.unwrap_or(p.control);
+                p.blocked = blocked.unwrap_or(p.blocked);
+            }
+            let theirs: HashSet<String> = if blocked == Some(true) { i.added.iter().filter(|(_, (g, _))| g == id).map(|(t, _)| t.clone()).collect() } else { HashSet::new() };
+            (s, theirs)
+        };
+        if !theirs.is_empty() {
+            self.player.remove_upcoming(&theirs);
+        }
+        let mut body = json!({ "guest": id });
+        if let Some(c) = control {
+            body["control"] = json!(c);
+        }
+        if let Some(b) = blocked {
+            body["blocked"] = json!(b);
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            if let Err((_, e)) = me.request(&s, Method::POST, "/guest", Some(&body), 15) {
+                me.lock().error = Some(format!("Le changement n'est pas passé : {e}"));
+                me.ctx.request_repaint();
+            }
+        });
+    }
+
+    /// « Remplir » : ajoute des suggestions de ton compte en fin de file.
+    pub fn fill(self: &Arc<Self>) {
+        let Some(s) = ({
+            let mut i = self.lock();
+            let s = i.session.clone().filter(|_| !i.filling);
+            i.filling |= s.is_some();
+            i.error = None;
+            s
+        }) else {
+            return;
+        };
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let tracks = me.suggestions();
+            let on = me.is_current(&s);
+            let none = tracks.is_empty();
+            if on && !none {
+                me.player.fill(tracks);
+            }
+            let mut i = me.lock();
+            i.filling = false;
+            if on && none {
+                i.error = Some("Pas de suggestions pour l'instant, réessaie dans un moment.".into());
+            }
+            drop(i);
+            me.ctx.request_repaint();
+        });
+    }
+
+    /// Les titres du mix du jour pas encore passés dans la soirée, puis d'autres dans le même esprit.
+    fn suggestions(&self) -> Vec<Track> {
+        let known = || self.player.queue.lock().unwrap().tracks.clone();
+        let history = self.player.history();
+        let mut out = crate::reco::mix(&self.api, &history).0;
+        let queue = known();
+        let mut seen: HashSet<String> = queue.iter().map(|t| t.id.clone()).collect();
+        out.retain(|t| seen.insert(t.id.clone()));
+        if out.len() < FILL {
+            let after: Vec<Track> = queue.iter().chain(&out).cloned().collect();
+            out.extend(crate::reco::next(&self.api, &history, &after, seen, HashSet::new()));
+        }
+        out.truncate(FILL);
+        // Un invité a pu ajouter un de ces titres entre-temps.
+        let now: HashSet<String> = known().into_iter().map(|t| t.id).collect();
+        out.retain(|t| !now.contains(&t.id));
+        out
     }
 
     /* ---------- État envoyé aux invités ---------- */
@@ -273,16 +396,19 @@ impl Party {
     /* ---------- Commandes des invités ---------- */
 
     fn listen(self: Arc<Self>, s: Session) {
-        let mut after = 0;
+        let (mut after, mut people_rev) = (0, 0);
         while self.is_current(&s) {
-            let Some(r) = self.check(&s, self.request(&s, Method::GET, &format!("/commands?after={after}"), None, 40)) else {
+            let Some(r) = self.check(&s, self.request(&s, Method::GET, &format!("/commands?after={after}&people={people_rev}"), None, 40)) else {
                 std::thread::sleep(Duration::from_secs(3));
                 continue;
             };
-            let guests = r["guests"].as_u64().unwrap_or(0);
-            if std::mem::replace(&mut self.lock().guests, guests) != guests {
-                self.ctx.request_repaint();
+            people_rev = r["people_rev"].as_u64().unwrap_or(0);
+            {
+                let mut i = self.lock();
+                i.guests = r["guests"].as_u64().unwrap_or(0);
+                i.people = r["people"].as_array().into_iter().flatten().map(person).collect();
             }
+            self.ctx.request_repaint();
             for c in r["commands"].as_array().into_iter().flatten() {
                 let seq = c["seq"].as_u64().unwrap_or(0);
                 if seq <= after {
@@ -355,6 +481,9 @@ impl Party {
     fn add(&self, id: &str, guest: String, name: String) -> Result<Value, String> {
         let mut i = self.lock();
         let track = i.found.get(id).cloned().ok_or("Titre introuvable, refais ta recherche.")?;
+        if i.people.iter().any(|p| p.id == guest && p.blocked) {
+            return Err("L'hôte t'a retiré de la soirée.".into());
+        }
         if i.added.contains_key(id) {
             return Err("Ce titre est déjà dans la file.".into());
         }

@@ -4,6 +4,7 @@ pub mod login;
 pub mod pages;
 pub mod devices;
 mod party;
+mod queue;
 pub mod shell;
 pub mod theme;
 pub mod widgets;
