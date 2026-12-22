@@ -366,11 +366,7 @@ impl App {
                 }
             });
             ui.add_space(8.0);
-            if let Some((d, s)) = self.devices.followed().and_then(|d| d.state.clone().map(|s| (d, s))) {
-                self.remote_panel(ui, &d, &s);
-                return;
-            }
-            let party = crate::party::active();
+            let party = self.party_on();
             let Some(cur) = self.player.current() else {
                 if party {
                     center_message(ui, "La file est vide : ajoute des titres, ou laisse tes invités choisir.", None);
@@ -409,10 +405,8 @@ impl App {
             }
 
             ui.add_space(14.0);
-            let (up_next, label_src) = {
-                let q = self.player.queue.lock().unwrap();
-                (q.up_next().into_iter().map(|(p, t)| (p, t.clone())).collect::<Vec<_>>(), q.label.clone())
-            };
+            let (up_next, label_src) =
+                self.player.with_queue(|q| (q.up_next().into_iter().map(|(p, t)| (p, t.clone())).collect::<Vec<_>>(), q.label.clone()));
             ui.horizontal(|ui| {
                 let w = ui.available_width();
                 let (r, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
@@ -437,10 +431,6 @@ impl App {
 
     fn player_bar(&mut self, ui: &mut Ui, rect: Rect) {
         ui.painter().rect_filled(rect, CornerRadius::same(24), MINI);
-        if let Some((d, s)) = self.devices.followed().and_then(|d| d.state.clone().map(|s| (d, s))) {
-            self.remote_bar(ui, rect, &d, &s);
-            return;
-        }
         let cur = self.player.current();
         let pl = self.player.clone();
         // Gauche : titre en cours
@@ -520,18 +510,15 @@ impl App {
                 self.show_queue = !self.show_queue;
                 crate::store::settings().set("show_queue", self.show_queue);
             }
-            self.devices_button(ui, false);
+            self.devices_button(ui);
         });
     }
 
     /// Aléatoire, précédent, lecture, suivant, répéter (centrés).
     pub fn controls(&mut self, ui: &mut Ui, play_size: f32) {
         let pl = self.player.clone();
-        let (shuffle, repeat) = {
-            let q = pl.queue.lock().unwrap();
-            (q.shuffle, q.repeat)
-        };
-        let status = pl.status.lock().unwrap().clone();
+        let (shuffle, repeat) = pl.with_queue(|q| (q.shuffle, q.repeat));
+        let status = pl.status();
         let total = 32.0 * 4.0 + play_size + 4.0 * 16.0;
         ui.horizontal(|ui| {
             ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
@@ -624,7 +611,7 @@ impl App {
         if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Réduire le lecteur (Échap)").clicked() {
             self.full_player = false;
         }
-        let label_src = pl.queue.lock().unwrap().label.clone();
+        let label_src = pl.with_queue(|q| q.label.clone());
         if !label_src.is_empty() {
             let cx = panel.center().x;
             ui.painter().text(pos2(cx, top + 12.0), Align2::CENTER_CENTER, "Lecture depuis", bold(12.0), ON_HEADER_MUTED);
@@ -709,7 +696,7 @@ impl App {
         }
         let title_g = wrapped(ui, &cur.title, extrabold(size), TEXT, text_w, 2);
         let quality = if show_audio_quality() { pl.audio_info() } else { None };
-        let up_next: Vec<(usize, Track)> = pl.queue.lock().unwrap().up_next().into_iter().map(|(p, t)| (p, t.clone())).collect();
+        let up_next: Vec<(usize, Track)> = pl.with_queue(|q| q.up_next().into_iter().map(|(p, t)| (p, t.clone())).collect());
         let head_h = title_g.size().y + 10.0 + 26.0 + if quality.is_some() { 24.0 } else { 0.0 };
         let fixed = head_h + 28.0 + 70.0 + 84.0 + 28.0;
         // Le haut des lettres du titre s'aligne sur le haut de la pochette (la ligne a un peu d'air au-dessus).
@@ -805,11 +792,8 @@ impl App {
         y += 70.0;
 
         // Commandes : réparties sur 460 px.
-        let (shuffle, repeat) = {
-            let q = pl.queue.lock().unwrap();
-            (q.shuffle, q.repeat)
-        };
-        let status = pl.status.lock().unwrap().clone();
+        let (shuffle, repeat) = pl.with_queue(|q| (q.shuffle, q.repeat));
+        let status = pl.status();
         // Centrées sous la barre de progression.
         let cw = col_w.min(460.0);
         let cx0 = x + (col_w - cw) / 2.0;
@@ -1229,7 +1213,7 @@ fn volume_icon(vol: f32) -> &'static str {
 }
 
 /// Couper / remettre le son (revient au volume d'avant).
-fn toggle_mute(ui: &Ui, pl: &crate::player::Player) {
+fn toggle_mute(ui: &Ui, pl: &crate::deck::Deck) {
     let vol = pl.volume();
     let last: f32 = ui.data(|d| d.get_temp(egui::Id::new("last_vol"))).unwrap_or(0.8);
     if vol > 0.001 {
@@ -1241,7 +1225,7 @@ fn toggle_mute(ui: &Ui, pl: &crate::player::Player) {
 }
 
 /// Molette de la souris au-dessus du volume : ±5 % par cran.
-fn wheel_volume(ui: &Ui, rect: Rect, pl: &crate::player::Player) {
+fn wheel_volume(ui: &Ui, rect: Rect, pl: &crate::deck::Deck) {
     if !ui.rect_contains_pointer(rect) {
         return;
     }

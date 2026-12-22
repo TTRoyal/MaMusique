@@ -4,7 +4,7 @@
 
 #[cfg(windows)]
 mod imp {
-    use crate::player::Player;
+    use crate::deck::Deck;
     use crate::update::Updater;
     use std::sync::Arc;
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -69,7 +69,7 @@ mod imp {
             hwnd: isize,
             icon: &egui::IconData,
             ctx: egui::Context,
-            player: Arc<Player>,
+            player: Arc<Deck>,
             updater: Arc<Updater>,
         ) -> Option<Tray> {
             let play = MenuItem::with_id("play", "Lecture / Pause", true, None);

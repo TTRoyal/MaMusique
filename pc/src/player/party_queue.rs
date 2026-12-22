@@ -82,7 +82,7 @@ impl Queue {
     }
 
     /// Déplace le titre `id`, en position `from`, vers la position `to` (toutes deux dans `order`).
-    fn shift(&mut self, from: usize, to: usize, id: &str, committed: bool) -> bool {
+    pub fn shift(&mut self, from: usize, to: usize, id: &str, committed: bool) -> bool {
         let first = self.first_free(committed);
         let here = self.order.get(from).and_then(|i| self.tracks.get(*i)).is_some_and(|t| t.id == id);
         if !here || from < first || from == to {

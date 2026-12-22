@@ -108,20 +108,23 @@ Une image JPEG par playlist, réduite par l'app (100 Ko au plus).
 
 ## Lecture partagée : `/v1/player`
 
-Chaque appareil connecté voit ce que jouent les autres, les pilote et peut reprendre leur lecture. Tout
-est en mémoire. Un seul appareil joue : quand l'un démarre, le serveur envoie `pause` aux autres.
+Les apps montrent le même lecteur sur tous les appareils d'un compte : un changement fait sur l'un vaut
+pour tous, et le son sort d'un seul. Tout est en mémoire. Un seul appareil joue : quand l'un démarre, le serveur envoie `pause` aux autres.
 
 **Publier** son lecteur, `POST /v1/player` (`204`), à chaque changement (titre, lecture ou pause, saut,
 volume, file) et après chaque reconnexion, mais pas à intervalle régulier :
 
 ```json
-{ "playing": true, "position": 83.5, "volume": 0.8, "shuffle": false, "repeat": "off",
+{ "playing": true, "position": 83.5, "volume": 0.8, "shuffle": false, "repeat": "off", "source": "ton mix du jour",
+  "used": 1797948000000,
   "track": { "id": "…", "title": "…", "artist": "…", "duration": 215.0, "thumbnail": "https://…" },
   "queue": [ { "id": "…", "title": "…", "artist": "…" } ], "index": 3 }
 ```
 
 Le serveur ne lit que `playing`. `track` a la forme du journal, les temps sont en secondes, `queue` a
-200 titres au plus autour de `index`, le tout fait 64 Ko au plus.
+200 titres au plus autour de `index`, le tout fait 64 Ko au plus. `used` (ms depuis 1970) : dernière fois que
+ce lecteur a joué ou changé. Les apps montrent celui qui joue, sinon celui au plus grand `used`. `gone: true` :
+l'app se ferme, à traiter comme hors ligne.
 
 **Écouter** en continu, `GET /v1/player?rev=N` : répond dès qu'il y a du nouveau, sinon après 25 s
 (délai client : 35 s). Rappeler aussitôt avec le `rev` reçu, `0` la première fois.
@@ -142,7 +145,8 @@ si l'appareil est hors ligne) :
 
 - `play`, `pause`, `next`, `previous` ; `seek` avec `position` ; `volume` avec `value` (0 à 1) ;
   `shuffle` et `repeat` avec `value`.
-- `take` avec `state` : jouer cet état ici (« Envoyer vers… »).
+- `take` avec `state` : jouer cet état (titre lancé depuis un autre appareil, ou son déplacé vers celui-ci).
+- `queue` avec `state` : remplacer la file sans couper le titre en cours.
 - Soirée : `state.party` = `{code, token, path, hop, host, since, control, guests, people, by, filling, offline,
   error}`, avec `by` = `{idTitre: [invité, prénom]}` et `since` en ms depuis 1970. Commandes, avec `code` :
   `party_play` (`tracks`, `index` : ce titre tout de suite, la suite après les titres choisis), `party_next` et `party_add` (`tracks`), `party_jump` et

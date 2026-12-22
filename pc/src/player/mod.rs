@@ -51,6 +51,31 @@ impl Queue {
     pub fn up_next(&self) -> Vec<(usize, &Track)> {
         self.order.iter().enumerate().skip(self.pos + 1).filter_map(|(p, i)| self.tracks.get(*i).map(|t| (p, t))).collect()
     }
+    /// Remplace tout par cette liste, à partir de `index` ; aléatoire et répétition ne changent pas.
+    pub fn start(&mut self, tracks: Vec<Track>, index: usize, label: &str) {
+        let n = tracks.len();
+        let index = index.min(n.saturating_sub(1));
+        self.order = if self.shuffle && n > 0 { shuffled_order(n, index) } else { (0..n).collect() };
+        self.pos = if self.shuffle { 0 } else { index };
+        self.tracks = tracks;
+        self.auto.clear();
+        self.placed.clear();
+        self.label = label.to_string();
+    }
+    pub fn put_next(&mut self, t: Track) {
+        self.order.insert((self.pos + 1).min(self.order.len()), self.tracks.len());
+        self.tracks.push(t);
+    }
+    pub fn put_last(&mut self, t: Track) {
+        let at = self.before_auto().min(self.order.len());
+        self.order.insert(at, self.tracks.len());
+        self.tracks.push(t);
+    }
+    pub fn remove(&mut self, at: usize, id: &str) {
+        if at > self.pos && self.order.get(at).and_then(|i| self.tracks.get(*i)).is_some_and(|t| t.id == id) {
+            self.order.remove(at);
+        }
+    }
     /// Où placer dans `order` un titre choisi par toi : à la fin, mais avant la suite automatique.
     pub fn before_auto(&self) -> usize {
         let n = self.order.len();
@@ -79,6 +104,8 @@ struct Saved {
     queue: Queue,
     position: f64,
     volume: f32,
+    #[serde(default)]
+    used: u64,
 }
 
 #[derive(Clone, PartialEq)]
@@ -96,6 +123,8 @@ pub struct Player {
     pub queue: Mutex<Queue>,
     pub status: Mutex<Status>,
     volume: Mutex<f32>,
+    /// Dernière fois que ce lecteur a joué ou changé (ms depuis 1970) : le plus récent de tes appareils fait foi.
+    used: AtomicU64,
     load_gen: AtomicU64,
     /// Le titre en cours de chargement démarrera tout seul.
     autoplay: AtomicBool,
@@ -104,6 +133,10 @@ pub struct Player {
     beats: Arc<beats::Beats>,
     mix: Mutex<mixer::MixState>,
     smart: Mutex<smart::Smart>,
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 fn shuffled_order(n: usize, first: usize) -> Vec<usize> {
@@ -131,6 +164,7 @@ impl Player {
             queue: Mutex::new(Queue::default()),
             status: Mutex::new(Status::Idle),
             volume: Mutex::new(volume),
+            used: AtomicU64::new(saved.as_ref().map_or(0, |s| s.used)),
             load_gen: AtomicU64::new(0),
             autoplay: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
@@ -140,7 +174,7 @@ impl Player {
             smart: Mutex::new(smart::Smart::default()),
         });
         // Soirée interrompue par la fermeture de l'app : on rend la file d'avant.
-        let aside = party_queue::take_aside().map(|a| Saved { queue: a.queue, position: a.position, volume });
+        let aside = party_queue::take_aside().map(|a| Saved { queue: a.queue, position: a.position, volume, used: 0 });
         // Reprend le dernier titre (en pause) là où il en était.
         if let Some(s) = aside.or(saved) {
             if s.queue.current().is_some() {
@@ -157,6 +191,14 @@ impl Player {
 
     pub fn is_playing(&self) -> bool {
         self.engine.is_playing()
+    }
+
+    pub fn used(&self) -> u64 {
+        self.used.load(Ordering::Relaxed)
+    }
+
+    pub fn touch(&self) {
+        self.used.store(now_ms(), Ordering::Relaxed);
     }
 
     /// Joue, ou va jouer dès que le titre est chargé.
@@ -208,29 +250,43 @@ impl Player {
             return;
         }
         self.end_listen(End::Stop);
-        let index = index.min(tracks.len() - 1);
-        {
-            let mut q = self.queue.lock().unwrap();
-            let n = tracks.len();
-            q.order = if q.shuffle { shuffled_order(n, index) } else { (0..n).collect() };
-            q.pos = if q.shuffle { 0 } else { index };
-            q.tracks = tracks;
-            q.auto.clear();
-            q.placed.clear();
-            q.label = label.to_string();
-        }
+        self.queue.lock().unwrap().start(tracks, index, label);
         self.load_current(0.0, true);
     }
 
-    /// Reprend la lecture d'un autre de tes appareils ; `tracks` est déjà dans l'ordre de lecture.
-    pub fn take(self: &Arc<Self>, tracks: Vec<Track>, index: usize, position: f64, shuffle: bool, repeat: Repeat, auto: HashSet<String>) {
+    /// Reprend la lecture d'un autre de tes appareils.
+    pub fn take(self: &Arc<Self>, queue: Queue, position: f64, playing: bool) {
         self.end_listen(End::Stop);
+        *self.queue.lock().unwrap() = queue;
+        self.load_current(position, playing);
+    }
+
+    /// File changée depuis un autre appareil : le titre en cours continue.
+    pub fn replace_queue(self: &Arc<Self>, mut new: Queue) {
+        let committed = self.next_committed();
         {
             let mut q = self.queue.lock().unwrap();
-            let n = tracks.len();
-            *q = Queue { tracks, order: (0..n).collect(), pos: index.min(n.saturating_sub(1)), shuffle, repeat, label: String::new(), auto, ..Default::default() };
+            let Some(cur) = q.current().cloned() else { return };
+            let find = |new: &Queue, id: &str| new.order.iter().position(|i| new.tracks.get(*i).is_some_and(|t| t.id == id));
+            if new.current().is_none_or(|t| t.id != cur.id) {
+                // Le titre a changé entre-temps.
+                new.pos = find(&new, &cur.id).unwrap_or_else(|| {
+                    let at = new.pos.min(new.order.len());
+                    new.order.insert(at, new.tracks.len());
+                    new.tracks.push(cur);
+                    at
+                });
+            }
+            // Une transition est lancée vers le titre suivant : il reste le suivant.
+            if let Some((_, next)) = q.up_next().first().filter(|_| committed) {
+                if new.up_next().first().is_none_or(|(_, t)| t.id != next.id) {
+                    new.put_next((*next).clone());
+                }
+            }
+            *q = new;
         }
-        self.load_current(position, true);
+        self.save(true);
+        self.prefetch_next();
     }
 
     /// Joue un titre seul, ou l'ajoute après le titre en cours.
@@ -241,10 +297,7 @@ impl Player {
             self.play_queue(vec![t], 0, "");
             return;
         }
-        q.tracks.push(t);
-        let idx = q.tracks.len() - 1;
-        let at = q.pos + 1;
-        q.order.insert(at, idx);
+        q.put_next(t);
         drop(q);
         self.save(true);
     }
@@ -256,10 +309,7 @@ impl Player {
             self.play_queue(vec![t], 0, "");
             return;
         }
-        q.tracks.push(t);
-        let idx = q.tracks.len() - 1;
-        let at = q.before_auto();
-        q.order.insert(at, idx);
+        q.put_last(t);
         drop(q);
         self.save(true);
     }
@@ -479,6 +529,9 @@ impl Player {
             }
         }
         self.smart_step();
+        if self.is_playing() {
+            self.touch();
+        }
         self.save(false);
     }
 
@@ -490,7 +543,7 @@ impl Player {
             }
             *last = Instant::now();
         }
-        let s = Saved { queue: self.queue.lock().unwrap().clone(), position: self.position(), volume: self.volume() };
+        let s = Saved { queue: self.queue.lock().unwrap().clone(), position: self.position(), volume: self.volume(), used: self.used() };
         crate::store::write_json("playback.json", &s);
     }
 

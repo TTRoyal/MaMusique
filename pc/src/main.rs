@@ -3,6 +3,7 @@
 mod api;
 mod auth;
 mod config;
+mod deck;
 mod devices;
 mod fullscreen;
 mod images;
@@ -65,32 +66,14 @@ impl eframe::App for MainApp {
         // Raccourcis clavier (hors saisie de texte).
         let typing = ctx.egui_wants_keyboard_input();
         let pl = app.player.clone();
-        // Quand un autre appareil est montré dans la barre de lecture, c'est lui qu'on pilote.
-        let remote = app.devices.followed();
-        if remote.is_some() {
-            // Le lecteur plein écran montre la lecture d'ici.
-            app.full_player = false;
-        }
-        if remote.as_ref().is_some_and(|d| d.playing()) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
-        }
         let mut toggle_fs = false;
         ctx.input(|i| {
             for e in &i.events {
                 if let egui::Event::Key { key, pressed: true, modifiers, .. } = e {
                     match key {
-                        egui::Key::Space if !typing || modifiers.ctrl => match &remote {
-                            Some(d) => app.devices.send(&d.id, serde_json::json!({ "action": if d.playing() { "pause" } else { "play" } })),
-                            None => pl.toggle(),
-                        },
-                        egui::Key::ArrowRight if modifiers.ctrl => match &remote {
-                            Some(d) => app.devices.send(&d.id, serde_json::json!({ "action": "next" })),
-                            None => pl.next(),
-                        },
-                        egui::Key::ArrowLeft if modifiers.ctrl => match &remote {
-                            Some(d) => app.devices.send(&d.id, serde_json::json!({ "action": "previous" })),
-                            None => pl.previous(),
-                        },
+                        egui::Key::Space if !typing || modifiers.ctrl => pl.toggle(),
+                        egui::Key::ArrowRight if modifiers.ctrl => pl.next(),
+                        egui::Key::ArrowLeft if modifiers.ctrl => pl.previous(),
                         egui::Key::ArrowRight if modifiers.alt => app.go_forward_later = true,
                         egui::Key::ArrowLeft if modifiers.alt => app.go_back_later = true,
                         egui::Key::F if modifiers.ctrl => app.search_later = true,
@@ -212,15 +195,15 @@ fn main() {
         Box::new(move |cc| {
             ui::theme::install(&cc.egui_ctx);
             updater.start(&cc.egui_ctx);
-            let tray = make_tray(cc, &player, &updater);
-            let app = ui::app::App::new(&cc.egui_ctx, api, player, images, updater);
+            let app = ui::app::App::new(&cc.egui_ctx, api, player, images, updater.clone());
+            let tray = make_tray(cc, &app.player, &updater);
             Ok(Box::new(MainApp { app, tray, focused: true }))
         }),
     );
 }
 
 #[cfg(windows)]
-fn make_tray(cc: &eframe::CreationContext<'_>, player: &Arc<player::Player>, updater: &Arc<update::Updater>) -> Option<tray::Tray> {
+fn make_tray(cc: &eframe::CreationContext<'_>, player: &Arc<deck::Deck>, updater: &Arc<update::Updater>) -> Option<tray::Tray> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let hwnd = match cc.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(w) => w.hwnd.get(),
@@ -231,6 +214,6 @@ fn make_tray(cc: &eframe::CreationContext<'_>, player: &Arc<player::Player>, upd
 }
 
 #[cfg(not(windows))]
-fn make_tray(_cc: &eframe::CreationContext<'_>, _player: &Arc<player::Player>, _updater: &Arc<update::Updater>) -> Option<tray::Tray> {
+fn make_tray(_cc: &eframe::CreationContext<'_>, _player: &Arc<deck::Deck>, _updater: &Arc<update::Updater>) -> Option<tray::Tray> {
     None
 }

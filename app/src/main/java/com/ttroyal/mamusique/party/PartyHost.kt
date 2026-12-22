@@ -331,6 +331,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
 
     fun toggle(playing: Boolean) = command(if (playing) "pause" else "play")
     fun next() = command("next")
+    fun jump(id: String) = command("party_jump") { put("id", id) }
 
     /** Termine la soirée : le lien des invités cesse de marcher. */
     fun stop() {

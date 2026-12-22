@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -16,6 +17,7 @@ import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.party.PartyHost
 import com.ttroyal.mamusique.party.PartyState
 import com.ttroyal.mamusique.player.DjMixer
+import com.ttroyal.mamusique.player.PlaybackMemory
 import com.ttroyal.mamusique.player.isAuto
 import com.ttroyal.mamusique.player.playOrder
 import com.ttroyal.mamusique.player.toMediaItem
@@ -53,6 +55,10 @@ data class Playback(
     val queue: List<Track>,
     val index: Int,
     val auto: Set<String>,
+    /** D'où vient la file (« Lecture depuis… »). */
+    val source: String? = null,
+    /** Dernière fois que ce lecteur a joué ou changé (ms depuis 1970) : le plus récent de tes appareils fait foi. */
+    val used: Long = System.currentTimeMillis(),
 ) {
     val duration: Double get() = track?.duration ?: 0.0
 
@@ -61,28 +67,78 @@ data class Playback(
         return if (duration > 0) p.coerceAtMost(duration) else p
     }
 
-    /** Ce que l'autre appareil fera de sa file, montré tout de suite. */
-    fun expecting(cmd: JSONObject): Playback {
+    /** L'effet attendu d'une commande, montré tout de suite. */
+    fun after(cmd: JSONObject): Playback {
         fun List<Track>.place(id: String) = withIndex().firstOrNull { (i, t) -> i > index && t.id == id }?.index
-        val from = queue.place(cmd.optString("id")) ?: return this
+        val s = copy(used = System.currentTimeMillis())
+        return when (cmd.optString("action")) {
+            "play" -> s.movedTo(position()).copy(playing = true)
+            "pause" -> s.movedTo(position()).copy(playing = false)
+            "seek" -> s.movedTo(cmd.optDouble("position", 0.0))
+            "volume" -> s.copy(volume = cmd.optDouble("value", 1.0).toFloat())
+            "shuffle" -> s.copy(shuffle = cmd.optBoolean("value"))
+            "repeat" -> s.copy(repeat = repeatMode(cmd.optString("value")))
+            "next" -> s.at(index + 1)
+            "previous" -> if (position() > 3 || index == 0) s.movedTo(0.0) else s.at(index - 1)
+            "take", "queue" -> parse(cmd.optJSONObject("state"), 0) ?: s
+            "party_remove" -> queue.place(cmd.optString("id"))?.let { s.without(it) } ?: s
+            "party_move" -> {
+                val from = queue.place(cmd.optString("id")) ?: return s
+                val to = if (cmd.isNull("before")) null else queue.filterIndexed { i, _ -> i != from }.place(cmd.optString("before"))
+                s.moved(from, to ?: (queue.size - 1))
+            }
+            else -> s
+        }
+    }
+
+    /** Joue le titre [i] de la file. */
+    fun at(i: Int) = queue.getOrNull(i)?.let { movedTo(0.0).copy(track = it, index = i, playing = true) } ?: this
+
+    fun without(i: Int) = copy(queue = queue.filterIndexed { n, _ -> n != i })
+
+    /** Le titre à la place [from] passe à la place [to]. */
+    fun moved(from: Int, to: Int): Playback {
         val rest = queue.toMutableList()
         val t = rest.removeAt(from)
-        return when (cmd.optString("action")) {
-            "party_remove" -> copy(queue = rest)
-            "party_move" -> {
-                val to = (if (cmd.isNull("before")) null else rest.place(cmd.optString("before"))) ?: rest.size
-                // Une suggestion remontée parmi les titres choisis en devient un.
-                val stays = to > index + 1 && rest[to - 1].id in auto
-                rest.add(to, t)
-                copy(queue = rest, auto = if (stays) auto else auto - t.id)
-            }
-            else -> this
+        // Une suggestion remontée parmi les titres choisis en devient un.
+        val stays = to > index + 1 && rest[to - 1].id in auto
+        rest.add(to, t)
+        return copy(queue = rest, auto = if (stays) auto else auto - t.id)
+    }
+
+    /** [soiree] : celle qui joue sur cet appareil (PartyHost.share). */
+    fun toJson(soiree: JSONObject? = null): JSONObject {
+        val from = (index - 50).coerceAtLeast(0)
+        val lines = queue.drop(from).take(AROUND).map { t -> t.toJson().apply { if (t.id in auto) put("auto", true) } }.toMutableList()
+        var index = index - from
+        val max = MAX_BYTES - (soiree?.toString()?.toByteArray()?.size ?: 0).coerceAtMost(MAX_BYTES / 2)
+        var size = lines.sumOf { it.toString().toByteArray().size + 1 }
+        // Trop long : on retire d'abord la fin, puis les titres déjà passés.
+        while (size > max && lines.size > 1) {
+            val gone = if (lines.size > index + 1) lines.removeAt(lines.size - 1) else lines.removeAt(0).also { index-- }
+            size -= gone.toString().toByteArray().size + 1
         }
+        return JSONObject()
+            .put("playing", playing)
+            .put("position", position())
+            .put("volume", volume.toDouble())
+            .put("shuffle", shuffle)
+            .put("repeat", repeatName(repeat))
+            .putOpt("source", source)
+            .put("used", used)
+            .put("track", track?.toJson() ?: JSONObject.NULL)
+            .put("queue", JSONArray(lines))
+            .put("index", index)
+            .putOpt("party", soiree)
     }
 
     fun movedTo(position: Double) = copy(position = position, at = SystemClock.elapsedRealtime())
 
     companion object {
+        /** Titres publiés autour du titre en cours, et taille maximale (le serveur refuse 64 Ko). */
+        private const val AROUND = 200
+        private const val MAX_BYTES = 60_000
+
         fun parse(o: JSONObject?, ageMs: Long): Playback? {
             if (o == null) return null
             val lines = o.optJSONArray("queue").objects().filter { it.has("id") }
@@ -108,6 +164,8 @@ data class Playback(
                 queue = queue,
                 index = index,
                 auto = lines.filter { it.optBoolean("auto") }.map { it.getString("id") }.toSet(),
+                source = if (o.isNull("source")) null else o.optString("source").ifEmpty { null },
+                used = o.optLong("used"),
             )
         }
     }
@@ -129,11 +187,19 @@ private fun repeatName(mode: Int) = when (mode) {
 
 data class Device(val id: String, val name: String, val phone: Boolean, val online: Boolean, val state: Playback?, /** La soirée qui joue sur cet appareil (PartyHost.share). */ val party: JSONObject? = null) {
     val playing get() = online && state?.playing == true
+
+    /** Le son peut sortir de cet appareil tout de suite : il joue, vient de s'arrêter, ou tient la soirée. */
+    val reachable get() = online && state != null && (state.playing || party != null || System.currentTimeMillis() - state.used < RECENT_MS)
+
+    private companion object {
+        /** En pause depuis plus longtemps, un appareil ne reprend plus tout seul : le son sort de celui où l'on appuie. */
+        const val RECENT_MS = 10 * 60_000L
+    }
 }
 
 /**
- * Lecture partagée entre tes appareils : publie ce qui joue ici, montre ce qui joue ailleurs, le
- * pilote et le reprend. Routes : « Lecture partagée » dans server/README.md. Même fonctionnement
+ * Lecture partagée entre tes appareils : un seul lecteur, montré et piloté partout (PlayerConnection).
+ * Le son sort d'un seul appareil. Publie ce qui joue ici, suit ce qui joue ailleurs et le reprend. Routes : « Lecture partagée » dans server/README.md. Même fonctionnement
  * que pc/src/devices.rs. Sans serveur, la lecture d'ici ne change pas.
  * Tout se passe sur le thread principal, sauf le réseau.
  */
@@ -145,9 +211,9 @@ class Devices(private val context: Context, private val server: MaServer, privat
     private val _list = MutableStateFlow<List<Device>>(emptyList())
     val list: StateFlow<List<Device>> = _list.asStateFlow()
 
-    /** L'appareil à montrer dans le mini-lecteur, quand rien ne joue ici. */
-    private val _followed = MutableStateFlow<Device?>(null)
-    val followed: StateFlow<Device?> = _followed.asStateFlow()
+    /** L'autre appareil que montre le lecteur : celui qui joue, sinon le dernier à avoir joué. null : celui-ci. */
+    private val _shown = MutableStateFlow<Device?>(null)
+    val shown: StateFlow<Device?> = _shown.asStateFlow()
 
     /** Pourquoi les autres appareils n'apparaissent pas, s'il y a une raison. */
     private val _error = MutableStateFlow<String?>(null)
@@ -158,10 +224,20 @@ class Devices(private val context: Context, private val server: MaServer, privat
 
     private var player: ExoPlayer? = null
     private var mixer: DjMixer? = null
-    private var follow: String? = null
+    private val memory = PlaybackMemory(context)
+    private val prefs = context.getSharedPreferences("lecteur", Context.MODE_PRIVATE)
+    private var used = prefs.getLong("used", 0)
+    private var wasRunning = false
 
-    /** « Cet appareil » choisi pendant que celui-là jouait : on ne le remontre pas tout seul. */
-    private var dismissed: String? = null
+    /** Provenance de la file reçue d'un autre appareil, à montrer dans le lecteur. */
+    private var loadedSource: String? = null
+    fun takeSource() = loadedSource.also { loadedSource = null }
+
+    /** Commandes à envoyer, dans l'ordre. */
+    private val outbox = Channel<JSONObject>(Channel.UNLIMITED)
+
+    /** Commandes envoyées il y a peu : l'état d'avant ne doit pas revenir à l'écran. */
+    private val hold = HashMap<String, Long>()
 
     /** À publier : un signal suffit pour plusieurs changements rapprochés. */
     private val changed = Channel<Unit>(Channel.CONFLATED)
@@ -176,6 +252,9 @@ class Devices(private val context: Context, private val server: MaServer, privat
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            val on = running()
+            if (on || wasRunning) touch()
+            wasRunning = on
             refresh()
             changed.trySend(Unit)
         }
@@ -188,6 +267,16 @@ class Devices(private val context: Context, private val server: MaServer, privat
             party.here.collect {
                 refresh()
                 changed.trySend(Unit)
+            }
+        }
+        scope.launch {
+            for (body in outbox) {
+                try {
+                    server.call("POST", "/v1/player/cmd", body)
+                } catch (e: ServerException) {
+                    hold.remove(body.optString("to"))
+                    _error.value = "L'appareil n'a pas répondu. Réessaie dans un instant."
+                }
             }
         }
         scope.launch {
@@ -223,7 +312,12 @@ class Devices(private val context: Context, private val server: MaServer, privat
     }
 
     fun detach() {
-        player?.removeListener(listener)
+        player?.let { p ->
+            p.removeListener(listener)
+            // Tes autres appareils doivent savoir où la lecture s'est arrêtée.
+            val last = here(p).copy(playing = false).toJson().put("gone", true)
+            if (loggedIn()) scope.launch { runCatching { server.call("POST", "/v1/player", last) } }
+        }
         player = null
         mixer = null
         refresh()
@@ -237,7 +331,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
     /** À la déconnexion. */
     fun clear() {
         rev = 0
-        follow = null
+        hold.clear()
         _list.value = emptyList()
         _error.value = null
         refresh()
@@ -261,44 +355,77 @@ class Devices(private val context: Context, private val server: MaServer, privat
                 awake.value = false
             }
         }
-        val usable = _list.value.filter { it.online && it.state?.track != null }
-        if (here || usable.none { it.id == dismissed && it.playing }) dismissed = null
-        // Celui qui joue passe devant celui qu'on suivait, s'il est en pause.
-        val next = if (here) null else usable.firstOrNull { it.playing && it.id != dismissed } ?: usable.firstOrNull { it.id == follow }
-        follow = next?.id
-        _followed.value = next
         // Le même code sur deux appareils : l'un vient de la reprendre à l'autre.
-        party.remote.value = if (party.here.value.phase != PartyState.Phase.OFF) null
+        val soiree = if (party.here.value.phase != PartyState.Phase.OFF) null
         else _list.value.filter { it.party != null }.maxWithOrNull(compareBy<Device>({ it.online }, { it.party?.optLong("hop") }))
+        party.remote.value = soiree
+        val last = _list.value.filter { it.state?.track != null }.maxWithOrNull(compareBy<Device>({ it.playing }, { it.state?.used }))
+        _shown.value = when {
+            here || party.active -> null
+            soiree?.state?.track != null -> soiree
+            last == null -> null
+            last.playing || (last.state?.used ?: 0) > used || (player?.mediaItemCount ?: 0) == 0 -> last
+            else -> null
+        }
     }
 
-    /** Montre cet appareil-là dans le mini-lecteur (null : celui-ci). */
-    fun follow(id: String?) {
-        dismissed = if (id == null) follow else null
-        follow = id
-        refresh()
+    /** Ce lecteur vient de servir. */
+    fun touch() {
+        used = System.currentTimeMillis()
+        prefs.edit().putLong("used", used).apply()
     }
 
     /* ---------- Piloter les autres ---------- */
 
     private fun command(action: String) = JSONObject().put("action", action)
-    fun play(d: Device, on: Boolean) = send(d, command(if (on) "play" else "pause")) { it.movedTo(it.position()).copy(playing = on) }
-    fun next(d: Device) = send(d, command("next"))
-    fun previous(d: Device) = send(d, command("previous"))
-    fun seek(d: Device, seconds: Double) = send(d, command("seek").put("position", seconds)) { it.movedTo(seconds) }
-    fun volume(d: Device, v: Float) = send(d, command("volume").put("value", v.toDouble())) { it.copy(volume = v) }
+
+    /** Une commande pour l'appareil qui joue ; faux si c'est celui-ci. */
+    fun act(action: String, args: JSONObject.() -> Unit = {}): Boolean {
+        val d = _shown.value
+        val s = d?.state
+        if (d == null || s == null) {
+            touch()
+            return false
+        }
+        val cmd = command(action).apply(args)
+        if (d.reachable) {
+            send(d, cmd)
+        } else if (action == "play" || d.party != null) {
+            take(d)
+        } else {
+            // Éteint, ou en pause depuis longtemps : la lecture continue ici.
+            val next = s.after(cmd)
+            load(if (action == "shuffle" && next.shuffle) next.copy(queue = next.queue.take(next.index + 1) + next.queue.drop(next.index + 1).shuffled()) else next)
+        }
+        return true
+    }
+
+    /** Volume de l'appareil d'où sort le son ; faux si c'est celui-ci. */
+    fun changeVolume(step: Float): Boolean {
+        val d = _shown.value?.takeIf { it.reachable } ?: return false
+        setVolume(d, ((d.state?.volume ?: 0f) + step).coerceIn(0f, 1f))
+        return true
+    }
+
+    fun setVolume(d: Device, v: Float) = send(d, command("volume").put("value", v.toDouble()))
+
+    /** Change la file de l'appareil qui joue ; faux si c'est celui-ci. */
+    fun edit(change: (Playback) -> Playback): Boolean {
+        val s = _shown.value?.state ?: return act("queue")
+        return act("queue") { put("state", change(s).toJson()) }
+    }
 
     /** « Écouter ici » : reprend la lecture de l'autre appareil, que le serveur met alors en pause, et la soirée avec. */
     fun take(d: Device) {
         val s = d.state ?: return
-        if (d.party != null) party.adopt(d.party, s) else load(s)
+        touch()
+        if (d.party != null) party.adopt(d.party, s) else load(s.movedTo(s.position()).copy(playing = true))
     }
 
     /** Commande de la soirée, avec son effet attendu. */
     private fun sendParty(d: Device, cmd: JSONObject) {
         val info = d.party?.let { JSONObject(it.toString()) }
         when (cmd.optString("action")) {
-            "play", "pause" -> return play(d, cmd.optString("action") == "play")
             "party_control" -> info?.put("control", cmd.optBoolean("value"))
             "party_fill" -> info?.put("filling", true)
             "party_guest" -> info?.optJSONArray("people").objects().filter { it.optString("id") == cmd.optString("guest") }.forEach { g ->
@@ -306,39 +433,57 @@ class Devices(private val context: Context, private val server: MaServer, privat
             }
         }
         _list.value = _list.value.map { if (it.id == d.id) it.copy(party = info) else it }
-        send(d, cmd) { it.expecting(cmd) }
+        send(d, cmd)
     }
 
     /** « Envoyer » : l'autre appareil reprend la lecture d'ici. */
     fun give(d: Device) {
         if (party.active) return send(d, command("party_take"))
-        val p = player ?: return
-        send(d, command("take").put("state", snapshot(p)))
+        val s = _shown.value?.state ?: here(player ?: return)
+        send(d, command("take").put("state", s.movedTo(s.position()).copy(playing = true).toJson()))
     }
 
     /** Envoie une commande et montre tout de suite son effet attendu. */
-    private fun send(d: Device, cmd: JSONObject, effect: (Playback) -> Playback = { it }) {
-        _list.value = _list.value.map { if (it.id == d.id) it.copy(state = it.state?.let(effect)) else it }
+    private fun send(d: Device, cmd: JSONObject) {
+        hold[d.id] = SystemClock.elapsedRealtime()
+        _list.value = _list.value.map { if (it.id == d.id) it.copy(state = it.state?.after(cmd)) else it }
         refresh()
-        scope.launch {
-            try {
-                server.call("POST", "/v1/player/cmd", JSONObject().put("to", d.id).put("cmd", cmd))
-            } catch (e: ServerException) {
-                _error.value = "L'appareil n'a pas répondu. Réessaie dans un instant."
-            }
-        }
+        outbox.trySend(JSONObject().put("to", d.id).put("cmd", cmd))
     }
 
+    /** Amène ici la lecture d'un autre appareil. */
     private fun load(s: Playback) {
         val p = player ?: return
         if (s.queue.isEmpty()) return
+        touch()
+        loadedSource = s.source
         p.repeatMode = s.repeat
         p.shuffleModeEnabled = s.shuffle
         p.setMediaItems(s.queue.map { it.toMediaItem(auto = it.id in s.auto) }, s.index, (s.position() * 1000).toLong())
         // La file reçue est déjà dans l'ordre de lecture.
         if (s.shuffle) p.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(IntArray(s.queue.size) { it }, System.nanoTime()))
         p.prepare()
-        p.play()
+        p.playWhenReady = s.playing
+        refresh()
+    }
+
+    /** File changée depuis un autre appareil : le titre en cours continue. */
+    private fun replaceQueue(p: ExoPlayer, s: Playback) {
+        val current = p.currentMediaItem ?: return
+        // Une transition est lancée vers le titre suivant : il reste le suivant.
+        val next = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET && mixer?.nextCommitted == true }?.let(p::getMediaItemAt)
+        // Le titre a pu changer entre-temps.
+        val at = if (s.track?.id == current.mediaId) s.index else s.queue.indexOfFirst { it.id == current.mediaId }
+        val items = s.queue.map { it.toMediaItem(auto = it.id in s.auto) }
+        val before = if (at >= 0) items.take(at) else items.take(s.index)
+        val after = (if (at >= 0) items.drop(at + 1) else items.drop(s.index)).toMutableList()
+        if (next != null && after.firstOrNull()?.mediaId != next.mediaId) after.add(0, next)
+        val i = p.currentMediaItemIndex
+        if (i + 1 < p.mediaItemCount) p.removeMediaItems(i + 1, p.mediaItemCount)
+        if (i > 0) p.removeMediaItems(0, i)
+        p.addMediaItems(after)
+        p.addMediaItems(0, before)
+        if (p.shuffleModeEnabled) p.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(IntArray(p.mediaItemCount) { it }, System.nanoTime()))
     }
 
     /* ---------- Publier ce qui joue ici ---------- */
@@ -346,33 +491,23 @@ class Devices(private val context: Context, private val server: MaServer, privat
     private fun maxVolume() = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     private fun volume() = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toDouble() / maxVolume()
 
-    private fun snapshot(p: ExoPlayer): JSONObject {
+    private fun here(p: ExoPlayer): Playback {
         val order = p.playOrder()
-        val pos = order.indexOf(p.currentMediaItemIndex).coerceAtLeast(0)
-        val from = (pos - 50).coerceAtLeast(0)
-        val lines = order.drop(from).take(AROUND).map { i ->
-            val item = p.getMediaItemAt(i)
-            item.toTrack().toJson().apply { if (item.isAuto) put("auto", true) }
-        }.toMutableList()
-        var index = pos - from
-        val soiree = party.share()
-        val max = MAX_BYTES - (soiree?.toString()?.toByteArray()?.size ?: 0).coerceAtMost(MAX_BYTES / 2)
-        var size = lines.sumOf { it.toString().toByteArray().size + 1 }
-        // Trop long : on retire d'abord la fin, puis les titres déjà passés.
-        while (size > max && lines.size > 1) {
-            val gone = if (lines.size > index + 1) lines.removeAt(lines.size - 1) else lines.removeAt(0).also { index-- }
-            size -= gone.toString().toByteArray().size + 1
-        }
-        return JSONObject()
-            .put("playing", running())
-            .put("position", p.currentPosition / 1000.0)
-            .put("volume", volume())
-            .put("shuffle", p.shuffleModeEnabled)
-            .put("repeat", repeatName(p.repeatMode))
-            .put("track", p.currentMediaItem?.toTrack()?.toJson() ?: JSONObject.NULL)
-            .put("queue", JSONArray(lines))
-            .put("index", index)
-            .putOpt("party", soiree)
+        val items = order.map(p::getMediaItemAt)
+        return Playback(
+            playing = running(),
+            position = p.currentPosition / 1000.0,
+            at = SystemClock.elapsedRealtime(),
+            volume = volume().toFloat(),
+            shuffle = p.shuffleModeEnabled,
+            repeat = p.repeatMode,
+            track = p.currentMediaItem?.toTrack(),
+            queue = items.map { it.toTrack() },
+            index = order.indexOf(p.currentMediaItemIndex).coerceAtLeast(0),
+            auto = items.filter { it.isAuto }.mapTo(HashSet()) { it.mediaId },
+            source = memory.source.takeIf { !party.active },
+            used = if (running()) System.currentTimeMillis() else used,
+        )
     }
 
     private suspend fun publish() {
@@ -385,7 +520,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             val p = player ?: continue
             if (!loggedIn()) continue
             try {
-                server.call("POST", "/v1/player", snapshot(p))
+                server.call("POST", "/v1/player", here(p).toJson(party.share()))
             } catch (e: ServerException) {
                 delay(if (e.status == 403) REFUSED_MS else 5_000)
                 changed.trySend(Unit)
@@ -407,17 +542,28 @@ class Devices(private val context: Context, private val server: MaServer, privat
                 wait = 3_000
                 rev = r.optLong("rev")
                 _error.value = null
-                _list.value = r.optJSONArray("devices").objects().map { d ->
-                    val soiree = d.optJSONObject("state")?.optJSONObject("party")
+                val fresh = r.optJSONArray("devices").objects().map { d ->
+                    val state = d.optJSONObject("state")
+                    val online = d.optBoolean("online") && state?.optBoolean("gone") != true
+                    val soiree = state?.optJSONObject("party")
+                    val id = d.optString("id")
+                    // L'état d'avant la dernière commande ne doit pas revenir à l'écran.
+                    hold[id]?.let { at ->
+                        val since = SystemClock.elapsedRealtime() - at
+                        if (since > HOLD_MS || d.optLong("age_ms") <= since) hold.remove(id)
+                    }
                     Device(
-                        id = d.optString("id"),
+                        id = id,
                         name = d.optString("name").ifEmpty { "Appareil" },
                         phone = d.optString("kind") == "android",
-                        online = d.optBoolean("online"),
-                        state = Playback.parse(d.optJSONObject("state"), d.optLong("age_ms")),
-                        party = soiree?.takeIf { d.optBoolean("online") || alive(it) },
+                        online = online,
+                        // Un appareil éteint sans prévenir s'est arrêté : sa position n'avance plus.
+                        state = Playback.parse(state, if (online) d.optLong("age_ms") else 0)?.let { if (online) it else it.copy(playing = false) },
+                        party = soiree?.takeIf { online || alive(it) },
                     )
                 }
+                // Lu après [alive], qui a pu attendre : une commande est peut-être partie entre-temps.
+                _list.value = fresh.map { d -> if (d.id in hold) _list.value.find { it.id == d.id }?.copy(online = d.online) ?: d else d }
                 for (d in _list.value) if (d.online) d.party?.let { party.releaseTo(it.optString("code"), it.optLong("hop")) }
                 refresh()
                 // Le serveur a pu redémarrer entre-temps, et oublier ce qui joue ici.
@@ -457,7 +603,8 @@ class Devices(private val context: Context, private val server: MaServer, privat
             party.run(action, c)
         }
         // La file d'une soirée ne se remplace pas par une autre.
-        if (action == "take" && party.active) return
+        if ((action == "take" || action == "queue") && party.active) return
+        touch()
         when (action) {
             "play" -> {
                 if (p.playbackState == Player.STATE_IDLE) p.prepare()
@@ -474,14 +621,14 @@ class Devices(private val context: Context, private val server: MaServer, privat
             "shuffle" -> p.shuffleModeEnabled = c.optBoolean("value")
             "repeat" -> p.repeatMode = repeatMode(c.optString("value"))
             "take" -> Playback.parse(c.optJSONObject("state"), 0)?.let(::load)
+            "queue" -> Playback.parse(c.optJSONObject("state"), 0)?.let { replaceQueue(p, it) }
         }
         changed.trySend(Unit)
     }
 
     private companion object {
-        /** Titres publiés autour du titre en cours, et taille maximale (le serveur refuse 64 Ko). */
-        const val AROUND = 200
-        const val MAX_BYTES = 60_000
+        /** Une commande met un moment à se voir : d'ici là, l'effet attendu reste affiché. */
+        const val HOLD_MS = 4_000L
 
         /** Joignable encore un moment après une pause, app fermée. */
         const val LINGER_MS = 10 * 60_000L

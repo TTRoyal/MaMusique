@@ -479,13 +479,13 @@ impl App {
             if src && resp.clicked() {
                 self.player.toggle();
             } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !tracks.is_empty() {
-                if self.player.queue.lock().unwrap().shuffle {
+                if self.player.shuffle() {
                     self.player.toggle_shuffle();
                 }
                 self.play_tracks(tracks.to_vec(), 0, label_src);
             }
             if icon_button(ui, ph::SHUFFLE, 44.0, 20.0, Some(SURFACE), TEXT, false).on_hover_text("Lecture aléatoire").clicked() && !tracks.is_empty() {
-                if !self.player.queue.lock().unwrap().shuffle {
+                if !self.player.shuffle() {
                     self.player.toggle_shuffle();
                 }
                 let start = (crate::auth::now() as usize) % tracks.len();
@@ -590,7 +590,7 @@ impl App {
             if src && resp.clicked() {
                 self.player.toggle();
             } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Lire les titres phares").clicked() && !top.is_empty() {
-                if self.player.queue.lock().unwrap().shuffle {
+                if self.player.shuffle() {
                     self.player.toggle_shuffle();
                 }
                 self.play_tracks(top.clone(), 0, &artist.name);
@@ -599,7 +599,7 @@ impl App {
             ui.painter().rect_filled(rect, CornerRadius::same(16), if resp.hovered() { SURFACE2 } else { SURFACE });
             icon_char(ui, rect.center(), ph::SHUFFLE, 20.0, TEXT, false);
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Lecture aléatoire").clicked() && !top.is_empty() {
-                if !self.player.queue.lock().unwrap().shuffle {
+                if !self.player.shuffle() {
                     self.player.toggle_shuffle();
                 }
                 let start = (crate::auth::now() as usize) % top.len();

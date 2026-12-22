@@ -18,7 +18,7 @@ impl App {
     pub fn queue_rows(&mut self, ui: &mut Ui, up_next: &[(usize, Track)], page: bool) {
         // La soirée peut jouer sur un autre de tes appareils : on lui envoie alors les changements.
         let (v, remote) = self.party_view();
-        let remote = remote.filter(|_| page);
+        let remote = remote.filter(|d| page || self.devices.shown().is_some_and(|s| s.id == d.id));
         let by = v.added;
         let split = self.first_auto(up_next, remote.as_ref());
         let (mut jump, mut remove, mut moved) = (None, None, None);

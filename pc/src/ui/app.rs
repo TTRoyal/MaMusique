@@ -4,6 +4,7 @@ use super::load::Load;
 use super::theme;
 use crate::api::Api;
 use crate::api::models::*;
+use crate::deck::Deck;
 use crate::devices::Devices;
 use crate::party::Party;
 use crate::player::Player;
@@ -48,7 +49,8 @@ pub enum NameDialog {
 
 pub struct App {
     pub api: Arc<Api>,
-    pub player: Arc<Player>,
+    /// Le lecteur commun à tous tes appareils.
+    pub player: Arc<Deck>,
     pub images: Arc<crate::images::Images>,
     pub updater: Arc<Updater>,
     pub party: Arc<Party>,
@@ -132,6 +134,7 @@ impl App {
         let party = Party::new(ctx, api.clone(), player.clone());
         let devices = Devices::start(ctx, api.clone(), player.clone(), party.clone());
         let mut app = App {
+            player: Deck::new(player, devices.clone()),
             party,
             devices,
             devices_open: false,
@@ -141,7 +144,6 @@ impl App {
             queue_drag: None,
             party_qr: None,
             api,
-            player,
             images,
             updater,
             logged_in,

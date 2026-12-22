@@ -321,7 +321,7 @@ fun EmptyText(text: String) {
 
 /** Mini-lecteur en carte arrondie bleu nuit, au-dessus de la barre d'onglets. */
 @Composable
-fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onDevices: () -> Unit, onOpen: () -> Unit) {
+fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, elsewhere: Boolean, onDevices: () -> Unit, onOpen: () -> Unit) {
     val track = state.current ?: return
     var progress by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(track.id, state.isPlaying) {
@@ -347,7 +347,7 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onDevices: () -> 
                 Text(track.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ArtistLinks(track.artist, track.artistId, track.id, AppColors.MiniPlayerMuted, 12.sp)
             }
-            IconButton(onClick = onDevices) { Icon(Icons.Filled.Devices, "Tes appareils", tint = AppColors.Text, modifier = Modifier.size(20.dp)) }
+            IconButton(onClick = onDevices) { Icon(Icons.Filled.Devices, "Tes appareils", tint = if (elsewhere) AppColors.Accent else AppColors.Text, modifier = Modifier.size(20.dp)) }
             Box(
                 Modifier
                     .size(44.dp)

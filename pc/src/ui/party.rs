@@ -151,10 +151,7 @@ impl App {
     pub fn first_auto(&self, up_next: &[(usize, Track)], remote: Option<&Device>) -> usize {
         let at = match remote.and_then(|d| d.state.as_ref()) {
             Some(s) => up_next.iter().position(|(_, t)| s.is_auto(&t.id)),
-            None => {
-                let q = self.player.queue.lock().unwrap();
-                up_next.iter().position(|(_, t)| q.auto.contains(&t.id))
-            }
+            None => self.player.with_queue(|q| up_next.iter().position(|(_, t)| q.auto.contains(&t.id))),
         };
         at.unwrap_or(up_next.len())
     }
@@ -279,7 +276,7 @@ impl App {
     fn up_next(&self, remote: Option<&Device>) -> Vec<(usize, Track)> {
         match remote {
             Some(d) => d.state.iter().flat_map(|s| s.queue.iter().cloned().enumerate().skip(s.index + 1)).collect(),
-            None => self.player.queue.lock().unwrap().up_next().into_iter().map(|(p, t)| (p, t.clone())).collect(),
+            None => self.player.with_queue(|q| q.up_next().into_iter().map(|(p, t)| (p, t.clone())).collect()),
         }
     }
 
