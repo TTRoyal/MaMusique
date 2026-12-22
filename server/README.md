@@ -56,15 +56,18 @@ termine les soirées en cours. La recherche est faite par l'app de l'hôte.
 | --- | --- | --- |
 | Appareil connecté | `POST /party` | → `{code, token, path}` ; `path` est la page à mettre dans le QR code |
 | Hôte (`Bearer <token>` de la soirée) | `POST /party/{code}/state` | publie l'état du lecteur, à chaque changement et toutes les 20 s |
-| | `GET /party/{code}/commands?after=N` | attend jusqu'à 25 s les commandes après le n° `N` → `{commands, guests}` |
+| | `GET /party/{code}/commands?after=N` | attend jusqu'à 25 s les commandes après le n° `N` → `{commands, guests, people, people_rev}` ; avec `&people=<people_rev>`, répond aussi dès que la liste des invités change |
 | | `POST /party/{code}/reply` | `{seq, result}` ; `result.error` est montré à l'invité |
+| | `POST /party/{code}/guest` | `{guest, control?, blocked?}` : droits d'un invité, le retirer (`blocked`) ou le reprendre |
 | | `DELETE /party/{code}` | termine la soirée |
 | Invité | `GET /p/{code}` | la page |
-| | `GET /party/{code}/state?guest=…&rev=N` | attend jusqu'à 25 s un état plus récent que `N` |
+| | `GET /party/{code}/state?guest=…&name=…&rev=N` | attend jusqu'à 25 s un état plus récent que `N` |
 | | `POST /party/{code}/cmd` | `{guest, name, action, q, id}` → la réponse de l'hôte |
 
 - État : `{host, playing, position, control, track, queue}`, avec `{id, title, artist, duration, cover, by}`
   pour chaque titre, en secondes. `control: false` réserve la lecture à l'hôte.
+- `people` : `{id, name, control, blocked}` par invité. Un invité retiré reçoit `403` avec `removed: true`.
+  L'identifiant vient de son navigateur : en effaçant ses données, il peut revenir.
 - `action` : `play`, `pause`, `next`, `previous`, `search` (avec `q`, → `{tracks}`) ou `add` (avec `id`).
 - `410` : soirée terminée, par l'hôte, après 10 min sans lui ou après 12 h.
 

@@ -102,8 +102,8 @@ li small.by { color: var(--accent); }
 
 <main id="over" class="full" hidden>
   <span class="logo"><svg><use href="#i-note"/></svg></span>
-  <h1>La soirée est terminée</h1>
-  <p>Ce lien ne marche plus. Pour une nouvelle soirée, scanne le nouveau QR code de l'hôte.</p>
+  <h1 id="over-title">La soirée est terminée</h1>
+  <p id="over-text">Ce lien ne marche plus. Pour une nouvelle soirée, scanne le nouveau QR code de l'hôte.</p>
 </main>
 
 <main id="party" hidden>
@@ -155,6 +155,11 @@ let rev = 0, state = null, received = 0, ended = false, poll = null;
 
 function show(id) { for (const s of ["join", "over", "party"]) $(s).hidden = s !== id; }
 function over() { ended = true; show("over"); }
+function removed() {
+  $("over-title").textContent = "L'hôte t'a retiré de la soirée";
+  $("over-text").textContent = "S'il te reprend, recharge cette page.";
+  over();
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const time = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 
@@ -233,9 +238,13 @@ async function listen() {
     poll = new AbortController();
     const timer = setTimeout(() => poll.abort(), 35000);
     try {
-      const res = await fetch(`/party/${code}/state?guest=${guest}&rev=${rev}`, { signal: poll.signal, cache: "no-store" });
+      const res = await fetch(`/party/${code}/state?guest=${guest}&name=${encodeURIComponent(name)}&rev=${rev}`, { signal: poll.signal, cache: "no-store" });
       if (res.status === 410) return over();
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "");
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        if (e.removed) return removed();
+        throw new Error(e.error || "");
+      }
       const r = await res.json();
       rev = r.rev;
       render(r);
@@ -258,6 +267,7 @@ async function send(action, extra) {
   } catch { throw new Error("Pas de connexion. Vérifie ton réseau."); }
   if (res.status === 410) { over(); throw new Error("La soirée est terminée"); }
   const r = await res.json().catch(() => ({}));
+  if (r.removed) removed();
   if (!res.ok) throw new Error(r.error || "Ça n'a pas marché, réessaie.");
   return r;
 }
@@ -336,8 +346,9 @@ $("name").onkeydown = e => { if (e.key === "Enter") $("go").click(); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && poll) { rev = 0; poll.abort(); } });
 $("cover").onerror = () => $("cover").removeAttribute("src");
 
-fetch(`/party/${code}/state?guest=${guest}&rev=0`, { cache: "no-store" }).then(r => {
-  if (r.status === 410) return over();
+// La page elle-même répond 404 si la soirée est finie : pas besoin de se présenter avant d'avoir un prénom.
+fetch(location.pathname, { method: "HEAD", cache: "no-store" }).then(r => {
+  if (r.status === 404) return over();
   $("name").value = name;
   if (name) enter(); else show("join");
 }).catch(() => { $("name").value = name; if (name) enter(); else show("join"); });
