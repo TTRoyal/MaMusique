@@ -48,6 +48,7 @@ import com.ttroyal.mamusique.api.Album
 import com.ttroyal.mamusique.api.Artist
 import com.ttroyal.mamusique.api.Playlist
 import com.ttroyal.mamusique.api.SbApi
+import com.ttroyal.mamusique.playlists.playlistCover
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.ChipRow
 import com.ttroyal.mamusique.ui.components.EmptyText
@@ -113,7 +114,7 @@ fun LibraryScreen(
                         item { LikedRow(onLiked) }
                         item { RecentRow(onRecent) }
                         items(data.playlists, key = { "p-" + it.id }) { p ->
-                            LibraryRow(p.image, p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
+                            LibraryRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
                                 Previews.playlists[p.id] = p; onPlaylist(p.id)
                             }
                         }

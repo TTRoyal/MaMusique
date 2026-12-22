@@ -1,6 +1,9 @@
 package com.ttroyal.mamusique.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +65,10 @@ import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayerConnection
+import com.ttroyal.mamusique.playlists.PlaylistEditor
+import com.ttroyal.mamusique.playlists.PlaylistStyles
+import com.ttroyal.mamusique.playlists.Transition
+import com.ttroyal.mamusique.playlists.rememberPlaylistLook
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.EmptyText
 import com.ttroyal.mamusique.ui.components.ErrorView
@@ -87,6 +94,14 @@ private class HeaderInfo(
     val round: Boolean = false,
     /** Toucher le sous-titre (ex. : nom de l'artiste d'un album). */
     val onSubtitle: (() -> Unit)? = null,
+    val description: String? = null,
+    /** Couleurs choisies pour la page ; sinon tirées de la pochette. */
+    val header: Color? = null,
+    val accent: Color? = null,
+    /** Playlist jouée depuis cette page, et si « Lire » la mélange. */
+    val playlist: String? = null,
+    val shuffle: Boolean = false,
+    val onCustomize: (() -> Unit)? = null,
 )
 
 @Composable
@@ -143,10 +158,31 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
     val preview = Previews.playlists[id]
     val page = load.data
     var renamed by remember(id) { mutableStateOf<String?>(null) }
+    val styles by PlaylistStyles.all.collectAsState()
+    val style = styles[id]
+    val look = rememberPlaylistLook(id, page?.playlist?.image ?: preview?.image)
+    val mine = rememberLoad("myPlaylists") { api.myPlaylists() }.data.orEmpty().any { it.id == id }
+    val title = renamed ?: page?.playlist?.name ?: preview?.name
+    val count = (page?.tracks?.size ?: preview?.count)?.let { "$it titres" }
+    val transition = when (style?.transition) {
+        null -> null
+        Transition.APP -> "transition de l’appli"
+        Transition.DJ -> "transition DJ ${style.transitionSecs} s"
+        Transition.FADE -> "fondu ${style.transitionSecs} s"
+        Transition.OFF -> "sans transition"
+    }
     val info = HeaderInfo(
-        image = page?.playlist?.image ?: preview?.image ?: page?.tracks?.firstOrNull()?.thumbnail,
-        title = renamed ?: page?.playlist?.name ?: preview?.name,
-        subtitle = (page?.tracks?.size ?: preview?.count)?.let { "Playlist · $it titres" } ?: "Playlist",
+        image = look.cover ?: page?.tracks?.firstOrNull()?.thumbnail,
+        title = title,
+        subtitle = listOfNotNull("Playlist".takeIf { style == null || count == null }, count, transition).joinToString(" · "),
+        description = style?.description?.trim()?.ifEmpty { null },
+        header = look.header,
+        accent = look.accent,
+        playlist = id,
+        shuffle = style?.shuffle == true,
+        onCustomize = if (mine && title != null) {
+            { PlaylistEditor.open(id, title, page?.playlist?.image ?: preview?.image) { renamed = it } }
+        } else null,
     )
     var open by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
@@ -167,7 +203,7 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
             },
         ) { p ->
             if (p.tracks.isEmpty()) item { EmptyText("Playlist vide. Ajoute des titres avec le bouton ⋮ (ou un appui long) sur n’importe quel titre.") }
-            else trackList(p.tracks, player, numbered = false, source = info.title?.let { "la playlist $it" })
+            else trackList(p.tracks, player, numbered = false, source = info.title?.let { "la playlist $it" }, info)
         }
     }
 
@@ -198,6 +234,7 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
                     scope.launch {
                         runCatching { api.deletePlaylist(id) }
                             .onSuccess { onServer ->
+                                PlaylistStyles.forget(id, com.ttroyal.mamusique.MaMusiqueApp.instance.server)
                                 refreshPlaylists(id)
                                 toast(if (onServer) "Playlist supprimée" else "Playlist retirée de l'app (SB'Music ne permet pas encore de la supprimer)")
                                 onBack()
@@ -269,7 +306,9 @@ private fun <T> CollectionPage(
     menu: (@Composable () -> Unit)? = null,
     content: LazyListScope.(T) -> Unit,
 ) {
-    val headerColor by rememberArtworkColor(info.image)
+    val artworkColor by rememberArtworkColor(info.image?.takeIf { info.header == null })
+    val chosen by animateColorAsState(info.header ?: artworkColor, tween(300), label = "header")
+    val headerColor = if (info.header != null) chosen else artworkColor
     val data = load.data
     if (data == null && !load.loading && load.error != null) {
         Box(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -345,6 +384,9 @@ private fun Header(
                     .then(if (info.onSubtitle != null) Modifier.clickable(onClick = info.onSubtitle) else Modifier),
             )
         }
+        info.description?.let {
+            Text(it, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp, start = 24.dp, end = 24.dp))
+        }
         Spacer(Modifier.height(14.dp))
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -359,8 +401,24 @@ private fun Header(
                     )
                 }
             }
-            IconButton(onClick = { if (tracks.isNotEmpty()) player.playQueue(tracks, 0, source = source, shuffle = true) }, enabled = tracks.isNotEmpty()) {
+            IconButton(onClick = { if (tracks.isNotEmpty()) player.playQueue(tracks, 0, source = source, shuffle = true, playlist = info.playlist) }, enabled = tracks.isNotEmpty()) {
                 Icon(Icons.Filled.Shuffle, "Aléatoire", tint = AppColors.OnHeaderMuted)
+            }
+            info.onCustomize?.let { open ->
+                Row(
+                    Modifier
+                        .padding(start = 4.dp)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x5906090F))
+                        .clickable(role = Role.Button, onClick = open)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Outlined.Edit, null, tint = AppColors.Text, modifier = Modifier.size(18.dp))
+                    Text("Personnaliser", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                }
             }
             Spacer(Modifier.weight(1f))
             Box(
@@ -368,9 +426,9 @@ private fun Header(
                     .padding(end = 10.dp)
                     .size(56.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(if (tracks.isNotEmpty()) AppColors.Accent else AppColors.SurfaceAlt)
+                    .background(if (tracks.isNotEmpty()) info.accent ?: AppColors.Accent else AppColors.SurfaceAlt)
                     .clickable(enabled = tracks.isNotEmpty(), role = Role.Button) {
-                        player.playOrToggle(source) { player.playQueue(tracks, 0, source = source) }
+                        player.playOrToggle(source) { player.playQueue(tracks, 0, source = source, shuffle = info.shuffle, playlist = info.playlist) }
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -383,7 +441,7 @@ private fun Header(
     }
 }
 
-private fun LazyListScope.trackList(tracks: List<Track>, player: PlayerConnection, numbered: Boolean, source: String?) {
+private fun LazyListScope.trackList(tracks: List<Track>, player: PlayerConnection, numbered: Boolean, source: String?, info: HeaderInfo? = null) {
     if (tracks.isEmpty()) {
         item { EmptyText("Aucun titre.") }
         return
@@ -393,9 +451,10 @@ private fun LazyListScope.trackList(tracks: List<Track>, player: PlayerConnectio
         val state by player.state.collectAsState()
         TrackRow(
             t,
-            onClick = { player.playQueue(tracks, i, source = source) },
+            onClick = { player.playQueue(tracks, i, source = source, playlist = info?.playlist) },
             active = state.current?.id == t.id,
             index = if (numbered) i + 1 else null,
+            accent = info?.accent ?: AppColors.AccentText,
         )
     }
 }

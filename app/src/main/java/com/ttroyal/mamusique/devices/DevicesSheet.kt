@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayerUiState
+import com.ttroyal.mamusique.playlists.rememberPlayerLook
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
@@ -104,12 +105,14 @@ fun RemoteMiniPlayer(d: Device, devices: Devices) {
     val s = d.state ?: return
     val track = s.track ?: return
     val position = positionOf(s)
+    val look = rememberPlayerLook(s.playingPlaylist)
+    val accent = look.accent ?: AppColors.Accent
     Column(
         Modifier
             .fillMaxWidth()
             .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
             .clip(RoundedCornerShape(AppShapes.Card))
-            .background(AppColors.MiniPlayer)
+            .background(look.playerBar ?: AppColors.MiniPlayer)
             .clickable(onClickLabel = "Piloter ${d.name}") { devices.sheet.value = true },
     ) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -118,15 +121,15 @@ fun RemoteMiniPlayer(d: Device, devices: Devices) {
             Column(Modifier.weight(1f)) {
                 Text(track.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(d.icon, null, tint = AppColors.Accent, modifier = Modifier.size(13.dp))
-                    Text("En écoute sur ${d.name}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(d.icon, null, tint = accent, modifier = Modifier.size(13.dp))
+                    Text("En écoute sur ${d.name}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            DevicesButton(devices, AppColors.Accent)
+            DevicesButton(devices, accent)
             PlayPause(d, s.playing, devices, 44)
         }
         val fraction = if (s.duration > 0) (position / s.duration).toFloat().coerceIn(0f, 1f) else 0f
-        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(2.dp).background(AppColors.ProgressTrack)) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(2.dp).background(if (look.playerBar != null) AppColors.Text.copy(alpha = 0.2f) else AppColors.ProgressTrack)) {
             Box(Modifier.fillMaxWidth(fraction).height(2.dp).background(AppColors.Text))
         }
         Spacer(Modifier.height(6.dp))

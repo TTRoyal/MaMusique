@@ -60,6 +60,7 @@ import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlaybackSettings
 import com.ttroyal.mamusique.player.PlayerConnection
+import com.ttroyal.mamusique.playlists.playlistCover
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.ChipRow
 import com.ttroyal.mamusique.ui.components.EmptyText
@@ -305,7 +306,7 @@ fun HomeScreen(
                     LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         item { NewPlaylistCard { creating = true } }
                         items(data.playlists, key = { "p-" + it.id }) { p ->
-                            CoverCard(p.image, p.name, p.count?.let { "$it titres" } ?: "Playlist", size = 120) {
+                            CoverCard(playlistCover(p), p.name, p.count?.let { "$it titres" } ?: "Playlist", size = 120) {
                                 Previews.playlists[p.id] = p
                                 onPlaylist(p.id)
                             }
@@ -356,12 +357,12 @@ private fun ShortcutGrid(
     onMix: () -> Unit,
     onPlaylist: (Playlist) -> Unit,
 ) {
-    class Tile(val name: String, val image: String?, val icon: androidx.compose.ui.graphics.vector.ImageVector?, val seed: String? = null, val onClick: () -> Unit)
+    class Tile(val name: String, val image: String?, val icon: androidx.compose.ui.graphics.vector.ImageVector?, val seed: String? = null, val playlist: Playlist? = null, val onClick: () -> Unit)
     val tiles = buildList {
         add(Tile("Titres likés", null, Icons.Filled.Favorite, onClick = onLiked))
         add(Tile("Récemment écoutés", null, Icons.Filled.History, onClick = onRecent))
-        if (mix.tracks.isNotEmpty()) add(Tile("Ton mix du jour", mix.tracks.first().thumbnail, null, "mix", onMix))
-        playlists.take(8 - size).forEach { p -> add(Tile(p.name, p.image, null, p.id) { onPlaylist(p) }) }
+        if (mix.tracks.isNotEmpty()) add(Tile("Ton mix du jour", mix.tracks.first().thumbnail, null, "mix", onClick = onMix))
+        playlists.take(8 - size).forEach { p -> add(Tile(p.name, p.image, null, p.id, p) { onPlaylist(p) }) }
     }
     Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         tiles.chunked(2).forEach { row ->
@@ -381,7 +382,7 @@ private fun ShortcutGrid(
                                 Icon(t.icon, null, tint = AppColors.Text, modifier = Modifier.size(22.dp))
                             }
                         } else {
-                            Artwork(t.image, 56.dp, radius = 0.dp, seed = t.seed ?: t.name)
+                            Artwork(t.playlist?.let { playlistCover(it) } ?: t.image, 56.dp, radius = 0.dp, seed = t.seed ?: t.name)
                         }
                         Spacer(Modifier.width(10.dp))
                         Text(t.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 8.dp))

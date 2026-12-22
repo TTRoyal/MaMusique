@@ -52,6 +52,7 @@ import com.ttroyal.mamusique.api.Playlist
 import com.ttroyal.mamusique.api.SearchResults
 import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.player.PlayerConnection
+import com.ttroyal.mamusique.playlists.playlistCover
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.ChipRow
 import com.ttroyal.mamusique.ui.components.EmptyText
@@ -185,7 +186,7 @@ fun SearchScreen(
             filter == 3 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
                 if (playlists.isEmpty()) item { EmptyText("Aucune playlist trouvée.") }
                 items(playlists, key = { "pl-" + it.id }) { p ->
-                    ResultRow(p.image, p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
+                    ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
                         Previews.playlists[p.id] = p; onPlaylist(p.id)
                     }
                 }
@@ -224,7 +225,7 @@ fun SearchScreen(
                     if (filter == null && playlists.isNotEmpty()) {
                         item { SectionTitle("Tes playlists") }
                         items(playlists, key = { "pl-" + it.id }) { p ->
-                            ResultRow(p.image, p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
+                            ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
                                 Previews.playlists[p.id] = p; onPlaylist(p.id)
                             }
                         }

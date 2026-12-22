@@ -1,5 +1,6 @@
 package com.ttroyal.mamusique.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -60,6 +61,8 @@ import androidx.compose.runtime.mutableStateOf
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.player.PlayerUiState
+import com.ttroyal.mamusique.playlists.PlaylistCovers
+import com.ttroyal.mamusique.playlists.rememberPlayerLook
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import com.ttroyal.mamusique.ui.theme.formatDuration
@@ -86,13 +89,13 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolea
             // Grands affichages : version haute résolution si le CDN la fournit, sinon
             // l'image d'origine, agrandie avec un filtrage lissé (pas de pixels visibles).
             val big = size >= 160.dp
-            val hi = remember(url, big) { if (big) ImageUrl.hiRes(url) ?: url else url }
+            val hi = remember(url, big) { if (big && !PlaylistCovers.isOwn(url)) ImageUrl.hiRes(url) ?: url else url }
             var src by remember(hi) { mutableStateOf(hi) }
             val context = androidx.compose.ui.platform.LocalContext.current
             val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }
             val request = remember(src, px) {
                 coil3.request.ImageRequest.Builder(context)
-                    .data(src)
+                    .data(PlaylistCovers.data(src))
                     .memoryCacheKey(src)
                     // Pendant le chargement de la grande image, on montre tout de suite la
                     // miniature déjà en mémoire (même URL d'origine) au lieu d'un carré vide.
@@ -200,6 +203,7 @@ fun TrackRow(
     active: Boolean = false,
     index: Int? = null,
     subtitlePrefix: String? = null,
+    accent: androidx.compose.ui.graphics.Color = AppColors.AccentText,
 ) {
     val actions = LocalTrackActions.current
     val playlistId = LocalPlaylistContext.current
@@ -216,7 +220,7 @@ fun TrackRow(
         if (index != null) {
             Text(
                 "$index",
-                color = if (active) AppColors.AccentText else AppColors.TextMuted,
+                color = if (active) accent else AppColors.TextMuted,
                 fontSize = 13.sp,
                 modifier = Modifier.width(24.dp),
             )
@@ -228,7 +232,7 @@ fun TrackRow(
         Column(Modifier.weight(1f).padding(vertical = 3.dp)) {
             Text(
                 track.title,
-                color = if (active) AppColors.AccentText else AppColors.Text,
+                color = if (active) accent else AppColors.Text,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
                 maxLines = 1,
@@ -324,6 +328,8 @@ fun EmptyText(text: String) {
 fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onDevices: () -> Unit, onOpen: () -> Unit) {
     val track = state.current ?: return
     var progress by remember { mutableFloatStateOf(0f) }
+    val look = rememberPlayerLook(state.playlist)
+    val tint by animateColorAsState(look.playerBar ?: AppColors.MiniPlayer, tween(450), label = "miniPlayer")
     LaunchedEffect(track.id, state.isPlaying) {
         while (true) {
             val d = player.durationMs()
@@ -337,7 +343,7 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onDevices: () -> 
             .fillMaxWidth()
             .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
             .clip(RoundedCornerShape(AppShapes.Card))
-            .background(AppColors.MiniPlayer)
+            .background(tint)
             .clickable(onClick = onOpen),
     ) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -365,7 +371,7 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onDevices: () -> 
             }
         }
         // Fine barre de progression en bas de la carte.
-        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(2.dp).background(AppColors.ProgressTrack)) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(2.dp).background(if (look.playerBar != null) AppColors.Text.copy(alpha = 0.2f) else AppColors.ProgressTrack)) {
             Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(2.dp).background(AppColors.Text))
         }
         Spacer(Modifier.height(6.dp))

@@ -82,8 +82,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun saveQueue(p: Player) {
-        val tracks = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).toTrack() }
-        memory.save(tracks, p.currentMediaItemIndex, p.currentPosition, p.shuffleModeEnabled, p.repeatMode)
+        memory.save(p)
     }
 
     @OptIn(UnstableApi::class)
@@ -165,7 +164,7 @@ class PlaybackService : MediaLibraryService() {
             // Soirée interrompue par l'arrêt de l'app : on rend la file d'avant.
             val aside = PlaybackMemory(this, PlaybackMemory.PARTY)
             (aside.load() ?: memory.load())?.let { saved ->
-                player.setMediaItems(saved.tracks.map { it.toMediaItem() }, saved.index, saved.positionMs)
+                player.setMediaItems(saved.items(), saved.index, saved.positionMs)
                 player.shuffleModeEnabled = saved.shuffle
                 player.repeatMode = saved.repeatMode
             }

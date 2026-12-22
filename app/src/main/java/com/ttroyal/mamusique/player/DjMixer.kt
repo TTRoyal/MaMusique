@@ -11,6 +11,8 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
+import com.ttroyal.mamusique.playlists.PlaylistStyles
+import com.ttroyal.mamusique.playlists.Transition
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -43,7 +45,7 @@ object PlaybackSettings {
  *   sortant part dans un filtre passe-haut. Les temps restent alignés en continu (petites
  *   corrections de vitesse), et le tempo revient doucement à la normale après la bascule.
  * - Fondu : simple fondu enchaîné (utilisé aussi quand le tempo n'est pas connu).
- * La durée des deux se règle dans le menu de l'avatar (2 à 20 s).
+ * La durée des deux se règle dans le menu de l'avatar (2 à 20 s) ; une playlist peut avoir ses propres réglages.
  *
  * Le lecteur principal (celui de la MediaSession) reprend le titre suivant à la fin du mix,
  * exactement là où le second lecteur en est.
@@ -127,8 +129,19 @@ class DjMixer(
     private fun mediaId(index: Int) =
         if (index == C.INDEX_UNSET || index >= main.mediaItemCount) null else main.getMediaItemAt(index).mediaId
 
+    /** Transition et durée (s) du moment : celles de la playlist en cours, sinon celles de l'app. */
+    private fun transition(): Pair<Int, Int> {
+        val s = PlaylistStyles.get(main.currentMediaItem?.playlistId)
+        return when (s?.transition) {
+            null, Transition.APP -> PlaybackSettings.transition(context) to PlaybackSettings.durationSec(context)
+            Transition.DJ -> PlaybackSettings.DJ to s.transitionSecs
+            Transition.FADE -> PlaybackSettings.FADE to s.transitionSecs
+            Transition.OFF -> PlaybackSettings.OFF to s.transitionSecs
+        }
+    }
+
     private fun requestAnalysis() {
-        if (PlaybackSettings.transition(context) == PlaybackSettings.OFF) return
+        if (transition().first == PlaybackSettings.OFF) return
         mediaId(main.currentMediaItemIndex)?.let(analyzer::request)
         mediaId(main.nextMediaItemIndex)?.let(analyzer::request)
     }
@@ -146,7 +159,7 @@ class DjMixer(
     /* ---------- Préparation ---------- */
 
     private fun planIfNeeded() {
-        val mode = PlaybackSettings.transition(context)
+        val (mode, seconds) = transition()
         if (mode == PlaybackSettings.OFF || !main.isPlaying || main.repeatMode == Player.REPEAT_MODE_ONE) return
         val duration = main.duration
         val next = main.nextMediaItemIndex
@@ -158,7 +171,7 @@ class DjMixer(
             ?.takeIf { duration - it > 1_000 }?.coerceIn(duration / 2, duration) ?: duration
         if (musicEnd - pos > 32_000) { requestAnalysis(); return }
         // Durée choisie, limitée au tiers du titre.
-        val wanted = (PlaybackSettings.durationSec(context) * 1000L).coerceAtMost(musicEnd / 3)
+        val wanted = (seconds * 1000L).coerceAtMost(musicEnd / 3)
 
         val a = if (mode == PlaybackSettings.DJ) mediaId(main.currentMediaItemIndex)?.let(analyzer::get) else null
         val b = if (mode == PlaybackSettings.DJ) mediaId(next)?.let(analyzer::get) else null

@@ -195,7 +195,7 @@ private fun PlaylistPickRow(p: Playlist, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(p.image, 48.dp, seed = p.id)
+        Artwork(com.ttroyal.mamusique.playlists.playlistCover(p), 48.dp, seed = p.id)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

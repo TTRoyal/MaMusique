@@ -436,6 +436,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             if (e.status != 400 && e.status != 422) throw e
             all += N.items(call("/me/playlists"), "playlists").map(N::playlist)
         }
+        com.ttroyal.mamusique.playlists.PlaylistImages.learn(all)
         return all.filter { it.id !in hidden }
     }
 
@@ -453,7 +454,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         }
         // Éléments `{ track: … }` (format façon Spotify) ou titres directs.
         val tracks = list.map { el -> N.track((el as? JsonObject)?.get("track")?.takeIf { it is JsonObject } ?: el) }
-        return PlaylistPage(info, hydrate(tracks))
+        return PlaylistPage(info, hydrate(tracks)).also { com.ttroyal.mamusique.playlists.PlaylistImages.learn(id, it) }
     }
 
     /** Crée une playlist (`POST /me/playlists`) et la renvoie. */

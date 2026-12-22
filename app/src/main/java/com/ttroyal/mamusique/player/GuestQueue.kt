@@ -128,7 +128,7 @@ private fun ExoPlayer.keepCurrent() {
 
 /** Début de soirée : la file est mise de côté dans [aside] et vidée. Le titre en cours finit s'il joue. */
 internal fun ExoPlayer.beginParty(aside: PlaybackMemory, playing: Boolean) {
-    aside.save((0 until mediaItemCount).map { getMediaItemAt(it).toTrack() }, currentMediaItemIndex, currentPosition, shuffleModeEnabled, repeatMode)
+    aside.save(this)
     // Ni aléatoire ni répétition : les titres passent dans l'ordre que voient les invités.
     shuffleModeEnabled = false
     repeatMode = Player.REPEAT_MODE_OFF
@@ -144,7 +144,7 @@ internal fun ExoPlayer.endParty(aside: PlaybackMemory, playing: Boolean) {
     val old = aside.load()
     aside.clear()
     old ?: return
-    val items = old.tracks.map { it.toMediaItem() }
+    val items = old.items()
     val current = currentMediaItem
     if (playing && current != null) {
         keepCurrent()

@@ -17,6 +17,7 @@ import com.ttroyal.mamusique.party.PartyHost
 import com.ttroyal.mamusique.player.DjMixer
 import com.ttroyal.mamusique.player.isAuto
 import com.ttroyal.mamusique.player.playOrder
+import com.ttroyal.mamusique.player.playlistId
 import com.ttroyal.mamusique.player.toMediaItem
 import com.ttroyal.mamusique.player.toTrack
 import com.ttroyal.mamusique.reco.toJson
@@ -52,8 +53,13 @@ data class Playback(
     val queue: List<Track>,
     val index: Int,
     val auto: Set<String>,
+    /** Playlist d'où vient la file, s'il y en a une. */
+    val playlist: String?,
 ) {
     val duration: Double get() = track?.duration ?: 0.0
+
+    /** La playlist dont un titre joue là-bas (pas la suite automatique). */
+    val playingPlaylist: String? get() = playlist?.takeIf { track != null && track.id !in auto }
 
     fun position(): Double {
         val p = position + if (playing) (SystemClock.elapsedRealtime() - at) / 1000.0 else 0.0
@@ -88,6 +94,7 @@ data class Playback(
                 queue = queue,
                 index = index,
                 auto = lines.filter { it.optBoolean("auto") }.map { it.getString("id") }.toSet(),
+                playlist = if (o.isNull("playlist")) null else o.optString("playlist").ifEmpty { null },
             )
         }
     }
@@ -286,7 +293,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
         if (s.queue.isEmpty()) return
         p.repeatMode = s.repeat
         p.shuffleModeEnabled = s.shuffle
-        p.setMediaItems(s.queue.map { it.toMediaItem(auto = it.id in s.auto) }, s.index, (s.position() * 1000).toLong())
+        p.setMediaItems(s.queue.map { it.toMediaItem(auto = it.id in s.auto, playlist = s.playlist) }, s.index, (s.position() * 1000).toLong())
         // La file reçue est déjà dans l'ordre de lecture.
         if (s.shuffle) p.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(IntArray(s.queue.size) { it }, System.nanoTime()))
         p.prepare()
@@ -322,6 +329,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             .put("track", p.currentMediaItem?.toTrack()?.toJson() ?: JSONObject.NULL)
             .put("queue", JSONArray(lines))
             .put("index", index)
+            .put("playlist", order.firstNotNullOfOrNull { p.getMediaItemAt(it).playlistId } ?: JSONObject.NULL)
     }
 
     private suspend fun publish() {

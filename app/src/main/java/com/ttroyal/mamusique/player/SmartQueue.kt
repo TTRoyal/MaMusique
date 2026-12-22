@@ -5,6 +5,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.ttroyal.mamusique.MaMusiqueApp
+import com.ttroyal.mamusique.playlists.PlaylistStyles
 import com.ttroyal.mamusique.reco.End
 import com.ttroyal.mamusique.reco.EventLog
 import com.ttroyal.mamusique.reco.Listen
@@ -79,6 +80,7 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
 
     private fun continueIfNeeded() {
         if (MaMusiqueApp.instance.party.active) return // en soirée, c'est l'hôte qui remplit la file
+        if (PlaylistStyles.get(player.currentMediaItem?.playlistId)?.goOn == false) return
         if (job?.isActive == true || !player.playWhenReady || player.repeatMode != Player.REPEAT_MODE_OFF) return
         val current = player.currentMediaItem?.mediaId ?: return
         val turn = skipped.size >= 2 && player.currentMediaItem?.isAuto == true

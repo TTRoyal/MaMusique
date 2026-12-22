@@ -46,6 +46,8 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         com.ttroyal.mamusique.api.LocalFollows.init(this)
         com.ttroyal.mamusique.api.Dislikes.init(this)
         com.ttroyal.mamusique.reco.EventLog.init(this)
+        com.ttroyal.mamusique.playlists.PlaylistStyles.init(this)
+        com.ttroyal.mamusique.playlists.PlaylistImages.init(this)
         tokenStore = TokenStore(this, http)
         auth = AuthManager(this, tokenStore, http)
         auth.requireCurrentScopes()
@@ -68,6 +70,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
             },
             server.deviceName,
         ) { tokenStore.validAccessToken() }
+        sync.before = { com.ttroyal.mamusique.playlists.PlaylistStyles.pushPhotos(server) }
         sync.start { tokenStore.tokens.value != null }
         updater = Updater(this, http)
         updater.startAutoCheck()
@@ -75,7 +78,10 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
-            .components { add(OkHttpNetworkFetcherFactory(callFactory = { http })) }
+            .components {
+                add(OkHttpNetworkFetcherFactory(callFactory = { http }))
+                add(com.ttroyal.mamusique.playlists.PlaylistCovers.Factory())
+            }
             // Pochettes et photos affichées sans attente : gros cache mémoire + cache disque,
             // et pas de fondu d'apparition.
             .memoryCache {

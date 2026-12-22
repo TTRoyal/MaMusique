@@ -268,6 +268,15 @@ private fun MainApp(app: MaMusiqueApp) {
         enter = slideInVertically(tween(260)) { it },
         exit = slideOutVertically(tween(220)) { it },
     ) { com.ttroyal.mamusique.party.PartyScreen(app.party, player, playerState) }
+    val editing by com.ttroyal.mamusique.playlists.PlaylistEditor.current.collectAsState()
+    androidx.activity.compose.BackHandler(editing != null) { com.ttroyal.mamusique.playlists.PlaylistEditor.cancel() }
+    androidx.compose.animation.AnimatedContent(
+        targetState = editing,
+        transitionSpec = {
+            androidx.compose.animation.ContentTransform(slideInVertically(tween(260)) { it }, slideOutVertically(tween(220)) { it }, sizeTransform = null)
+        },
+        label = "playlistEditor",
+    ) { e -> if (e != null) com.ttroyal.mamusique.playlists.PlaylistEditorScreen(e, api) }
     com.ttroyal.mamusique.devices.DevicesSheet(app.devices, playerState)
     }
     }
