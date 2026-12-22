@@ -38,6 +38,7 @@ impl App {
     /// Barre de lecture quand c'est l'autre appareil qui joue : ses boutons le pilotent.
     pub fn remote_bar(&mut self, ui: &mut Ui, rect: Rect, d: &Device, s: &Playback) {
         let Some(t) = &s.track else { return };
+        let accent = self.play_accent;
         let devices = self.devices.clone();
         let send = |cmd| devices.send(&d.id, cmd);
 
@@ -48,8 +49,8 @@ impl App {
         let tw = (rect.width() * 0.25 - 100.0).max(120.0);
         let r = text_at(ui, pos2(x, art.top()), &t.title, bold(14.0), TEXT, tw);
         let r = text_at(ui, pos2(x, r.bottom() + 1.0), &t.artist, regular(12.5), ON_HEADER_MUTED, tw);
-        icon_char(ui, pos2(x + 7.0, r.bottom() + 10.0), device_icon(d), 14.0, ACCENT, false);
-        text_at(ui, pos2(x + 20.0, r.bottom() + 2.0), &format!("En écoute sur {}", d.name), bold(12.0), ACCENT, tw - 20.0);
+        icon_char(ui, pos2(x + 7.0, r.bottom() + 10.0), device_icon(d), 14.0, accent, false);
+        text_at(ui, pos2(x + 20.0, r.bottom() + 2.0), &format!("En écoute sur {}", d.name), bold(12.0), accent, tw - 20.0);
 
         // Centre : commandes et progression.
         let cw = (rect.width() * 0.42).clamp(360.0, 620.0);
@@ -58,14 +59,14 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add_space(((ui.available_width() - 236.0) / 2.0).max(0.0));
                 ui.spacing_mut().item_spacing.x = 16.0;
-                if icon_button(ui, ph::SHUFFLE, 32.0, 18.0, None, if s.shuffle { ACCENT } else { TEXT }, false).on_hover_text("Aléatoire").clicked() {
+                if icon_button(ui, ph::SHUFFLE, 32.0, 18.0, None, if s.shuffle { accent } else { TEXT }, false).on_hover_text("Aléatoire").clicked() {
                     send(json!({ "action": "shuffle", "value": !s.shuffle }));
                 }
                 if icon_button(ui, ph::SKIP_BACK, 32.0, 20.0, None, TEXT, true).clicked() {
                     send(json!({ "action": "previous" }));
                 }
                 let (r, resp) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
-                ui.painter().rect_filled(r, CornerRadius::same(14), if resp.hovered() { mix(ACCENT, Color32::WHITE, 0.12) } else { ACCENT });
+                ui.painter().rect_filled(r, CornerRadius::same(14), if resp.hovered() { mix(accent, Color32::WHITE, 0.12) } else { accent });
                 icon_char(ui, r.center(), if s.playing { egui_phosphor::fill::PAUSE } else { egui_phosphor::fill::PLAY }, 20.0, ON_ACCENT, true);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     send(json!({ "action": if s.playing { "pause" } else { "play" } }));
@@ -75,8 +76,8 @@ impl App {
                 }
                 let (icon, color, next) = match s.repeat {
                     Repeat::Off => (ph::REPEAT, TEXT, "all"),
-                    Repeat::All => (ph::REPEAT, ACCENT, "one"),
-                    Repeat::One => (ph::REPEAT_ONCE, ACCENT, "off"),
+                    Repeat::All => (ph::REPEAT, accent, "one"),
+                    Repeat::One => (ph::REPEAT_ONCE, accent, "off"),
                 };
                 if icon_button(ui, icon, 32.0, 18.0, None, color, false).on_hover_text("Répéter").clicked() {
                     send(json!({ "action": "repeat", "value": next }));
@@ -87,7 +88,7 @@ impl App {
                 let (r, _) = ui.allocate_exact_size(vec2(44.0, 16.0), Sense::hover());
                 ui.painter().text(pos2(r.right() - 6.0, r.center().y), Align2::RIGHT_CENTER, format_secs(pos), regular(11.5), ON_HEADER_MUTED);
                 let frac = if dur > 0.0 { (pos / dur) as f32 } else { 0.0 };
-                if let Some(f) = seek_bar(ui, "remote_seek", frac, w - 104.0) {
+                if let Some(f) = seek_bar(ui, "remote_seek", frac, w - 104.0, self.bar_colors()) {
                     if dur > 0.0 {
                         send(json!({ "action": "seek", "position": f as f64 * dur }));
                     }
@@ -101,7 +102,7 @@ impl App {
         let right = Rect::from_min_max(pos2(center.right() + 8.0, rect.top()), pos2(rect.right() - 20.0, rect.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
             // Envoyé quand on lâche le curseur : pas une commande par pixel.
-            if let Some(v) = slider_bar(ui, "remote_vol", s.volume, 80.0, false) {
+            if let Some(v) = slider_bar(ui, "remote_vol", s.volume, 80.0, false, self.bar_colors()) {
                 send(json!({ "action": "volume", "value": v }));
             }
             let (r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());

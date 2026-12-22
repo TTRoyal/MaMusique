@@ -80,7 +80,8 @@ fn sync(http: &reqwest::blocking::Client, base: &str, sb_token: impl Fn() -> Opt
 }
 
 /// Synchronise au lancement, après chaque écoute, et toutes les 5 min pour recevoir celles du téléphone.
-pub fn start(http: reqwest::blocking::Client, auth: Auth) {
+pub fn start(http: reqwest::blocking::Client, api: std::sync::Arc<crate::api::Api>) {
+    let auth: Auth = api.auth.clone();
     std::thread::spawn(move || {
         let mut last: Option<Instant> = None;
         let mut failed = false;
@@ -92,6 +93,7 @@ pub fn start(http: reqwest::blocking::Client, auth: Auth) {
                 continue;
             }
             DIRTY.store(false, Ordering::Relaxed);
+            crate::playlists::push_photos(&api);
             let r = sync(&http, SERVER, || auth.access_token());
             failed = r.is_err();
             last = Some(Instant::now());

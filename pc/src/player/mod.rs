@@ -38,9 +38,17 @@ pub struct Queue {
     /// Titres ajoutés par la suite automatique (pas choisis par toi).
     #[serde(default)]
     pub auto: HashSet<String>,
+    /// Playlist d'où vient la file : ses réglages s'appliquent (transition, couleur, suite).
+    #[serde(default)]
+    pub playlist: Option<String>,
 }
 
 impl Queue {
+    /// La playlist dont on joue un titre ; plus aucune une fois dans la suite automatique.
+    pub fn playing_playlist(&self) -> Option<&str> {
+        let t = self.current()?;
+        self.playlist.as_deref().filter(|_| !self.auto.contains(&t.id))
+    }
     pub fn current(&self) -> Option<&Track> {
         self.order.get(self.pos).and_then(|i| self.tracks.get(*i))
     }
@@ -204,6 +212,12 @@ impl Player {
         !tracks.is_empty() && q.tracks.iter().filter(|t| !q.auto.contains(&t.id)).map(|t| &t.id).eq(tracks.iter().map(|t| &t.id))
     }
 
+    /// Réglages de la playlist en cours de lecture, si elle en a.
+    pub fn playlist_style(&self) -> Option<(String, crate::playlists::Style)> {
+        let id = self.queue.lock().unwrap().playing_playlist()?.to_string();
+        crate::playlists::get(&id).map(|s| (id, s))
+    }
+
     pub fn volume(&self) -> f32 {
         *self.volume.lock().unwrap()
     }
@@ -218,6 +232,11 @@ impl Player {
     }
 
     pub fn play_queue(self: &Arc<Self>, tracks: Vec<Track>, index: usize, label: &str) {
+        self.play_from(tracks, index, label, None);
+    }
+
+    /// Comme `play_queue`, en disant de quelle playlist viennent les titres.
+    pub fn play_from(self: &Arc<Self>, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<&str>) {
         if tracks.is_empty() {
             return;
         }
@@ -231,17 +250,18 @@ impl Player {
             q.tracks = tracks;
             q.auto.clear();
             q.label = label.to_string();
+            q.playlist = playlist.map(str::to_string);
         }
         self.load_current(0.0, true);
     }
 
     /// Reprend la lecture d'un autre de tes appareils ; `tracks` est déjà dans l'ordre de lecture.
-    pub fn take(self: &Arc<Self>, tracks: Vec<Track>, index: usize, position: f64, shuffle: bool, repeat: Repeat, auto: HashSet<String>) {
+    pub fn take(self: &Arc<Self>, tracks: Vec<Track>, index: usize, position: f64, shuffle: bool, repeat: Repeat, auto: HashSet<String>, playlist: Option<String>) {
         self.end_listen(End::Stop);
         {
             let mut q = self.queue.lock().unwrap();
             let n = tracks.len();
-            *q = Queue { tracks, order: (0..n).collect(), pos: index.min(n.saturating_sub(1)), shuffle, repeat, label: String::new(), auto };
+            *q = Queue { tracks, order: (0..n).collect(), pos: index.min(n.saturating_sub(1)), shuffle, repeat, label: String::new(), auto, playlist };
         }
         self.load_current(position, true);
     }

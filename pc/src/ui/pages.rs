@@ -7,6 +7,7 @@ use super::theme::*;
 use super::widgets::*;
 use crate::api::dedup_by;
 use crate::api::models::*;
+use crate::playlists::{self, Fade};
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ph;
 use std::time::Duration;
@@ -136,7 +137,7 @@ impl App {
         }
         if lists && !playlists.is_empty() {
             section_title(ui, "Tes playlists", None);
-            let items: Vec<CardItem> = playlists.iter().map(|p| CardItem { key: p.id.clone(), image: p.image.clone(), title: p.name.clone(), sub: p.count.map(|c| format!("{c} titres")).unwrap_or("Playlist".into()), round: false }).collect();
+            let items: Vec<CardItem> = playlists.iter().map(|p| CardItem { key: p.id.clone(), image: self.playlist_look(&p.id, p.image.as_deref()).0, title: p.name.clone(), sub: p.count.map(|c| format!("{c} titres")).unwrap_or("Playlist".into()), round: false }).collect();
             if let Some(i) = self.card_row(ui, "pl", &items, 170.0) {
                 let p = playlists[i].clone();
                 self.open(Screen::Playlist(p.id.clone(), Some(p)));
@@ -179,7 +180,8 @@ impl App {
             items.push(("mix".into(), None, "Ton mix du jour".into(), ACCENT.gamma_multiply(0.85), ph::SPARKLE, Screen::Mix));
         }
         for p in self.my_playlists().into_iter().take(8 - items.len()) {
-            items.push((p.id.clone(), p.image.clone(), p.name.clone(), color_for(&p.id), ph::PLAYLIST, Screen::Playlist(p.id.clone(), Some(p.clone()))));
+            let cover = self.playlist_look(&p.id, p.image.as_deref()).0;
+            items.push((p.id.clone(), cover, p.name.clone(), color_for(&p.id), ph::PLAYLIST, Screen::Playlist(p.id.clone(), Some(p.clone()))));
         }
         let cols = 4;
         let w = ui.available_width();
@@ -386,7 +388,7 @@ impl App {
         }
         if (f == 0 || f == 4) && !d.playlists.is_empty() {
             section_title(ui, "Playlists", None);
-            let items: Vec<CardItem> = d.playlists.iter().map(|p| CardItem { key: p.id.clone(), image: p.image.clone(), title: p.name.clone(), sub: "Playlist".into(), round: false }).collect();
+            let items: Vec<CardItem> = d.playlists.iter().map(|p| CardItem { key: p.id.clone(), image: self.playlist_look(&p.id, p.image.as_deref()).0, title: p.name.clone(), sub: "Playlist".into(), round: false }).collect();
             if let Some(i) = self.card_row(ui, "spl", &items, 150.0) {
                 let p = d.playlists[i].clone();
                 self.open(Screen::Playlist(p.id.clone(), Some(p)));
@@ -441,47 +443,59 @@ impl App {
     /* ---------- Album / artiste / playlist ---------- */
 
     #[allow(clippy::too_many_arguments)]
-    fn collection_header(&mut self, ui: &mut Ui, key: &str, image: Option<&str>, kind: &str, title: &str, sub: &str, round: bool) -> Rect {
+    fn collection_header(&mut self, ui: &mut Ui, key: &str, image: Option<&str>, kind: &str, title: &str, sub: &str, desc: &str, color: Option<Color32>, round: bool) -> Rect {
         let w = ui.available_width();
         let (r, _) = ui.allocate_exact_size(vec2(w, 260.0), Sense::hover());
-        let tint = self.tint_for(image, key);
+        let tint = color.unwrap_or_else(|| self.tint_for(image, key));
         ui.painter().rect_filled(r, CornerRadius::same(24), tint);
         let art = Rect::from_min_size(r.min + vec2(28.0, 28.0), Vec2s::sq(204.0));
         let hi = image.map(|u| self.images.hi(u));
         artwork_at(ui, &self.images, art, hi.as_deref().or(image), key, 18.0, round, if round { ph::USER } else { ph::MUSIC_NOTES });
         let tx = art.right() + 28.0;
         let tw = r.right() - tx - 28.0;
-        text_at(ui, pos2(tx, r.top() + 92.0), kind, bold(13.0), ON_HEADER_MUTED, tw);
+        // Avec une description, tout remonte d'une ligne.
+        let top = r.top() + if desc.is_empty() { 92.0 } else { 68.0 };
+        text_at(ui, pos2(tx, top), kind, bold(13.0), ON_HEADER_MUTED, tw);
         let tg = wrapped(ui, title, extrabold(if title.len() > 28 { 32.0 } else { 44.0 }), TEXT, tw, 2);
         let th = tg.size().y;
-        ui.painter().galley(pos2(tx, r.top() + 114.0), tg, TEXT);
-        text_at(ui, pos2(tx, r.top() + 122.0 + th), sub, semibold(14.0), ON_HEADER_MUTED, tw);
+        ui.painter().galley(pos2(tx, top + 22.0), tg, TEXT);
+        let mut y = top + 30.0 + th;
+        if !desc.is_empty() {
+            text_at(ui, pos2(tx, y), &desc.replace('\n', " "), regular(14.0), TEXT, tw);
+            y += 24.0;
+        }
+        text_at(ui, pos2(tx, y), sub, semibold(14.0), ON_HEADER_MUTED, tw);
         r
     }
 
     /// Boutons sous l'en-tête : lecture, aléatoire, + actions.
     fn play_buttons(&mut self, ui: &mut Ui, tracks: &[Track], label_src: &str, extra: impl FnOnce(&mut App, &mut Ui)) {
         ui.add_space(16.0);
+        let accent = self.page_accent;
+        let playlist = self.open_playlist();
+        // « Toujours en aléatoire » : le bouton Lire mélange.
+        let mixed = playlist.as_ref().and_then(|id| self.playlist_style(id)).is_some_and(|s| s.shuffle);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(56.0), Sense::click());
-            ui.painter().rect_filled(rect, CornerRadius::same(18), if resp.hovered() { mix_c(ACCENT, 0.12) } else { ACCENT });
+            ui.painter().rect_filled(rect, CornerRadius::same(18), if resp.hovered() { mix_c(accent, 0.12) } else { accent });
             let src = self.player.is_source(tracks);
             icon_char(ui, rect.center(), play_icon(src && self.player.is_playing()), 24.0, ON_ACCENT, true);
             if src && resp.clicked() {
                 self.player.toggle();
             } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !tracks.is_empty() {
-                if self.player.queue.lock().unwrap().shuffle {
+                if self.player.queue.lock().unwrap().shuffle != mixed {
                     self.player.toggle_shuffle();
                 }
-                self.player.play_queue(tracks.to_vec(), 0, label_src);
+                let start = if mixed { (crate::auth::now() as usize) % tracks.len() } else { 0 };
+                self.player.play_from(tracks.to_vec(), start, label_src, playlist.as_deref());
             }
             if icon_button(ui, ph::SHUFFLE, 44.0, 20.0, Some(SURFACE), TEXT, false).on_hover_text("Lecture aléatoire").clicked() && !tracks.is_empty() {
                 if !self.player.queue.lock().unwrap().shuffle {
                     self.player.toggle_shuffle();
                 }
                 let start = (crate::auth::now() as usize) % tracks.len();
-                self.player.play_queue(tracks.to_vec(), start, label_src);
+                self.player.play_from(tracks.to_vec(), start, label_src, playlist.as_deref());
             }
             extra(self, ui);
         });
@@ -504,7 +518,7 @@ impl App {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
-        self.collection_header(ui, &album.id, album.image.as_deref(), "Album", &album.title, &sub, false);
+        self.collection_header(ui, &album.id, album.image.as_deref(), "Album", &album.title, &sub, "", None, false);
         let a2 = album.clone();
         self.play_buttons(ui, &tracks, &album.title, move |app, ui| {
             let saved = app.is_album_saved(&a2.id);
@@ -764,9 +778,7 @@ impl App {
 
     fn playlist_page(&mut self, ui: &mut Ui, id: &str, preview: Option<Playlist>) {
         if !self.playlist_pages.contains_key(id) {
-            let api = self.api.clone();
-            let id2 = id.to_string();
-            self.playlist_pages.insert(id.to_string(), Load::spawn(&self.ctx, move || api.playlist(&id2).map_err(|e| e.message)));
+            self.load_playlist(id);
         }
         let res = self.playlist_pages.get(id).and_then(|l| l.get());
         let page = res.as_ref().and_then(|r| r.as_ref().as_ref().ok());
@@ -777,14 +789,28 @@ impl App {
             }
         }
         let tracks: Vec<Track> = page.map(|p| p.tracks.clone()).unwrap_or_default();
-        let image = pl.image.clone().or_else(|| tracks.first().and_then(|t| t.thumbnail.clone()));
+        pl.name = self.playlist_name(id, &pl.name);
+        let style = self.playlist_style(id);
+        let (cover, color) = self.playlist_look(id, pl.image.as_deref());
+        let image = cover.or_else(|| tracks.first().and_then(|t| t.thumbnail.clone()));
         let mine = self.my_playlists().iter().any(|p| p.id == id);
-        self.collection_header(ui, &pl.id, image.as_deref(), "Playlist", &pl.name, &format!("{} titres", tracks.len()), false);
+        let mut sub = format!("{} titres", tracks.len());
+        if let Some(s) = &style {
+            sub += &match s.transition {
+                Fade::App => " · transition de l'appli".to_string(),
+                Fade::Dj => format!(" · transition DJ {} s", s.secs()),
+                Fade::Fade => format!(" · fondu {} s", s.secs()),
+                Fade::Off => " · sans transition".to_string(),
+            };
+        }
+        let desc = style.map(|s| s.description.trim().to_string()).unwrap_or_default();
+        self.collection_header(ui, &pl.id, image.as_deref(), "Playlist", &pl.name, &sub, &desc, color.map(playlists::header), false);
+        self.page_accent = color.map_or(ACCENT, playlists::vivid);
         let p2 = pl.clone();
         self.play_buttons(ui, &tracks, &pl.name, move |app, ui| {
             if mine {
-                if icon_button(ui, ph::PENCIL_SIMPLE, 44.0, 20.0, Some(SURFACE), TEXT, false).on_hover_text("Renommer").clicked() {
-                    app.dialog = Some(NameDialog::Rename { id: p2.id.clone(), text: p2.name.clone() });
+                if icon_button(ui, ph::PENCIL_SIMPLE, 44.0, 20.0, Some(SURFACE), TEXT, false).on_hover_text("Personnaliser").clicked() {
+                    app.edit_playlist(&p2.id, &p2.name);
                 }
                 if icon_button(ui, ph::TRASH, 44.0, 20.0, Some(SURFACE), TEXT, false).on_hover_text("Supprimer").clicked() {
                     app.dialog = Some(NameDialog::ConfirmDelete { id: p2.id.clone(), name: p2.name.clone() });
@@ -802,6 +828,14 @@ impl App {
                 center_message(ui, "Cette playlist est vide. Ajoute des titres avec un clic droit sur un titre.", None);
             }
             Some(Ok(_)) => self.track_list(ui, &tracks, &pl.name, true, if mine { Some(id) } else { None }, true),
+        }        self.page_accent = ACCENT;
+    }
+
+    /// La playlist de la page affichée.
+    fn open_playlist(&self) -> Option<String> {
+        match &self.screen {
+            Screen::Playlist(id, _) => Some(id.clone()),
+            _ => None,
         }
     }
 
@@ -872,6 +906,7 @@ impl App {
     /* ---------- Liste de titres ---------- */
 
     fn track_list(&mut self, ui: &mut Ui, tracks: &[Track], label_src: &str, show_album: bool, playlist_id: Option<&str>, numbered: bool) {
+        let accent = self.page_accent;
         let current = self.player.current().map(|t| t.id);
         let playlists = self.my_playlists();
         let mut action: Option<(usize, RowAction)> = None;
@@ -885,7 +920,7 @@ impl App {
                 if hovered {
                     icon_char(ui, c.center(), egui_phosphor::fill::PLAY, 16.0, TEXT, true);
                 } else if is_cur {
-                    icon_char(ui, c.center(), ph::SPEAKER_HIGH, 16.0, ACCENT, false);
+                    icon_char(ui, c.center(), ph::SPEAKER_HIGH, 16.0, accent, false);
                 } else {
                     ui.painter().text(c.center(), egui::Align2::CENTER_CENTER, format!("{}", i + 1), regular(14.0), MUTED);
                 }
@@ -897,7 +932,7 @@ impl App {
             let right_w = 150.0;
             let album_w = if show_album && r.width() > 700.0 { (r.width() * 0.28).min(280.0) } else { 0.0 };
             let tw = r.right() - x - right_w - album_w - 12.0;
-            text_at(ui, pos2(x, r.top() + 11.0), &t.title, bold(14.5), if is_cur { ACCENT } else { TEXT }, tw);
+            text_at(ui, pos2(x, r.top() + 11.0), &t.title, bold(14.5), if is_cur { accent } else { TEXT }, tw);
             // Nom d'artiste et d'album cliquables (comme des liens).
             let mut link_hit = false;
             let (_, picked) = artist_links(ui, ui.id().with(("artist-link", label_src, i)), pos2(x, r.top() + 32.0), &t.artist, regular(13.0), MUTED, TEXT, tw);
@@ -930,7 +965,7 @@ impl App {
             let heart = Rect::from_center_size(pos2(r.right() - 120.0, r.center().y), Vec2s::sq(32.0));
             let hr = ui.interact(heart, ui.id().with(("heart", label_src, i)), Sense::click());
             if liked || hovered || hr.hovered() {
-                icon_char(ui, heart.center(), ph::HEART, 18.0, if liked { ACCENT } else { MUTED }, liked);
+                icon_char(ui, heart.center(), ph::HEART, 18.0, if liked { accent } else { MUTED }, liked);
             }
             if hr.clicked() {
                 action = Some((i, RowAction::Like));
@@ -998,7 +1033,7 @@ impl App {
         if let Some((i, a)) = action {
             let t = tracks[i].clone();
             match a {
-                RowAction::Play => self.player.play_queue(tracks.to_vec(), i, label_src),
+                RowAction::Play => self.player.play_from(tracks.to_vec(), i, label_src, self.open_playlist().as_deref()),
                 RowAction::PlayNext => {
                     self.player.play_next(t);
                     self.toast("Sera lu ensuite");

@@ -132,13 +132,16 @@ pub fn artwork(ui: &mut Ui, images: &Images, size: f32, url: Option<&str>, key: 
     resp
 }
 
+/// Couleurs habituelles d'une barre : le fond, et la partie remplie au survol.
+pub const BLUE: (Color32, Color32) = (TRACK, ACCENT);
+
 /// Barre de progression / volume fine. Renvoie la nouvelle valeur (0..1) quand on la déplace.
-pub fn seek_bar(ui: &mut Ui, id: &str, frac: f32, width: f32) -> Option<f32> {
-    slider_bar(ui, id, frac, width, false)
+pub fn seek_bar(ui: &mut Ui, id: &str, frac: f32, width: f32, colors: (Color32, Color32)) -> Option<f32> {
+    slider_bar(ui, id, frac, width, false, colors)
 }
 
 /// Comme `seek_bar`, mais `live` renvoie la valeur pendant le glisser (volume).
-pub fn slider_bar(ui: &mut Ui, id: &str, frac: f32, width: f32, live: bool) -> Option<f32> {
+pub fn slider_bar(ui: &mut Ui, id: &str, frac: f32, width: f32, live: bool, (track_color, accent): (Color32, Color32)) -> Option<f32> {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 16.0), Sense::click_and_drag());
     let id = ui.id().with(id);
     let dragging_val: Option<f32> = ui.data(|d| d.get_temp(id));
@@ -163,9 +166,9 @@ pub fn slider_bar(ui: &mut Ui, id: &str, frac: f32, width: f32, live: bool) -> O
     let h = if hot { 6.0 } else { 4.0 };
     let track = Rect::from_center_size(rect.center(), vec2(rect.width(), h));
     let p = ui.painter();
-    p.rect_filled(track, CornerRadius::same(3), TRACK);
+    p.rect_filled(track, CornerRadius::same(3), track_color);
     let fill = Rect::from_min_max(track.min, pos2(track.left() + track.width() * shown, track.bottom()));
-    p.rect_filled(fill, CornerRadius::same(3), if hot { ACCENT } else { TEXT });
+    p.rect_filled(fill, CornerRadius::same(3), if hot { accent } else { TEXT });
     if hot {
         p.circle_filled(pos2(fill.right(), track.center().y), 6.0, TEXT);
     }

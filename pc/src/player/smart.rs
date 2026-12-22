@@ -70,6 +70,9 @@ impl Player {
     }
 
     fn continue_if_needed(self: &Arc<Self>, cur: &Track) {
+        if self.playlist_style().is_some_and(|(_, s)| !s.go_on) {
+            return;
+        }
         // Pris avant la file : end_listen verrouille dans l'ordre inverse.
         let skips = self.smart.lock().unwrap().skipped.len();
         let (heard, in_queue, is_auto) = {

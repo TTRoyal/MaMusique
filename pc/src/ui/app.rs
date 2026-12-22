@@ -98,6 +98,15 @@ pub struct App {
     pub settings_open: bool,
     pub gh_token_input: String,
     pub dialog: Option<NameDialog>,
+    /// « Personnaliser » ouvert sur une playlist.
+    pub editor: Option<super::playlist_editor::Editor>,
+    /// Noms changés, montrés sans attendre que SB'Music les rende.
+    pub renamed: Arc<Mutex<HashMap<String, String>>>,
+    /// Pochettes des premiers titres de chaque playlist (covers en mosaïque ou du 1er titre).
+    pub thumbs: HashMap<String, Vec<String>>,
+    /// Couleur vive de la page affichée, et du lecteur.
+    pub page_accent: egui::Color32,
+    pub play_accent: egui::Color32,
     pub toast: Arc<Mutex<Option<(String, Instant)>>>,
     pub ctx: egui::Context,
     pub pending_playlists_reload: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -167,6 +176,11 @@ impl App {
             settings_open: false,
             gh_token_input: String::new(),
             dialog: None,
+            editor: None,
+            renamed: Default::default(),
+            thumbs: crate::store::read_json("playlist-thumbs.json").unwrap_or_default(),
+            page_accent: theme::ACCENT,
+            play_accent: theme::ACCENT,
             toast: Default::default(),
             ctx: ctx.clone(),
             pending_playlists_reload: None,
@@ -263,7 +277,14 @@ impl App {
     }
 
     pub fn my_playlists(&self) -> Vec<Playlist> {
-        self.playlists.as_ref().and_then(|l| l.get()).and_then(|r| r.as_ref().as_ref().ok().cloned()).unwrap_or_default()
+        let mut l: Vec<Playlist> = self.playlists.as_ref().and_then(|l| l.get()).and_then(|r| r.as_ref().as_ref().ok().cloned()).unwrap_or_default();
+        l.iter_mut().for_each(|p| p.name = self.playlist_name(&p.id, &p.name));
+        l
+    }
+
+    pub fn load_playlist(&mut self, id: &str) {
+        let (api, id2) = (self.api.clone(), id.to_string());
+        self.playlist_pages.insert(id.to_string(), Load::spawn(&self.ctx, move || api.playlist(&id2).map_err(|e| e.message)));
     }
 
     pub fn is_liked(&self, id: &str) -> bool {
@@ -499,11 +520,15 @@ impl App {
         let (toast, ctx) = self.toast_handle();
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let d2 = done.clone();
-        self.playlist_pages.remove(&id);
+        let renamed = self.renamed.clone();
+        renamed.lock().unwrap().insert(id.clone(), name.clone());
         std::thread::spawn(move || {
             let msg = match api.rename_playlist(&id, &name) {
                 Ok(()) => "Playlist renommée".to_string(),
-                Err(e) => format!("Impossible : {}", e.message.lines().next().unwrap_or("")),
+                Err(e) => {
+                    renamed.lock().unwrap().remove(&id);
+                    format!("Impossible de renommer : {}", e.message.lines().next().unwrap_or(""))
+                }
             };
             d2.store(true, std::sync::atomic::Ordering::Relaxed);
             *toast.lock().unwrap() = Some((msg, Instant::now()));
@@ -517,11 +542,15 @@ impl App {
         let (toast, ctx) = self.toast_handle();
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let d2 = done.clone();
+        if self.editor.as_ref().is_some_and(|e| e.id == id) {
+            self.cancel_editor();
+        }
         if matches!(&self.screen, Screen::Playlist(pid, _) if *pid == id) {
             self.go_back();
             self.forward.clear();
         }
         std::thread::spawn(move || {
+            crate::playlists::forget(&api, &id);
             let msg = match api.delete_playlist(&id) {
                 Ok(true) => "Playlist supprimée".to_string(),
                 Ok(false) => "Playlist retirée de l'app (SB'Music ne permet pas encore de la supprimer)".to_string(),
@@ -580,6 +609,10 @@ impl App {
                 self.reload_playlists();
             }
         }
+        // SB'Music rend le nouveau nom : plus besoin de le garder à part.
+        if let Some(l) = self.playlists.as_ref().and_then(|l| l.ok()).filter(|_| !self.renamed.lock().unwrap().is_empty()) {
+            self.renamed.lock().unwrap().retain(|id, n| l.iter().any(|p| p.id == *id && p.name != *n));
+        }
         if let Some(r) = &self.pending_album_reload {
             if let Some(l) = r.lock().unwrap().take() {
                 self.saved_albums = Some(l);
@@ -601,6 +634,7 @@ impl App {
 
     pub fn logout(&mut self) {
         self.party.stop();
+        self.cancel_editor();
         crate::server::forget();
         self.player.shutdown();
         self.api.auth.logout();

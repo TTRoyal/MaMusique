@@ -29,12 +29,15 @@ dirs = "7"
 self-replace = "1"
 urlencoding = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+kurbo = "0.13"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 qrcode = { version = "0.14", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 tray-icon = "0.28"
 raw-window-handle = "0.6"
+rfd = { version = "0.18", default-features = false }
 
 [build-dependencies]
 winresource = "0.1"

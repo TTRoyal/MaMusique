@@ -35,15 +35,35 @@ static LOGIN: Mutex<()> = Mutex::new(());
 /// Appel au nom de cet appareil : le connecte au serveur la première fois, ou s'il a été oublié.
 pub fn call(api: &Api, method: reqwest::Method, path: &str, body: Option<&Value>, secs: u64) -> Result<Value, (u16, String)> {
     let timeout = Duration::from_secs(secs);
+    with_token(api, |t| send(api, method.clone(), path, Some(t), body, timeout))
+}
+
+fn with_token<T>(api: &Api, run: impl Fn(&str) -> Result<T, (u16, String)>) -> Result<T, (u16, String)> {
     let old = crate::store::secret_get(TOKEN);
     if let Some(t) = &old {
-        match send(api, method.clone(), path, Some(t), body, timeout) {
+        match run(t) {
             Err((401, _)) => {}
             r => return r,
         }
     }
-    let t = renew(old, || login(api))?;
-    send(api, method, path, Some(&t), body, timeout)
+    run(&renew(old, || login(api))?)
+}
+
+/// Photo d'une playlist : la lire (GET), la remplacer (PUT, JPEG) ou l'enlever (DELETE).
+pub fn cover(api: &Api, method: reqwest::Method, playlist: &str, jpeg: Option<Vec<u8>>) -> Result<Vec<u8>, (u16, String)> {
+    let url = format!("{BASE}/v1/playlists/{}/cover", urlencoding::encode(playlist));
+    with_token(api, |t| {
+        let mut r = api.http.request(method.clone(), &url).timeout(Duration::from_secs(30)).bearer_auth(t);
+        if let Some(b) = &jpeg {
+            r = r.header(reqwest::header::CONTENT_TYPE, "image/jpeg").body(b.clone());
+        }
+        let res = r.send().map_err(|_| (0, "Serveur MaMusique injoignable.".to_string()))?;
+        let status = res.status();
+        if !status.is_success() {
+            return Err((status.as_u16(), format!("Le serveur MaMusique a répondu {}.", status.as_u16())));
+        }
+        res.bytes().map(|b| b.to_vec()).map_err(|_| (0, "Réponse coupée.".to_string()))
+    })
 }
 
 /// Remplace le jeton refusé `old`, sauf si un autre appel vient de le faire.

@@ -10,6 +10,7 @@ mod installer;
 mod login_window;
 mod party;
 mod player;
+mod playlists;
 mod reco;
 mod server;
 mod tray;
@@ -169,9 +170,10 @@ fn main() {
     if auth.require_current_scopes() {
         eprintln!("autorisations changées : reconnexion");
     }
-    reco::sync::start(client.clone(), auth.clone());
+    playlists::init();
+    reco::sync::start(client.clone(), api.clone());
     let player = player::Player::new(api.clone(), resume);
-    let images = Arc::new(images::Images::new(client.clone()));
+    let images = Arc::new(images::Images::new(api.clone()));
     let updater = update::Updater::new(client);
     // Le lecteur avance tout seul, même fenêtre cachée.
     {

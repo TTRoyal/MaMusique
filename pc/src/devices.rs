@@ -33,6 +33,8 @@ pub struct Playback {
     pub queue: Vec<Track>,
     pub index: usize,
     auto: HashSet<String>,
+    /// Playlist d'où vient la file (pour ses réglages).
+    playlist: Option<String>,
 }
 
 impl Playback {
@@ -65,7 +67,14 @@ impl Playback {
             queue,
             index,
             auto: lines.iter().filter(|l| l["auto"] == true).filter_map(|l| l["id"].as_str().map(str::to_string)).collect(),
+            playlist: v["playlist"].as_str().map(str::to_string),
         })
+    }
+
+    /// La playlist dont un titre joue là-bas (pas la suite automatique).
+    pub fn playing_playlist(&self) -> Option<&str> {
+        let t = self.track.as_ref()?;
+        self.playlist.as_deref().filter(|_| !self.auto.contains(&t.id))
     }
 
     pub fn duration(&self) -> f64 {
@@ -234,17 +243,17 @@ impl Devices {
         if s.queue.is_empty() {
             return;
         }
-        self.player.take(s.queue.clone(), s.index, s.position(), s.shuffle, s.repeat, s.auto.clone());
+        self.player.take(s.queue.clone(), s.index, s.position(), s.shuffle, s.repeat, s.auto.clone(), s.playlist.clone());
     }
 
     /* ---------- Publier ce qui joue ici ---------- */
 
     fn snapshot(&self) -> Value {
-        let (tracks, pos, shuffle, repeat, auto) = {
+        let (tracks, pos, shuffle, repeat, auto, playlist) = {
             let q = self.player.queue.lock().unwrap();
             let from = q.pos.saturating_sub(50);
             let tracks: Vec<Track> = q.order.iter().skip(from).take(AROUND).filter_map(|i| q.tracks.get(*i)).cloned().collect();
-            (tracks, q.pos - from, q.shuffle, q.repeat, q.auto.clone())
+            (tracks, q.pos - from, q.shuffle, q.repeat, q.auto.clone(), q.playlist.clone())
         };
         let line = |t: &Track| {
             let mut v = track_json(t);
@@ -269,7 +278,7 @@ impl Devices {
         json!({
             "playing": self.player.is_playing(), "position": self.player.position(), "volume": self.player.volume(),
             "shuffle": shuffle, "repeat": repeat_name(repeat),
-            "track": tracks.get(pos).map(track_json), "queue": lines, "index": index,
+            "track": tracks.get(pos).map(track_json), "queue": lines, "index": index, "playlist": playlist,
         })
     }
 
