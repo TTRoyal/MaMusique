@@ -249,6 +249,18 @@ mod tests {
     }
 
     #[test]
+    fn a_suggestion_moved_among_the_others_stays_one() {
+        let mut q = queue(&["a", "g1"]);
+        q.append_auto(vec![t("s1"), t("s2"), t("s3")], false);
+        assert!(q.shift(2, 3, "s1", false));
+        assert_eq!(q.insert_guest(t("g2"), &HashSet::from(["g1".to_string()]), false), 2);
+        assert_eq!(next(&q), ["g1", "g2", "s2", "s1", "s3"]);
+        // Remontée parmi les titres choisis, elle en devient un.
+        assert!(q.shift(5, 2, "s3", false));
+        assert!(!q.auto.contains("s3") && q.auto.contains("s1"));
+    }
+
+    #[test]
     fn old_queue_comes_back_after_the_current_title() {
         let mut old = queue(&["a", "b", "c"]);
         old.pos = 1;

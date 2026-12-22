@@ -144,7 +144,7 @@ impl App {
             if action(ui, None, "Terminer", None, SURFACE, TEXT).clicked() {
                 self.party_end = true;
             }
-            let tv = action(ui, Some(ph::CORNERS_OUT), "Afficher sur la télé", None, SURFACE2, TEXT);
+            let tv = action(ui, Some(ph::CORNERS_OUT), if head.width() < 620.0 { "Télé" } else { "Afficher sur la télé" }, None, SURFACE2, TEXT);
             left = tv.rect.left() - 16.0;
             if tv.on_hover_text("Le titre en cours et le QR code en grand, en plein écran").clicked() {
                 self.party_tv = true;
