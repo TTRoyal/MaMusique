@@ -64,6 +64,10 @@ pub fn settings() -> MutexGuard<'static, Settings> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
+pub fn delete(name: &str) {
+    let _ = fs::remove_file(path(name));
+}
+
 /// Lit un fichier JSON de l'app (historique, file de lecture…).
 pub fn read_json<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
     fs::read(path(name)).ok().and_then(|b| serde_json::from_slice(&b).ok())

@@ -28,6 +28,10 @@ data class PlayerUiState(
     val nextIndex: Int = -1,
     /** D'où vient la lecture (« l'album X »), affiché en haut du lecteur. */
     val source: String? = null,
+    /** Index des titres dans l'ordre où ils sont joués (aléatoire compris). */
+    val order: List<Int> = emptyList(),
+    /** Index des titres ajoutés par la suite automatique ou par « Remplir ». */
+    val auto: Set<Int> = emptySet(),
 ) {
     val current: Track? get() = queue.getOrNull(index)
     val next: Track? get() = queue.getOrNull(nextIndex)
@@ -97,6 +101,8 @@ class PlayerConnection(context: Context) {
             hasNext = c.hasNextMediaItem(),
             shuffle = c.shuffleModeEnabled,
             repeatMode = c.repeatMode,
+            order = c.playOrder(),
+            auto = (0 until c.mediaItemCount).filterTo(HashSet()) { c.getMediaItemAt(it).isAuto },
             nextIndex = if (tracks.isEmpty()) -1 else c.nextMediaItemIndex,
             error = if (c.playerError == null) null else _state.value.error,
         )

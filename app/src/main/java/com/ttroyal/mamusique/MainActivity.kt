@@ -261,7 +261,13 @@ private fun MainApp(app: MaMusiqueApp) {
     ) {
         PlayerScreen(api, player, onClose = { playerOpen = false }, onArtist = { id, name, trackId -> openArtist(id, name, trackId) })
     }
-    com.ttroyal.mamusique.party.PartySheet(app.party)
+    val partyOpen by app.party.screen.collectAsState()
+    androidx.activity.compose.BackHandler(partyOpen) { app.party.screen.value = false }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = partyOpen,
+        enter = slideInVertically(tween(260)) { it },
+        exit = slideOutVertically(tween(220)) { it },
+    ) { com.ttroyal.mamusique.party.PartyScreen(app.party, player, playerState) }
     com.ttroyal.mamusique.devices.DevicesSheet(app.devices, playerState)
     }
     }

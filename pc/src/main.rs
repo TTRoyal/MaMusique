@@ -95,7 +95,10 @@ impl eframe::App for MainApp {
                         egui::Key::ArrowRight if modifiers.alt => app.go_forward_later = true,
                         egui::Key::ArrowLeft if modifiers.alt => app.go_back_later = true,
                         egui::Key::F if modifiers.ctrl => app.search_later = true,
-                        egui::Key::Escape => app.full_player = false,
+                        egui::Key::Escape => {
+                            app.full_player = false;
+                            app.party_tv = false;
+                        }
                         egui::Key::F11 => toggle_fs = true,
                         _ => {}
                     }
@@ -103,17 +106,22 @@ impl eframe::App for MainApp {
             }
         });
         app.apply_later();
-        if toggle_fs {
+        app.party_tv &= party::active();
+        if toggle_fs && app.party_tv {
+            app.party_tv = false;
+        } else if toggle_fs {
             let on = !app.os_fullscreen;
             app.full_player = on || app.full_player;
             app.set_os_fullscreen(&ctx, on);
         }
         // Le lecteur se ferme (Échap, flèche…) : on quitte aussi le plein écran.
-        if app.os_fullscreen && !app.full_player {
+        if app.os_fullscreen && !app.full_player && !app.party_tv {
             app.set_os_fullscreen(&ctx, false);
         }
         if !app.logged_in {
             app.login_screen(ui);
+        } else if app.party_tv {
+            app.party_tv_ui(ui);
         } else if app.full_player {
             app.full_player_ui(ui);
             app.player_bar_overlay_toast(ui);

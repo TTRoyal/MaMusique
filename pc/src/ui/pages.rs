@@ -44,6 +44,7 @@ impl App {
             Screen::Liked => self.liked_page(ui),
             Screen::Recent => self.recent_page(ui),
             Screen::Mix => self.mix_page(ui),
+            Screen::Party => self.party_page(ui),
         }
     }
 

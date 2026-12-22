@@ -8,7 +8,7 @@ use crate::{auth::User, Shared};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -55,6 +55,12 @@ impl Bucket {
 struct Guest {
     seen: Instant,
     bucket: Bucket,
+    name: String,
+    /// Ordre d'arrivée.
+    rank: u64,
+    /// Choix de l'hôte : peut mettre en pause et changer de titre ; retiré de la soirée.
+    control: bool,
+    blocked: bool,
 }
 
 struct Party {
@@ -68,6 +74,8 @@ struct Party {
     command_seq: watch::Sender<u64>,
     replies: HashMap<u64, oneshot::Sender<Value>>,
     guests: HashMap<String, Guest>,
+    /// Arrivées, prénoms et droits : réveille l'hôte.
+    people_rev: watch::Sender<u64>,
     searches: Bucket,
     last_skip: Option<Instant>,
 }
@@ -77,7 +85,16 @@ impl Party {
         self.host_seen.elapsed() > HOST_GONE || self.created.elapsed() > MAX_AGE
     }
     fn present(&self) -> usize {
-        self.guests.values().filter(|g| g.seen.elapsed() < GUEST_SEEN).count()
+        self.guests.values().filter(|g| !g.blocked && g.seen.elapsed() < GUEST_SEEN).count()
+    }
+    /// Les invités montrés à l'hôte : présents, ou retirés (il peut les reprendre).
+    fn people(&self) -> Vec<Value> {
+        let mut list: Vec<_> = self.guests.iter().filter(|(_, g)| g.blocked || g.seen.elapsed() < GUEST_SEEN).collect();
+        list.sort_by_key(|(_, g)| g.rank);
+        list.iter().map(|(id, g)| json!({ "id": id, "name": g.name, "control": g.control, "blocked": g.blocked })).collect()
+    }
+    fn people_changed(&self) {
+        self.people_rev.send_modify(|r| *r += 1);
     }
 }
 
@@ -133,6 +150,7 @@ impl Parties {
                 command_seq: watch::channel(0).0,
                 replies: HashMap::new(),
                 guests: HashMap::new(),
+                people_rev: watch::channel(1).0,
                 searches: Bucket::new(10.0),
                 last_skip: None,
             },
@@ -147,10 +165,11 @@ pub fn router() -> Router<Shared> {
     let parties = Parties::default();
     let open = Router::new()
         .route("/p/{code}", get(page))
-        .route("/party/{code}", delete(end))
+        .route("/party/{code}", get(peek).delete(end))
         .route("/party/{code}/state", get(guest_state).post(host_state))
         .route("/party/{code}/commands", get(host_commands))
         .route("/party/{code}/reply", post(host_reply))
+        .route("/party/{code}/guest", post(host_guest))
         .route("/party/{code}/cmd", post(guest_cmd))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(parties.clone());
@@ -195,12 +214,14 @@ async fn host_state(State(ps): State<Parties>, Path(code): Path<String>, headers
 struct After {
     #[serde(default)]
     after: u64,
+    /// Dernière liste d'invités reçue ; absent dans les premières apps.
+    people: Option<u64>,
 }
 
 async fn host_commands(State(ps): State<Parties>, Path(code): Path<String>, Query(q): Query<After>, headers: HeaderMap) -> Response {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
-        let mut rx = {
+        let (mut rx, mut people) = {
             let mut m = ps.lock();
             let p = match host(&mut m, &code, &headers) {
                 Ok(p) => p,
@@ -210,14 +231,20 @@ async fn host_commands(State(ps): State<Parties>, Path(code): Path<String>, Quer
             while p.commands.front().is_some_and(|(seq, _)| *seq <= q.after) {
                 p.commands.pop_front();
             }
-            if !p.commands.is_empty() || tokio::time::Instant::now() >= deadline {
+            let people = p.people_rev.subscribe();
+            let rev = *people.borrow();
+            if !p.commands.is_empty() || q.people.is_some_and(|r| r != rev) || tokio::time::Instant::now() >= deadline {
                 let list: Vec<&Value> = p.commands.iter().map(|(_, c)| c).collect();
-                return Json(json!({ "commands": list, "guests": p.present() })).into_response();
+                return Json(json!({ "commands": list, "guests": p.present(), "people": p.people(), "people_rev": rev })).into_response();
             }
-            p.command_seq.subscribe()
+            (p.command_seq.subscribe(), people)
         };
         // Err = soirée supprimée : le tour suivant répond 410.
-        let _ = tokio::time::timeout_at(deadline, rx.changed()).await;
+        tokio::select! {
+            _ = rx.changed() => {}
+            _ = people.changed() => {}
+            _ = tokio::time::sleep_until(deadline) => {}
+        }
     }
 }
 
@@ -239,6 +266,31 @@ async fn host_reply(State(ps): State<Parties>, Path(code): Path<String>, headers
     StatusCode::NO_CONTENT.into_response()
 }
 
+#[derive(Deserialize)]
+struct Rights {
+    guest: String,
+    control: Option<bool>,
+    blocked: Option<bool>,
+}
+
+/// L'hôte change les droits d'un invité, le retire ou le reprend.
+async fn host_guest(State(ps): State<Parties>, Path(code): Path<String>, headers: HeaderMap, Json(r): Json<Rights>) -> Response {
+    let mut m = ps.lock();
+    let p = match host(&mut m, &code, &headers) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let Some(g) = p.guests.get_mut(&r.guest) else {
+        return fail(StatusCode::NOT_FOUND, "Cet invité est parti.");
+    };
+    g.control = r.control.unwrap_or(g.control);
+    g.blocked = r.blocked.unwrap_or(g.blocked);
+    p.people_changed();
+    // Réveille la page de l'invité.
+    p.state_rev.send_modify(|r| *r += 1);
+    StatusCode::NO_CONTENT.into_response()
+}
+
 async fn end(State(ps): State<Parties>, Path(code): Path<String>, headers: HeaderMap) -> Response {
     let mut m = ps.lock();
     if let Err(r) = host(&mut m, &code, &headers) {
@@ -255,6 +307,8 @@ struct GuestPoll {
     #[serde(default)]
     guest: String,
     #[serde(default)]
+    name: String,
+    #[serde(default)]
     rev: u64,
 }
 
@@ -262,20 +316,61 @@ fn valid_guest(id: &str) -> bool {
     (8..=40).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-/// Note la présence d'un invité ; faux si la soirée est pleine.
-fn seen<'a>(p: &'a mut Party, id: &str) -> Option<&'a mut Guest> {
+fn full() -> Response {
+    fail(StatusCode::SERVICE_UNAVAILABLE, "La soirée est complète.")
+}
+
+/// Note la présence d'un invité ; refus si la soirée est pleine ou si l'hôte l'a retiré.
+fn seen<'a>(p: &'a mut Party, id: &str, name: &str) -> Result<&'a mut Guest, Response> {
+    let name = clean(name, 24);
+    let back = p.guests.get(id).is_none_or(|g| g.seen.elapsed() >= GUEST_SEEN || g.name != name);
     if !p.guests.contains_key(id) {
         if p.guests.len() >= MAX_GUESTS {
-            p.guests.retain(|_, g| g.seen.elapsed() < GUEST_SEEN);
+            p.guests.retain(|_, g| g.blocked || g.seen.elapsed() < GUEST_SEEN);
         }
         if p.guests.len() >= MAX_GUESTS {
-            return None;
+            return Err(full());
         }
-        p.guests.insert(id.to_string(), Guest { seen: Instant::now(), bucket: Bucket::new(8.0) });
+        // Droit donné par l'hôte aux nouveaux invités ; il règle ensuite chacun d'eux.
+        let control = p.state["join_control"] != json!(false);
+        let rank = p.guests.values().map(|g| g.rank + 1).max().unwrap_or(0);
+        p.guests.insert(id.to_string(), Guest { seen: Instant::now(), bucket: Bucket::new(8.0), name: name.clone(), rank, control, blocked: false });
     }
-    let g = p.guests.get_mut(id)?;
+    if p.guests.get(id).is_some_and(|g| g.blocked) {
+        return Err((StatusCode::FORBIDDEN, Json(json!({ "error": "L'hôte t'a retiré de la soirée.", "removed": true }))).into_response());
+    }
+    if back {
+        p.people_changed();
+    }
+    let g = p.guests.get_mut(id).ok_or_else(full)?;
     g.seen = Instant::now();
-    Some(g)
+    g.name = name;
+    Ok(g)
+}
+
+/// Les titres portent l'identifiant de l'invité qui les a choisis (`guest`) : chacun ne voit que
+/// `mine` sur les siens, jamais l'identifiant des autres.
+fn mark_own(state: &mut Value, guest: &str) {
+    let mark = |t: &mut Value| {
+        if let Some(owner) = t.as_object_mut().and_then(|t| t.remove("guest")) {
+            t["mine"] = json!(owner == guest);
+        }
+    };
+    if let Some(t) = state.get_mut("track") {
+        mark(t);
+    }
+    if let Some(q) = state.get_mut("queue").and_then(Value::as_array_mut) {
+        q.iter_mut().for_each(mark);
+    }
+}
+
+/// Ce que voit un invité avant de donner son prénom : chez qui il arrive et ce qui joue.
+async fn peek(State(ps): State<Parties>, Path(code): Path<String>) -> Response {
+    let m = ps.lock();
+    let Some(p) = m.get(&code) else { return ended() };
+    let t = &p.state["track"];
+    let track = if t.is_object() { json!({ "title": t["title"], "artist": t["artist"], "cover": t["cover"] }) } else { Value::Null };
+    Json(json!({ "host": p.state["host"], "track": track })).into_response()
 }
 
 async fn guest_state(State(ps): State<Parties>, Path(code): Path<String>, Query(q): Query<GuestPoll>) -> Response {
@@ -287,19 +382,25 @@ async fn guest_state(State(ps): State<Parties>, Path(code): Path<String>, Query(
         let mut rx = {
             let mut m = ps.lock();
             let Some(p) = m.get_mut(&code) else { return ended() };
-            if seen(p, &q.guest).is_none() {
-                return fail(StatusCode::SERVICE_UNAVAILABLE, "La soirée est complète.");
-            }
+            let control = match seen(p, &q.guest, &q.name) {
+                Ok(g) => g.control,
+                Err(r) => return r,
+            };
             let rx = p.state_rev.subscribe();
             let rev = *rx.borrow();
             if rev != q.rev || tokio::time::Instant::now() >= deadline {
+                let mut state = p.state.clone();
+                mark_own(&mut state, &q.guest);
+                if !control {
+                    state["control"] = json!(false);
+                }
                 return Json(json!({
                     "rev": rev,
                     // Âge de l'état : la page en déduit la position sans comparer les horloges.
                     "age_ms": p.state_at.elapsed().as_millis() as u64,
                     "online": p.host_seen.elapsed() < HOST_QUIET,
                     "guests": p.present(),
-                    "state": p.state,
+                    "state": state,
                 }))
                 .into_response();
             }
@@ -342,17 +443,19 @@ async fn guest_cmd(State(ps): State<Parties>, Path(code): Path<String>, Json(c):
     let (seq, rx) = {
         let mut m = ps.lock();
         let Some(p) = m.get_mut(&code) else { return ended() };
-        let Some(g) = seen(p, &c.guest) else {
-            return fail(StatusCode::SERVICE_UNAVAILABLE, "La soirée est complète.");
+        let g = match seen(p, &c.guest, &c.name) {
+            Ok(g) => g,
+            Err(r) => return r,
         };
+        let control = g.control;
         if !g.bucket.take(1.5, 8.0) {
             return fail(StatusCode::TOO_MANY_REQUESTS, "Doucement, réessaie dans un instant.");
         }
         if p.host_seen.elapsed() >= HOST_QUIET {
             return fail(StatusCode::SERVICE_UNAVAILABLE, "L'appareil de l'hôte est hors ligne.");
         }
-        // Réglage de l'hôte : ajouts seulement.
-        if matches!(c.action.as_str(), "play" | "pause" | "next" | "previous") && p.state["control"] == json!(false) {
+        // Réglage de l'hôte, pour tous ou pour cet invité : ajouts seulement.
+        if matches!(c.action.as_str(), "play" | "pause" | "next" | "previous") && (!control || p.state["control"] == json!(false)) {
             return fail(StatusCode::FORBIDDEN, "L'hôte garde la main sur la lecture.");
         }
         // SB'Music limite l'hôte à 40 requêtes par 30 s : on lui en laisse pour écouter.

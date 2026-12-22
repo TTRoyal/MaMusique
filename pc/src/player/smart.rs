@@ -70,7 +70,8 @@ impl Player {
     }
 
     fn continue_if_needed(self: &Arc<Self>, cur: &Track) {
-        if self.playlist_style().is_some_and(|(_, s)| !s.go_on) {
+        // En soirée, c'est l'hôte qui remplit la file.
+        if crate::party::active() || self.playlist_style().is_some_and(|(_, s)| !s.go_on) {
             return;
         }
         // Pris avant la file : end_listen verrouille dans l'ordre inverse.

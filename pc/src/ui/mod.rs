@@ -5,6 +5,7 @@ pub mod pages;
 pub mod playlist_editor;
 pub mod devices;
 mod party;
+mod queue;
 pub mod shell;
 pub mod theme;
 pub mod widgets;
