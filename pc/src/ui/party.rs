@@ -489,7 +489,7 @@ impl App {
 
         let logo = Rect::from_min_size(main.min, vec2(40.0, 40.0) * k);
         app_logo_at(ui.painter(), logo);
-        let g = galley(ui, &party_name(&v.host), extrabold(22.0 * k), TEXT, main.width() - 60.0 * k - if code { 0.0 } else { 330.0 });
+        let g = galley(ui, &party_name(&v.host), extrabold(22.0 * k), TEXT, main.width() - 60.0 * k - 60.0);
         ui.painter().galley(pos2(logo.right() + 12.0 * k, logo.center().y - g.size().y / 2.0), g, TEXT);
 
         // Les trois prochains titres.
@@ -517,9 +517,8 @@ impl App {
             }
         }
 
+        self.tv_menu(ui, Rect::from_center_size(pos2(main.right() - 22.0, logo.center().y), vec2(44.0, 44.0)), code);
         if !code {
-            let r = Rect::from_min_max(pos2(area.right() - 330.0, area.top()), pos2(area.right(), area.top() + 44.0));
-            self.tv_buttons(ui, r, egui::Layout::right_to_left(egui::Align::Center), code);
             return;
         }
         // Invitation à scanner.
@@ -528,7 +527,7 @@ impl App {
         let title = headline(ui, "Choisis le prochain titre", 32.0 * k, inner.width(), 2);
         let text = wrapped(ui, "Scanne avec l'appareil photo de ton téléphone. Sans appli, sans compte.", regular(18.0 * k), ON_HEADER_MUTED, inner.width(), 4);
         let gap = 28.0 * k;
-        let height = title.size().y + inner.width() + text.size().y + 50.0 * k + 44.0 + gap * 4.0;
+        let height = title.size().y + inner.width() + text.size().y + 50.0 * k + gap * 3.0;
         let mut y = inner.center().y - height / 2.0;
         ui.painter().galley(pos2(inner.left(), y), title.clone(), TEXT);
         y += title.size().y + gap;
@@ -547,19 +546,25 @@ impl App {
         let g = galley(ui, &guests_text(v.guests), bold(16.0 * k), TEXT, 160.0 * k);
         let x = if present.is_empty() { x } else { x + 26.0 * k };
         ui.painter().galley(pos2(x, y + 25.0 * k - g.size().y / 2.0), g, TEXT);
-        y += 50.0 * k + gap;
-        let r = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width().max(280.0), 44.0));
-        self.tv_buttons(ui, r, egui::Layout::left_to_right(egui::Align::Center), code);
     }
 
-    fn tv_buttons(&mut self, ui: &mut Ui, rect: Rect, layout: egui::Layout, code: bool) {
-        ui.scope_builder(UiBuilder::new().max_rect(rect).layout(layout), |ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            if action(ui, None, "Quitter", None, SURFACE, TEXT).on_hover_text("Revenir à l'app (Échap)").clicked() {
-                self.party_tv = false;
-            }
-            if action(ui, None, if code { "Masquer le QR" } else { "Afficher le QR code" }, None, SURFACE, TEXT).clicked() {
+    /// Flèche discrète qui ouvre les actions de l'affichage télé.
+    fn tv_menu(&mut self, ui: &mut Ui, rect: Rect, code: bool) {
+        let resp = ui.interact(rect, ui.id().with("tv_menu"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        if resp.hovered() {
+            ui.painter().rect_filled(rect, CornerRadius::same(16), SURFACE2);
+        }
+        icon_char(ui, rect.center(), ph::CARET_DOWN, 22.0, ON_HEADER_MUTED, false);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Options d'affichage"));
+        egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END).show(|ui| {
+            ui.set_min_width(230.0);
+            ui.style_mut().override_font_id = Some(bold(16.0));
+            ui.spacing_mut().button_padding = vec2(14.0, 11.0);
+            if ui.button(format!("{}  {}", ph::QR_CODE, if code { "Masquer le QR code" } else { "Afficher le QR code" })).clicked() {
                 crate::store::settings().set("party_tv_qr", !code);
+            }
+            if ui.button(format!("{}  Quitter", ph::CORNERS_IN)).clicked() {
+                self.party_tv = false;
             }
         });
     }
@@ -599,7 +604,6 @@ impl App {
         let round = CornerRadius::same((3.0 * z) as u8);
         ui.painter().rect_filled(bar, round, TRACK);
         ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(w * f, bar.height())), round, ACCENT);
-        ui.painter().circle(pos2(x + w * f, base), 8.0 * z, HEADER, Stroke::new(2.5 * z, TEXT));
     }
 }
 
