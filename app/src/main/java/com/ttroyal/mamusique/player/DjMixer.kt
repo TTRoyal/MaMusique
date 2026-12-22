@@ -241,8 +241,12 @@ class DjMixer(
         var err = (auxBeat - floor(auxBeat)) - (mainBeat - floor(mainBeat))
         if (err > 0.5) err -= 1.0
         if (err < -0.5) err += 1.0
+        // Près d'un demi-temps d'écart, le sens de la correction est ambigu : on ne touche à rien
+        // (sinon la vitesse fait des allers-retours audibles). Correction douce, bornée à ±1,5 %
+        // (même règle que sur PC).
+        if (abs(err) > 0.4) return
         // err > 0 : le titre suivant est en avance, on le ralentit un peu.
-        val target = (p.rate * (1 - 0.06 * err)).toFloat().coerceIn(p.rate - 0.04f, p.rate + 0.04f)
+        val target = (p.rate * (1 - 0.03 * err)).toFloat().coerceIn(p.rate * 0.985f, p.rate * 1.015f)
         if (setSpeed(aux, target)) speed = target
     }
 
