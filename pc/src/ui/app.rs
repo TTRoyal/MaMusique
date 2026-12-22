@@ -139,7 +139,7 @@ impl App {
         let logged_in = api.auth.logged_in();
         let show_queue = crate::store::settings().get_bool("show_queue").unwrap_or(true);
         let party = Party::new(ctx, api.clone(), player.clone());
-        let devices = Devices::start(ctx, api.clone(), player.clone());
+        let devices = Devices::start(ctx, api.clone(), player.clone(), party.clone());
         let mut app = App {
             party,
             devices,

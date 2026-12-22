@@ -106,7 +106,7 @@ impl eframe::App for MainApp {
             }
         });
         app.apply_later();
-        app.party_tv &= party::active();
+        app.party_tv &= app.party_on();
         if toggle_fs && app.party_tv {
             app.party_tv = false;
         } else if toggle_fs {
@@ -132,7 +132,8 @@ impl eframe::App for MainApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.app.party.shutdown();
+        // Un autre de tes appareils peut reprendre la soirée.
+        self.app.party.shutdown(self.app.devices.list().iter().any(|d| d.online));
         self.app.player.shutdown();
         self.app.updater.apply_on_exit();
     }
