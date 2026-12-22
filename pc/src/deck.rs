@@ -265,6 +265,7 @@ impl Deck {
 
     /// Fermeture de l'app : tes autres appareils doivent savoir où elle s'est arrêtée.
     pub fn shutdown(&self) {
+        self.devices.closing();
         self.here.shutdown();
         self.devices.publish_last();
     }

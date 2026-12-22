@@ -267,6 +267,8 @@ pub struct Devices {
     inner: Mutex<Inner>,
     /// Le serveur a pu perdre notre état : à republier même sans changement.
     republish: AtomicBool,
+    /// L'app se ferme : seul `publish_last` publie encore.
+    closing: AtomicBool,
     /// Commandes à envoyer, dans l'ordre.
     outbox: Sender<Value>,
 }
@@ -274,7 +276,7 @@ pub struct Devices {
 impl Devices {
     pub fn start(ctx: &egui::Context, api: Arc<Api>, player: Arc<Player>, party: Arc<Party>) -> Arc<Self> {
         let (outbox, inbox) = channel::<Value>();
-        let me = Arc::new(Devices { api, player, party, ctx: ctx.clone(), inner: Mutex::default(), republish: AtomicBool::new(true), outbox });
+        let me = Arc::new(Devices { api, player, party, ctx: ctx.clone(), inner: Mutex::default(), republish: AtomicBool::new(true), closing: AtomicBool::new(false), outbox });
         let (a, b, c) = (me.clone(), me.clone(), me.clone());
         std::thread::spawn(move || a.publish());
         std::thread::spawn(move || b.listen());
@@ -443,6 +445,10 @@ impl Devices {
         self.here().json_with(self.party.share())
     }
 
+    pub fn closing(&self) {
+        self.closing.store(true, Ordering::Relaxed);
+    }
+
     /// À la fermeture, sans la retarder si le serveur ne répond pas.
     pub fn publish_last(&self) {
         if self.api.auth.logged_in() {
@@ -466,7 +472,7 @@ impl Devices {
         loop {
             std::thread::sleep(Duration::from_millis(300));
             // Pendant un chargement, la lecture paraît arrêtée un instant : on attend la suite.
-            if !self.api.auth.logged_in() || *self.player.status.lock().unwrap() == Status::Loading {
+            if self.closing.load(Ordering::Relaxed) || !self.api.auth.logged_in() || *self.player.status.lock().unwrap() == Status::Loading {
                 continue;
             }
             let sig = self.signature();
@@ -497,6 +503,7 @@ impl Devices {
             if !self.api.auth.logged_in() {
                 *self.lock() = Inner::default();
                 (rev, seen) = (0, 0);
+                self.closing.store(false, Ordering::Relaxed);
                 self.republish.store(true, Ordering::Relaxed);
                 std::thread::sleep(Duration::from_secs(2));
                 continue;
