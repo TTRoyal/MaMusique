@@ -1,12 +1,9 @@
 package com.ttroyal.mamusique.player
 
-import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.ShuffleOrder
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.reco.End
 import com.ttroyal.mamusique.reco.EventLog
@@ -22,7 +19,6 @@ import kotlinx.coroutines.launch
  * quand le dernier titre de la file commence, on ajoute des titres proches à la suite.
  * Deux titres ajoutés passés d'affilée : on remplace la suite par une autre direction.
  */
-@OptIn(UnstableApi::class)
 class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, private val scope: CoroutineScope) : Player.Listener {
     /* Titre en cours : temps réellement écouté, par morceaux entre deux déplacements. */
     private var item: MediaItem? = player.currentMediaItem
@@ -82,6 +78,7 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
     }
 
     private fun continueIfNeeded() {
+        if (MaMusiqueApp.instance.party.active) return // en soirée, c'est l'hôte qui remplit la file
         if (job?.isActive == true || !player.playWhenReady || player.repeatMode != Player.REPEAT_MODE_OFF) return
         val current = player.currentMediaItem?.mediaId ?: return
         val turn = skipped.size >= 2 && player.currentMediaItem?.isAuto == true
@@ -104,25 +101,13 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
             val valid = if (turn) now?.isAuto == true else now?.mediaId == current && player.nextMediaItemIndex == C.INDEX_UNSET
             if (tracks.isNotEmpty() && valid) {
                 if (turn) upcoming().filter { player.getMediaItemAt(it).isAuto }.sortedDescending().forEach(player::removeMediaItem)
-                append(tracks.map { it.toMediaItem(auto = true) })
+                player.appendAuto(tracks)
             }
         }
     }
 
     /** Positions des titres à venir, dans l'ordre de lecture. */
     private fun upcoming(): List<Int> = player.playOrder().let { it.drop(it.indexOf(player.currentMediaItemIndex) + 1) }
-
-    private fun append(items: List<MediaItem>) {
-        val before = player.playOrder()
-        val start = player.mediaItemCount
-        val ended = player.playbackState == Player.STATE_ENDED
-        player.addMediaItems(items)
-        // En aléatoire, ExoPlayer glisserait les ajouts n'importe où, même avant le titre en cours.
-        if (player.shuffleModeEnabled) {
-            player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder((before + items.indices.map { start + it }).toIntArray(), System.nanoTime()))
-        }
-        if (ended) { player.seekToNextMediaItem(); player.play() }
-    }
 
     fun release() {
         job?.cancel()

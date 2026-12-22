@@ -14,9 +14,19 @@ private const val EXTRA_ARTIST_ID = "artistId"
 private const val EXTRA_ALBUM_ID = "albumId"
 private const val EXTRA_DURATION = "duration"
 private const val EXTRA_AUTO = "auto"
+private const val EXTRA_PLACED = "placed"
 
 /** Titre ajouté par la suite automatique, pas choisi par toi. */
 internal val MediaItem.isAuto get() = mediaMetadata.extras?.getBoolean(EXTRA_AUTO) == true
+
+/** Titre déplacé par toi : les ajouts des invités ne passent pas devant. */
+internal val MediaItem.isPlaced get() = mediaMetadata.extras?.getBoolean(EXTRA_PLACED) == true
+
+/** Le même titre, choisi par toi : ce n'est plus une suggestion. */
+internal fun MediaItem.placed(): MediaItem {
+    val extras = Bundle(mediaMetadata.extras ?: Bundle.EMPTY).apply { remove(EXTRA_AUTO); putBoolean(EXTRA_PLACED, true) }
+    return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
+}
 
 internal fun Track.toMediaItem(auto: Boolean = false): MediaItem =
     MediaItem.Builder()
@@ -53,9 +63,12 @@ internal fun MediaItem.toTrack(): Track = Track(
 /**
  * Mémorise la file de lecture (titres, position, provenance) pour la reprendre au
  * redémarrage de l'app, en pause, là où on s'était arrêté.
+ * [name] : « playback », ou [PARTY] pour la file mise de côté pendant une soirée.
  */
-internal class PlaybackMemory(context: Context) {
-    private val prefs = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
+internal class PlaybackMemory(context: Context, name: String = "playback") {
+    companion object { const val PARTY = "partyAside" }
+
+    private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
 
     class Saved(val tracks: List<Track>, val index: Int, val positionMs: Long, val source: String?, val shuffle: Boolean, val repeatMode: Int)
 

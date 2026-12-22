@@ -9,9 +9,17 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.DjMixer
+import com.ttroyal.mamusique.player.PlaybackMemory
 import com.ttroyal.mamusique.player.addFromGuest
+import com.ttroyal.mamusique.player.appendAuto
+import com.ttroyal.mamusique.player.beginParty
+import com.ttroyal.mamusique.player.endParty
+import com.ttroyal.mamusique.player.moveInQueue
 import com.ttroyal.mamusique.player.playOrder
+import com.ttroyal.mamusique.player.removeFromQueue
+import com.ttroyal.mamusique.player.removeUpcoming
 import com.ttroyal.mamusique.player.toTrack
+import com.ttroyal.mamusique.reco.Recommender
 import com.ttroyal.mamusique.server.MaServer
 import com.ttroyal.mamusique.server.ServerException
 import kotlinx.coroutines.CancellationException
@@ -28,11 +36,19 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
+/** Un invité, tel que l'hôte le voit. [control] : peut mettre en pause et changer de titre ; [blocked] : retiré ; [waiting] : titres en attente. */
+data class Person(val id: String, val name: String, val control: Boolean, val blocked: Boolean, val waiting: Int = 0)
+
 /** Ce que l'interface affiche. */
 data class PartyState(
     val phase: Phase = Phase.OFF,
     val url: String = "",
     val guests: Int = 0,
+    val people: List<Person> = emptyList(),
+    /** Qui a ajouté les titres de la file : id du titre → prénom. */
+    val addedBy: Map<String, String> = emptyMap(),
+    /** Recherche de suggestions en cours (bouton « Remplir »). */
+    val filling: Boolean = false,
     /** Les invités peuvent mettre en pause et changer de titre (sinon : ajouts seulement). */
     val control: Boolean = true,
     /** Pas de nouvelles du serveur depuis la dernière requête. */
@@ -47,11 +63,12 @@ data class PartyState(
  * commandes des invités (page web ouverte par QR code). Même fonctionnement que pc/src/party.rs.
  * Tout se passe sur le thread principal, sauf le réseau.
  */
-class PartyHost(context: Context, private val api: SbApi, private val server: MaServer) {
+class PartyHost(context: Context, private val api: SbApi, private val server: MaServer, private val reco: Recommender) {
     private class Session(val code: String, val token: String)
     private class Guest(val id: String, val name: String)
 
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val aside = PlaybackMemory(context, PlaybackMemory.PARTY)
     private val scope = MainScope()
     private val wakeLock = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mamusique:party").apply { setReferenceCounted(false) }
@@ -98,7 +115,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
     @SuppressLint("WakelockTimeout")
     fun start() {
         if (_state.value.phase != PartyState.Phase.OFF) return
-        _state.update { it.copy(phase = PartyState.Phase.STARTING, error = null, offline = false, guests = 0) }
+        _state.update { it.copy(phase = PartyState.Phase.STARTING, error = null, offline = false, guests = 0, people = emptyList(), addedBy = emptyMap(), filling = false) }
         job = scope.launch {
             try {
                 host = runCatching { api.me().name }.getOrDefault("")
@@ -106,6 +123,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
                 val s = Session(r.getString("code"), r.getString("token"))
                 found.clear()
                 added.clear()
+                player?.let { it.beginParty(aside, it.running()) }
                 session = s
                 wakeLock.acquire(MAX_MS)
                 _state.update { it.copy(phase = PartyState.Phase.ON, url = MaServer.BASE + r.getString("path")) }
@@ -137,11 +155,12 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
 
     private fun close(error: String?): Session? {
         val s = session
+        if (s != null) player?.let { it.endParty(aside, it.running()) }
         session = null
         job?.cancel()
         job = null
         if (wakeLock.isHeld) wakeLock.release()
-        _state.update { it.copy(phase = PartyState.Phase.OFF, error = error, url = "", guests = 0) }
+        _state.update { it.copy(phase = PartyState.Phase.OFF, error = error, url = "", guests = 0, people = emptyList(), addedBy = emptyMap(), filling = false) }
         return s
     }
 
@@ -154,6 +173,68 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
             else _state.update { it.copy(offline = true) }
         }
         null
+    }
+
+    /* ---------- L'hôte gère ses invités et la file ---------- */
+
+    /** Titres en attente et prénoms, d'après [added]. */
+    private fun refresh() {
+        val current = player?.currentMediaItem?.mediaId
+        val waiting = added.filterKeys { it != current }.values.groupingBy { it.id }.eachCount()
+        _state.update { s -> s.copy(addedBy = added.mapValues { it.value.name }, people = s.people.map { it.copy(waiting = waiting[it.id] ?: 0) }) }
+    }
+
+    /** Change les droits d'un invité, le retire de la soirée (avec ses titres en attente) ou le reprend. */
+    fun setGuest(id: String, control: Boolean? = null, blocked: Boolean? = null) {
+        val s = session ?: return
+        _state.update { st ->
+            st.copy(people = st.people.map { if (it.id == id) it.copy(control = control ?: it.control, blocked = blocked ?: it.blocked) else it })
+        }
+        if (blocked == true) player?.removeUpcoming(added.filterValues { it.id == id }.keys.toSet(), mixer?.nextCommitted == true)
+        refresh()
+        scope.launch {
+            try {
+                server.send("POST", "/party/${s.code}/guest", s.token, JSONObject().put("guest", id).putOpt("control", control).putOpt("blocked", blocked))
+            } catch (e: ServerException) {
+                if (session === s) _state.update { it.copy(error = "Le changement n'est pas passé : ${e.message}") }
+            }
+        }
+    }
+
+    /** Déplace un titre de la file (places dans l'ordre de lecture) ; faux s'il ne peut plus bouger. */
+    fun move(from: Int, to: Int, id: String) = player?.moveInQueue(from, to, id, mixer?.nextCommitted == true) == true
+
+    fun remove(at: Int, id: String) = player?.removeFromQueue(at, id, mixer?.nextCommitted == true) == true
+
+    /** « Remplir » : ajoute des suggestions de ton compte en fin de file. */
+    fun fill() {
+        val s = session ?: return
+        if (_state.value.filling) return
+        _state.update { it.copy(filling = true, error = null) }
+        scope.launch {
+            val tracks = try {
+                suggestions()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            if (session !== s) return@launch
+            if (tracks.isNotEmpty()) player?.appendAuto(tracks)
+            _state.update { it.copy(filling = false, error = if (tracks.isEmpty()) "Pas de suggestions pour l'instant, réessaie dans un moment." else it.error) }
+        }
+    }
+
+    /** Les titres du mix du jour pas encore passés dans la soirée, puis d'autres dans le même esprit. */
+    private suspend fun suggestions(): List<Track> {
+        fun known() = player?.let { p -> (0 until p.mediaItemCount).map { p.getMediaItemAt(it).toTrack() } }.orEmpty()
+        val queue = known()
+        val seen = queue.mapTo(HashSet()) { it.id }
+        val out = reco.mix().tracks.filterTo(ArrayList()) { seen.add(it.id) }
+        if (out.size < FILL) out += reco.next(queue + out, seen)
+        // Un invité a pu ajouter un de ces titres entre-temps.
+        val now = known().mapTo(HashSet()) { it.id }
+        return out.take(FILL).filter { it.id !in now }
     }
 
     /* ---------- État envoyé aux invités ---------- */
@@ -170,6 +251,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         val next = order.drop(order.indexOf(p.currentMediaItemIndex) + 1).map { p.getMediaItemAt(it) }
         // Les titres d'invités déjà passés libèrent leur place.
         added.keys.retainAll((listOfNotNull(p.currentMediaItem) + next).map { it.mediaId }.toSet())
+        refresh()
         fun line(t: Track) = json(t).putOpt("by", added[t.id]?.name)
         return JSONObject()
             .put("host", host)
@@ -209,13 +291,25 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
 
     private suspend fun CoroutineScope.listen(s: Session) {
         var after = 0L
+        var peopleRev = 0L
         while (session === s) {
-            val r = request(s, "GET", "/commands?after=$after")
+            val r = request(s, "GET", "/commands?after=$after&people=$peopleRev")
             if (r == null) {
                 delay(3_000)
                 continue
             }
-            _state.update { it.copy(guests = r.optInt("guests")) }
+            peopleRev = r.optLong("people_rev")
+            val people = r.optJSONArray("people") ?: JSONArray()
+            _state.update { st ->
+                st.copy(
+                    guests = r.optInt("guests"),
+                    people = (0 until people.length()).map { i ->
+                        val o = people.getJSONObject(i)
+                        Person(o.getString("id"), o.optString("name").ifEmpty { "Invité" }, o.optBoolean("control", true), o.optBoolean("blocked"))
+                    },
+                )
+            }
+            refresh()
             val list = r.optJSONArray("commands") ?: continue
             for (i in 0 until list.length()) {
                 val c = list.getJSONObject(i)
@@ -276,12 +370,14 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
 
     private fun add(p: ExoPlayer, id: String, guest: Guest): JSONObject {
         val track = found[id] ?: throw Refused("Titre introuvable, refais ta recherche.")
+        if (_state.value.people.any { it.id == guest.id && it.blocked }) throw Refused("L'hôte t'a retiré de la soirée.")
         if (id in added) throw Refused("Ce titre est déjà dans la file.")
         if (added.values.count { it.id == guest.id } >= PER_GUEST) {
             throw Refused("Tu as déjà $PER_GUEST titres en attente. Laisse passer les premiers !")
         }
         val place = p.addFromGuest(track, added.keys.toSet(), committed = mixer?.nextCommitted == true)
         added[id] = guest
+        refresh()
         return JSONObject().put(
             "message",
             when (place) {
@@ -295,6 +391,8 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
     private companion object {
         /** Titres en attente par invité, pour que chacun ait sa place. */
         const val PER_GUEST = 10
+        /** Titres ajoutés par « Remplir ». */
+        const val FILL = 20
         const val MAX_MS = 12 * 3_600_000L
     }
 }

@@ -162,11 +162,14 @@ class PlaybackService : MediaLibraryService() {
         // Reprise : on recharge la dernière file, en pause, à la dernière position.
         memory = PlaybackMemory(this)
         if (app.tokenStore.tokens.value != null) {
-            memory.load()?.let { saved ->
+            // Soirée interrompue par l'arrêt de l'app : on rend la file d'avant.
+            val aside = PlaybackMemory(this, PlaybackMemory.PARTY)
+            (aside.load() ?: memory.load())?.let { saved ->
                 player.setMediaItems(saved.tracks.map { it.toMediaItem() }, saved.index, saved.positionMs)
                 player.shuffleModeEnabled = saved.shuffle
                 player.repeatMode = saved.repeatMode
             }
+            aside.clear()
         }
         player.addListener(object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) {
