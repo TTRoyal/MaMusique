@@ -568,6 +568,12 @@ impl App {
         for id in std::mem::take(&mut *self.follow_failed.lock().unwrap()) {
             self.follow_override.remove(&id);
         }
+        if crate::reco::sync::LISTS_CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.follow_override.retain(|id, _| !id.starts_with("name:"));
+            let api = self.api.clone();
+            self.followed = Some(Load::spawn(&self.ctx, move || api.followed_artists().map_err(|e| e.message)));
+            self.reload_playlists();
+        }
         if let Some(d) = &self.pending_playlists_reload {
             if d.load(std::sync::atomic::Ordering::Relaxed) {
                 self.pending_playlists_reload = None;

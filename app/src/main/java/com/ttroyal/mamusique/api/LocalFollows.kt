@@ -33,7 +33,16 @@ object LocalFollows {
     fun contains(id: String) = all().any { it.id == id }
 
     fun set(artist: Artist, follow: Boolean) {
-        val list = all().filter { it.id != artist.id } + if (follow) listOf(artist) else emptyList()
+        com.ttroyal.mamusique.reco.EventLog.follow(artist, follow)
+        receive(artist, follow)
+    }
+
+    /** Choix fait sur l'autre appareil (déjà dans le journal), qui peut écrire le nom autrement. */
+    @Synchronized
+    fun receive(artist: Artist, follow: Boolean) {
+        val (same, others) = all().partition { ArtistNames.same(it.name, artist.name) }
+        val kept = artist.copy(image = artist.image ?: same.firstOrNull()?.image)
+        val list = others + if (follow) listOf(kept) else emptyList()
         val arr = JSONArray()
         list.forEach { a -> arr.put(JSONObject().put("id", a.id).put("name", a.name).put("image", a.image ?: "")) }
         prefs.edit().putString("artists", arr.toString()).apply()

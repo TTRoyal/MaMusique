@@ -160,6 +160,52 @@ async fn synchros_simultanees_sans_perte() {
 }
 
 #[tokio::test]
+async fn mix_commun() {
+    let api = Api::start().await;
+    let (pc, tel) = (api.device().await, api.device().await);
+    let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 86400;
+    let call = |m: reqwest::Method, day: u64, token: String, body: Value| {
+        let r = api.http.request(m, format!("{}/v1/mix/{day}", api.url)).bearer_auth(token).json(&body);
+        async move {
+            let r = r.send().await.unwrap();
+            (r.status().as_u16(), r.json::<Value>().await.unwrap())
+        }
+    };
+    use reqwest::Method as M;
+    assert_eq!(call(M::GET, today, tel.clone(), json!({})).await.0, 404);
+    let (a, b) = (json!({ "day": today, "tracks": ["pc"] }), json!({ "day": today, "tracks": ["tel"] }));
+    assert_eq!(call(M::PUT, today, pc.clone(), a.clone()).await, (200, a.clone()));
+    assert_eq!(call(M::PUT, today, tel.clone(), b.clone()).await, (200, a.clone())); // le premier gagne
+    assert_eq!(call(M::GET, today, tel, json!({})).await, (200, a));
+    assert_eq!(call(M::PUT, today + 5, pc.clone(), b).await.0, 400);
+    assert_eq!(call(M::PUT, today, pc, json!({ "x": "y".repeat(70_000) })).await.0, 413);
+}
+
+#[tokio::test]
+async fn cover_de_playlist() {
+    let api = Api::start().await;
+    let (pc, tel) = (api.device().await, api.device().await);
+    let url = format!("{}/v1/playlists/p-1/cover", api.url);
+    let jpeg = |n: usize, b: u8| [vec![0xFF, 0xD8, 0xFF], vec![b; n]].concat();
+    let put = |body: Vec<u8>| {
+        let r = api.http.put(&url).bearer_auth(&pc).header("content-type", "image/jpeg").body(body);
+        async move { r.send().await.unwrap().status().as_u16() }
+    };
+    let get = || api.http.get(&url).bearer_auth(&tel).send();
+    assert_eq!(api.http.get(&url).send().await.unwrap().status(), 401);
+    assert_eq!(get().await.unwrap().status(), 404);
+    assert_eq!(put(jpeg(90_000, 1)).await, 204);
+    assert_eq!(put(jpeg(50_000, 2)).await, 204); // remplace
+    assert_eq!(put(jpeg(110_000, 3)).await, 413);
+    assert_eq!(put(b"<svg>".to_vec()).await, 400);
+    let r = get().await.unwrap();
+    assert_eq!(r.headers()["content-type"], "image/jpeg");
+    assert_eq!(r.bytes().await.unwrap(), jpeg(50_000, 2));
+    assert_eq!(api.http.delete(&url).bearer_auth(&tel).send().await.unwrap().status(), 204);
+    assert_eq!(get().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
 async fn pagination_complete() {
     let api = Api::start().await;
     let (pc, tel) = (api.device().await, api.device().await);

@@ -4,6 +4,8 @@
 //!
 //!     {"v":1,"uid":"…","device":"pc","deviceId":"…","type":"listen","at":<ms>,"track":{…},"played":<s>,"duration":<s>,"end":"done|skip|stop"}
 //!     {"v":1,"uid":"…","device":"pc","deviceId":"…","type":"dislike","at":<ms>,"track":{…},"on":true}
+//!     {…,"type":"hide","at":<ms>,"playlist":{"id":"…"},"on":true}
+//!     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
 
 use super::algo::{End, Listen};
 use crate::api::models::Track;
@@ -110,7 +112,7 @@ fn replace(p: &PathBuf, lines: &[String]) -> std::io::Result<()> {
 /// « Je n'aime pas » d'avant le journal (sans date : `at` vaut 1, un choix plus récent gagne).
 fn prepare_outbox() {
     if outbox().exists() {
-        return;
+        return share_lists();
     }
     let mut all = lines(&file());
     let s = parse(all.iter().map(String::as_str));
@@ -125,6 +127,7 @@ fn prepare_outbox() {
     let _ = add(&file(), &old);
     all.extend(old);
     let _ = replace(&outbox(), &all);
+    share_lists();
 }
 
 /// Ajoute au journal et à ce qui reste à envoyer au serveur.
@@ -144,8 +147,8 @@ pub fn pending(max: usize) -> Vec<String> {
 }
 
 /// Les `sent` premiers événements en attente sont arrivés au serveur ; `received` vient de lui.
-/// Rend les titres dont le « Je n'aime pas » a pu changer, avec leur état actuel.
-pub fn commit(sent: usize, received: &[Value]) -> std::io::Result<Vec<(String, bool)>> {
+/// Rend les choix qui ont pu changer, dans leur état actuel, pour `apply`.
+pub fn commit(sent: usize, received: &[Value]) -> std::io::Result<Vec<Value>> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let uid = |v: &Value| v.get("uid").and_then(Value::as_str).map(str::to_string);
     let mut all = lines(&file());
@@ -154,30 +157,84 @@ pub fn commit(sent: usize, received: &[Value]) -> std::io::Result<Vec<(String, b
     let new: Vec<String> = fresh.iter().map(|v| v.to_string()).collect();
     add(&file(), &new)?;
     all.extend(new);
-    let states = dislike_states(all.iter().map(String::as_str));
-    let changed = fresh
-        .iter()
-        .filter(|v| v.get("type").and_then(Value::as_str) == Some("dislike"))
-        .filter_map(|v| v.get("track").and_then(track_from))
-        .filter_map(|t| states.get(&t.id).map(|s| (t.id, s.1)))
-        .collect();
+    let mut latest = choices(all.iter().map(String::as_str));
+    let changed = fresh.iter().filter_map(|v| latest.remove(&choice(v)?)).collect();
     if sent > 0 {
         replace(&outbox(), &lines(&outbox())[sent..])?;
     }
     Ok(changed)
 }
 
-/// Pour chaque titre, le « Je n'aime pas » le plus récent : (date, actif, titre).
-fn dislike_states<'a>(lines: impl Iterator<Item = &'a str>) -> HashMap<String, (i64, bool, Track)> {
-    let mut m: HashMap<String, (i64, bool, Track)> = HashMap::new();
-    for o in lines.filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|o| o.get("type").and_then(Value::as_str) == Some("dislike")) {
-        let Some(t) = o.get("track").and_then(track_from) else { continue };
-        let at = o.get("at").and_then(Value::as_i64).unwrap_or(0);
-        if m.get(&t.id).is_none_or(|s| s.0 <= at) {
-            m.insert(t.id.clone(), (at, o.get("on").and_then(Value::as_bool) == Some(true), t));
+/// Un choix (type et cible) que chaque appareil peut faire et défaire : le plus récent gagne.
+type Choice = (&'static str, String);
+
+fn choice(o: &Value) -> Option<Choice> {
+    let s = |a: &str, b: &str| o.get(a)?.get(b)?.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    match o.get("type")?.as_str()? {
+        "dislike" => Some(("dislike", s("track", "id")?)),
+        "hide" => Some(("hide", s("playlist", "id")?)),
+        "follow" => Some(("follow", artist_key(&s("artist", "name")?))),
+        _ => None,
+    }
+}
+
+fn artist_key(name: &str) -> String {
+    crate::api::clean_artist_name(name).to_lowercase()
+}
+
+fn is_on(o: &Value) -> bool {
+    o.get("on").and_then(Value::as_bool) == Some(true)
+}
+
+/// Pour chaque choix, son événement le plus récent.
+fn choices<'a>(lines: impl Iterator<Item = &'a str>) -> HashMap<Choice, Value> {
+    let at = |o: &Value| o.get("at").and_then(Value::as_i64).unwrap_or(0);
+    let mut m: HashMap<Choice, Value> = HashMap::new();
+    for o in lines.filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        let Some(c) = choice(&o) else { continue };
+        if m.get(&c).is_none_or(|old| at(old) <= at(&o)) {
+            m.insert(c, o);
         }
     }
     m
+}
+
+/// Applique dans l'app des choix venus du journal.
+pub fn apply(list: &[Value]) {
+    for o in list {
+        match choice(o) {
+            Some(("dislike", id)) => crate::api::set_disliked(&id, is_on(o)),
+            Some(("hide", id)) => crate::api::hide_playlist(&id, is_on(o)),
+            Some(("follow", _)) => {
+                let a = &o["artist"];
+                crate::api::set_followed_name(a["name"].as_str().unwrap_or(""), a["image"].as_str(), is_on(o));
+            }
+            _ => continue,
+        }
+        if !matches!(choice(o), Some(("dislike", _))) {
+            super::sync::LISTS_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// Une seule fois : réunit les playlists masquées et les artistes suivis d'avant leur partage.
+/// Ceux d'ici partent avec `at` à 1 (date inconnue), et ceux que l'autre appareil a envoyés
+/// quand cette app ne les comprenait pas encore sont repris du journal.
+fn share_lists() {
+    const DONE: &str = "lists_shared";
+    if crate::store::settings().get_bool(DONE) == Some(true) {
+        return;
+    }
+    let mut known = choices(lines(&file()).iter().map(String::as_str));
+    known.retain(|c, _| c.0 != "dislike");
+    let hidden = crate::api::hidden_playlists().into_iter().map(|id| hide_json(&id, 1));
+    let followed = crate::api::followed_names().into_iter().map(|a| follow_json(&a.name, a.image.as_deref(), true, 1));
+    let old: Vec<String> = hidden.chain(followed).filter(|o| choice(o).is_some_and(|c| !known.contains_key(&c))).map(|o| o.to_string()).collect();
+    apply(&known.into_values().collect::<Vec<_>>());
+    // D'abord ce qui part : une coupure entre les deux ferait au pire un envoi en double.
+    if add(&outbox(), &old).is_ok() && add(&file(), &old).is_ok() {
+        crate::store::settings().set(DONE, true);
+    }
 }
 
 pub fn listen(l: &Listen) {
@@ -191,6 +248,32 @@ fn dislike_json(t: &Track, on: bool, at: i64) -> Value {
 
 pub fn dislike(t: &Track, on: bool) {
     append(dislike_json(t, on, now_ms()));
+    super::sync::wake();
+}
+
+fn hide_json(id: &str, at: i64) -> Value {
+    json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "hide", "at": at, "playlist": { "id": id }, "on": true })
+}
+
+/// Playlist masquée parce que SB'Music ne permet pas de la supprimer.
+pub fn hide(id: &str) {
+    append(hide_json(id, now_ms()));
+    super::sync::wake();
+}
+
+fn follow_json(name: &str, image: Option<&str>, on: bool, at: i64) -> Value {
+    let mut artist = json!({ "name": name });
+    if let Some(i) = image {
+        artist["image"] = json!(i);
+    }
+    json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "follow", "at": at, "artist": artist, "on": on })
+}
+
+/// Artiste suivi (ou plus suivi) par son nom, faute d'identifiant SB'Music.
+pub fn follow(name: &str, on: bool) {
+    let key = artist_key(name);
+    let image = crate::api::followed_names().into_iter().find(|a| artist_key(&a.name) == key).and_then(|a| a.image);
+    append(follow_json(name, image.as_deref(), on, now_ms()));
     super::sync::wake();
 }
 
@@ -215,7 +298,7 @@ fn parse<'a>(lines: impl Iterator<Item = &'a str> + Clone) -> Snapshot {
             Some(Listen { track: o.get("track").and_then(track_from)?, at: o.get("at").and_then(Value::as_i64).unwrap_or(0), played: num("played"), duration: num("duration"), end })
         })
         .collect();
-    Snapshot { listens, disliked: dislike_states(lines).into_values().filter(|s| s.1).map(|s| s.2).collect() }
+    Snapshot { listens, disliked: choices(lines).into_values().filter(is_on).filter_map(|o| track_from(o.get("track")?)).collect() }
 }
 
 pub fn read() -> Snapshot {
@@ -254,5 +337,18 @@ mod tests {
         assert_eq!(parse(format!("{android}\n{off}").lines()).disliked.len(), 1);
         let off = off.replace("\"at\":4", "\"at\":6");
         assert_eq!(parse(format!("{off}\n{android}").lines()).disliked.len(), 0);
+    }
+
+    #[test]
+    fn latest_choice_wins() {
+        let on = follow_json("Ninho", None, true, 10).to_string();
+        let off = follow_json("ninho,", None, false, 11).to_string();
+        let old = follow_json("Ninho", None, true, 1).to_string();
+        let hidden = hide_json("p1", 1).to_string();
+        let m = choices([off.as_str(), on.as_str(), old.as_str(), hidden.as_str()].into_iter());
+        assert_eq!(m.len(), 2);
+        assert!(!is_on(&m[&("follow", "ninho".to_string())]));
+        assert!(is_on(&m[&("hide", "p1".to_string())]));
+        assert_eq!(parse([hidden.as_str(), on.as_str()].into_iter()).disliked.len(), 0);
     }
 }

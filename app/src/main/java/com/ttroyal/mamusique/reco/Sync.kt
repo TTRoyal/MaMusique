@@ -1,6 +1,5 @@
 package com.ttroyal.mamusique.reco
 
-import com.ttroyal.mamusique.api.Dislikes
 import com.ttroyal.mamusique.server.MaServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,7 +92,7 @@ class Sync(
             val res = post("/v1/sync", token, JSONObject().put("cursor", store.cursor).put("events", events))
             val received = res.getJSONArray("events").let { a -> (0 until a.length()).mapNotNull(a::optJSONObject) }
             val next = res.getLong("cursor")
-            Dislikes.receive(EventLog.commit(lines.size, received))
+            EventLog.apply(EventLog.commit(lines.size, received))
             // Seulement une fois les événements écrits.
             store.cursor = next
             if (!res.optBoolean("more") && lines.size < BATCH) return
