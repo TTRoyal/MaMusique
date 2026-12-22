@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
@@ -277,7 +278,43 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     suspend fun me(): User = N.user(call("/me"))
 
-    suspend fun likedTracks(): List<Track> = hydrate(N.items(call("/me/tracks"), "tracks").map(N::track))
+    /**
+     * Lit toutes les pages d'une liste (limit/offset). SB'Music renvoie 20 éléments par défaut :
+     * sans ça on ne voyait que les 20 premiers likés. On avance de la taille réellement reçue
+     * (l'API peut plafonner sous `limit`) et on s'arrête sur une page vide, une page sans
+     * nouveaux éléments, `next` vide ou le `total` atteint. Pages lues l'une après l'autre
+     * (limite de 40 requêtes / 30 s, les 429 sont gérés par `call`).
+     */
+    private suspend fun allPages(path: String, vararg keys: String, max: Int = 5_000): List<JsonElement> {
+        val sep = if ('?' in path) '&' else '?'
+        val out = mutableListOf<JsonElement>()
+        val seen = HashSet<String>()
+        var offset = 0
+        while (out.size < max) {
+            val res = try {
+                call("$path${sep}limit=50&offset=$offset")
+            } catch (e: ApiException) {
+                // Paramètres refusés : une seule page, comme avant.
+                if (offset == 0 && (e.status == 400 || e.status == 422)) return N.items(call(path), *keys)
+                throw e
+            }
+            val page = N.items(res, *keys)
+            if (page.isEmpty()) break
+            val fresh = page.filter { el -> seen.add(el.toString()) }
+            out += fresh
+            if (fresh.isEmpty()) break
+            val meta = (res as? JsonObject)?.let { o -> keys.firstNotNullOfOrNull { o[it] as? JsonObject } ?: o }
+            val total = (meta?.get("total") as? JsonPrimitive)?.content?.toIntOrNull()
+            val next = meta?.get("next")
+            if (total != null && out.size >= total) break
+            if (next is JsonNull) break
+            if (total == null && next == null && page.size < 20) break
+            offset += page.size
+        }
+        return out
+    }
+
+    suspend fun likedTracks(): List<Track> = hydrate(allPages("/me/tracks", "tracks").map(N::track))
 
     /**
      * Certaines listes (titres likés…) ne renvoient que des ids : on complète titre, artiste
@@ -341,7 +378,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     /** Albums enregistrés (`/me/albums`, éléments `{ album }` ou albums directs). */
     suspend fun savedAlbums(): List<Album> =
-        N.items(call("/me/albums"), "albums").map { N.album((it as? JsonObject)?.get("album") ?: it) }
+        allPages("/me/albums", "albums").map { N.album((it as? JsonObject)?.get("album") ?: it) }
 
     suspend fun setAlbumSaved(id: String, save: Boolean) {
         val m = if (save) "PUT" else "DELETE"
@@ -356,7 +393,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     /** Artistes suivis (`/me/following`). */
     suspend fun followedArtists(): List<Artist> {
         val remote = runCatching {
-            N.items(call("/me/following?type=artist"), "artists").map { N.artist((it as? JsonObject)?.get("artist") ?: it) }
+            allPages("/me/following?type=artist", "artists").map { N.artist((it as? JsonObject)?.get("artist") ?: it) }
         }
         val local = LocalFollows.all()
         if (remote.isFailure && local.isEmpty()) throw remote.exceptionOrNull()!!
@@ -389,8 +426,17 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val res = call("/playlists/${enc(id)}")
         val p = N.unwrap(res, "playlist") ?: JsonObject(emptyMap())
         val tracksEl = (p as? JsonObject)?.get("tracks")
-        val list = N.items(tracksEl, "tracks").ifEmpty { N.items(res, "tracks") }
-        return PlaylistPage(N.playlist(p), hydrate(list.map(N::track)))
+        var list = N.items(tracksEl, "tracks").ifEmpty { N.items(res, "tracks") }
+        // La playlist n'en contient qu'une partie (20 par défaut) : on lit toutes les pages de ses titres.
+        val info = N.playlist(p)
+        val total = info.count
+        if ((total != null && total > list.size) || (total == null && list.size >= 20)) {
+            runCatching { allPages("/playlists/${enc(id)}/tracks", "tracks", "items") }.getOrNull()
+                ?.takeIf { it.size > list.size }?.let { list = it }
+        }
+        // Éléments `{ track: … }` (format façon Spotify) ou titres directs.
+        val tracks = list.map { el -> N.track((el as? JsonObject)?.get("track")?.takeIf { it is JsonObject } ?: el) }
+        return PlaylistPage(info, hydrate(tracks))
     }
 
     /** Crée une playlist (`POST /me/playlists`) et la renvoie. */
