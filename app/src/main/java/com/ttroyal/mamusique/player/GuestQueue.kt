@@ -79,7 +79,10 @@ internal fun ExoPlayer.moveInQueue(from: Int, to: Int, id: String, committed: Bo
     val first = firstFree(order, committed)
     if (from < first || from == to) return false
     val at = to.coerceIn(first, order.lastIndex)
-    replaceMediaItem(index, getMediaItemAt(index).placed())
+    // Une suggestion seulement changée de place parmi les autres reste une suggestion.
+    val before = order.filter { it != index }.getOrNull(at - 1)?.takeIf { at > first }
+    val stays = getMediaItemAt(index).isAuto && before != null && getMediaItemAt(before).isAuto
+    if (!stays) replaceMediaItem(index, getMediaItemAt(index).placed())
     if (shuffleModeEnabled) playIn(order.toMutableList().apply { add(at, removeAt(from)) }) else moveMediaItem(index, at)
     return true
 }

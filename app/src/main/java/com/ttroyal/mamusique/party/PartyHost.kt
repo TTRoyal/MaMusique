@@ -43,13 +43,16 @@ data class Person(val id: String, val name: String, val control: Boolean, val bl
 data class PartyState(
     val phase: Phase = Phase.OFF,
     val url: String = "",
+    val host: String = "",
+    /** Début de la soirée (horloge SystemClock.elapsedRealtime). */
+    val since: Long = 0,
     val guests: Int = 0,
     val people: List<Person> = emptyList(),
     /** Qui a ajouté les titres de la file : id du titre → prénom. */
     val addedBy: Map<String, String> = emptyMap(),
     /** Recherche de suggestions en cours (bouton « Remplir »). */
     val filling: Boolean = false,
-    /** Les invités peuvent mettre en pause et changer de titre (sinon : ajouts seulement). */
+    /** Les nouveaux invités peuvent mettre en pause et changer de titre ; le serveur applique ensuite le droit de chacun. */
     val control: Boolean = true,
     /** Pas de nouvelles du serveur depuis la dernière requête. */
     val offline: Boolean = false,
@@ -76,8 +79,8 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
     private val _state = MutableStateFlow(PartyState(control = prefs.getBoolean("partyControl", true)))
     val state: StateFlow<PartyState> = _state.asStateFlow()
 
-    /** La feuille avec le QR code est ouverte. */
-    val sheet = MutableStateFlow(false)
+    /** L'écran Soirée est ouvert. */
+    val screen = MutableStateFlow(false)
 
     /** Pendant une soirée, les écoutes ne comptent pas dans tes goûts. */
     val active get() = session != null
@@ -126,7 +129,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
                 player?.let { it.beginParty(aside, it.running()) }
                 session = s
                 wakeLock.acquire(MAX_MS)
-                _state.update { it.copy(phase = PartyState.Phase.ON, url = MaServer.BASE + r.getString("path")) }
+                _state.update { it.copy(phase = PartyState.Phase.ON, url = MaServer.BASE + r.getString("path"), host = host, since = SystemClock.elapsedRealtime()) }
                 launch { publish(s) }
                 listen(s)
             } catch (e: CancellationException) {
@@ -252,10 +255,11 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         // Les titres d'invités déjà passés libèrent leur place.
         added.keys.retainAll((listOfNotNull(p.currentMediaItem) + next).map { it.mediaId }.toSet())
         refresh()
-        fun line(t: Track) = json(t).putOpt("by", added[t.id]?.name)
+        fun line(t: Track) = json(t).putOpt("by", added[t.id]?.name).putOpt("guest", added[t.id]?.id)
         return JSONObject()
             .put("host", host)
-            .put("control", _state.value.control)
+            .put("control", true)
+            .put("join_control", _state.value.control)
             .put("playing", p.running())
             .put("track", p.currentMediaItem?.let { line(it.toTrack()) } ?: JSONObject.NULL)
             .put("queue", JSONArray(next.take(30).map { line(it.toTrack()) }))
@@ -339,7 +343,6 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
             "search" -> return search(c.optString("q"))
             "add" -> return add(p, c.optString("id"), Guest(c.optString("guest"), c.optString("name").ifEmpty { "un invité" }))
             else -> {
-                if (!_state.value.control) throw Refused("L'hôte garde la main sur la lecture.")
                 when (action) {
                     "play" -> {
                         if (p.playbackState == Player.STATE_IDLE) p.prepare()
@@ -382,8 +385,8 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
             "message",
             when (place) {
                 0 -> "C'est parti !"
-                1 -> "Ajouté : c'est le prochain titre"
-                else -> "Ajouté : il passe dans $place titres"
+                1 -> "Ajouté, c'est le prochain titre"
+                else -> "Ajouté, passe dans $place titres"
             },
         )
     }
