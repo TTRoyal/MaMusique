@@ -5,9 +5,13 @@ import * as log from './log.js';
 import * as mix from './mix.js';
 import * as player from './deck.js';
 import {
-  HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, playlistLook, prompt,
+  HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, prompt,
   section, sheet, sheetItem, shelf, skeleton, tile, titles, toast, trackRow,
 } from './ui.js';
+import { editPlaylist } from './playlist-editor.js';
+import * as looks from './playlists.js';
+
+const { playlistLook } = looks;
 
 const none = (p, v = []) => p.catch(() => v);
 const enc = encodeURIComponent;
@@ -197,18 +201,25 @@ const album = (id) => ({
 
 const playlist = (id) => ({
   key: `playlist:${id}`,
-  async load() { const [p, own] = await Promise.all([api.playlist(id), none(playlists())]); return { ...p, own: own.some((x) => x.id === id) }; },
-  color: (d) => { const l = playlistLook(d.playlist, d.tracks); return l.color ? { fixed: headerColor(l.color, 0.25) } : l.image; },
+  async load() { const [p, own] = await Promise.all([api.playlist(id), none(playlists())]); looks.learn(id, p.tracks); return { ...p, own: own.some((x) => x.id === id) }; },
+  color: async (d) => { const l = playlistLook(d.playlist, d.tracks), c = await l.tone(); return c ? { fixed: looks.header(c) } : l.image; },
   skeleton: () => { const p = previews.get(`playlist:${id}`) || { id, name: ' ' }; return waiting({ pic: playlistLook(p).art('xl'), kind: 'Playlist', title: p.name }); },
   view({ playlist: p, tracks, own }, ctx) {
-    const look = playlistLook(p, tracks);
-    return trackPage(ctx, {
-      tracks, source: `la playlist ${p.name}`, playlist: id, kind: 'Playlist', title: p.name, color: ctx.color, pic: look.art('xl', true), sub: titles(tracks.length), description: look.settings?.description,
-      before: own && html`<button class="ib" data-act="playlistmenu" aria-label="Options de la playlist">${icon('more')}</button>`,
+    const look = playlistLook(p, tracks), c = look.color;
+    const page = trackPage(ctx, {
+      tracks, source: `la playlist ${p.name}`, playlist: id, kind: 'Playlist', title: looks.nameOf(p), color: c ? looks.header(c) : ctx.color, pic: look.art('xl', true),
+      sub: `${titles(tracks.length)}${looks.transitionText(look.settings)}`, description: look.settings?.description,
+      before: own && html`<button class="custom" data-act="customize">${icon('edit')}Personnaliser</button><button class="ib" data-act="playlistmenu" aria-label="Options de la playlist">${icon('more')}</button>`,
       none: empty('Playlist vide. Ajoute des titres avec le bouton ⋮ de n’importe quel titre.'),
     });
+    return c ? html`<div class="tinted" style="--accent:${looks.vivid(c)};--accent-text:${looks.vivid(c)};--on-header:rgb(255 255 255 / .76)">${page}</div>` : page;
   },
   acts: {
+    customize(ctx) {
+      editPlaylist(ctx.data.playlist, ctx.data.tracks, {
+        renamed(n) { player.renamePlaylist(id, `la playlist ${n}`); ctx.data.playlist.name = n; ctx.redraw(); ctx.stale('library', 'home'); },
+      });
+    },
     playlistmenu(ctx) {
       const name = ctx.data.playlist.name;
       sheet(html`<h2>${name}</h2>${sheetItem('rename', 'edit', 'Renommer')}${sheetItem('delete', 'trash', 'Supprimer la playlist', 'danger')}`, {
@@ -219,11 +230,13 @@ const playlist = (id) => ({
               const n = await prompt('Renommer la playlist', 'Renommer', name);
               if (!n || n === name) return;
               await api.renamePlaylist(id, n);
+              player.renamePlaylist(id, `la playlist ${n}`);
               ctx.data.playlist.name = n;
               ctx.redraw();
             } else {
               if (!(await confirm(`Supprimer « ${name} » ?`, 'La playlist sera supprimée de ta bibliothèque.', 'Supprimer'))) return;
               const gone = await api.deletePlaylist(id);
+              looks.forget(id);
               toast(gone ? 'Playlist supprimée' : 'Playlist retirée de l’app (SB’Music ne permet pas encore de la supprimer)');
               history.back();
             }

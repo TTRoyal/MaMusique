@@ -7,8 +7,9 @@ import * as log from './log.js';
 import * as mix from './mix.js';
 import * as pages from './pages.js';
 import * as player from './deck.js';
+import * as looks from './playlists.js';
 import { settings } from './store.js';
-import { $, HEADER, art, artColor, artistLinks, empty, fail, headerColor, html, icon, onPhoto, sheet, sheetItem, skeleton, time, titles, toast } from './ui.js';
+import { $, HEADER, art, artColor, artistLinks, empty, fail, html, icon, linkRow, sheet, sheetItem, skeleton, time, titles, toast } from './ui.js';
 import { waveBar } from './wave.js';
 
 const TABS = [['', 'home', 'Accueil'], ['search', 'search', 'Recherche'], ['library', 'library', 'Bibliothèque']];
@@ -71,10 +72,10 @@ export function mount(root) {
   setInterval(clock, 500);
   log.onChange((type) => {
     if (type === 'hide' || type === 'follow') { stale('library', 'home'); sideLibrary(true); }
-    if (type === 'playlist') { redraw(); sideLibrary(); }
+    if (type === 'playlist') looks.changed();
     render();
   });
-  onPhoto(() => { redraw(); sideLibrary(); });
+  looks.onLook(() => { redraw(); sideLibrary(); tint(player.current()); });
   show();
   sideLibrary(true);
   render();
@@ -129,7 +130,7 @@ async function load(force) {
     page = mine;
     if (mine.live && first) { $('#page').innerHTML = mine.view(data, c); if (matchMedia('(hover: hover)').matches) $('#q').focus(); } else if (!mine.live) redraw();
     if (first) $('#page').scrollTop = scrolls.get(shownHash) || 0;
-    const wanted = mine.color?.(data);
+    const wanted = await mine.color?.(data);
     const color = typeof wanted === 'object' && wanted ? wanted.fixed : await artColor(wanted);
     if (color !== c.color) { c.color = color; if (page.key === key) $('.head')?.style.setProperty('--head', color); }
   } catch (e) {
@@ -145,11 +146,10 @@ async function sideLibrary(fresh) {
   const el = $('#lib');
   try {
     const list = await pages.playlists(fresh);
-    const { playlistLook, linkRow } = await import('./ui.js');
     const tileOf = (name, color) => html`<span class="art s48" style="background:${color}">${icon(name)}</span>`;
     el.innerHTML = html`<header><a href="#/library">${icon('library')}Bibliothèque</a><button class="ib" data-act="newplaylist" aria-label="Nouvelle playlist">${icon('add')}</button></header>
       <ul class="rows">${linkRow('#/liked', tileOf('heart', '#3D78C2'), 'Titres likés', 'Playlist')}${linkRow('#/recent', tileOf('history', '#22304A'), 'Récemment écoutés', 'Historique')}
-      ${list.map((p) => linkRow(`#/playlist/${encodeURIComponent(p.id)}`, playlistLook(p).art('s48'), p.name, p.count ? titles(p.count) : 'Playlist'))}</ul>`;
+      ${list.map((p) => linkRow(`#/playlist/${encodeURIComponent(p.id)}`, looks.playlistLook(p).art('s48'), looks.nameOf(p), p.count ? titles(p.count) : 'Playlist'))}</ul>`;
   } catch (e) { el.innerHTML = empty(e.message); }
 }
 matchMedia('(min-width: 900px)').addEventListener('change', () => sideLibrary());
@@ -166,7 +166,7 @@ async function onClick(e) {
   const options = list && { source: list.source, playlist: list.playlist };
   switch (b.dataset.act) {
     case 'play': return player.playQueue(list.tracks, i, options);
-    case 'playall': return player.playOrToggle(list.source, () => player.playQueue(list.tracks, 0, { ...options, ...(list.playlist && log.playlistSettings(list.playlist)?.shuffle ? { shuffle: true } : {}) }));
+    case 'playall': return player.playOrToggle(list.source, () => player.playQueue(list.tracks, 0, { ...options, shuffle: list.playlist ? looks.styleOf(list.playlist)?.shuffle : undefined }));
     case 'shuffle': return player.playQueue(list.tracks, 0, { ...options, shuffle: true });
     case 'menu': return pages.trackMenu(list.tracks[i], ctx, list.playlist);
     case 'filter':
@@ -271,7 +271,7 @@ function queueSheet() {
   d.addEventListener('close', stop);
 }
 
-let drawnTrack, drawnQueue, stopWave = null, fullColor = HEADER;
+let drawnTrack, drawnQueue, stopWave = null, fullColor = HEADER, waveColors, tinting = 0;
 const fields = (name) => document.querySelectorAll(`[data-f="${name}"]`);
 const fill = (name, value) => fields(name).forEach((el) => { el.innerHTML = value === '' ? '' : html`${value}`; });
 
@@ -348,10 +348,13 @@ function clock() {
 
 /** Couleur du lecteur : celle de la playlist si elle est réglée ainsi, sinon celle de la pochette. */
 async function tint(t) {
-  const style = player.state.playlist && !t?.auto ? log.playlistSettings(player.state.playlist) : null;
-  const own = style?.tint_player && /^#[0-9a-f]{6}$/i.test(style.color || '') ? headerColor(style.color, 0.25) : null;
-  const color = own || (await artColor(t?.thumbnail));
-  if (player.current()?.key !== t?.key) return;
+  const mine = ++tinting;
+  const own = await looks.playerColor(player.state.playlist, t, pages.playlists);
+  const color = own ? looks.header(own) : await artColor(t?.thumbnail);
+  if (mine !== tinting) return;
+  looks.paint($('#bar'), own);
+  looks.paint($('#full'), own);
+  waveColors = own ? [looks.vivid(own), looks.lighter(looks.vivid(own)), 'rgb(255 255 255 / .22)'] : undefined;
   fullColor = color;
   $('#full').style.setProperty('--head', color);
 }
@@ -365,7 +368,7 @@ function fullscreen(on) {
   $('.shell').inert = on;
   if (on) {
     stopWave = waveBar($('.wave'), {
-      get: () => ({ position: player.position(), duration: player.duration(), playing: player.state.playing && !player.state.loading, background: fullColor }),
+      get: () => ({ position: player.position(), duration: player.duration(), playing: player.state.playing && !player.state.loading, background: fullColor, colors: waveColors }),
       onPreview: (v) => { scrub = v; clock(); },
       onSeek: (v) => player.seek(v),
     });
@@ -411,7 +414,7 @@ function account() {
       ${install && sheetItem('install', 'add', 'Installer l’app sur cet appareil')}
       <label class="opt"><span>Enchaîner les titres en fondu</span><input type="checkbox" class="sw" data-do="fade" ${mode !== 'off' ? html`checked` : ''}></label>
       ${mode !== 'off' && html`<label class="opt"><span>Durée du fondu <b id="secs">${secs} s</b></span><input type="range" min="2" max="20" value="${secs}" id="fadesecs" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée du fondu en secondes"></label>`}
-      ${version && html`<div class="opt"><span>Version<small>${version.channels.includes('prod') ? 'Prod : version stable. Bêta : dernières nouveautés, parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small></span>
+      ${version && html`<div class="opt"><span>Version ${version.version}<small>${version.channels.includes('prod') ? 'Prod : version stable. Bêta : dernières nouveautés, parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small></span>
         <div class="seg">${Object.entries(CHANNELS).map(([id, name]) => html`<button data-do="channel" data-id="${id}" aria-pressed="${String(version.channel === id)}" ${version.channels.includes(id) ? '' : html`disabled`}>${name}</button>`)}</div></div>`}
       ${sheetItem('logout', 'person', 'Se déconnecter', 'danger')}`;
   };

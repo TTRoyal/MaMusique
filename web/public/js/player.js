@@ -295,6 +295,11 @@ export function arrange(list, index, shuffle, any) {
   return [[head, ...shuffled(rest)], 0];
 }
 
+/** La playlist en cours a changé de nom. */
+export function renamePlaylist(id, source) {
+  if (state.playlist === id) state.source = source;
+}
+
 export function playQueue(tracks, index = 0, { source = null, shuffle, playlist = null } = {}) {
   if (!tracks.length) return;
   endListen('stop');

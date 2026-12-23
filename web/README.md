@@ -6,6 +6,7 @@ dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépend
 | Fichier | Rôle |
 | --- | --- |
 | `server.mjs` | fichiers + relais vers SB'Music (`/sb/api/`, `/sb/token`, `/stream/:id`), le serveur MaMusique (`/v1/`) et les photos Deezer |
+| `deploy.mjs`, `tools/deploy.mjs` | réception et envoi des mises à jour |
 | `public/js/api.js`, `normalize.js`, `auth.js` | API SB'Music, mêmes replis que `pc/src/api/` |
 | `public/js/reco.js`, `mix.js` | recommandations. **Même algorithme que `pc/src/reco/algo.rs` et `Reco.kt`** : les modifier ensemble |
 | `public/js/log.js` | journal d'écoutes et synchro, format de `pc/src/reco/log.rs` |
@@ -13,6 +14,7 @@ dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépend
 | `public/js/devices.js`, `playback.js` | lecture partagée : publie le lecteur d'ici, suit et commande les autres. **Mêmes règles que `pc/src/devices.rs` et `Devices.kt`** |
 | `public/js/deck.js` | le lecteur que montre l'interface : `player.js`, ou celui de l'appareil choisi. L'interface importe `deck.js`, jamais `player.js` |
 | `public/js/devices-ui.js` | bouton et liste « Appareils » |
+| `public/js/playlists.js`, `playlist-editor.js`, `playlists.css` | cover, couleur et transition par playlist. **Mêmes calculs et même format que `pc/src/playlists.rs` et `PlaylistStyles.kt`** |
 | `public/js/pages.js`, `shell.js`, `ui.js`, `wave.js`, `app.css` | interface |
 | `public/sw.js` | ouverture hors ligne ; tout nouveau fichier JS doit être ajouté à sa liste |
 
@@ -20,8 +22,7 @@ Le relais existe parce que l'API n'annonce pas d'accès depuis un autre site. Il
 
 Plusieurs onglets ouverts font un seul appareil : celui où on lance la musique la joue, les autres se taisent.
 
-Pas encore ici : soirée, transitions DJ (un fondu à la place) et
-éditeur de playlist (les réglages faits dans les autres apps sont affichés).
+Pas encore ici : soirée et transitions DJ (un fondu à la place).
 
 ## Connexion
 
@@ -39,15 +40,18 @@ npm i && npm run assets   # seulement pour changer la police ou les icônes
 
 ## DevHub
 
-Projet `mamusique-web` (Node 22, port 3000, public), lancé par `/workspace/start.sh`. Le conteneur n'a pas
-d'accès à GitHub après sa création : recopier les fichiers modifiés de `web/` dans `/workspace/web`,
-comparer les sha256, puis redémarrer le projet. Les pages ouvertes prennent la nouvelle version au
-lancement suivant.
+Projet `mamusique-web` (Node 22, port 3000, public), lancé par `/workspace/start.sh`, qui relance le serveur
+dès qu'il s'arrête. **Ne rien copier à la main** : `release.yml` met le site à jour après chaque sortie,
+avec le même numéro que l'APK et l'exe. Un push sur `dev` met à jour la Bêta, un push sur `main` la Prod.
+Les pages ouvertes prennent la nouvelle version au lancement suivant.
+
+GitHub signe un jeton que `deploy.mjs` vérifie (ce dépôt, ce workflow, la branche `dev` ou `main`) : il n'y
+a aucun secret à garder. Un nouveau `server.mjs` est d'abord démarré à côté, et refusé s'il ne répond pas.
+Pour revenir en arrière, annuler le commit sur la branche. L'envoi précédent reste dans `public.old`
+et `prod.old`.
 
 ### Prod et Bêta
 
 Le choix est dans les réglages de l'app (cookie `mm_channel`), à la même adresse. Bêta est
-`/workspace/web/public`. Prod est `/workspace/prod` : une copie de `web/public` prise sur `main`, à
-remplacer puis redémarrer à chaque mise en prod. Sans ce dossier, seule la Bêta est servie. `server.mjs`
-est commun aux deux : il doit rester compatible avec la version Prod, comme les données gardées dans
-le navigateur.
+`/workspace/web/public`, Prod est `/workspace/prod`. `server.mjs` est commun aux deux et suit `dev` : il
+doit rester compatible avec la version Prod, comme les données gardées dans le navigateur.
