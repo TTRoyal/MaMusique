@@ -1,9 +1,15 @@
 package com.ttroyal.mamusique.auth
 
+import android.app.Activity
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.widget.RemoteViews
 import androidx.browser.customtabs.CustomTabsIntent
 import com.ttroyal.mamusique.Config
+import com.ttroyal.mamusique.MainActivity
+import com.ttroyal.mamusique.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,6 +17,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
+
+/** Façons d'ouvrir la session SB'Music proposées sur l'écran de connexion. */
+enum class LoginProvider(val idp: String?) { GOOGLE("google"), DISCORD("discord"), EMAIL(null) }
 
 /** Gère le parcours de connexion : ouverture du navigateur puis échange du code. */
 class AuthManager(
@@ -28,16 +37,55 @@ class AuthManager(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    fun startLogin(context: Context) {
+    /**
+     * Ouvre le fournisseur choisi dans un onglet du navigateur. SB'Music ramène ensuite sur son
+     * propre site, sans adresse de retour possible : l'autorisation se demande dans un second temps,
+     * au retour dans l'app ([resumeLogin]).
+     */
+    fun startLogin(activity: Activity, provider: LoginProvider) {
         if (Config.CLIENT_ID.isBlank()) {
             _error.value = "Le client_id SB'Music n'est pas configuré (sb.clientId dans local.properties)."
             return
         }
         _error.value = null
+        // Session déjà ouverte dans ce navigateur : droit à l'autorisation.
+        if (authInfo.getBoolean(SB_SESSION, false)) return authorize(activity)
+        pending.edit().clear().putLong(PROVIDER_OPENED_AT, System.currentTimeMillis()).apply()
+        val url = Uri.parse(Config.PROVIDER_LOGIN_URL).buildUpon()
+            .apply { provider.idp?.let { appendQueryParameter("idp", it) } }
+            .build()
+        // Barre « Continuer dans MaMusique » sous la page : ramène l'app devant, ce qui ferme l'onglet.
+        val back = PendingIntent.getActivity(
+            activity, 0,
+            Intent(activity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        CustomTabsIntent.Builder()
+            .setSecondaryToolbarViews(
+                RemoteViews(activity.packageName, R.layout.login_continue_bar),
+                intArrayOf(R.id.login_continue),
+                back,
+            )
+            .build()
+            .launchUrl(activity, url)
+    }
+
+    /** Appelé quand l'app revient à l'écran : si l'onglet du fournisseur était ouvert, on enchaîne. */
+    fun resumeLogin(activity: Activity) {
+        val openedAt = pending.getLong(PROVIDER_OPENED_AT, 0)
+        if (openedAt == 0L) return
+        pending.edit().remove(PROVIDER_OPENED_AT).apply()
+        // Connexion abandonnée depuis longtemps : ne pas rouvrir le navigateur au lancement de l'app.
+        if (tokenStore.tokens.value == null && System.currentTimeMillis() - openedAt < PROVIDER_TIMEOUT_MS) authorize(activity)
+    }
+
+    private fun authorize(activity: Activity) {
+        // Remis si la connexion aboutit ; sinon l'essai suivant repasse par le fournisseur.
+        authInfo.edit().putBoolean(SB_SESSION, false).apply()
         val verifier = OAuth.randomString(48)
         val state = OAuth.randomString(16)
         pending.edit().putString("verifier", verifier).putString("state", state).apply()
-        CustomTabsIntent.Builder().build().launchUrl(context, OAuth.authorizeUri(verifier, state))
+        CustomTabsIntent.Builder().build().launchUrl(activity, OAuth.authorizeUri(verifier, state))
     }
 
     /** Appelé par MainActivity quand le navigateur revient sur com.mamusique.app://callback. */
@@ -73,6 +121,7 @@ class AuthManager(
             if (tokens === OAuth.REJECTED) _error.value = "SB'Music a refusé la connexion."
             else {
                 tokenStore.save(tokens)
+                authInfo.edit().putBoolean(SB_SESSION, true).apply()
                 grantedScopes = Config.SCOPES.joinToString(" ")
             }
         } catch (e: Exception) {
@@ -82,7 +131,11 @@ class AuthManager(
         }
     }
 
-    fun logout() = tokenStore.save(null)
+    /** Déconnexion demandée : la prochaine connexion laisse choisir le compte. */
+    fun logout() {
+        authInfo.edit().putBoolean(SB_SESSION, false).apply()
+        tokenStore.save(null)
+    }
 
     /** Scopes demandés lors de la dernière connexion. */
     private var grantedScopes: String?
@@ -96,7 +149,13 @@ class AuthManager(
     fun requireCurrentScopes() {
         if (tokenStore.tokens.value != null && grantedScopes != Config.SCOPES.joinToString(" ")) {
             _error.value = "MaMusique a besoin de nouvelles autorisations (playlists, recommandations). Reconnecte-toi."
-            logout()
+            tokenStore.save(null)
         }
+    }
+
+    private companion object {
+        const val SB_SESSION = "sb_session"
+        const val PROVIDER_OPENED_AT = "provider_opened_at"
+        const val PROVIDER_TIMEOUT_MS = 10 * 60_000L
     }
 }

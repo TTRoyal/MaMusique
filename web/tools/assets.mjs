@@ -15,6 +15,7 @@ const ICONS = {
   back: 'round/arrow_back', forward: 'round/arrow_forward', collapse: 'round/keyboard_arrow_down',
   queue: 'round/queue_music', playlistAdd: 'round/playlist_add', history: 'round/history', album: 'round/album',
   person: 'round/person', remove: 'round/remove_circle_outline', volume: 'round/volume_up', mute: 'round/volume_off',
+  lyrics: 'round/lyrics',
   star: 'round/auto_awesome', edit: 'round/edit', trash: 'round/delete_outline', up: 'round/keyboard_arrow_up',
   route: 'round/directions_car', eclair: 'round/bolt', lune: 'round/nightlight_round', soleil: 'round/wb_sunny',
   sport: 'round/fitness_center', casque: 'round/headphones', radio: 'round/radio', podcast: 'round/podcasts',

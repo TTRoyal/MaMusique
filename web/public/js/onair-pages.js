@@ -77,7 +77,7 @@ function stationList(list, ctx, l, source) {
   return html`<ul class="stations">${list.map((s, i) => {
     const kept = log.isKept(s.id);
     return html`<li class="row on-air" data-track="radio:${s.id}"><button class="hit" data-act="air" data-l="${l}" data-i="${i}" aria-label="Écouter ${s.name}"></button>
-      <span class="pic">${art(s.image, s.id, { cls: 's56', glyph: 'radio' })}${over}</span><span class="txt"><b>${s.name}</b><small>${s.about}</small></span>
+      <span class="thumb">${art(s.image, s.id, { cls: 's56', glyph: 'radio' })}${over}</span><span class="txt"><b>${s.name}</b><small>${s.about}</small></span>
       <button class="ib" data-act="keep" data-l="${l}" data-i="${i}" aria-pressed="${String(kept)}" aria-label="${kept ? 'Retirer' : 'Ajouter'} ${s.name} ${kept ? 'de' : 'à'} tes radios">${icon(kept ? 'heart' : 'heartO')}</button></li>`;
   })}</ul>`;
 }
@@ -100,7 +100,7 @@ function resume(ctx) {
   if (!l.length) return '';
   ctx.lists.resume = { tracks: l.map((p) => p.track), source: 'tes épisodes commencés' };
   return section('Reprendre', html`<ul class="shelf resume">${l.map((p, i) => html`<li class="row on-air" data-track="${p.track.id}"><button class="hit" data-act="resume" data-i="${i}" aria-label="Reprendre ${p.track.title}"></button>
-    <span class="pic">${art(p.track.thumbnail, p.track.id, { cls: 's56', glyph: 'podcast' })}${over}</span>
+    <span class="thumb">${art(p.track.thumbnail, p.track.id, { cls: 's56', glyph: 'podcast' })}${over}</span>
     <span class="txt"><b>${p.track.title}</b><small>${p.duration > p.position ? `Reste ${onair.minutes(p.duration - p.position)}` : p.track.artist}</small>${line(p)}</span></li>`)}</ul>`);
 }
 
@@ -121,7 +121,7 @@ function episodeRow({ track: t, date, about }, i) {
   const p = onair.progressOf(t.id);
   const left = p && (onair.isDone(p) ? 'Écouté' : p.duration > p.position && `reste ${onair.minutes(p.duration - p.position)}`);
   return html`<li class="row on-air episode" data-track="${t.id}"><button class="hit" data-act="air" data-i="${i}" aria-label="Écouter ${t.title}"></button>
-    <span class="pic">${art(t.thumbnail, t.id, { cls: 's56', glyph: 'podcast' })}${over}</span>
+    <span class="thumb">${art(t.thumbnail, t.id, { cls: 's56', glyph: 'podcast' })}${over}</span>
     <span class="txt"><b>${t.title}</b><small>${about}</small><small class="info">${[onair.niceDate(date), t.duration && onair.minutes(t.duration), left].filter(Boolean).join(' · ')}${p && !onair.isDone(p) && line(p)}</small></span>
     <button class="ib" data-act="episode" data-i="${i}" aria-label="Options pour ${t.title}">${icon('more')}</button></li>`;
 }
