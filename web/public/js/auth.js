@@ -51,7 +51,12 @@ export async function init() {
 const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const random = () => b64(crypto.getRandomValues(new Uint8Array(32)));
 
+/** Une connexion a déjà abouti dans ce navigateur : SB'Music va droit à l'autorisation. */
+export const sessionLikely = () => !!settings.get('sb_session');
+
 export async function login() {
+  // Remis si la connexion aboutit. Sinon la session est finie, et l'essai suivant repasse par le fournisseur.
+  settings.set('sb_session', null);
   const verifier = random();
   const state = random();
   // localStorage : selon le téléphone, le retour peut arriver dans un autre onglet.
@@ -100,6 +105,7 @@ export async function finish(query) {
     grant_type: 'authorization_code', code: p.get('code'), redirect_uri: REDIRECT_URI,
     client_id: saved.clientId, code_verifier: saved.verifier,
   });
+  settings.set('sb_session', true);
 }
 
 const listeners = new Set();

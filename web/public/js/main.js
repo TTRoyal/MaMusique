@@ -26,6 +26,7 @@ function login(error = '', change = false) {
     e.preventDefault();
     if (ask) settings.set('client_id', e.target.client.value.trim());
     const id = e.submitter?.value;
+    if (auth.sessionLikely()) return authorize();
     const win = auth.openProvider(PROVIDERS[id] && id);
     if (win) return waitFor(PROVIDERS[id]?.[0] || "SB'Music", win);
     authorize();
@@ -37,15 +38,19 @@ function authorize() {
   auth.login().catch((x) => login(x.message));
 }
 
-/** Le fournisseur ramène sur le site de SB'Music, pas ici : on reprend la main quand sa fenêtre est fermée. */
+/** Le fournisseur ramène sur le site de SB'Music, pas ici : on reprend la main dès le retour sur cette page. */
 function waitFor(name, win) {
   root.innerHTML = html`<main class="login"><img src="/icons/512.png" alt=""><h1>Connexion avec ${name}</h1>
-    <p>Connecte-toi dans la page qui vient de s'ouvrir. Quand le site de SB'Music s'affiche, ferme-la et reviens ici.</p>
+    <p>Connecte-toi dans la page qui vient de s'ouvrir. Quand le site de SB'Music s'affiche, reviens ici : la suite est automatique.</p>
     <form><button class="main">Continuer</button><button type="button" class="link">Choisir une autre méthode</button></form></main>`;
-  // Certains sites coupent le lien avec la fenêtre, qui paraît alors fermée : on attend aussi le retour ici.
-  const timer = setInterval(() => { if (win.closed && document.hasFocus()) next(); }, 400);
-  const next = () => { clearInterval(timer); authorize(); };
-  $('form').addEventListener('submit', (e) => { e.preventDefault(); win.close(); next(); });
+  // L'autre page doit d'abord avoir pris la place de celle-ci, sinon on repartirait aussitôt.
+  let left = false;
+  const timer = setInterval(() => {
+    if (document.hidden || !document.hasFocus()) left = true;
+    else if (left) next();
+  }, 300);
+  const next = () => { clearInterval(timer); win.close(); authorize(); };
+  $('form').addEventListener('submit', (e) => { e.preventDefault(); next(); });
   $('.link').addEventListener('click', () => { clearInterval(timer); login(); });
 }
 
