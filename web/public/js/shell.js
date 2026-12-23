@@ -382,22 +382,38 @@ function swipeDown(el) {
 let install = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); install = e; });
 
+const CHANNELS = { prod: 'Prod', dev: 'Bêta' };
+
+/** Passe à l'autre version de l'app, servie à la même adresse : ni reconnexion, ni réglage perdu. */
+async function switchChannel(to) {
+  document.cookie = `mm_channel=${to}; Path=/; SameSite=Strict; Max-Age=34560000${location.protocol === 'https:' ? '; Secure' : ''}`;
+  // Les fichiers gardés pour le hors ligne sont ceux de l'autre version.
+  for (const k of await caches.keys()) if (k.startsWith('app-')) await caches.delete(k);
+  location.reload();
+}
+
 function account() {
+  let version = null;
   const draw = () => {
     const { mode, secs } = player.transition();
     return html`<h2>Réglages</h2>
       ${install && sheetItem('install', 'add', 'Installer l’app sur cet appareil')}
       <label class="opt"><span>Enchaîner les titres en fondu</span><input type="checkbox" class="sw" data-do="fade" ${mode !== 'off' ? html`checked` : ''}></label>
       ${mode !== 'off' && html`<label class="opt"><span>Durée du fondu <b id="secs">${secs} s</b></span><input type="range" min="2" max="20" value="${secs}" id="fadesecs" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée du fondu en secondes"></label>`}
+      ${version && html`<div class="opt"><span>Version<small>${version.channels.includes('prod') ? 'Prod : version stable. Bêta : dernières nouveautés, parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small></span>
+        <div class="seg">${Object.entries(CHANNELS).map(([id, name]) => html`<button data-do="channel" data-id="${id}" aria-pressed="${String(version.channel === id)}" ${version.channels.includes(id) ? '' : html`disabled`}>${name}</button>`)}</div></div>`}
       ${sheetItem('logout', 'person', 'Se déconnecter', 'danger')}`;
   };
   const d = sheet(draw(), {
-    async onClick(what) {
+    async onClick(what, b) {
+      if (what === 'channel' && b.dataset.id !== version.channel) { b.disabled = true; await switchChannel(b.dataset.id); }
       if (what === 'fade') { settings.set('transition', player.transition().mode === 'off' ? 'fade' : 'off'); $('.in', d).innerHTML = draw(); }
       if (what === 'install') { d.close(); install.prompt(); install = null; }
       if (what === 'logout') { d.close(); await leave(); }
     },
   });
+  // Hors ligne, le choix n'est pas proposé : l'autre version ne pourrait pas se charger.
+  fetch('/config.json').then((r) => r.json()).then((c) => { if (c.channels) { version = c; $('.in', d).innerHTML = draw(); } }).catch(() => {});
   d.addEventListener('input', (e) => {
     if (e.target.id !== 'fadesecs') return;
     settings.set('transition_secs', Number(e.target.value));

@@ -38,3 +38,11 @@ Projet `mamusique-web` (Node 22, port 3000, public), lancé par `/workspace/star
 d'accès à GitHub après sa création : recopier les fichiers modifiés de `web/` dans `/workspace/web`,
 comparer les sha256, puis redémarrer le projet. Les pages ouvertes prennent la nouvelle version au
 lancement suivant.
+
+### Prod et Bêta
+
+Le choix est dans les réglages de l'app (cookie `mm_channel`), à la même adresse. Bêta est
+`/workspace/web/public`. Prod est `/workspace/prod` : une copie de `web/public` prise sur `main`, à
+remplacer puis redémarrer à chaque mise en prod. Sans ce dossier, seule la Bêta est servie. `server.mjs`
+est commun aux deux : il doit rester compatible avec la version Prod, comme les données gardées dans
+le navigateur.

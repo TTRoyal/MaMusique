@@ -11,6 +11,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
+const PROD_DIR = process.env.PROD_DIR || fileURLToPath(new URL('../prod/', import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
 const SB = process.env.SB_BASE || 'https://sb-music.com';
 const MA = process.env.MA_BASE || 'https://mamusique.dev.tweastly.com';
@@ -30,21 +31,34 @@ const SECURITY = {
 };
 
 /** Fichiers servis, lus une fois. `no-cache` + ETag : une mise à jour est vue au lancement suivant. */
-const files = new Map();
-for (const entry of fs.readdirSync(PUBLIC, { recursive: true, withFileTypes: true })) {
-  if (!entry.isFile()) continue;
-  const full = path.join(entry.parentPath, entry.name);
-  const body = fs.readFileSync(full);
-  const type = TYPES[path.extname(full)] || 'application/octet-stream';
-  files.set('/' + path.relative(PUBLIC, full).split(path.sep).join('/'), {
-    body, type,
-    gzip: /text|manifest/.test(type) ? zlib.gzipSync(body) : null,
-    etag: '"' + crypto.createHash('sha256').update(body).digest('hex').slice(0, 20) + '"',
-  });
+function load(dir) {
+  const files = new Map();
+  for (const entry of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const full = path.join(entry.parentPath, entry.name);
+    const body = fs.readFileSync(full);
+    const type = TYPES[path.extname(full)] || 'application/octet-stream';
+    files.set('/' + path.relative(dir, full).split(path.sep).join('/'), {
+      body, type,
+      gzip: /text|manifest/.test(type) ? zlib.gzipSync(body) : null,
+      etag: '"' + crypto.createHash('sha256').update(body).digest('hex').slice(0, 20) + '"',
+    });
+  }
+  return files;
 }
+/**
+ * Prod et Bêta à la même adresse, choisies par le cookie `mm_channel` : la connexion, les réglages et
+ * l'adresse de retour chez SB'Music restent les mêmes. Prod n'existe qu'une fois publiée dans PROD_DIR.
+ */
+const channels = { dev: load(PUBLIC) };
+if (fs.existsSync(path.join(PROD_DIR, 'index.html'))) channels.prod = load(PROD_DIR);
+const channelOf = (req) => {
+  const wanted = cookie(req, 'mm_channel');
+  return Object.hasOwn(channels, wanted) ? wanted : channels.prod ? 'prod' : 'dev';
+};
 
 function sendFile(req, res, file) {
-  const headers = { ...SECURITY, 'Content-Type': file.type, 'Cache-Control': 'no-cache', ETag: file.etag, Vary: 'Accept-Encoding' };
+  const headers = { ...SECURITY, 'Content-Type': file.type, 'Cache-Control': 'no-cache', ETag: file.etag, Vary: 'Accept-Encoding, Cookie' };
   if (req.headers['if-none-match'] === file.etag) return res.writeHead(304, headers).end();
   const zip = file.gzip && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
   const body = zip ? file.gzip : file.body;
@@ -132,8 +146,9 @@ async function handle(req, res) {
     return json(res, 404, { error: 'Introuvable' });
   }
   if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: 'Méthode refusée' });
-  if (pathname === '/config.json') return json(res, 200, { clientId: CLIENT_ID });
+  if (pathname === '/config.json') return json(res, 200, { clientId: CLIENT_ID, channel: channelOf(req), channels: Object.keys(channels) });
   if (pathname === '/health') return res.end('ok');
+  const files = channels[channelOf(req)];
   const file = files.get(pathname);
   if (file) return sendFile(req, res, file);
   if (path.extname(pathname)) return json(res, 404, { error: 'Introuvable' });

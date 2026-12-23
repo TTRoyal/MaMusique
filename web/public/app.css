@@ -195,6 +195,10 @@ main:focus { outline: none; }
 .opt { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 0 var(--pad); font-size: 15px; font-weight: 600; }
 .opt b { color: var(--accent-text); margin-left: 6px; }
 .opt [type="range"] { flex: 0 1 180px; }
+.opt small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.seg { flex: none; display: flex; padding: 3px; border-radius: 12px; background: var(--bg); }
+.seg button { min-height: 38px; padding: 0 14px; border-radius: 9px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.seg [aria-pressed="true"] { background: var(--accent); color: var(--on-accent); } .seg :disabled { opacity: .4; }
 .sw { appearance: none; width: 48px; height: 28px; border-radius: 14px; background: var(--surface2); position: relative; cursor: pointer; flex: none; transition: background-color .2s; }
 .sw::before { content: ""; position: absolute; left: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--text); transition: transform .2s; }
 .sw:checked { background: var(--accent); } .sw:checked::before { transform: translateX(20px); background: var(--on-accent); }
