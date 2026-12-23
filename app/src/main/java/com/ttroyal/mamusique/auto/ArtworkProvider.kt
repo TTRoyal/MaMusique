@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.ttroyal.mamusique.MaMusiqueApp
+import com.ttroyal.mamusique.api.ImageUrl
 import com.ttroyal.mamusique.playlists.PlaylistCovers
 import kotlinx.coroutines.runBlocking
 import okhttp3.Request
@@ -17,7 +18,8 @@ import java.security.MessageDigest
 
 /**
  * Android Auto n'affiche dans ses listes que des images locales (content://). Ce fournisseur
- * télécharge la pochette (une fois, gardée en cache) et la donne à Android Auto.
+ * télécharge la pochette en haute résolution (une fois, gardée en cache) et la donne à
+ * Android Auto et à la notification. Si la version haute résolution échoue, il prend la miniature.
  * Non exporté : seule l'appli à qui on a accordé l'accès (Android Auto) peut le lire.
  */
 class ArtworkProvider : ContentProvider() {
@@ -28,25 +30,34 @@ class ArtworkProvider : ContentProvider() {
             ?: throw FileNotFoundException(uri.toString())
         val ctx = context ?: throw FileNotFoundException(uri.toString())
         val dir = File(ctx.cacheDir, "auto-art").apply { mkdirs() }
-        val file = File(dir, sha1(url))
+        val file = File(dir, "hi-" + sha1(url))
         if (!file.exists() || file.length() == 0L) {
-            try {
-                val tmp = File(dir, file.name + ".part")
-                if (PlaylistCovers.isOwn(url)) {
-                    val cover = runBlocking { PlaylistCovers.bitmap(ctx, url, 320) } ?: throw FileNotFoundException(url)
-                    tmp.outputStream().use { out -> cover.compress(Bitmap.CompressFormat.JPEG, 90, out) }
-                } else MaMusiqueApp.instance.http.newCall(Request.Builder().url(url).build()).execute().use { res ->
-                    if (!res.isSuccessful) throw FileNotFoundException("HTTP ${res.code}")
-                    tmp.outputStream().use { out -> res.body.byteStream().copyTo(out) }
-                }
-                tmp.renameTo(file)
-                trim(dir)
-            } catch (e: Exception) {
-                throw FileNotFoundException(e.message ?: url)
-            }
+            val ok = if (PlaylistCovers.isOwn(url)) drawOwn(ctx, url, dir, file)
+            else listOfNotNull(ImageUrl.hiRes(url)?.takeIf { it != url }, url).any { download(it, dir, file) }
+            if (!ok) throw FileNotFoundException(url)
+            trim(dir)
         }
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
+
+    /** Pochette dessinée par l'appli (playlists) : en 640 px. */
+    private fun drawOwn(ctx: android.content.Context, url: String, dir: File, file: File): Boolean = runCatching {
+        val cover = runBlocking { PlaylistCovers.bitmap(ctx, url, 640) } ?: return false
+        val tmp = File(dir, file.name + ".part")
+        tmp.outputStream().use { out -> cover.compress(Bitmap.CompressFormat.JPEG, 90, out) }
+        tmp.renameTo(file)
+    }.getOrDefault(false)
+
+    private fun download(url: String, dir: File, file: File): Boolean = runCatching {
+        val req = Request.Builder().url(url).build()
+        MaMusiqueApp.instance.http.newCall(req).execute().use { res ->
+            val type = res.header("Content-Type").orEmpty()
+            if (!res.isSuccessful || (type.isNotEmpty() && !type.startsWith("image"))) return false
+            val tmp = File(dir, file.name + ".part")
+            tmp.outputStream().use { out -> res.body.byteStream().copyTo(out) }
+            tmp.length() > 0 && tmp.renameTo(file)
+        }
+    }.getOrDefault(false)
 
     /** Au-delà de 400 images, on supprime les plus anciennes. */
     private fun trim(dir: File) {
@@ -69,6 +80,10 @@ class ArtworkProvider : ContentProvider() {
             .appendPath(sha1(url))
             .appendQueryParameter("u", url)
             .build()
+
+        /** Une adresse donnée par [uriFor] → l'URL de la miniature d'origine ; sinon l'adresse telle quelle. */
+        fun originalOf(uri: String): String =
+            if (uri.startsWith("content://")) Uri.parse(uri).getQueryParameter("u") ?: uri else uri
 
         private fun sha1(s: String) =
             MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }

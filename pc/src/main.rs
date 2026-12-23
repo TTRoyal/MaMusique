@@ -105,12 +105,31 @@ impl eframe::App for MainApp {
             app.login_screen(ui);
         } else if app.party_tv {
             app.party_tv_ui(ui);
-        } else if app.full_player {
-            app.full_player_ui(ui);
-            app.player_bar_overlay_toast(ui);
         } else {
-            ui.painter().rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, ui::theme::WINDOW);
-            app.shell(ui);
+            // Lecteur plein écran : monte du bas en fondu à l'ouverture, redescend à la fermeture.
+            let t = ui.ctx().animate_bool_with_time(egui::Id::new("full_player_anim"), app.full_player, 0.32);
+            let t = if t > 0.0 && t < 1.0 { ui::shell::ease_out(t) } else { t };
+            if t < 1.0 {
+                ui.painter().rect_filled(ui.max_rect(), egui::CornerRadius::ZERO, ui::theme::WINDOW);
+                app.shell(ui);
+            }
+            if t > 0.0 {
+                let full = ui.max_rect();
+                let rect = full.translate(egui::vec2(0.0, (1.0 - t) * full.height() * 0.18));
+                let mut b = egui::UiBuilder::new().max_rect(rect);
+                if t < 1.0 {
+                    // Au-dessus de la page pendant l'animation.
+                    b = b.layer_id(egui::LayerId::new(egui::Order::Middle, egui::Id::new("full_player_layer")));
+                }
+                ui.scope_builder(b, |ui| {
+                    ui.set_clip_rect(full);
+                    ui.multiply_opacity(t);
+                    app.full_player_ui(ui);
+                });
+                if t >= 1.0 {
+                    app.player_bar_overlay_toast(ui);
+                }
+            }
         }
     }
 
