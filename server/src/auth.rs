@@ -60,8 +60,8 @@ pub async fn login(State(app): State<Shared>, Json(req): Json<Login>) -> Result<
     if !app.logins.allow() {
         return Err(Error(StatusCode::TOO_MANY_REQUESTS, "Trop de connexions, réessaie dans une minute"));
     }
-    if !matches!(req.device.kind.as_str(), "pc" | "android") {
-        return Err(Error(StatusCode::BAD_REQUEST, "device.kind doit valoir pc ou android"));
+    if !matches!(req.device.kind.as_str(), "pc" | "android" | "web") {
+        return Err(Error(StatusCode::BAD_REQUEST, "device.kind doit valoir pc, android ou web"));
     }
     let name: String = req.device.name.chars().filter(|c| !c.is_control()).take(80).collect();
     let sb_id = sb_user(&app, &req.sb_access_token).await?;

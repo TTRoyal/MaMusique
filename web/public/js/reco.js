@@ -1,0 +1,142 @@
+// Algorithme de recommandation, sans réseau. Même calcul que pc/src/reco/algo.rs et
+// app/…/reco/Reco.kt : toute modification doit être reportée dans les trois.
+import { mainArtist, splitArtists } from './normalize.js';
+
+export const DISCOVERY_SHARE = 0.30;
+export const MIX_SIZE = 30;
+export const RADIO_SIZE = 10;
+export const MAX_PER_ARTIST = 3;
+export const DISCOVERY_REST_DAYS = 7;
+const HALF_LIFE_DAYS = 30;
+const FAMILIAR_REST_DAYS = 3;
+const FORGOTTEN_DAYS = 21;
+
+function ratio(l) {
+  if (l.duration > 0) return Math.min(1, Math.max(0, l.played / l.duration));
+  return l.end === 'done' ? 1 : 0;
+}
+
+/** Passé dans les 30 premières secondes. */
+export const earlySkip = (l) => l.end === 'skip' && l.played < 30 && ratio(l) < 0.5;
+
+/** Ce que l'écoute dit de tes goûts : de -1 (passé vite) à 1 (écouté en entier). */
+export function weight(l) {
+  const r = ratio(l);
+  if (r >= 0.8 || (l.end === 'done' && r >= 0.5)) return 1;
+  if (earlySkip(l)) return l.played < 3 ? -0.3 : -1;
+  return r < 0.3 ? 0 : 0.6 * r;
+}
+
+const M64 = (1n << 64n) - 1n;
+/** Hasard stable : même graine et même id, même valeur entre 0 et 1 sur toutes les apps. */
+export function noise(seed, id) {
+  let h = 0xcbf29ce484222325n;
+  for (const b of new TextEncoder().encode(`${seed}:${id}`)) h = ((h ^ BigInt(b)) * 0x100000001b3n) & M64;
+  h = ((h ^ (h >> 33n)) * 0xff51afd7ed558ccdn) & M64;
+  h ^= h >> 33n;
+  return Number(h >> 11n) / 2 ** 53;
+}
+
+const byId = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const artistsOf = (t) => { const v = splitArtists(t.artist); return v.length ? v : [t.artist]; };
+
+export class Profile {
+  /** listens, disliked (Set d'ids), dislikedTracks, liked, top, topArtists, recent, now (ms) */
+  constructor({ listens = [], disliked = new Set(), dislikedTracks = [], liked = [], top = [], topArtists = [], recent = [], now }) {
+    Object.assign(this, { known: [], knownIds: new Set(), disliked, rawTrack: new Map(), rawArtist: new Map(), heard: new Map(), now });
+    for (const l of listens) {
+      const w = weight(l) * 0.5 ** (Math.max(0, this.#days(l.at)) / HALF_LIFE_DAYS);
+      this.#track(l.track, w);
+      this.#artists(l.track, w);
+      this.heard.set(l.track.id, Math.max(l.at, this.heard.get(l.track.id) || 0));
+    }
+    const likes = new Map();
+    for (const t of liked) {
+      this.#track(t, 1.2);
+      // Au-delà de 6 likes, un artiste ne prend pas plus de poids.
+      const n = (likes.get(mainArtist(t)) || 0) + 1;
+      likes.set(mainArtist(t), n);
+      if (n <= 6) this.#artists(t, 0.5);
+    }
+    for (const t of top) { this.#track(t, 1); this.#artists(t, 0.3); }
+    for (const t of recent) { this.#track(t, 0.2); this.#artists(t, 0.2); }
+    topArtists.forEach((a, i) => this.#artist(a.name, 1.5 - i / topArtists.length));
+    for (const t of dislikedTracks) if (t.artist) this.#artists(t, -1.5);
+  }
+
+  #days(at) { return (this.now - at) / 86_400_000; }
+  #track(t, w) {
+    if (!t.id) return;
+    if (!this.knownIds.has(t.id)) { this.knownIds.add(t.id); this.known.push(t); }
+    this.rawTrack.set(t.id, (this.rawTrack.get(t.id) || 0) + w);
+  }
+  #artist(name, w) { const k = name.toLowerCase(); this.rawArtist.set(k, (this.rawArtist.get(k) || 0) + w); }
+  #artists(t, w) { for (const a of artistsOf(t)) this.#artist(a, w); }
+
+  isKnown(id) { return this.knownIds.has(id); }
+  trackScore(id) { return Math.tanh((this.rawTrack.get(id) || 0) / 2); }
+  artistScore(t) { return Math.tanh((this.rawArtist.get(mainArtist(t)) || 0) / 4); }
+  /** Jamais proposé : « Je n'aime pas », titre passé trop souvent, artiste rejeté. */
+  rejected(t) { return !t.id || this.disliked.has(t.id) || this.trackScore(t.id) < -0.3 || this.artistScore(t) < -0.5; }
+
+  score(t, prior, seed) {
+    let s = prior + 0.5 * this.artistScore(t) + 0.35 * noise(seed, t.id);
+    if (this.isKnown(t.id)) {
+      const ts = this.trackScore(t.id);
+      s += ts;
+      const d = this.heard.has(t.id) ? this.#days(this.heard.get(t.id)) : null;
+      if (ts > 0.3 && (d === null || d > FORGOTTEN_DAYS)) s += 0.25;
+      if (d !== null) s -= d < 1 ? 0.6 : d < 3 ? 0.3 : 0;
+    }
+    return s;
+  }
+
+  /** Titres dont partir pour demander des recommandations. */
+  seeds(n, seed, avoid = new Set()) {
+    return this.known
+      .filter((t) => !this.rejected(t) && this.trackScore(t.id) > 0 && !avoid.has(mainArtist(t)))
+      .map((t) => ({ t, s: this.trackScore(t.id) + 0.8 * noise(seed, t.id) }))
+      .sort((a, b) => b.s - a.s || byId(a.t.id, b.t.id))
+      .slice(0, n).map((x) => x.t);
+  }
+}
+
+export const candidates = (tracks, prior) => tracks.map((track) => ({ track, prior }));
+
+/** Choisit `size` titres : dosage découvertes / valeurs sûres, jamais deux fois de suite le même
+ *  artiste, au plus MAX_PER_ARTIST titres par artiste tant qu'il y a du choix. */
+export function compose(p, cands, seed, { size, share = DISCOVERY_SHARE, proposed = new Map(), exclude = new Set(), avoidArtists = new Set(), previous = null }) {
+  const best = new Map();
+  for (const c of cands) if (!best.has(c.track.id) || best.get(c.track.id).prior < c.prior) best.set(c.track.id, c);
+  const ago = (id) => proposed.get(id) ?? 99;
+  const names = new Set();
+  const ranked = [...best.values()]
+    .map((c) => ({ t: c.track, prior: c.prior, artist: mainArtist(c.track) }))
+    .filter((r) => !p.rejected(r.t) && !exclude.has(r.t.id) && !avoidArtists.has(r.artist))
+    .map((r) => ({ ...r, score: p.score(r.t, r.prior, seed) - (p.isKnown(r.t.id) && ago(r.t.id) < FAMILIAR_REST_DAYS ? 1.5 : 0) }))
+    .sort((a, b) => b.score - a.score || byId(a.t.id, b.t.id))
+    // Le même morceau existe souvent sous plusieurs ids (single, album…).
+    .filter((r) => { const k = `${r.t.title.toLowerCase()}|${r.artist}`; return !names.has(k) && names.add(k); });
+  const familiar = ranked.filter((r) => p.isKnown(r.t.id));
+  const unknown = ranked.filter((r) => !p.isKnown(r.t.id));
+  const stale = unknown.filter((r) => ago(r.t.id) < DISCOVERY_REST_DAYS);
+  const discovery = unknown.filter((r) => ago(r.t.id) >= DISCOVERY_REST_DAYS);
+
+  const out = [];
+  const used = new Set();
+  const count = new Map();
+  let last = previous;
+  while (out.length < size) {
+    const i = out.length;
+    const wantsNew = Math.floor((i + 1) * share + 1e-9) > Math.floor(i * share + 1e-9);
+    const order = (wantsNew ? [discovery, familiar, stale] : [familiar, discovery, stale]).flat();
+    const pick = (max, adjacent) => order.find((r) => !used.has(r.t.id) && (adjacent || r.artist !== last) && (count.get(r.artist) || 0) < max);
+    const c = pick(MAX_PER_ARTIST, false) || pick(Infinity, false) || (out.length ? null : pick(Infinity, true));
+    if (!c) break;
+    used.add(c.t.id);
+    count.set(c.artist, (count.get(c.artist) || 0) + 1);
+    last = c.artist;
+    out.push(c.t);
+  }
+  return out;
+}

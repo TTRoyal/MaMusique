@@ -1,0 +1,157 @@
+// Journal des écoutes et des choix (« Je n'aime pas », artistes suivis, playlists), au format commun
+// décrit dans pc/src/reco/log.rs, partagé avec les autres appareils par le serveur MaMusique.
+import * as auth from './auth.js';
+import { cleanName, uniqBy } from './normalize.js';
+import { kv, settings, tx } from './store.js';
+
+const KEEP = 3000;
+const BATCH = 200;
+let listens = [];
+/** Pour chaque choix (« type:cible »), son événement le plus récent. */
+const choices = new Map();
+const changed = new Set();
+export const onChange = (fn) => changed.add(fn);
+
+function deviceId() {
+  let id = settings.get('device_id');
+  if (!id) settings.set('device_id', (id = crypto.randomUUID()));
+  return id;
+}
+
+function choiceKey(e) {
+  switch (e.type) {
+    case 'dislike': return e.track?.id && `dislike:${e.track.id}`;
+    case 'hide': return e.playlist?.id && `hide:${e.playlist.id}`;
+    case 'playlist': return e.playlist?.id && `playlist:${e.playlist.id}`;
+    case 'follow': return e.artist?.name && `follow:${cleanName(e.artist.name).toLowerCase()}`;
+  }
+}
+
+/** Range un événement ; rend vrai s'il change un choix. */
+function take(e) {
+  if (e.type === 'listen') { if (e.track?.id) listens.push(e); return false; }
+  const key = choiceKey(e);
+  if (!key) return false;
+  const old = choices.get(key);
+  if (old && (old.at || 0) > (e.at || 0)) return false;
+  choices.set(key, e);
+  return true;
+}
+
+export async function init() {
+  for (const e of await tx('events', 'readonly', (s) => s.getAll())) take(e);
+  listens.sort((a, b) => a.at - b.at);
+  const old = listens.splice(0, Math.max(0, listens.length - KEEP));
+  if (old.length) await tx('events', 'readwrite', (s) => { old.forEach((e) => s.delete(e.uid)); });
+}
+
+/** Un titre tel que le journal, le mix et le lecteur partagé l'écrivent : sans champ vide. */
+export const trackJson = (t) => Object.fromEntries(
+  ['id', 'title', 'artist', 'artistId', 'album', 'albumId', 'thumbnail', 'duration'].map((k) => [k, t[k]]).filter(([, v]) => v !== null && v !== undefined && v !== ''));
+
+export async function add(type, data) {
+  const e = { v: 1, uid: crypto.randomUUID(), device: 'web', deviceId: deviceId(), type, at: Date.now(), ...data };
+  const isChoice = take(e);
+  await tx(['events', 'outbox'], 'readwrite', (s, out) => { s.put(e); out.add(e); });
+  if (isChoice) changed.forEach((fn) => fn(type));
+  wake();
+}
+
+export const tastes = () => ({
+  listens,
+  disliked: disliked(),
+  dislikedTracks: [...choices.values()].filter((e) => e.type === 'dislike' && e.on).map((e) => ({ title: '', artist: '', ...e.track })),
+});
+const active = (type) => [...choices.values()].filter((e) => e.type === type && e.on);
+export const disliked = () => new Set(active('dislike').map((e) => e.track.id));
+export const isDisliked = (id) => choices.get(`dislike:${id}`)?.on === true;
+export const isHidden = (id) => choices.get(`hide:${id}`)?.on === true;
+export const follows = () => active('follow').sort((a, b) => b.at - a.at).map((e) => { const name = cleanName(e.artist.name); return { id: `name:${name}`, name, image: e.artist.image || null }; });
+export const isFollowed = (name) => choices.get(`follow:${cleanName(name).toLowerCase()}`)?.on === true;
+export const playlistSettings = (id) => choices.get(`playlist:${id}`)?.settings || null;
+export const history = () => uniqBy(listens.slice(-300).reverse().map((e) => ({ title: '', artist: '', ...e.track })), (t) => t.id).slice(0, 50);
+
+/* ---------- Serveur MaMusique ---------- */
+
+export class ServerError extends Error {
+  constructor(status) { super(`Serveur MaMusique : ${status}`); this.status = status; }
+}
+
+async function request(path, token, options = {}) {
+  const res = await fetch(path, { ...options, headers: { ...options.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new ServerError(res.status);
+  return res;
+}
+const post = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+let session = null;
+function renew() {
+  return session ??= (async () => {
+    const sb = await auth.token();
+    if (!sb) throw new ServerError(401);
+    const device = { id: deviceId(), name: /Android|iPhone|iPad/.test(navigator.userAgent) ? 'Web (téléphone)' : 'Web (ordinateur)' };
+    const open = (kind) => request('/v1/session', null, post({ sb_access_token: sb, device: { ...device, kind } }));
+    // Un serveur pas encore à jour ne connaît que « pc » et « android ».
+    const res = await open('web').catch((e) => { if (e.status !== 400) throw e; return open('pc'); });
+    const { token } = await res.json();
+    await kv.set('server', token);
+    return token;
+  })().finally(() => { session = null; });
+}
+
+/** Appel au serveur ; un appareil refusé se reconnecte une fois. */
+export async function server(path, options) {
+  if (!auth.loggedIn()) throw new ServerError(401);
+  const token = (await kv.get('server')) || (await renew());
+  try { return await request(path, token, options); } catch (e) {
+    if (e.status !== 401) throw e;
+    return request(path, await renew(), options);
+  }
+}
+
+async function exchange() {
+  for (;;) {
+    const keys = await tx('outbox', 'readonly', (s) => s.getAllKeys(null, BATCH));
+    const events = await tx('outbox', 'readonly', (s) => s.getAll(null, BATCH));
+    const cursor = settings.get('sync_cursor', 0);
+    const v = await (await server('/v1/sync', post({ cursor, events }))).json();
+    const known = new Set(await tx('events', 'readonly', (s) => s.getAllKeys()));
+    const fresh = (v.events || []).filter((e) => e?.uid && !known.has(e.uid));
+    await tx(['events', 'outbox'], 'readwrite', (s, out) => {
+      fresh.forEach((e) => s.put(e));
+      keys.forEach((k) => out.delete(k));
+    });
+    // Seulement une fois les événements écrits.
+    settings.set('sync_cursor', v.cursor);
+    const types = new Set(fresh.filter(take).map((e) => e.type));
+    listens.sort((a, b) => a.at - b.at);
+    types.forEach((t) => changed.forEach((fn) => fn(t)));
+    if (!v.more && keys.length < BATCH) return;
+  }
+}
+
+let timer = 0;
+let running = null;
+let refused = false;
+export function sync() {
+  if (refused || !auth.loggedIn()) return Promise.resolve();
+  return running ??= exchange()
+    .catch((e) => { if (e.status === 403) refused = true; console.warn('synchro', e.message); })
+    .finally(() => { running = null; });
+}
+/** Envoie bientôt ce qui vient d'être noté. */
+export function wake() {
+  clearTimeout(timer);
+  timer = setTimeout(sync, 2000);
+}
+
+/** À la déconnexion : rien ne doit rester pour le compte suivant. */
+export async function forget() {
+  await server('/v1/session', { method: 'DELETE' }).catch(() => {});
+  await tx(['events', 'outbox', 'kv'], 'readwrite', (a, b, c) => { a.clear(); b.clear(); c.clear(); });
+  settings.set('sync_cursor', null);
+  settings.set('device_id', null);
+  listens = [];
+  choices.clear();
+  refused = false;
+}

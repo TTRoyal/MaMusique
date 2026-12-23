@@ -17,7 +17,7 @@ forme `{"error": "…"}`.
 `Authorization: Bearer <token>`.
 
 - Le serveur demande à SB'Music (`GET /me`) à qui est le jeton, puis l'oublie.
-- `kind` : `pc` ou `android`. `id` : le `deviceId` du journal.
+- `kind` : `pc`, `android` ou `web`. `id` : le `deviceId` du journal.
 - Le jeton n'expire pas. Se reconnecter avec le même `id` remplace l'ancien.
 - `401` : jeton SB'Music refusé (le rafraîchir). `403` : serveur réservé à un autre compte (ne pas
   réessayer). `429` ou `502` : réessayer plus tard.

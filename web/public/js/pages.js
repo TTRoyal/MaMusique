@@ -1,0 +1,327 @@
+// Les pages. Chacune donne `key`, `load()` et `view(données, contexte)`.
+// `ctx.lists` relie les boutons « lire » d'une page aux titres qu'ils lancent.
+import * as api from './api.js';
+import * as log from './log.js';
+import * as mix from './mix.js';
+import * as player from './player.js';
+import {
+  HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, playlistLook, prompt,
+  section, sheet, sheetItem, shelf, skeleton, tile, titles, toast, trackRow,
+} from './ui.js';
+
+const none = (p, v = []) => p.catch(() => v);
+const enc = encodeURIComponent;
+/** Ce qu'on sait déjà d'une page avant de l'avoir chargée. */
+export const previews = new Map();
+const know = (kind, x) => { previews.set(`${kind}:${x.id}`, x); return x; };
+
+const playButton = (source, cls = '', list = 'main') => html`
+<button class="play ${cls}" data-act="playall" data-l="${list}" data-source="${source}" aria-label="Lire ${source}">${icon('play', 'p')}${icon('pause', 'q')}</button>`;
+
+const glyphTile = (name, color, cls) => html`<span class="art ${cls}" style="background:${color}">${icon(name)}</span>`;
+const LIKED = '#3D78C2';
+const ALT = '#22304A';
+
+const albumCard = (a) => { know('album', a); return card(`#/album/${enc(a.id)}`, art(a.image, a.id, { cls: 'fill', big: true }), a.title, a.artist || a.year || 'Album'); };
+const artistCard = (a) => { know('artist', a); return html`<li class="card person"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 'fill')}<b>${a.name}</b></li>`; };
+const playlistCard = (p) => { know('playlist', p); return card(`#/playlist/${enc(p.id)}`, playlistLook(p).art('fill', true), p.name, p.count ? titles(p.count) : 'Playlist'); };
+const trackCard = (list) => (t, i) => html`<li class="card" data-track="${t.id}"><button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}<b>${t.title}</b><small>${t.artist}</small></li>`;
+
+/* ---------- Accueil ---------- */
+
+const greeting = () => { const h = new Date().getHours(); return h >= 5 && h < 12 ? 'Bonjour' : h >= 12 && h < 18 ? 'Bon après-midi' : 'Bonsoir'; };
+
+const home = {
+  key: 'home',
+  skeleton: () => html`<div class="pad"><h1>${greeting()}</h1></div>${skeleton()}`,
+  async load() {
+    // La bibliothèque sert aussi au mix : lue une seule fois.
+    const lib = mix.library();
+    const [me, releases, playlists, l, m] = await Promise.all([
+      none(api.me(), null), none(api.newReleases()), none(api.myPlaylists()), none(lib, { artists: [], recent: [] }), none(mix.mix(), { tracks: [] }),
+    ]);
+    if (!me && !playlists.length && !m.tracks.length) await api.me(); // tout a échoué : montrer pourquoi
+    const seed = l.artists[0] || null;
+    const related = seed ? await none(api.relatedArtists(seed.id)) : [];
+    const recent = [...new Map([...log.history(), ...l.recent].map((t) => [t.id, t])).values()];
+    return { me, releases, playlists, artists: l.artists, recent, mix: m, seed, related: related.filter((a) => a.id) };
+  },
+  view(d, ctx) {
+    const f = ctx.filter ?? 0;
+    const music = f !== 2, lists = f !== 1;
+    const recent = d.recent.slice(0, 12);
+    const picks = d.mix.tracks.filter((t) => !log.isDisliked(t.id));
+    ctx.lists = { recent: { tracks: recent, source: 'tes écoutes récentes' }, mix: { tracks: picks, source: 'ton mix du jour' } };
+    const covers = [...new Set(picks.map((t) => t.thumbnail).filter(Boolean))].slice(0, 3);
+    const quick = [
+      ['#/liked', glyphTile('heart', LIKED, 's56'), 'Titres likés'], ['#/recent', glyphTile('history', ALT, 's56'), 'Récemment écoutés'],
+      ...(picks.length ? [['#/mix', art(picks[0].thumbnail, 'mix', { cls: 's56' }), 'Ton mix du jour']] : []),
+      ...d.playlists.slice(0, picks.length ? 5 : 6).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s56'), p.name]; }),
+    ];
+    return html`
+      <header class="pad top"><h1>${greeting()} ${d.me?.name || ''}</h1><button class="me" data-act="account" aria-label="Ton compte et réglages">${(d.me?.name || '?')[0].toUpperCase()}</button></header>
+      ${chips(['Tout', 'Musique', 'Playlists'], f)}
+      <ul class="quick">${quick.map(([href, pic, name]) => html`<li><a href="${href}">${pic}<b>${name}</b></a></li>`)}</ul>
+      ${music && picks.length > 0 && html`<div class="mix"><a class="hit" href="#/mix" aria-label="Ouvrir ton mix du jour"></a>
+        <span class="fan">${[2, 1, 0].map((i) => art(covers[i], `mix${i}`))}</span>
+        <span class="txt"><small>Pour toi</small><b>Ton mix du jour</b><small>${titles(picks.length)} ${d.mix.fromApi ? 'recommandés pour toi' : 'd’après tes écoutes'}</small></span>${playButton('ton mix du jour', '', 'mix')}</div>`}
+      ${music && recent.length > 0 && section('Récemment écoutés', shelf(recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}
+      ${music && section('Pour toi', picks.length ? shelf(picks.slice(0, 15).map(trackCard('mix'))) : empty('Écoute ou aime quelques titres et tes recommandations apparaîtront ici.'), picks.length ? html`<a href="#/mix">Tout voir</a>` : '')}
+      ${music && d.artists.length > 0 && section('Tes artistes préférés', shelf(d.artists.map(artistCard)))}
+      ${lists && section('Tes playlists', shelf([html`<li class="card"><button class="hit" data-act="newplaylist" aria-label="Nouvelle playlist"></button><span class="art fill new">${icon('add')}</span><b>Nouvelle playlist</b></li>`, ...d.playlists.map(playlistCard)]))}
+      ${music && d.related.length > 0 && section(`Parce que tu écoutes ${d.seed.name}`, shelf(d.related.map(artistCard)))}
+      ${music && d.releases.length > 0 && section('Nouveautés', shelf(d.releases.map(albumCard)))}`;
+  },
+};
+
+/* ---------- Recherche ---------- */
+
+function best(q, r) {
+  const same = (s) => s.toLowerCase() === q.toLowerCase();
+  const a = r.artists.find((x) => same(x.name));
+  if (a) return { href: artistRoute(a.id), pic: avatar(a, 's84'), title: a.name, sub: 'Artiste' };
+  const al = r.albums.find((x) => same(x.title)) || (!r.tracks.length && r.albums[0]);
+  if (al) return { href: `#/album/${enc(al.id)}`, pic: art(al.image, al.id, { cls: 's84' }), title: al.title, sub: ['Album', al.artist].filter(Boolean).join(' · ') };
+  const t = r.tracks[0];
+  return t && { pic: art(t.thumbnail, t.id, { cls: 's84' }), title: t.title, sub: `Titre · ${t.artist}` };
+}
+
+const search = {
+  key: 'search', live: true,
+  load: async () => null,
+  view: (_, ctx) => html`
+    <div class="pad stick"><h1>Recherche</h1><label class="find">${icon('search')}<input type="search" id="q" value="${ctx.query || ''}" placeholder="Titres, artistes, albums, playlists" aria-label="Rechercher" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
+    ${chips(['Titres', 'Albums', 'Artistes', 'Playlists'], ctx.filter ?? null)}</div><div id="results" aria-live="polite">${search.results(ctx)}</div>`,
+  results(ctx) {
+    const q = (ctx.query || '').trim(), r = ctx.found, f = ctx.filter ?? null;
+    if (q.length < 2) return empty('Tape au moins 2 lettres pour chercher.');
+    if (ctx.error) return empty(ctx.error);
+    if (!r) return skeleton(6);
+    const all = f === null;
+    ctx.lists = { main: { tracks: r.tracks, source: `Recherche « ${q} »` } };
+    const lists = { 0: r.tracks, 1: r.albums, 2: r.artists, 3: r.playlists };
+    if (all ? !Object.values(lists).some((l) => l.length) : !lists[f].length) return empty('Aucun résultat.');
+    const b = all && best(q, r);
+    const block = (i, title, rows) => (all || f === i) && lists[i].length > 0 && html`${all && html`<header class="sec"><h2>${title}</h2></header>`}<ul class="rows">${lists[i].map(rows)}</ul>`;
+    return html`${b && html`<div class="best">${b.href ? html`<a class="hit" href="${b.href}" aria-label="${b.title}"></a>` : html`<button class="hit" data-act="play" data-i="0" aria-label="Lire ${b.title}"></button>`}${b.pic}<span class="txt"><small>MEILLEUR RÉSULTAT</small><b>${b.title}</b><small>${b.sub}</small></span></div>`}
+      ${block(0, 'Titres', (t, i) => trackRow(t, i))}
+      ${block(1, 'Albums', (a) => { know('album', a); return linkRow(`#/album/${enc(a.id)}`, art(a.image, a.id, { cls: 's48' }), a.title, ['Album', a.artist].filter(Boolean).join(' · ')); })}
+      ${block(3, 'Playlists', playlistRow)}
+      ${block(2, 'Artistes', (a) => { know('artist', a); return linkRow(artistRoute(a.id), avatar(a, 's48'), a.name, 'Artiste'); })}`;
+  },
+  async run(q) {
+    const [r, mine, more] = await Promise.all([api.search(q), none(playlists()), none(api.searchPlaylists(q))]);
+    const local = mine.filter((p) => p.name.toLowerCase().includes(q.toLowerCase()));
+    return { ...r, playlists: api.uniq([...local, ...more]) };
+  },
+};
+
+const playlistRow = (p) => { know('playlist', p); return linkRow(`#/playlist/${enc(p.id)}`, playlistLook(p).art('s48'), p.name, ['Playlist', p.count && titles(p.count)].filter(Boolean).join(' · ')); };
+
+/* ---------- Bibliothèque ---------- */
+
+let mine = null;
+/** Tes playlists, partagées entre les pages. */
+export const playlists = (fresh) => { if (fresh || !mine) mine = api.myPlaylists().catch((e) => { mine = null; throw e; }); return mine; };
+
+const library = {
+  key: 'library',
+  async load() {
+    const [p, a, r] = await Promise.all([playlists(true), none(api.savedAlbums()), none(api.followedArtists())]);
+    return { playlists: p, albums: a, artists: r };
+  },
+  view(d, ctx) {
+    const f = ctx.filter ?? null, all = f === null;
+    return html`<header class="pad top"><h1>Bibliothèque</h1><button class="ib" data-act="newplaylist" aria-label="Nouvelle playlist">${icon('add')}</button></header>
+      ${chips(['Playlists', 'Albums', 'Artistes'], f)}
+      <ul class="rows">
+      ${(all || f === 0) && [linkRow('#/liked', glyphTile('heart', LIKED, 's48'), 'Titres likés', 'Playlist'), linkRow('#/recent', glyphTile('history', ALT, 's48'), 'Récemment écoutés', 'Historique'), ...d.playlists.map(playlistRow)]}
+      ${(all || f === 1) && d.albums.map((a) => { know('album', a); return linkRow(`#/album/${enc(a.id)}`, art(a.image, a.id, { cls: 's48' }), a.title, ['Album', a.artist].filter(Boolean).join(' · ')); })}
+      ${(all || f === 2) && d.artists.map((a) => { know('artist', a); return linkRow(artistRoute(a.id), avatar(a, 's48'), a.name, 'Artiste'); })}
+      </ul>
+      ${f === 1 && !d.albums.length && empty('Aucun album enregistré. Ouvre un album et touche le cœur.')}
+      ${f === 2 && !d.artists.length && empty('Tu ne suis aucun artiste pour l’instant.')}`;
+  },
+};
+
+/* ---------- Listes de titres ---------- */
+
+const head = ({ pic, kind, title, sub, description, buttons, color }) => html`
+<header class="head" style="--head:${color || HEADER}"><button class="ib back" data-act="back" aria-label="Retour">${icon('back')}</button>
+  ${pic}<div class="who">${kind && html`<small>${kind}</small>`}<h1>${title}</h1>${sub && html`<p>${sub}</p>`}${description && html`<p class="desc">${description}</p>`}</div>
+  <div class="acts">${buttons}</div></header>`;
+const shuffleButton = html`<button class="ib" data-act="shuffle" aria-label="Lecture aléatoire">${icon('shuffle')}</button>`;
+
+function trackPage(ctx, { tracks, source, playlist = null, numbered, before, after, none: nothing, ...h }) {
+  ctx.lists = { main: { tracks, source, playlist } };
+  return html`${head({ ...h, buttons: html`${before}${shuffleButton}<span class="grow"></span>${playButton(source)}` })}
+    ${tracks.length ? html`<ul class="rows">${tracks.map((t, i) => trackRow(t, i, { numbered }))}</ul>` : nothing}${after}`;
+}
+const waiting = (h) => html`${head(h)}${skeleton()}`;
+
+const simple = (key, title, source, load, sub, nothing) => ({
+  key, load,
+  color: (d) => d[0]?.thumbnail,
+  skeleton: () => waiting({ pic: art(null, title, { cls: 'xl' }), title }),
+  view: (tracks, ctx) => trackPage(ctx, { tracks, source, title, color: ctx.color, pic: art(tracks[0]?.thumbnail, title, { cls: 'xl', big: true }), sub: sub(tracks), none: empty(nothing) }),
+});
+
+const liked = simple('liked', 'Titres likés', 'tes titres likés', api.likedTracks, (l) => `Playlist · ${titles(l.length)}`, 'Touche le cœur d’un titre pour le retrouver ici.');
+const recent = simple('recent', 'Récemment écoutés', 'tes écoutes récentes', api.recentlyPlayed, (l) => titles(l.length), 'Tes prochaines écoutes apparaîtront ici.');
+const mixPage = simple('mix', 'Ton mix du jour', 'ton mix du jour', async () => (await mix.mix()).tracks, (l) => `${titles(l.length)} · pour toi`, 'Écoute ou aime quelques titres pour avoir ton mix.');
+
+const album = (id) => ({
+  key: `album:${id}`,
+  async load() {
+    const [p, saved] = await Promise.all([api.album(id), none(api.savedAlbums())]);
+    return { ...p, saved: saved.some((a) => a.id === id) };
+  },
+  color: (d) => d.album.image,
+  skeleton: () => { const a = previews.get(`album:${id}`); return waiting({ pic: art(a?.image, id, { cls: 'xl' }), kind: 'Album', title: a?.title || ' ', sub: a?.artist }); },
+  view({ album: a, tracks, saved }, ctx) {
+    const artistId = a.artistId || tracks.find((t) => t.artistId)?.artistId;
+    return trackPage(ctx, {
+      tracks, source: `l’album ${a.title}`, numbered: 'only', kind: 'Album', title: a.title, color: ctx.color, pic: art(a.image, id, { cls: 'xl', big: true }),
+      sub: html`${a.artist && html`<a href="${artistRoute(artistId, a.artist)}">${a.artist}</a> · `}${a.year && `${a.year} · `}${titles(tracks.length)}`,
+      before: html`<button class="ib" data-act="savealbum" aria-pressed="${String(saved)}" aria-label="Enregistrer l’album">${icon(saved ? 'heart' : 'heartO')}</button>`, none: empty('Album vide.'),
+    });
+  },
+  acts: {
+    async savealbum(ctx) {
+      const on = (ctx.data.saved = !ctx.data.saved);
+      ctx.redraw();
+      try { await api.setAlbumSaved([id], on); ctx.stale('library'); } catch (e) { ctx.data.saved = !on; ctx.redraw(); fail(e, 'Impossible d’enregistrer l’album'); }
+    },
+  },
+});
+
+const playlist = (id) => ({
+  key: `playlist:${id}`,
+  async load() { const [p, own] = await Promise.all([api.playlist(id), none(playlists())]); return { ...p, own: own.some((x) => x.id === id) }; },
+  color: (d) => { const l = playlistLook(d.playlist, d.tracks); return l.color ? { fixed: headerColor(l.color, 0.25) } : l.image; },
+  skeleton: () => { const p = previews.get(`playlist:${id}`) || { id, name: ' ' }; return waiting({ pic: playlistLook(p).art('xl'), kind: 'Playlist', title: p.name }); },
+  view({ playlist: p, tracks, own }, ctx) {
+    const look = playlistLook(p, tracks);
+    return trackPage(ctx, {
+      tracks, source: `la playlist ${p.name}`, playlist: id, kind: 'Playlist', title: p.name, color: ctx.color, pic: look.art('xl', true), sub: titles(tracks.length), description: look.settings?.description,
+      before: own && html`<button class="ib" data-act="playlistmenu" aria-label="Options de la playlist">${icon('more')}</button>`,
+      none: empty('Playlist vide. Ajoute des titres avec le bouton ⋮ de n’importe quel titre.'),
+    });
+  },
+  acts: {
+    playlistmenu(ctx) {
+      const name = ctx.data.playlist.name;
+      sheet(html`<h2>${name}</h2>${sheetItem('rename', 'edit', 'Renommer')}${sheetItem('delete', 'trash', 'Supprimer la playlist', 'danger')}`, {
+        async onClick(what, _, d) {
+          d.close();
+          try {
+            if (what === 'rename') {
+              const n = await prompt('Renommer la playlist', 'Renommer', name);
+              if (!n || n === name) return;
+              await api.renamePlaylist(id, n);
+              ctx.data.playlist.name = n;
+              ctx.redraw();
+            } else {
+              if (!(await confirm(`Supprimer « ${name} » ?`, 'La playlist sera supprimée de ta bibliothèque.', 'Supprimer'))) return;
+              const gone = await api.deletePlaylist(id);
+              toast(gone ? 'Playlist supprimée' : 'Playlist retirée de l’app (SB’Music ne permet pas encore de la supprimer)');
+              history.back();
+            }
+            ctx.stale('library', 'home');
+          } catch (e) { fail(e, 'Action impossible'); }
+        },
+      });
+    },
+  },
+});
+
+/* ---------- Artiste ---------- */
+
+const artist = (id) => ({
+  key: `artist:${id}`,
+  async load() {
+    const [p, followed] = await Promise.all([api.artist(id), none(api.followedArtists())]);
+    return { ...p, on: followed.some((a) => a.id === p.artist.id || a.id.toLowerCase() === id.toLowerCase()) };
+  },
+  // Sans photo : la couleur de l'artiste mêlée au bleu nuit.
+  color: (d) => d.artist.image || { fixed: headerColor(tile(d.artist.id), 0.5) },
+  skeleton: () => { const a = previews.get(`artist:${id}`) || { id, name: id.startsWith('name:') ? id.slice(5) : ' ' }; return waiting({ pic: avatar(a, 'xl'), kind: 'Artiste', title: a.name }); },
+  view({ artist: a, tracks, albums, related, on }, ctx) {
+    ctx.lists = { main: { tracks, source: a.name } };
+    const shown = tracks.slice(0, ctx.all ? 10 : 5);
+    return html`${head({
+      pic: avatar(a, 'xl'), kind: 'Artiste', title: a.name, color: ctx.color, sub: albums.length > 0 && `${albums.length} album${albums.length > 1 ? 's' : ''}`,
+      buttons: html`<button class="follow" data-act="follow" aria-pressed="${String(on)}">${icon(on ? 'check' : 'add')}${on ? 'Abonné' : 'Suivre'}</button><span class="grow"></span>${tracks.length > 0 && html`${shuffleButton}${playButton(a.name)}`}`,
+    })}
+    ${section('Titres phares', tracks.length ? html`<ul class="rows">${shown.map((t, i) => trackRow(t, i, { numbered: true, sub: t.album || '' }))}</ul>` : empty('Aucun titre phare.'))}
+    ${tracks.length > 5 && html`<p class="center"><button class="line" data-act="all">${ctx.all ? 'Voir moins' : `Voir les ${Math.min(10, tracks.length)} titres`}</button></p>`}
+    ${albums.length > 0 && section('Albums', shelf(albums.map((x) => albumCard({ ...x, artist: x.year || 'Album' }))))}
+    ${related.length > 0 && section('Artistes similaires', shelf(related.map(artistCard)))}`;
+  },
+  acts: {
+    all(ctx) { ctx.all = !ctx.all; ctx.redraw(); },
+    async follow(ctx) {
+      const on = (ctx.data.on = !ctx.data.on);
+      ctx.redraw();
+      try { await api.setFollowing(ctx.data.artist, on); ctx.stale('library'); } catch (e) { ctx.data.on = !on; ctx.redraw(); fail(e, 'Action impossible'); }
+    },
+  },
+});
+
+const FIXED = { '': home, search, library, liked, recent, mix: mixPage };
+const WITH_ID = { album, playlist, artist };
+export function route(hash) {
+  const [name = '', id] = hash.replace(/^#?\/?/, '').split('/');
+  let decoded;
+  try { decoded = id && decodeURIComponent(id); } catch { decoded = null; }
+  if (decoded && WITH_ID[name]) return WITH_ID[name](decoded);
+  return FIXED[name] || home;
+}
+
+/* ---------- Actions sur un titre ---------- */
+
+export async function newPlaylist(track) {
+  const name = await prompt('Nouvelle playlist', 'Créer', '', { placeholder: 'Ma playlist n°1' });
+  if (!name) return null;
+  const p = await api.createPlaylist(name);
+  if (track && p.id) await api.addToPlaylist(p.id, track.id);
+  await none(playlists(true));
+  toast(`Playlist « ${name} » créée`);
+  return p;
+}
+
+export function trackMenu(t, ctx, playlistId) {
+  const title = html`<div class="row">${art(t.thumbnail, t.id, { cls: 's48' })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span></div>`;
+  const no = log.isDisliked(t.id);
+  sheet(html`${title}${sheetItem('add', 'playlistAdd', 'Ajouter à une playlist')}${sheetItem('next', 'queue', 'Lire ensuite')}${sheetItem('like', 'heart', 'Aimer')}
+    ${sheetItem('dislike', no ? 'down' : 'downO', no ? 'Annuler « Je n’aime pas »' : 'Je n’aime pas')}
+    ${playlistId && sheetItem('remove', 'remove', 'Retirer de cette playlist')}
+    ${t.albumId && html`<a class="item" href="#/album/${enc(t.albumId)}">${icon('album')}<span>Voir l’album</span></a>`}
+    ${t.artist && html`<a class="item" href="${artistRoute(t.artistId, t.artist.split(/ & |, | feat/i)[0])}">${icon('person')}<span>Voir l’artiste</span></a>`}`, {
+    async onClick(what, _, d) {
+      d.close();
+      try {
+        if (what === 'next') { player.playNext(t); toast('Ajouté à la file d’attente'); }
+        if (what === 'like') { await api.setLiked([t.id], true); ctx.stale('liked'); toast('Ajouté à tes titres likés'); }
+        if (what === 'dislike') { await log.add('dislike', { track: log.trackJson(t), on: !no }); toast(no ? 'Ce titre peut revenir dans ton mix' : 'Tu ne verras plus ce titre dans ton mix'); }
+        if (what === 'remove') { await api.removeFromPlaylist(playlistId, t.id); toast('Retiré de la playlist'); ctx.stale(`playlist:${playlistId}`, 'library'); ctx.reload(); }
+        if (what === 'add') await pickPlaylist(t, ctx, title);
+      } catch (e) { fail(e, 'Action impossible'); }
+    },
+  });
+}
+
+export async function pickPlaylist(t, ctx, title) {
+  const list = await playlists();
+  sheet(html`${title || html`<h2>Ajouter à une playlist</h2>`}${sheetItem('new', 'add', 'Nouvelle playlist')}<ul class="rows">${list.map((p) => html`<li class="row"><button class="hit" data-do="p" data-id="${p.id}" aria-label="${p.name}"></button>${playlistLook(p).art('s48')}<span class="txt"><b>${p.name}</b><small>${p.count ? titles(p.count) : 'Playlist'}</small></span></li>`)}</ul>`, {
+    async onClick(what, b, d) {
+      d.close();
+      try {
+        if (what === 'new') { if (await newPlaylist(t)) ctx.stale('library', 'home'); return; }
+        await api.addToPlaylist(b.dataset.id, t.id);
+        ctx.stale(`playlist:${b.dataset.id}`, 'library');
+        toast(`Ajouté à « ${list.find((p) => p.id === b.dataset.id).name} »`);
+      } catch (e) { fail(e, 'Impossible d’ajouter le titre'); }
+    },
+  });
+}
