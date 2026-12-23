@@ -548,11 +548,14 @@ impl App {
                 self.show_queue = !self.show_queue;
                 crate::store::settings().set("show_queue", self.show_queue);
             }
-            if !cur.as_ref().is_some_and(|t| t.is_on_air()) && icon_button(ui, ph::MICROPHONE_STAGE, 32.0, 18.0, None, TEXT, false).on_hover_text("Paroles").clicked() {
+            self.devices_button(ui, rect);
+            // En dernier : les autres boutons ne bougent pas quand un titre n'a pas de paroles.
+            if cur.as_ref().is_some_and(|t| self.has_lyrics(t))
+                && icon_button(ui, ph::MICROPHONE_STAGE, 32.0, 18.0, None, TEXT, false).on_hover_text("Paroles").clicked()
+            {
                 self.set_show_lyrics(true);
                 self.full_player = true;
             }
-            self.devices_button(ui, rect);
         });
     }
 
@@ -690,12 +693,13 @@ impl App {
             ui.painter().galley(pos2(cx - g.size().x / 2.0, top + 22.0), g, TEXT);
         }
         let lb = Rect::from_min_size(pos2(panel.right() - 40.0 - 112.0, top), vec2(112.0, 44.0));
-        if !cur.is_on_air() {
-            self.lyrics_button(ui, lb, accent);
-        }
+        // Sans paroles, le bouton s'efface et le volume prend sa place.
+        let has_lyrics = self.has_lyrics(&cur);
+        let lyr = ease(ui.ctx().animate_bool_with_time(ui.id().with("fp_has_lyrics"), has_lyrics, 0.2));
+        self.lyrics_button(ui, lb, accent, lyr);
         // Volume d'ici : seulement l'icône ; la barre glisse à sa gauche au survol (molette, flèches, clic sur l'icône = couper).
         if away.is_none() {
-            let ib = Rect::from_min_size(pos2(lb.left() - 52.0, top), Vec2s::sq(44.0));
+            let ib = Rect::from_min_size(pos2(lb.right() - 44.0 - 120.0 * lyr, top), Vec2s::sq(44.0));
             let full = Rect::from_min_size(pos2(ib.left() - 140.0, top), vec2(140.0, 44.0));
             let id_show = ui.id().with("fp_vol_show");
             let shown_before = ui.data(|d| d.get_temp::<bool>(id_show).unwrap_or(false));
@@ -759,7 +763,7 @@ impl App {
         let left = area.center().x - total_w / 2.0;
         let art = Rect::from_min_size(pos2(left, area.center().y - art_size / 2.0), Vec2s::sq(art_size));
         // La pochette laisse sa place aux paroles (et revient) en fondu.
-        let words = ease(ui.ctx().animate_bool_with_time(ui.id().with("fp_words"), self.show_lyrics && !cur.is_on_air(), 0.25));
+        let words = ease(ui.ctx().animate_bool_with_time(ui.id().with("fp_words"), self.show_lyrics && has_lyrics, 0.25));
         if words < 1.0 {
             let mut ui = ui.new_child(UiBuilder::new().max_rect(art));
             ui.multiply_opacity(1.0 - words);

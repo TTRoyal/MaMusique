@@ -147,7 +147,8 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
     // Paroles à la place de la pochette : le choix est gardé d'un titre et d'un lancement à l'autre.
     val playerPrefs = remember { context.getSharedPreferences("player_ui", android.content.Context.MODE_PRIVATE) }
     var showLyrics by remember { mutableStateOf(playerPrefs.getBoolean("lyrics", false)) }
-    val coverAlpha by androidx.compose.animation.core.animateFloatAsState(if (showLyrics && !track.isOnAir) 0f else 1f, tween(250), label = "coverAlpha")
+    val lyrics = com.ttroyal.mamusique.ui.components.rememberLyrics(track)
+    val coverAlpha by androidx.compose.animation.core.animateFloatAsState(if (showLyrics && lyrics.available) 0f else 1f, tween(250), label = "coverAlpha")
 
     // Précharge la pochette du titre suivant pour que le fondu se fasse sans attente.
     LaunchedEffect(state.next?.thumbnail) {
@@ -260,12 +261,13 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 modifier = Modifier.graphicsLayer { alpha = coverAlpha },
             ) { (id, thumb) -> Artwork(thumb, side, seed = id) }
             androidx.compose.animation.AnimatedVisibility(
-                showLyrics && !track.isOnAir,
+                showLyrics && lyrics.available,
                 enter = androidx.compose.animation.fadeIn(tween(250)),
                 exit = androidx.compose.animation.fadeOut(tween(250)),
             ) {
                 com.ttroyal.mamusique.ui.components.LyricsView(
                     track,
+                    lyrics,
                     positionMs = player::positionMs,
                     onSeek = { player.seekTo(it); positionMs = it },
                     modifier = Modifier.fillMaxSize(),
@@ -408,7 +410,11 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             }
         }
 
-        Row(Modifier.fillMaxWidth().clickable { showQueue = true }, verticalAlignment = Alignment.CenterVertically) {
+        // Hauteur gardée sans le bouton : la pochette ne bouge pas d'un titre à l'autre.
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = com.ttroyal.mamusique.ui.components.LYRICS_BUTTON_HEIGHT).clickable { showQueue = true },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 state.next?.let { "À suivre : ${it.title}" } ?: "Fin de la file",
                 fontSize = 12.sp,
@@ -417,7 +423,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(end = 12.dp),
             )
-            if (!track.isOnAir) com.ttroyal.mamusique.ui.components.LyricsButton(showLyrics, accent) {
+            if (lyrics.available) com.ttroyal.mamusique.ui.components.LyricsButton(showLyrics, accent) {
                 showLyrics = it
                 playerPrefs.edit().putBoolean("lyrics", it).apply()
             }
