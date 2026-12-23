@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.player.PlayHistory
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.PlaylistEditor
 import com.ttroyal.mamusique.playlists.PlaylistStyles
@@ -84,7 +85,6 @@ import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 
 /** Ce que l'en-tête coloré affiche. */
 private class HeaderInfo(
@@ -248,20 +248,22 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
     }
 }
 
+/** L'historique à jour (ici et sur les autres appareils), puis ce que [loaded] a en plus. */
+@Composable
+internal fun withHistory(loaded: List<Track>): List<Track> {
+    val version by PlayHistory.version.collectAsState()
+    var history by remember { mutableStateOf(emptyList<Track>()) }
+    LaunchedEffect(version) { history = PlayHistory.recent() }
+    return remember(history, loaded) { (history + loaded).distinctBy { it.id } }
+}
+
 @Composable
 fun RecentScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
     val load = rememberLoad("recent") { api.recentlyPlayed() }
-    // Un nouveau titre démarre : l'historique se met à jour.
-    val current by player.state.collectAsState()
-    var seen by remember { mutableStateOf(current.current?.id) }
-    LaunchedEffect(current.current?.id, current.isPlaying) {
-        val id = current.current?.id
-        if (id != null && id != seen && current.isPlaying) { seen = id; delay(800); load.reload() }
-    }
-    val tracks = load.data.orEmpty()
-    val info = HeaderInfo(image = tracks.firstOrNull()?.thumbnail, title = "Récemment écoutés", subtitle = load.data?.let { "${it.size} titres" } ?: "Historique")
-    CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "tes écoutes récentes") { list ->
-        trackList(list, player, numbered = false, source = "tes écoutes récentes")
+    val tracks = withHistory(load.data.orEmpty())
+    val info = HeaderInfo(image = tracks.firstOrNull()?.thumbnail, title = "Récemment écoutés", subtitle = load.data?.let { "${tracks.size} titres" } ?: "Historique")
+    CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "tes écoutes récentes") {
+        trackList(tracks, player, numbered = false, source = "tes écoutes récentes")
     }
 }
 

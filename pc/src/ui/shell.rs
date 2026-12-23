@@ -352,8 +352,9 @@ impl App {
                         ui.add_space(26.0);
                         ui.label(egui::RichText::new("Durée").font(regular(13.0)).color(MUTED));
                         ui.spacing_mut().slider_width = 150.0;
-                        if ui.add(egui::Slider::new(&mut secs, 2.0..=20.0).step_by(1.0).suffix(" s")).changed() {
-                            Transition::set_seconds(secs);
+                        let r = ui.add(egui::Slider::new(&mut secs, 2.0..=20.0).step_by(1.0).suffix(" s"));
+                        if r.changed() || r.drag_stopped() {
+                            Transition::set_seconds(secs, !r.dragged());
                         }
                     });
                 }

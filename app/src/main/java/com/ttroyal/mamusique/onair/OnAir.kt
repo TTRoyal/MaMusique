@@ -2,6 +2,7 @@ package com.ttroyal.mamusique.onair
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.reco.EventLog
@@ -82,8 +83,8 @@ data class Episode(val track: Track, val date: String, val about: String)
 
 data class ShowPage(val show: Show, val episodes: List<Episode>)
 
-/** Où tu en es dans un épisode, en secondes. */
-data class Progress(val track: Track, val position: Double, val duration: Double, val at: Long) {
+/** Où tu en es dans un épisode, en secondes. [sent] : dernière position connue des autres appareils. */
+data class Progress(val track: Track, val position: Double, val duration: Double, val at: Long, val sent: Double? = null) {
     /** Écouté jusqu'au générique. */
     val done get() = duration > 0 && position >= duration - 30
     val fraction get() = if (duration > 0) (position / duration).coerceIn(0.0, 1.0).toFloat() else 0f
@@ -266,6 +267,9 @@ internal fun niceDate(iso: String): String {
 /** Tes radios et podcasts, partagés entre tes appareils par le journal, et où tu en es dans chaque épisode (ici). */
 object OnAir {
     private const val MAX_PROGRESS = 300
+
+    /** Pendant la lecture, les autres appareils sont prévenus à ce rythme (et à chaque pause). */
+    private const val SHARE_EVERY = 120_000L
     private lateinit var prefs: SharedPreferences
 
     private val _stations = MutableStateFlow<List<Station>>(emptyList())
@@ -277,16 +281,30 @@ object OnAir {
     private val _progress = MutableStateFlow<Map<String, Progress>>(emptyMap())
     val progress: StateFlow<Map<String, Progress>> = _progress.asStateFlow()
 
+    /** Épisodes avancés par un autre appareil, à rattraper par le lecteur s'il y est en pause. */
+    private val _moved = MutableStateFlow<Set<String>>(emptySet())
+    val moved: StateFlow<Set<String>> = _moved.asStateFlow()
+
+    private var lastShared: Pair<String, Long>? = null
+
     fun init(context: Context) {
         prefs = context.getSharedPreferences("onair", Context.MODE_PRIVATE)
         _stations.value = saved("stations").mapNotNull(Station::from)
         _shows.value = saved("shows").mapNotNull(Show::from)
         _progress.value = saved("episodes").mapNotNull { o ->
-            runCatching { Progress(trackFrom(o.getJSONObject("track")), o.getDouble("position"), o.getDouble("duration"), o.getLong("at")) }.getOrNull()
+            runCatching { Progress(trackFrom(o.getJSONObject("track")), o.getDouble("position"), o.getDouble("duration"), o.getLong("at"), if (o.has("sent")) o.getDouble("sent") else null) }.getOrNull()
         }.associateBy { it.track.id }
         // Au premier lancement avec les radios : ce que l'autre appareil a déjà envoyé est dans le journal.
-        if (!prefs.getBoolean("ready", false)) thread {
-            runCatching { EventLog.apply(EventLog.onAirChoices()) }.onSuccess { prefs.edit().putBoolean("ready", true).apply() }
+        thread {
+            if (!prefs.getBoolean("ready", false)) {
+                runCatching { EventLog.apply(EventLog.onAirChoices()) }.onSuccess { prefs.edit().putBoolean("ready", true).apply() }
+            }
+            // Une fois : les épisodes envoyés par les autres appareils quand cette app ne les comprenait pas.
+            if (!prefs.getBoolean("episodesShared", false)) {
+                runCatching { EventLog.apply(EventLog.episodes()) }.onSuccess { prefs.edit().putBoolean("episodesShared", true).apply() }
+            }
+            // Ce qui n'est pas parti : épisodes d'avant le partage, ou app fermée brutalement.
+            _progress.value.keys.forEach(::share)
         }
     }
 
@@ -324,15 +342,47 @@ object OnAir {
         Show.of(t)?.let { follow(it, on) }
     }
 
-    /** L'épisode [t] en est à [position] secondes. */
+    /** L'épisode [t] en est à [position] secondes. [settled] : pause ou changement, à partager tout de suite. */
     @Synchronized
-    fun note(t: Track, position: Double, duration: Double) {
+    fun note(t: Track, position: Double, duration: Double, settled: Boolean) {
+        if (!t.isPodcast || position < 5 || t.id in _moved.value) return
         val old = _progress.value[t.id]
-        if (!t.isPodcast || position < 5 || (old != null && kotlin.math.abs(old.position - position) < 1)) return
-        var all = _progress.value + (t.id to Progress(t, position, duration, System.currentTimeMillis()))
+        if (old == null || kotlin.math.abs(old.position - position) >= 3) store(Progress(t, position, duration, System.currentTimeMillis(), old?.sent))
+        val now = SystemClock.elapsedRealtime()
+        if (settled || lastShared?.let { (id, at) -> id != t.id || now - at >= SHARE_EVERY } != false) {
+            lastShared = t.id to now
+            share(t.id)
+        }
+    }
+
+    /** Envoie aux autres appareils où tu en es, s'ils ne le savent pas déjà. */
+    @Synchronized
+    private fun share(id: String) {
+        val p = _progress.value[id] ?: return
+        if (p.sent != null && kotlin.math.abs(p.sent - p.position) < 5) return
+        store(p.copy(sent = p.position))
+        EventLog.episode(p)
+    }
+
+    /** Position venue d'un autre appareil : la plus récente gagne. */
+    @Synchronized
+    fun receive(p: Progress) {
+        if (!p.track.isPodcast || (_progress.value[p.track.id]?.at ?: 0) >= p.at) return
+        _moved.value += p.track.id
+        store(p.copy(sent = p.position))
+    }
+
+    /** Vrai si un autre appareil a avancé dans cet épisode depuis le dernier appel. */
+    @Synchronized
+    fun takeMoved(id: String): Boolean = (id in _moved.value).also { if (it) _moved.value -= id }
+
+    private fun store(p: Progress) {
+        var all = _progress.value + (p.track.id to p)
         if (all.size > MAX_PROGRESS) all = all - all.values.minBy { it.at }.track.id
         _progress.value = all
-        save("episodes", all.values.map { JSONObject().put("track", it.track.toJson()).put("position", it.position).put("duration", it.duration).put("at", it.at) })
+        save("episodes", all.values.map {
+            JSONObject().put("track", it.track.toJson()).put("position", it.position).put("duration", it.duration).put("at", it.at).apply { it.sent?.let { s -> put("sent", s) } }
+        })
     }
 
     /** Où reprendre un épisode : là où tu l'as laissé, ou au début s'il est fini. */

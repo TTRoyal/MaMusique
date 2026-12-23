@@ -15,6 +15,7 @@ mod player;
 mod playlists;
 mod reco;
 mod server;
+mod shared;
 mod tray;
 mod store;
 mod ui;
@@ -58,6 +59,7 @@ impl eframe::App for MainApp {
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         if focused && !self.focused && app.api.auth.logged_in() {
             app.reload_playlists();
+            reco::sync::wake();
         }
         self.focused = focused;
         app.images.pump(&ctx);

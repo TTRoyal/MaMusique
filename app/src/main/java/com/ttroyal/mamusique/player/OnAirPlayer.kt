@@ -70,7 +70,7 @@ internal class OnAirPlayer(private val player: ExoPlayer) : Player.Listener {
     /** Pendant la lecture, la position dans l'épisode est notée toutes les 10 s. */
     private val tick = object : Runnable {
         override fun run() {
-            note()
+            note(settled = false)
             if (player.isPlaying) handler.postDelayed(this, 10_000)
         }
     }
@@ -79,6 +79,17 @@ internal class OnAirPlayer(private val player: ExoPlayer) : Player.Listener {
 
     init {
         configure()
+        // Reprise au lancement : l'épisode a pu avancer sur un autre appareil entre-temps.
+        player.currentMediaItem?.mediaId?.takeIf(::isPodcastId)?.let { id ->
+            val at = (OnAir.resumeAt(id) * 1000).toLong()
+            if (at > 0 && kotlin.math.abs(at - player.currentPosition) > 15_000) player.seekTo(at)
+        }
+    }
+
+    /** Un autre appareil a avancé dans l'épisode en pause ici : on se place au même endroit. */
+    fun follow() {
+        val id = player.currentMediaItem?.mediaId ?: return
+        if (OnAir.takeMoved(id) && !player.playWhenReady) player.seekTo((OnAir.resumeAt(id) * 1000).toLong())
     }
 
     private fun configure() {
@@ -100,12 +111,13 @@ internal class OnAirPlayer(private val player: ExoPlayer) : Player.Listener {
     }
 
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
-        if (old.mediaItem?.mediaId != new.mediaItem?.mediaId) old.mediaItem?.let { note(it, old.positionMs) }
+        if (old.mediaItem?.mediaId != new.mediaItem?.mediaId) old.mediaItem?.let { note(it, old.positionMs, settled = true) }
     }
 
     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
         handler.removeCallbacks(reconnect)
         tries = 0
+        follow()
         pausedAt = if (player.playWhenReady) 0 else SystemClock.elapsedRealtime()
         // Les radios qu'on n'écoute plus : leur titre à l'antenne n'est plus le bon.
         for (i in 0 until player.mediaItemCount) if (i != player.currentMediaItemIndex) onAir(i, null)
@@ -120,17 +132,17 @@ internal class OnAirPlayer(private val player: ExoPlayer) : Player.Listener {
         if (playing) {
             playingSince = SystemClock.elapsedRealtime()
             handler.postDelayed(tick, 10_000)
-        } else note()
+        } else note(settled = true)
     }
 
-    private fun note() {
-        player.currentMediaItem?.let { note(it, player.currentPosition) }
+    private fun note(settled: Boolean) {
+        player.currentMediaItem?.let { note(it, player.currentPosition, settled) }
     }
 
-    private fun note(item: MediaItem, positionMs: Long) {
+    private fun note(item: MediaItem, positionMs: Long, settled: Boolean) {
         if (!isPodcastId(item.mediaId)) return
         val t = item.toTrack()
-        OnAir.note(t, positionMs / 1000.0, if (durationOf == t.id) durationMs / 1000.0 else t.duration ?: 0.0)
+        OnAir.note(t, positionMs / 1000.0, if (durationOf == t.id) durationMs / 1000.0 else t.duration ?: 0.0, settled)
     }
 
     /* ---------- Direct ---------- */
@@ -198,7 +210,7 @@ internal class OnAirPlayer(private val player: ExoPlayer) : Player.Listener {
     }
 
     fun release() {
-        note()
+        note(settled = true)
         handler.removeCallbacksAndMessages(null)
         player.removeListener(this)
     }

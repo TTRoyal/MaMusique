@@ -2,6 +2,13 @@ package com.ttroyal.mamusique.player
 
 import android.content.Context
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.reco.EventLog
+import com.ttroyal.mamusique.reco.Listen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -11,7 +18,29 @@ import org.json.JSONObject
  */
 object PlayHistory {
     private const val MAX = 200
+    private const val SHOWN = 100
     private var prefs: android.content.SharedPreferences? = null
+
+    private val _version = MutableStateFlow(0)
+
+    /** Change dès qu'un titre démarre ici ou que des écoutes d'un autre appareil arrivent. */
+    val version: StateFlow<Int> = _version
+
+    fun changed() = _version.update { it + 1 }
+
+    /**
+     * « Récemment écoutés » : ce qui a démarré ici, réuni avec les écoutes du journal, qui contient
+     * aussi celles des autres appareils. Mêmes règles sur PC (player/history.rs) et sur le web.
+     */
+    suspend fun recent(): List<Track> = withContext(Dispatchers.IO) {
+        merge(load(), runCatching { EventLog.read().listens }.getOrDefault(emptyList()))
+    }
+
+    // Le journal note la fin de l'écoute : on revient à son début.
+    internal fun merge(started: List<Pair<Track, Long>>, listens: List<Listen>): List<Track> =
+        (started + listens.map { it.track to it.at - (it.played * 1000).toLong() })
+            .sortedByDescending { it.second }.map { it.first }
+            .filter { it.id.isNotEmpty() }.distinctBy { it.id }.take(SHOWN)
 
     fun init(context: Context) {
         prefs = context.applicationContext.getSharedPreferences("history", Context.MODE_PRIVATE)
@@ -54,6 +83,7 @@ object PlayHistory {
             })
         }
         prefs?.edit()?.putString("items", arr.toString())?.apply()
+        changed()
     }
 
     fun clear() { prefs?.edit()?.clear()?.apply() }

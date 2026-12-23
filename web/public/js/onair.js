@@ -55,22 +55,67 @@ export function source(t, relayed) {
   return `/stream/onair/${isRadio(t) ? 'radio' : 'episode'}?url=${encodeURIComponent(t.url)}`;
 }
 
-/* ---------- Où tu en es dans chaque épisode, sur cet appareil ---------- */
+/* ---------- Où tu en es dans chaque épisode, partagé entre tes appareils ---------- */
 
+/** Pendant la lecture, les autres appareils sont prévenus à ce rythme (et à chaque pause). */
+const SHARE_EVERY = 120_000;
+/** `sent` : dernière position connue des autres appareils. */
 let progress = settings.get('episodes', {}) || {};
+let lastShared = { id: null, at: 0 };
+let onMoved = () => {};
+/** `fn(id)` : un autre appareil a avancé dans cet épisode. */
+export const whenMoved = (fn) => { onMoved = fn; };
 export const isDone = (p) => p.duration > 0 && p.position >= p.duration - 30;
 export const progressOf = (id) => progress[id] || null;
 /** Épisodes commencés, le plus récent d'abord. */
 export const started = () => Object.values(progress).filter((p) => !isDone(p)).sort((a, b) => b.at - a.at).slice(0, 12);
 
-export function note(t, position, duration) {
-  const old = progress[t.id];
-  if (!isPodcast(t) || position < 5 || (old && Math.abs(old.position - position) < 1)) return;
-  progress[t.id] = { track: log.trackJson(t), position, duration, at: Date.now() };
-  const all = Object.values(progress);
-  if (all.length > MAX_PROGRESS) delete progress[all.reduce((a, b) => (b.at < a.at ? b : a)).track.id];
+function store() {
+  const extra = Object.values(progress).sort((a, b) => b.at - a.at).slice(MAX_PROGRESS);
+  for (const p of extra) delete progress[p.track.id];
   settings.set('episodes', progress);
 }
+
+/** `settled` : pause ou changement, à partager tout de suite. `closing` : la page se ferme. */
+export function note(t, position, duration, { settled = false, closing = false } = {}) {
+  if (!isPodcast(t) || position < 5) return;
+  const old = progress[t.id];
+  if (!old || Math.abs(old.position - position) >= 3) {
+    progress[t.id] = { track: log.trackJson(t), position, duration, at: Date.now(), sent: old?.sent };
+    store();
+  }
+  if (settled || lastShared.id !== t.id || Date.now() - lastShared.at >= SHARE_EVERY) {
+    lastShared = { id: t.id, at: Date.now() };
+    share(progress[t.id], closing);
+  }
+}
+
+const tenth = (x) => Math.round(x * 10) / 10;
+/** Envoie aux autres appareils où tu en es, s'ils ne le savent pas déjà. */
+function share(p, closing = false) {
+  if (Math.abs((p.sent ?? -5) - p.position) < 5) return;
+  p.sent = p.position;
+  settings.set('episodes', progress);
+  log.add('episode', { at: p.at, track: p.track, position: tenth(p.position), duration: tenth(p.duration || 0) }, { closing }).catch((e) => console.warn('épisode', e));
+}
+
+/** Reprend du journal ce que les autres appareils ont écouté : la position la plus récente gagne. */
+export function receive() {
+  const moved = log.episodes().filter((e) => isPodcast(e.track) && e.position >= 0 && (progress[e.track.id]?.at || 0) < e.at);
+  if (!moved.length) return;
+  for (const { track, position, duration, at } of moved) progress[track.id] = { track, position, duration: duration || 0, at, sent: position };
+  store();
+  moved.forEach((e) => onMoved(e.track.id));
+}
+
+/** Au lancement, une fois le journal lu. */
+export function init() {
+  receive();
+  // Ce qui n'est pas parti : épisodes d'avant le partage, ou page fermée brutalement.
+  Object.values(progress).forEach((p) => share(p));
+  log.onChange((type) => { if (type === 'episode') receive(); });
+}
+
 /** Là où tu l'as laissé, ou au début s'il est fini. */
 export const resumeAt = (id) => { const p = progress[id]; return p && !isDone(p) ? Math.max(0, p.position - 2) : 0; };
 export function forget() { progress = {}; settings.set('episodes', null); }
