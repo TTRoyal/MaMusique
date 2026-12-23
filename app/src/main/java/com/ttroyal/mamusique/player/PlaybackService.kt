@@ -2,6 +2,7 @@ package com.ttroyal.mamusique.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.Player
@@ -10,6 +11,8 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -42,6 +45,7 @@ import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.SbApi
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
 
 /**
  * Service de lecture : garde ExoPlayer vivant en arrière-plan et publie une MediaSession
@@ -59,17 +63,31 @@ class PlaybackService : MediaLibraryService() {
     private var mixer: DjMixer? = null
     private var smartQueue: SmartQueue? = null
 
-    /** Lecteur audio seul, avec les effets DJ dans la chaîne de sortie. */
+    /** Lecteur audio seul, avec les mix DJ montés juste avant la sortie. */
     @OptIn(UnstableApi::class)
-    private fun audioOnly(fx: DjAudioProcessor) = RenderersFactory { handler, _, audioListener, _, _ ->
-        // Vitesse appliquée par l'AudioTrack (étirement matériel) : les petits changements de tempo
-        // des transitions DJ ne vident plus la chaîne audio à chaque fois (source de saccades).
-        val sink = DefaultAudioSink.Builder(this)
-            .setAudioProcessors(arrayOf(fx))
-            .setEnableAudioTrackPlaybackParams(true)
-            .build()
+    private fun audioOnly(sink: DjSink) = RenderersFactory { handler, _, audioListener, _, _ ->
         arrayOf(MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audioListener, sink))
     }
+
+    /** Copie un titre (depuis le cache s'il y est) pour l'analyser ou le mixer. */
+    @OptIn(UnstableApi::class)
+    private fun download(from: DataSource.Factory, id: String, to: File) {
+        val ds = from.createDataSource()
+        try {
+            ds.open(DataSpec(Uri.parse(SbApi.streamUrl(id))))
+            to.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = ds.read(buf, 0, buf.size)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                }
+            }
+        } finally {
+            ds.close()
+        }
+    }
+
     private val handler = Handler(Looper.getMainLooper())
 
     /** Pendant la lecture, la position est mémorisée toutes les 10 s. */
@@ -114,14 +132,15 @@ class PlaybackService : MediaLibraryService() {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
         // Démarrage rapide : on lance la lecture dès 0,5 s de son en mémoire (2,5 s par défaut).
+        // 2 min d'avance : pendant un mix, la fin du titre et le début du suivant défilent d'un coup.
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 500, 1_500)
+            .setBufferDurationsMs(120_000, 120_000, 500, 1_500)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        val mainFx = DjAudioProcessor()
+        val sink = DjSink(DefaultAudioSink.Builder(this).build())
         val player = ExoPlayer.Builder(this)
-            .setRenderersFactory(audioOnly(mainFx))
+            .setRenderersFactory(audioOnly(sink))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setLoadControl(loadControl)
             .setAudioAttributes(
@@ -134,22 +153,7 @@ class PlaybackService : MediaLibraryService() {
             .setHandleAudioBecomingNoisy(true) // pause si on débranche le casque
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-        // Second lecteur pour les transitions (sans focus audio : il joue avec le premier).
-        val auxFx = DjAudioProcessor()
-        val auxPlayer = ExoPlayer.Builder(this)
-            .setRenderersFactory(audioOnly(auxFx))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
-            .setLoadControl(
-                // Second lecteur (titre suivant du mix) : 2,5 s en mémoire avant de démarrer, pour ne pas hoqueter.
-                DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 2_500, 2_500).build(),
-            )
-            .setAudioAttributes(
-                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
-                /* handleAudioFocus = */ false,
-            )
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build()
-        mixer = DjMixer(this, player, mainFx, auxPlayer, auxFx, BeatAnalyzer(this, dataSource))
+        mixer = DjMixer(this, player, sink, DjAnalyzer(this) { id, to -> download(dataSource, id, to) })
 
         smartQueue = SmartQueue(player, app.reco, scope).also(player::addListener)
         app.party.attach(player, mixer)
@@ -199,7 +203,7 @@ class PlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         library = AutoLibrary(this)
-        session = MediaLibrarySession.Builder(this, player, LibraryCallback())
+        session = MediaLibrarySession.Builder(this, mixer?.forSession() ?: player, LibraryCallback())
             .setSessionActivity(openApp)
             .setMediaButtonPreferences(buttons(player))
             .build()

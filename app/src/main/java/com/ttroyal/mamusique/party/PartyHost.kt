@@ -146,6 +146,8 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         this.mixer = mixer
     }
 
+    private fun leave(go: () -> Unit) = mixer?.leave(go) ?: go()
+
     fun detach() {
         // Un autre de tes appareils peut reprendre la soirée.
         if (othersOnline()) close(null) else stopHere()
@@ -287,7 +289,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         fun place(id: String) = (from until order.size).firstOrNull { p.getMediaItemAt(order[it]).mediaId == id }
         val tracks = c.optJSONArray("tracks")?.let { a -> (0 until a.length()).map { trackFrom(a.getJSONObject(it)) } }.orEmpty()
         when (action) {
-            "party_jump" -> place(id)?.let { p.seekTo(order[it], 0L); p.play() }
+            "party_jump" -> place(id)?.let { val at = order[it]; leave { p.seekTo(at, 0L); p.play() } }
             "party_remove" -> place(id)?.let { remove(it, id) }
             // `before` : le titre qui le suivra ; absent : à la fin.
             "party_move" -> {
@@ -468,7 +470,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
     /* ---------- État envoyé aux invités ---------- */
 
     private fun ExoPlayer.running() =
-        mixer?.handingOff == true || (playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING))
+        playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
 
     private fun json(t: Track) = JSONObject().put("id", t.id).put("title", t.title).put("artist", t.artist)
         .putOpt("duration", t.duration).putOpt("cover", t.thumbnail)
@@ -566,8 +568,8 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
                         p.play()
                     }
                     "pause" -> p.pause()
-                    "next" -> if (p.hasNextMediaItem()) p.seekToNextMediaItem() else throw Refused("Il n'y a pas de titre après celui-ci.")
-                    "previous" -> if (p.currentPosition > 3_000 || !p.hasPreviousMediaItem()) p.seekTo(0) else p.seekToPreviousMediaItem()
+                    "next" -> if (p.hasNextMediaItem()) leave { p.seekToNextMediaItem() } else throw Refused("Il n'y a pas de titre après celui-ci.")
+                    "previous" -> if (p.currentPosition > 3_000 || !p.hasPreviousMediaItem()) p.seekTo(0) else leave { p.seekToPreviousMediaItem() }
                     else -> throw Refused("Commande inconnue.")
                 }
             }

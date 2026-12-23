@@ -241,6 +241,8 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 animationSpec = androidx.compose.animation.core.tween(450, easing = { t -> t * t * (3f - 2f * t) }),
                 label = "cover",
             ) { (id, thumb) -> Artwork(thumb, side, seed = id) }
+            // Pendant un mix DJ, les platines prennent la place de la pochette.
+            com.ttroyal.mamusique.ui.components.DjScene(side, accent)
         }
 
         Row(verticalAlignment = Alignment.Bottom) {

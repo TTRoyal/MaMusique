@@ -388,7 +388,7 @@ private fun PlayTab(d: PlaylistDraft) {
     Note(
         when (s.transition) {
             Transition.APP -> "Suit le réglage général de MaMusique."
-            Transition.DJ -> "Cale les titres sur le même tempo pour les enchaîner."
+            Transition.DJ -> "Scratch, rembobinage, montée, écho : les titres s'enchaînent comme avec un DJ."
             Transition.FADE -> "Le titre baisse pendant que le suivant monte."
             Transition.OFF -> "Un titre finit, le suivant commence."
         },

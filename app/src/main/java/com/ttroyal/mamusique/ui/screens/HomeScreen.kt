@@ -162,7 +162,7 @@ fun HomeScreen(
                             inactiveTickColor = androidx.compose.ui.graphics.Color.Transparent,
                         ),
                     )
-                    Text("En mode DJ, arrondie à la mesure la plus proche.", color = AppColors.TextMuted, fontSize = 12.sp)
+                    Text("En mode DJ, c'est la longueur des mix où les deux titres jouent ensemble.", color = AppColors.TextMuted, fontSize = 12.sp)
                 }
             },
             confirmButton = {
@@ -212,7 +212,7 @@ fun HomeScreen(
                             )
                             DropdownMenuItem(
                                 text = { Text("Transitions : " + PlaybackSettings.LABELS[transition]) },
-                                onClick = { transition = PlaybackSettings.cycle(context) },
+                                onClick = { transition = PlaybackSettings.cycle(context); transitionSec = PlaybackSettings.durationSec(context) },
                             )
                             if (transition != PlaybackSettings.OFF) {
                                 DropdownMenuItem(
