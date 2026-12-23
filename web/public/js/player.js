@@ -293,6 +293,11 @@ const shuffled = (list) => {
   return a;
 };
 
+/** La playlist en cours a changé de nom. */
+export function renamePlaylist(id, source) {
+  if (state.playlist === id) state.source = source;
+}
+
 export function playQueue(tracks, index = 0, { source = null, shuffle, playlist = null } = {}) {
   if (!tracks.length) return;
   if (party) return shuffle ? party(shuffled(tracks), 0) : party(tracks, index);
