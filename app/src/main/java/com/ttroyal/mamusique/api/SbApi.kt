@@ -339,9 +339,11 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             .ifEmpty { r.tracks.filter { it.artist.contains(name, ignoreCase = true) } }
             .distinctBy { it.title.lowercase() }
         val albums = (r.albums.filter { a -> a.artist?.let { ArtistNames.split(it).any { n -> ArtistNames.same(n, name) } } == true } +
-            mine.filter { !it.albumId.isNullOrBlank() && !it.album.isNullOrBlank() }
-                .map { Album(it.albumId!!, it.album!!, name, it.thumbnail) })
+            // Sans id d'album, l'id du titre suffit : [album] retrouve l'album à partir de lui.
+            mine.filter { !it.album.isNullOrBlank() }
+                .map { Album(it.albumId?.takeIf { id -> id.isNotBlank() } ?: it.id, it.album!!, name, it.thumbnail) })
             .distinctBy { it.id }
+            .distinctBy { SearchExtras.fold(it.title) }
         val related = mine.flatMap { ArtistNames.split(it.artist) }
             .filter { !ArtistNames.same(it, name) }
             .distinctBy { it.lowercase() }

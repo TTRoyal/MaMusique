@@ -470,11 +470,14 @@ impl Api {
         dedup_by(&mut tracks, |t| t.id.clone());
         let mut albums: Vec<Album> = r.albums.iter().filter(|a| a.artist.as_deref().is_some_and(has_me)).cloned().collect();
         for t in &tracks {
-            if let (Some(aid), Some(title)) = (t.album_id.as_deref().filter(|s| !s.is_empty()), t.album.as_deref().filter(|s| !s.is_empty())) {
+            // Sans id d'album, l'id du titre suffit : `album` retrouve l'album à partir de lui.
+            let aid = t.album_id.as_deref().filter(|s| !s.is_empty()).unwrap_or(&t.id);
+            if let Some(title) = t.album.as_deref().filter(|s| !s.trim().is_empty()) {
                 albums.push(Album { id: aid.to_string(), title: title.to_string(), artist: Some(name.to_string()), image: t.thumbnail.clone(), ..Default::default() });
             }
         }
         dedup_by(&mut albums, |a| a.id.clone());
+        dedup_by(&mut albums, |a| search::fold(&a.title));
         let mut related: Vec<Artist> = Vec::new();
         for t in &tracks {
             for n in split_artists(&t.artist) {
