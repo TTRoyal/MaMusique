@@ -26,7 +26,7 @@ impl Transition {
         }
     }
     pub fn set(t: Transition) {
-        crate::store::settings().set("transition", match t {
+        crate::shared::set("transition", match t {
             Transition::Dj => "dj",
             Transition::Fade => "fade",
             Transition::Off => "off",
@@ -37,8 +37,14 @@ impl Transition {
         let usual = if Transition::get() == Transition::Dj { 16.0 } else { 8.0 };
         crate::store::settings().get_f64("transition_secs").unwrap_or(usual).clamp(2.0, 20.0)
     }
-    pub fn set_seconds(s: f64) {
-        crate::store::settings().set("transition_secs", s.clamp(2.0, 20.0).round());
+    /// `done` : le curseur est lâché, la durée peut partir vers les autres appareils.
+    pub fn set_seconds(s: f64, done: bool) {
+        let s = s.clamp(2.0, 20.0).round();
+        if done {
+            crate::shared::set("transition_secs", s);
+        } else {
+            crate::store::settings().set("transition_secs", s);
+        }
     }
     pub fn label(self) -> &'static str {
         match self {
