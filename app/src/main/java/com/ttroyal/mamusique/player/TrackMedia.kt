@@ -6,7 +6,10 @@ import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.SbApi
+import com.ttroyal.mamusique.auto.ArtworkProvider
+import com.ttroyal.mamusique.playlists.PlaylistCovers
 import com.ttroyal.mamusique.api.Track
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,6 +20,7 @@ private const val EXTRA_DURATION = "duration"
 private const val EXTRA_AUTO = "auto"
 private const val EXTRA_PLACED = "placed"
 private const val EXTRA_PLAYLIST = "playlist"
+private const val EXTRA_THUMB = "thumb"
 
 /** Titre ajouté par la suite automatique, pas choisi par toi. */
 internal val MediaItem.isAuto get() = mediaMetadata.extras?.getBoolean(EXTRA_AUTO) == true
@@ -43,8 +47,14 @@ internal fun Track.toMediaItem(auto: Boolean = false, playlist: String? = null):
                 .setTitle(title)
                 .setArtist(artist)
                 .setAlbumTitle(album)
-                .setArtworkUri(thumbnail?.let(Uri::parse))
+                // Notification, écran verrouillé et Android Auto : la pochette en haute résolution
+                // (via ArtworkProvider, qui retombe sur la miniature si besoin). L'URL d'origine
+                // reste dans les extras pour l'appli.
+                .setArtworkUri(thumbnail?.takeIf { it.startsWith("http") || PlaylistCovers.isOwn(it) }
+                    ?.let { ArtworkProvider.uriFor(MaMusiqueApp.instance, it) }
+                    ?: thumbnail?.let(Uri::parse))
                 .setExtras(Bundle().apply {
+                    thumbnail?.let { putString(EXTRA_THUMB, it) }
                     putString(EXTRA_ARTIST_ID, artistId)
                     putString(EXTRA_ALBUM_ID, albumId)
                     duration?.let { putDouble(EXTRA_DURATION, it) }
@@ -63,7 +73,8 @@ internal fun MediaItem.toTrack(): Track = Track(
     album = mediaMetadata.albumTitle?.toString(),
     albumId = mediaMetadata.extras?.getString(EXTRA_ALBUM_ID),
     duration = mediaMetadata.extras?.takeIf { it.containsKey(EXTRA_DURATION) }?.getDouble(EXTRA_DURATION),
-    thumbnail = mediaMetadata.artworkUri?.toString(),
+    thumbnail = mediaMetadata.extras?.getString(EXTRA_THUMB)
+        ?: mediaMetadata.artworkUri?.toString()?.let(ArtworkProvider::originalOf),
 )
 
 /**
