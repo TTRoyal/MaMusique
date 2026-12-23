@@ -1,6 +1,7 @@
 pub mod app;
 pub mod load;
 pub mod login;
+mod lyrics;
 pub mod pages;
 pub mod playlist_editor;
 pub mod devices;
