@@ -10,7 +10,7 @@ const version = String(200 + Number(process.env.GITHUB_RUN_NUMBER));
 
 const files = { 'public/version.txt': Buffer.from(version).toString('base64') };
 const add = (name) => { files[name] = fs.readFileSync(path.join(web, name)).toString('base64'); };
-['server.mjs', 'deploy.mjs'].forEach(add);
+fs.readdirSync(web).filter((name) => name.endsWith('.mjs')).forEach(add); // le serveur
 for (const e of fs.readdirSync(path.join(web, 'public'), { recursive: true, withFileTypes: true })) {
   if (e.isFile()) add(path.relative(web, path.join(e.parentPath, e.name)).split(path.sep).join('/'));
 }
