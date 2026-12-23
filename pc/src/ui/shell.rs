@@ -546,47 +546,62 @@ impl App {
         let (shuffle, repeat) = pl.with_queue(|q| (q.shuffle, q.repeat));
         let status = pl.status();
         let total = 32.0 * 4.0 + play_size + 4.0 * 16.0;
-        ui.horizontal(|ui| {
-            ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
-            ui.spacing_mut().item_spacing.x = 16.0;
-            if icon_button(ui, ph::SHUFFLE, 32.0, 18.0, None, if shuffle { accent } else { TEXT }, false).on_hover_text("Aléatoire").clicked() {
-                pl.toggle_shuffle();
-            }
-            if icon_button(ui, ph::SKIP_BACK, 32.0, 20.0, None, TEXT, true).clicked() {
-                pl.previous();
-            }
-            let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(play_size), Sense::click());
-            let bg = if resp.hovered() { mix(accent, Color32::WHITE, 0.12) } else { accent };
-            ui.painter().rect_filled(rect, CornerRadius::same((play_size * 0.32) as u8), bg);
-            if status == Status::Loading {
-                egui::Spinner::new().size(play_size * 0.45).color(ON_ACCENT).paint_at(ui, Rect::from_center_size(rect.center(), Vec2s::sq(play_size * 0.45)));
-            } else {
-                let icon = if pl.is_playing() { egui_phosphor::fill::PAUSE } else { egui_phosphor::fill::PLAY };
-                icon_char(ui, rect.center(), icon, play_size * 0.45, ON_ACCENT, true);
-            }
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        // Boutons placés à la main sur l'axe du bouton lecture : dans un ui.horizontal, les
+        // premiers boutons étaient centrés sur une ligne encore basse, donc plus hauts que les autres.
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), play_size), Sense::hover());
+        let cy = row.center().y;
+        let mut x = row.center().x - total / 2.0;
+        let mut slot = |w: f32| {
+            let r = Rect::from_center_size(pos2(x + w / 2.0, cy), Vec2s::sq(w));
+            x += w + 16.0;
+            r
+        };
+        let small = |ui: &mut Ui, r: Rect, icon: &str, size: f32, color: Color32, fill: bool| {
+            ui.scope_builder(UiBuilder::new().max_rect(r), |ui| icon_button(ui, icon, 32.0, size, None, color, fill)).inner
+        };
+        let r = slot(32.0);
+        if small(ui, r, ph::SHUFFLE, 18.0, if shuffle { accent } else { TEXT }, false).on_hover_text("Aléatoire").clicked() {
+            pl.toggle_shuffle();
+        }
+        let r = slot(32.0);
+        if small(ui, r, ph::SKIP_BACK, 20.0, TEXT, true).clicked() {
+            pl.previous();
+        }
+        let rect = slot(play_size);
+        let resp = ui.interact(rect, ui.id().with("play_btn"), Sense::click());
+        let bg = if resp.hovered() { mix(accent, Color32::WHITE, 0.12) } else { accent };
+        ui.painter().rect_filled(rect, CornerRadius::same((play_size * 0.32) as u8), bg);
+        if status == Status::Loading {
+            egui::Spinner::new().size(play_size * 0.45).color(ON_ACCENT).paint_at(ui, Rect::from_center_size(rect.center(), Vec2s::sq(play_size * 0.45)));
+        } else {
+            let icon = if pl.is_playing() { egui_phosphor::fill::PAUSE } else { egui_phosphor::fill::PLAY };
+            icon_char(ui, rect.center(), icon, play_size * 0.45, ON_ACCENT, true);
+        }
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            pl.toggle();
+        }
+        let r = slot(32.0);
+        if small(ui, r, ph::SKIP_FORWARD, 20.0, TEXT, true).clicked() {
+            pl.next();
+        }
+        let (ri, rc) = match repeat {
+            Repeat::Off => (ph::REPEAT, TEXT),
+            Repeat::All => (ph::REPEAT, accent),
+            Repeat::One => (ph::REPEAT_ONCE, accent),
+        };
+        let r = slot(32.0);
+        if small(ui, r, ri, 18.0, rc, false).on_hover_text("Répéter").clicked() {
+            pl.cycle_repeat();
+        }
+        // Erreur de lecture : icône rouge (message complet au survol), la barre ne bouge pas.
+        if let Status::Error(e) = &status {
+            let r = slot(32.0);
+            let resp = ui.interact(r, ui.id().with("play_err"), Sense::click());
+            icon_char(ui, r.center(), ph::WARNING_CIRCLE, 20.0, DANGER, false);
+            if resp.on_hover_text(e.as_str()).clicked() {
                 pl.toggle();
             }
-            if icon_button(ui, ph::SKIP_FORWARD, 32.0, 20.0, None, TEXT, true).clicked() {
-                pl.next();
-            }
-            let (ri, rc) = match repeat {
-                Repeat::Off => (ph::REPEAT, TEXT),
-                Repeat::All => (ph::REPEAT, accent),
-                Repeat::One => (ph::REPEAT_ONCE, accent),
-            };
-            if icon_button(ui, ri, 32.0, 18.0, None, rc, false).on_hover_text("Répéter").clicked() {
-                pl.cycle_repeat();
-            }
-            // Erreur de lecture : icône rouge (message complet au survol), la barre ne bouge pas.
-            if let Status::Error(e) = &status {
-                let (r, resp) = ui.allocate_exact_size(Vec2s::sq(32.0), Sense::click());
-                icon_char(ui, r.center(), ph::WARNING_CIRCLE, 20.0, DANGER, false);
-                if resp.on_hover_text(e.as_str()).clicked() {
-                    pl.toggle();
-                }
-            }
-        });
+        }
     }
 
     pub fn progress_row(&mut self, ui: &mut Ui) {
