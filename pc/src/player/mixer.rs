@@ -80,8 +80,8 @@ pub(super) struct MixState {
     phase: Phase,
     /// Change à chaque abandon : un mix fabriqué pour rien est jeté.
     generation: u64,
-    /// Titre dont on a déjà demandé le préchargement du suivant.
-    prefetched_for: String,
+    /// Dernier préchargement demandé : titre suivant, et quand.
+    prefetched: Option<(String, std::time::Instant)>,
     /// Titre dont le mix n'a pas pu être fait.
     failed_for: String,
 }
@@ -105,7 +105,7 @@ impl MixView {
 
 impl Player {
     /// Titre suivant (et sa position dans `order`), si l'enchaînement est automatique.
-    fn upcoming(&self) -> Option<(usize, Track)> {
+    pub(super) fn upcoming(&self) -> Option<(usize, Track)> {
         let q = self.queue.lock().unwrap();
         if q.repeat == Repeat::One || q.order.is_empty() {
             return None;
@@ -213,16 +213,18 @@ impl Player {
         self.beats.request_pcm(&cur.id, source.clone());
         let Some(file) = self.cache.cached(&next.id) else {
             let mut m = self.mix.lock().unwrap();
-            if duration - pos < 90.0 && m.prefetched_for != cur.id {
-                m.prefetched_for = cur.id.clone();
+            // Redemandé de temps en temps : un téléchargement raté ne prive pas de transition.
+            let asked = m.prefetched.as_ref().is_some_and(|(id, at)| *id == next.id && at.elapsed().as_secs() < 20);
+            if duration - pos < 120.0 && !asked {
+                m.prefetched = Some((next.id.clone(), std::time::Instant::now()));
                 drop(m);
                 self.prefetch_next();
             }
             return;
         };
         self.beats.request_file(&next.id, file.clone());
-        // Aucun mix ne commence plus d'une minute et demie avant la fin.
-        if duration - pos > 90.0 {
+        // Aucun mix ne commence plus de deux minutes avant la fin.
+        if duration - pos > 120.0 {
             return;
         }
         let (Some(a), Some(b)) = (self.beats.get(&cur.id), self.beats.get(&next.id)) else { return };

@@ -104,21 +104,28 @@ private class Two { var x = 0.0; var y = 0.0 }
  */
 fun planMix(a: Analysis, b: Analysis, dj: Boolean, secs: Double, turn: Int, after: Double): DjPlan? {
     fun fits(p: DjPlan) = p.start > max(a.start + 5.0, after) && p.bIn + p.total - p.bAt < b.duration - 3.0
-    if (dj) planDj(a, b, secs, turn, after)?.takeIf(::fits)?.let { return it }
+    // Jamais de simple fondu en mode DJ : au pire, le titre part en écho.
+    if (dj) return planDj(a, b, secs, turn, after)?.takeIf(::fits) ?: echoOut(a, b, after)?.takeIf(::fits)
     val s = min(secs, a.end / 3.0)
     return DjPlan(Gesture.Fade, a.end - s - 0.1, 0.5, s / 2.0, s, 0.0, b.start, 1.0, 1.0).takeIf(::fits)
+}
+
+/** Volume du titre suivant ramené vers celui du titre en cours. */
+private fun matchGain(a: Analysis, b: Analysis) = 10.0.pow((a.level - b.level).coerceIn(-4.0, 4.0) / 20.0)
+
+/** Sans rythme à suivre : le titre part en écho et le suivant tombe dessus. */
+private fun echoOut(a: Analysis, b: Analysis, after: Double): DjPlan? {
+    val drop = 4.0
+    val start = max(a.loud - drop - 0.2, after + 0.05)
+    if (start + drop > a.end) return null
+    return DjPlan(Gesture.Echo, start, 0.5, drop, drop, drop - AHEAD_S, slamEntry(b), 1.0, matchGain(a, b))
 }
 
 private fun planDj(a: Analysis, b: Analysis, secs: Double, turn: Int, after: Double): DjPlan? {
     val ta = a.tail
     val hb = b.head
-    val gain = 10.0.pow((a.level - b.level).coerceIn(-4.0, 4.0) / 20.0)
-    if (!ta.steady) {
-        // Pas de rythme à suivre : si le suivant en a un, il tombe sur un écho.
-        if (!hb.steady) return null
-        val drop = 4.0
-        return DjPlan(Gesture.Echo, a.end - drop - 0.2, 0.5, drop, drop, drop - AHEAD_S, slamEntry(b), 1.0, gain)
-    }
+    val gain = matchGain(a, b)
+    if (!ta.steady) return null
     val beat = ta.beat
     val exit = outPoint(a)
     // Même tempo, au double ou à la moitié près.
@@ -147,15 +154,13 @@ private fun planDj(a: Analysis, b: Analysis, secs: Double, turn: Int, after: Dou
     return DjPlan(gesture, out - drop, beat, drop, drop, drop - AHEAD_S, slamEntry(b), 1.0, gain)
 }
 
-/** Où quitter le titre : fin de la dernière mesure encore pleine d'énergie, calée sur une phrase. */
+/** Où quitter le titre : à la fin d'une phrase, avant que le volume commence à baisser. */
 private fun outPoint(a: Analysis): Double {
     val z = a.tail
-    val k = z.full.indexOfLast { it >= a.level - 4.0 }
-    val strong = if (k < 0) a.end else z.bars0 + (k + 1) * z.bar
-    // Une fin calme peut durer : on ne coupe pas plus de 25 s de musique.
-    val t = min(max(strong, a.end - 25.0), a.end)
+    // La fin du plein volume est connue à une seconde près.
+    val t = min(a.loud + 1.2, a.end + 0.3 * z.beat)
     val phrase = 4.0 * z.bar
-    return z.phrase0 + floor((t + 0.3 * z.beat - z.phrase0) / phrase) * phrase
+    return z.phrase0 + floor((t - z.phrase0) / phrase) * phrase
 }
 
 /** Premier début de phrase où les basses sont là (le « drop », le couplet…). */
@@ -325,7 +330,7 @@ private fun knobs(p: DjPlan, b: Double, a: Knobs, n: Knobs) {
         }
         Gesture.Blend -> {
             // Un peu de marge pendant que les deux titres s'additionnent.
-            val room = 1.0 - 0.14 * smoothstep(0.0, drop / 2.0, b) * (1.0 - smoothstep(over - 2.0, over + 8.0, b))
+            val room = 1.0 - 0.08 * smoothstep(0.0, drop / 2.0, b) * (1.0 - smoothstep(over - 2.0, over + 8.0, b))
             // Le suivant s'ouvre peu à peu, sans basses.
             n.gain = room * smoothstep(0.0, drop / 2.0, b)
             n.kill = if (b < drop - AHEAD_S / p.beat) 1.0 else 0.0

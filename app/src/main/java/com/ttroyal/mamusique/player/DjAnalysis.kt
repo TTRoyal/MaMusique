@@ -1,5 +1,6 @@
 package com.ttroyal.mamusique.player
 
+import kotlin.math.ceil
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -11,6 +12,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /*
@@ -58,6 +60,8 @@ class Analysis(
     /** Où le titre est vraiment audible : après le silence du début, avant le fondu de fin. */
     val start: Double,
     val end: Double,
+    /** Fin du plein volume : juste avant que le titre commence à baisser. */
+    val loud: Double,
     /** Niveau de référence (médiane), en dBFS. */
     val level: Double,
     val head: Zone,
@@ -66,7 +70,7 @@ class Analysis(
     fun encode(): String {
         fun z(z: Zone) = listOf(z.bpm, z.phrase0, z.conf, z.key, z.bars0).joinToString(" ") +
             "/" + z.full.joinToString(" ") + "/" + z.low.joinToString(" ")
-        return listOf(duration, start, end, level).joinToString(" ") + "|" + z(head) + "|" + z(tail)
+        return listOf(duration, start, end, loud, level).joinToString(" ") + "|" + z(head) + "|" + z(tail)
     }
 
     companion object {
@@ -79,7 +83,7 @@ class Analysis(
             }
             val (g, head, tail) = s.split('|')
             val v = g.split(' ').map { it.toDouble() }
-            Analysis(v[0], v[1], v[2], v[3], zone(head), zone(tail))
+            Analysis(v[0], v[1], v[2], v[3], v[4], zone(head), zone(tail))
         }.getOrNull()
     }
 }
@@ -115,6 +119,29 @@ class DjListener {
 
     private fun db(power: Double) = 10.0 * log10(max(power, 1e-12))
 
+    /**
+     * Fin du plein volume. On part de la dernière seconde forte et on remonte le temps tant que
+     * c'était plus fort juste avant : on arrive ainsi en haut de la baisse, avant le fondu du titre.
+     */
+    private fun loudEnd(end: Double, level: Double): Double {
+        val n = min(ceil(end).toInt(), seconds.size)
+        // Niveau moyen sur 3 s : un coup de batterie manquant ne compte pas.
+        val l = DoubleArray(n) { k ->
+            val from = max(k - 2, 0)
+            10.0 * log10((from..k).sumOf { 10.0.pow(seconds[it] / 10.0) } / (k - from + 1))
+        }
+        // Une fin calme peut durer : on ne coupe pas plus de 25 s de musique, 45 s avec la baisse.
+        val strong = l.indexOfLast { it >= level - 4.0 }
+        var k = max(if (strong < 0) n - 1 else strong, n - 26)
+        val floor = max(n - 46, 0)
+        while (true) {
+            var best = k
+            for (j in max(k - 4, floor) until k) if (l[j] >= l[k] + 0.5 && l[j] > l[best]) best = j
+            if (best == k) return min(k + 1.0, end)
+            k = best
+        }
+    }
+
     fun finish(): Analysis? {
         if (frames % DJ_RATE != 0) seconds.add(db(second / (frames % DJ_RATE)))
         if (frames % 2400 != 0) slices.add(db(slice / (frames % 2400)))
@@ -143,7 +170,7 @@ class DjListener {
             val piece = ShortArray(j - lo) { tail[(lo + it) % tail.size] }
             return zone(piece, 0, piece.size, lo / SR)
         }
-        return Analysis(total, from, end, level, part(from, min(from + ZONE_S, end)), part(max(end - ZONE_S, from), end))
+        return Analysis(total, from, end, loudEnd(end, level), level, part(from, min(from + ZONE_S, end)), part(max(end - ZONE_S, from), end))
     }
 }
 

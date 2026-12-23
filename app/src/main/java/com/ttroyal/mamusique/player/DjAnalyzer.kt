@@ -30,7 +30,7 @@ class DjAnalyzer(private val context: Context, private val fetch: (id: String, t
     /** Analyses ratées (réseau…) : on réessaie une minute plus tard. */
     private val retryAt = ConcurrentHashMap<String, Long>()
     // Changer ce nom quand l'analyse change : les titres sont réanalysés.
-    private val prefs = context.getSharedPreferences("dj-1", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("dj-2", Context.MODE_PRIVATE)
 
     init {
         context.deleteSharedPreferences("beats") // l'ancienne analyse
@@ -64,12 +64,12 @@ class DjAnalyzer(private val context: Context, private val fetch: (id: String, t
     }
 
     /** Fabrique le mix prévu ; null si un des titres ne se lit pas. */
-    suspend fun make(plan: DjPlan, from: String, to: String): DjJob? = withContext(Dispatchers.Default) {
+    suspend fun make(plan: DjPlan, from: String, to: String, fromLength: Double): DjJob? = withContext(Dispatchers.Default) {
         mutex.withLock {
             val a = withFile(from) { piece(it, plan.start - 1.5, plan.start + plan.over + 2 * plan.beat) } ?: return@withLock null
             val b = withFile(to) { piece(it, 0.0, mixReach(plan)) } ?: return@withLock null
             val mix = renderMix(plan, a, b)
-            DjJob(plan, from, to, mix, a.around(plan.start), b.around(mix.bEnd))
+            DjJob(plan, from, to, mix, a.around(plan.start), b.around(mix.bEnd), fromLength)
         }
     }
 

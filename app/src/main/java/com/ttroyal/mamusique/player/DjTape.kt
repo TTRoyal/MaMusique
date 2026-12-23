@@ -18,6 +18,8 @@ class DjJob(
     /** Le titre en cours juste avant le mix, et le suivant juste avant la fin du mix : ils servent de repère. */
     val before: Pcm,
     val after: Pcm,
+    /** Durée du titre en cours (s). */
+    val fromLength: Double,
 )
 
 /**
@@ -138,6 +140,10 @@ class DjTape(
         probe = null
         playing = p
         last = p
+        // Le lecteur n'ouvre le titre suivant qu'à l'approche de la fin de celui-ci. Si le mix le
+        // coupe bien avant, sa position glisse donc jusqu'au bout pendant que le mix joue.
+        val left = job.fromLength * 1e6 - EDGE - (pts + us(cut) - offsetUs)
+        marks.add(Mark(p.from, pts + us(cut), max(left / (p.drop - p.from), 1.0)))
         return fly(buf, piece, pts + shift, thenMix = true)
     }
 
@@ -279,6 +285,8 @@ class DjTape(
     companion object {
         /** Trames envoyées d'un coup : 50 ms. */
         private const val CHUNK = 2400
+        /** La position s'arrête juste avant la fin du titre sortant (µs). */
+        private const val EDGE = 50_000.0
         /** On écoute 3072 trames, 0,3 s avant l'endroit voulu. */
         const val LEAD = 14_400L
         const val PROBE = 3072

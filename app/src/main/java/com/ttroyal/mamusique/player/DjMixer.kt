@@ -83,6 +83,8 @@ class DjMixer(
     /** Essais ratés pour ce titre : on n'insiste pas. */
     private var triedFor: String? = null
     private var tries = 0
+    /** Lu aussi par l'animation, depuis n'importe quel fil. */
+    @Volatile private var playing = main.isPlaying
 
     /** Temps qu'il faut pour fabriquer un mix sur ce téléphone, au pire (s). */
     private var needed = 8.0
@@ -99,7 +101,13 @@ class DjMixer(
     }
 
     private val listener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playing = isPlaying
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Revenir sur un titre lui redonne toutes ses chances d'être mixé.
+            tries = 0
             requestAnalysis()
             val job = armed
             if (job != null && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem?.mediaId == job.toId) {
@@ -162,19 +170,19 @@ class DjMixer(
         analyzer.request(from)
         analyzer.request(to)
         val pos = main.currentPosition / 1000.0
-        // Aucun mix ne commence plus d'une minute et demie avant la fin.
-        if (duration / 1000.0 - pos > 90.0) return
+        // Aucun mix ne commence plus de deux minutes avant la fin.
+        if (duration / 1000.0 - pos > 120.0) return
         if (triedFor != from) { triedFor = from; tries = 0 }
         if (tries >= 3) return
         val a = analyzer.get(from) ?: return
         val b = analyzer.get(to) ?: return
         val plan = planMix(a, b, mode == PlaybackSettings.DJ, seconds.toDouble(), PlaybackSettings.djTurn(context), pos + needed) ?: return
-        if (plan.start - pos > needed + 17.0) return
+        if (plan.start - pos > needed + 30.0) return
         tries++
         making = scope.launch {
             val t = SystemClock.elapsedRealtime()
             val job = try {
-                analyzer.make(plan, from, to)
+                analyzer.make(plan, from, to, a.duration)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) { // mémoire pleine comprise : la lecture continue sans mix
@@ -210,7 +218,7 @@ class DjMixer(
         }
         val from = track(clock.job.fromId) ?: return
         val to = track(clock.job.toId) ?: return
-        val view = MixView(plan, from, to) { sink.clock?.takeIf { it.job.plan === plan }?.now(main.isPlaying) }
+        val view = MixView(plan, from, to) { sink.clock?.takeIf { it.job.plan === plan }?.now(playing) }
         if (view.at() < view.end) DjStage.current.value = view
     }
 

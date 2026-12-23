@@ -51,6 +51,8 @@ pub struct Analysis {
     /// Où le titre est vraiment audible : après le silence du début, avant le fondu de fin.
     pub start: f64,
     pub end: f64,
+    /// Fin du plein volume : juste avant que le titre commence à baisser.
+    pub loud: f64,
     /// Niveau de référence (médiane), en dBFS.
     pub level: f64,
     pub head: Zone,
@@ -60,11 +62,13 @@ pub struct Analysis {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Saved {
     tracks: HashMap<String, Analysis>,
+    /// Oubliés à la fermeture : un fichier illisible une fois peut être bon la suivante.
+    #[serde(skip)]
     failed: HashSet<String>,
 }
 
 /// Changer ce nom quand l'analyse change : les titres sont réanalysés.
-const FILE: &str = "dj-1.json";
+const FILE: &str = "dj-2.json";
 
 pub struct Beats {
     saved: Mutex<Saved>,
@@ -127,7 +131,7 @@ impl Beats {
 /// PCM 48 kHz stéréo entier → analyse complète.
 pub fn analyze(pcm: &[i16]) -> Option<Analysis> {
     let duration = (pcm.len() / 2) as f64 / SR;
-    let (start, end, level) = levels(pcm)?;
+    let (start, end, loud, level) = levels(pcm)?;
     let part = |from: f64, to: f64| {
         let i = ((from.max(0.0) * SR) as usize).min(pcm.len() / 2);
         let j = ((to.max(0.0) * SR) as usize).min(pcm.len() / 2);
@@ -135,14 +139,14 @@ pub fn analyze(pcm: &[i16]) -> Option<Analysis> {
     };
     let head = part(start, (start + ZONE_S).min(end));
     let tail = part((end - ZONE_S).max(start), end);
-    Some(Analysis { duration, start, end, level, head, tail })
+    Some(Analysis { duration, start, end, loud, level, head, tail })
 }
 
-/// Début audible, fin audible (s) et niveau de référence (dBFS).
+/// Début audible, fin audible, fin du plein volume (s) et niveau de référence (dBFS).
 /// Puissance par fenêtres de 1 s ; sous −60 dBFS : silence, ignoré ; référence = médiane des autres.
 /// Fin audible = fin de la dernière fenêtre à au moins référence − 10 dB. Début audible = première
 /// fenêtre de 50 ms à moins de 30 dB de la référence.
-pub fn levels(pcm: &[i16]) -> Option<(f64, f64, f64)> {
+pub fn levels(pcm: &[i16]) -> Option<(f64, f64, f64, f64)> {
     let total = (pcm.len() / 2) as f64 / SR;
     if total < 10.0 {
         return None;
@@ -171,7 +175,35 @@ pub fn levels(pcm: &[i16]) -> Option<(f64, f64, f64)> {
         end = total;
     }
     let start = pcm.chunks(2400 * 2).position(|c| power_db(c) >= level - 30.0).unwrap_or(0) as f64 * 0.05;
-    Some((if start > 30.0 { 0.0 } else { start }, end, level))
+    Some((if start > 30.0 { 0.0 } else { start }, end, loud_end(&secs, end, level), level))
+}
+
+/// Fin du plein volume. On part de la dernière seconde forte et on remonte le temps tant que
+/// c'était plus fort juste avant : on arrive ainsi en haut de la baisse, avant le fondu du titre.
+fn loud_end(secs: &[f64], end: f64, level: f64) -> f64 {
+    let n = (end.ceil() as usize).min(secs.len());
+    // Niveau moyen sur 3 s : un coup de batterie manquant ne compte pas.
+    let l: Vec<f64> = (0..n)
+        .map(|k| {
+            let w = &secs[k.saturating_sub(2)..=k];
+            10.0 * (w.iter().map(|d| 10f64.powf(d / 10.0)).sum::<f64>() / w.len() as f64).log10()
+        })
+        .collect();
+    // Une fin calme peut durer : on ne coupe pas plus de 25 s de musique, 45 s avec la baisse.
+    let mut k = l.iter().rposition(|d| *d >= level - 4.0).unwrap_or(n - 1).max(n.saturating_sub(26));
+    let floor = n.saturating_sub(46);
+    loop {
+        let mut best = k;
+        for j in k.saturating_sub(4).max(floor)..k {
+            if l[j] >= l[k] + 0.5 && l[j] > l[best] {
+                best = j;
+            }
+        }
+        if best == k {
+            return ((k + 1) as f64).min(end);
+        }
+        k = best;
+    }
 }
 
 fn zone(pcm: &[i16], at: f64) -> Zone {
@@ -527,7 +559,7 @@ mod tests {
             pcm.push(v);
             pcm.push(v);
         }
-        let (start, end, _) = levels(&pcm).unwrap();
+        let (start, end, _, _) = levels(&pcm).unwrap();
         assert!((start - 2.0).abs() < 0.1, "début {start}");
         assert!(end > 55.0 && end < 59.5, "fin {end}");
     }

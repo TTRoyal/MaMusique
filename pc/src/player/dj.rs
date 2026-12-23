@@ -96,9 +96,8 @@ pub struct Mix {
 pub fn plan(a: &Analysis, b: &Analysis, dj: bool, secs: f64, turn: u32, after: f64) -> Option<Plan> {
     let fits = |p: &Plan| p.start > (a.start + 5.0).max(after) && p.b_in + p.total() - p.b_at < b.duration - 3.0;
     if dj {
-        if let Some(p) = plan_dj(a, b, secs, turn, after).filter(|p| fits(p)) {
-            return Some(p);
-        }
+        // Jamais de simple fondu en mode DJ : au pire, le titre part en écho.
+        return plan_dj(a, b, secs, turn, after).filter(|p| fits(p)).or_else(|| echo_out(a, b, after).filter(|p| fits(p)));
     }
     let secs = secs.min(a.end / 3.0);
     let p = Plan {
@@ -115,16 +114,24 @@ pub fn plan(a: &Analysis, b: &Analysis, dj: bool, secs: f64, turn: u32, after: f
     Some(p).filter(|p| fits(p))
 }
 
+/// Volume du titre suivant ramené vers celui du titre en cours.
+fn match_gain(a: &Analysis, b: &Analysis) -> f64 {
+    10f64.powf((a.level - b.level).clamp(-4.0, 4.0) / 20.0)
+}
+
+/// Sans rythme à suivre : le titre part en écho et le suivant tombe dessus.
+fn echo_out(a: &Analysis, b: &Analysis, after: f64) -> Option<Plan> {
+    let drop = 4.0;
+    let start = (a.loud - drop - 0.2).max(after + 0.05);
+    let p = Plan { gesture: Gesture::Echo, start, beat: 0.5, drop, over: drop, b_at: drop - AHEAD_S, b_in: slam_entry(b), rate: 1.0, gain: match_gain(a, b) };
+    Some(p).filter(|p| p.start + drop <= a.end)
+}
+
 fn plan_dj(a: &Analysis, b: &Analysis, secs: f64, turn: u32, after: f64) -> Option<Plan> {
     let (ta, hb) = (&a.tail, &b.head);
-    let gain = 10f64.powf((a.level - b.level).clamp(-4.0, 4.0) / 20.0);
+    let gain = match_gain(a, b);
     if !ta.steady() {
-        // Pas de rythme à suivre : si le suivant en a un, il tombe sur un écho.
-        if !hb.steady() {
-            return None;
-        }
-        let drop = 4.0;
-        return Some(Plan { gesture: Gesture::Echo, start: a.end - drop - 0.2, beat: 0.5, drop, over: drop, b_at: drop - AHEAD_S, b_in: slam_entry(b), rate: 1.0, gain });
+        return None;
     }
     let beat = ta.beat();
     let out = out_point(a);
@@ -165,14 +172,13 @@ fn plan_dj(a: &Analysis, b: &Analysis, secs: f64, turn: u32, after: f64) -> Opti
     Some(Plan { gesture, start: out - drop, beat, drop, over: drop, b_at: drop - AHEAD_S, b_in: slam_entry(b), rate: 1.0, gain })
 }
 
-/// Où quitter le titre : fin de la dernière mesure encore pleine d'énergie, calée sur une phrase.
+/// Où quitter le titre : à la fin d'une phrase, avant que le volume commence à baisser.
 fn out_point(a: &Analysis) -> f64 {
     let z = &a.tail;
-    let strong = z.full.iter().rposition(|d| *d as f64 >= a.level - 4.0).map(|k| z.bars0 + (k + 1) as f64 * z.bar());
-    // Une fin calme peut durer : on ne coupe pas plus de 25 s de musique.
-    let t = strong.unwrap_or(a.end).max(a.end - 25.0).min(a.end);
+    // La fin du plein volume est connue à une seconde près.
+    let t = (a.loud + 1.2).min(a.end + 0.3 * z.beat());
     let phrase = 4.0 * z.bar();
-    z.phrase0 + ((t + 0.3 * z.beat() - z.phrase0) / phrase).floor() * phrase
+    z.phrase0 + ((t - z.phrase0) / phrase).floor() * phrase
 }
 
 /// Premier début de phrase où les basses sont là (le « drop », le couplet…).
@@ -350,7 +356,7 @@ fn knobs(p: &Plan, b: f64) -> (Knobs, Knobs) {
     match p.gesture {
         Gesture::Blend => {
             // Un peu de marge pendant que les deux titres s'additionnent.
-            let room = 1.0 - 0.14 * smooth(0.0, drop / 2.0, b) * (1.0 - smooth(over - 2.0, over + 8.0, b));
+            let room = 1.0 - 0.08 * smooth(0.0, drop / 2.0, b) * (1.0 - smooth(over - 2.0, over + 8.0, b));
             // Le suivant s'ouvre peu à peu, sans basses.
             n.gain = room * smooth(0.0, drop / 2.0, b);
             n.kill = if b < drop - AHEAD_S / p.beat { 1.0 } else { 0.0 };
@@ -701,6 +707,37 @@ pub mod tests {
                 println!("{x}/{y} temps {n} : écart {off:.1} ms");
                 assert!(off.abs() < 12.0, "temps {n} décalé de {off:.1} ms");
             }
+        }
+    }
+
+    /// Titre qui finit en baissant : le suivant doit être tombé avant la baisse.
+    #[test]
+    fn mixes_leave_before_a_fade_out() {
+        let b = song(119.0, 7, false, 0.1, 40);
+        let ab = analyze(&b).unwrap();
+        for (secs, slope) in [(8.0, 1.0), (16.0, 1.0), (30.0, 1.0), (16.0, 2.0)] {
+            let mut a = song(124.0, 0, false, 0.3, 60);
+            // Sans la fin calme : seule la baisse compte.
+            a.truncate(((0.3 + 64.0 * 4.0 * 60.0 / 124.0) * SR) as usize * 2);
+            let n = a.len() / 2;
+            let from = n - (secs * SR) as usize;
+            for i in from..n {
+                let g = (1.0 - (i - from) as f64 / (n - from) as f64).powf(slope);
+                a[i * 2] = (a[i * 2] as f64 * g) as i16;
+                a[i * 2 + 1] = a[i * 2];
+            }
+            let (aa, fade) = (analyze(&a).unwrap(), from as f64 / SR);
+            println!("baisse de {secs} s à {fade:.1} : plein volume jusqu'à {:.1}, fin {:.1}", aa.loud, aa.end);
+            assert!(aa.loud > fade - 6.0 && aa.loud < fade + 0.12 * secs + 2.0);
+            for turn in 0..8 {
+                let p = plan(&aa, &ab, true, 16.0, turn, 0.0).unwrap();
+                let out = p.start + p.drop;
+                assert!(p.gesture != Gesture::Fade && out < fade + 0.12 * secs + 2.5 && out > fade - 15.0, "{secs} s : {p:?}, baisse à {fade}");
+            }
+            // Titres sans rythme : un écho, avant la baisse lui aussi.
+            let calm = |x: &Analysis| Analysis { head: Zone::default(), tail: Zone::default(), ..x.clone() };
+            let p = plan(&calm(&aa), &calm(&ab), true, 16.0, 0, 0.0).unwrap();
+            assert!(p.gesture == Gesture::Echo && p.start + p.drop <= aa.loud, "{p:?}");
         }
     }
 
