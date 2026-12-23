@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Podcasts
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +58,8 @@ import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.api.Playlist
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.onair.Show
+import com.ttroyal.mamusique.onair.isOnAir
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.theme.AppColors
 import kotlinx.coroutines.launch
@@ -117,7 +120,7 @@ fun TrackActionsHost(
             }
             Spacer(Modifier.padding(top = 8.dp))
             if (!picking) {
-                SheetItem(Icons.AutoMirrored.Filled.PlaylistAdd, "Ajouter à une playlist") { picking = true }
+                if (!track.isOnAir) SheetItem(Icons.AutoMirrored.Filled.PlaylistAdd, "Ajouter à une playlist") { picking = true }
                 SheetItem(Icons.AutoMirrored.Filled.QueueMusic, "Lire ensuite") {
                     player.playNext(track); close(); toast("Ajouté à la file d’attente")
                 }
@@ -131,10 +134,12 @@ fun TrackActionsHost(
                         }
                     }
                 }
-                track.albumId?.let { id -> SheetItem(Icons.Filled.Album, "Voir l’album") { close(); onAlbum(id) } }
+                val openShow = LocalOpenShow.current
+                Show.of(track)?.let { show -> SheetItem(Icons.Filled.Podcasts, "Voir le podcast") { close(); openShow?.invoke(show) } }
+                track.albumId?.takeIf { !track.isOnAir }?.let { id -> SheetItem(Icons.Filled.Album, "Voir l’album") { close(); onAlbum(id) } }
                 val openArtist = LocalOpenArtist.current
                 if (track.artistId != null) SheetItem(Icons.Filled.Person, "Voir l’artiste") { close(); onArtist(track.artistId) }
-                else if (track.artist.isNotBlank() && openArtist != null) SheetItem(Icons.Filled.Person, "Voir l’artiste") { close(); openArtist(null, track.artist, track.id) }
+                else if (!track.isOnAir && track.artist.isNotBlank() && openArtist != null) SheetItem(Icons.Filled.Person, "Voir l’artiste") { close(); openArtist(null, track.artist, track.id) }
             } else {
                 val load = rememberLoad("myPlaylists") { api.myPlaylists() }
                 SheetItem(Icons.Filled.Add, "Nouvelle playlist") { creating = true }

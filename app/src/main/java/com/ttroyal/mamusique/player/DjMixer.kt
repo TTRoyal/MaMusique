@@ -11,6 +11,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
+import com.ttroyal.mamusique.onair.isOnAirId
 import com.ttroyal.mamusique.playlists.PlaylistStyles
 import com.ttroyal.mamusique.playlists.Transition
 import kotlin.math.PI
@@ -142,8 +143,7 @@ class DjMixer(
 
     private fun requestAnalysis() {
         if (transition().first == PlaybackSettings.OFF) return
-        mediaId(main.currentMediaItemIndex)?.let(analyzer::request)
-        mediaId(main.nextMediaItemIndex)?.let(analyzer::request)
+        for (i in listOf(main.currentMediaItemIndex, main.nextMediaItemIndex)) mediaId(i)?.takeIf { !isOnAirId(it) }?.let(analyzer::request)
     }
 
     private fun step() {
@@ -164,6 +164,8 @@ class DjMixer(
         val duration = main.duration
         val next = main.nextMediaItemIndex
         if (duration == C.TIME_UNSET || next == C.INDEX_UNSET || duration < 30_000) return
+        // Pas de fondu avec une radio ou un podcast.
+        if (isOnAirId(mediaId(main.currentMediaItemIndex)) || isOnAirId(mediaId(next))) return
         val pos = main.currentPosition
         // Fondu de sortie ou silence final rogné : la transition se termine là où la musique
         // devient presque muette (analyse sur le téléphone), pas à la toute fin du fichier.

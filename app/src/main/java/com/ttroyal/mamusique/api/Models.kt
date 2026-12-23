@@ -10,6 +10,8 @@ data class Track(
     /** Durée en secondes. */
     val duration: Double? = null,
     val thumbnail: String? = null,
+    /** Adresse du son d'une radio ou d'un épisode de podcast (voir onair/OnAir.kt). */
+    val url: String? = null,
 )
 
 data class Artist(val id: String, val name: String, val image: String? = null)

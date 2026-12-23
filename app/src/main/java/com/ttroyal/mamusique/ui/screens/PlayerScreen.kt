@@ -70,9 +70,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.ttroyal.mamusique.api.SbApi
+import com.ttroyal.mamusique.onair.OnAir
+import com.ttroyal.mamusique.onair.Show
+import com.ttroyal.mamusique.onair.isOnAir
+import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.rememberPlayerLook
 import com.ttroyal.mamusique.ui.components.Artwork
+import com.ttroyal.mamusique.ui.components.LocalOpenShow
 import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.QueueList
 import com.ttroyal.mamusique.ui.components.TrackRow
@@ -126,7 +131,15 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
 
     // Like : on demande l'état à l'API pour chaque titre.
     var liked by remember(track.id) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(track.id) {
+    // Radio ou podcast : le cœur le garde dans « Tes radios » ou « Tes podcasts ».
+    val stations by OnAir.stations.collectAsState()
+    val shows by OnAir.shows.collectAsState()
+    LaunchedEffect(track.id, stations, shows) {
+        if (track.isOnAir) {
+            liked = OnAir.isLiked(track, stations, shows)
+            return@LaunchedEffect
+        }
+        if (liked != null) return@LaunchedEffect
         // Si l'état ne peut pas être lu, on affiche quand même le cœur (vide).
         liked = runCatching { api.areLiked(listOf(track.id)).firstOrNull() }.getOrNull() ?: false
     }
@@ -246,15 +259,17 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 Text(track.title, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val show = Show.of(track)
+                val openShow = LocalOpenShow.current
                 // Chaque artiste est touchable séparément.
                 com.ttroyal.mamusique.ui.components.ArtistLinks(
                     track.artist, track.artistId, track.id, AppColors.OnHeaderMuted, 15.sp,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = 4.dp).then(show?.let { s -> Modifier.clickable(role = Role.Button, onClickLabel = "Voir le podcast") { openShow?.invoke(s) } } ?: Modifier),
                     onOpen = { id, name -> onArtist(id, name, track.id) },
                 )
             }
             val actions = LocalTrackActions.current
-            if (actions != null) {
+            if (actions != null && !track.isOnAir) {
                 IconButton(onClick = { actions.open(track, null) }) {
                     Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Ajouter à une playlist", tint = AppColors.Text)
                 }
@@ -262,7 +277,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             // « Je n'aime pas » : pouce vers le bas, à gauche du cœur (même règle que sur PC).
             val disliked by com.ttroyal.mamusique.api.Dislikes.ids.collectAsState()
             val isDisliked = track.id in disliked
-            IconButton(onClick = {
+            if (!track.isOnAir) IconButton(onClick = {
                 val next = !isDisliked
                 com.ttroyal.mamusique.api.Dislikes.set(track, next)
                 if (next) {
@@ -285,6 +300,12 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 IconButton(onClick = {
                     val next = !isLiked
                     liked = next
+                    if (track.isOnAir) {
+                        OnAir.like(track, next)
+                        val what = if (track.isRadio) (if (next) "Ajoutée à tes radios" else "Retirée de tes radios") else if (next) "Podcast suivi" else "Podcast retiré"
+                        Toast.makeText(context, what, Toast.LENGTH_SHORT).show()
+                        return@IconButton
+                    }
                     scope.launch {
                         runCatching { api.setLiked(listOf(track.id), next) }
                             .onSuccess { PageCache.refresh("liked") }
@@ -304,15 +325,15 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
         }
 
         Column {
-            val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+            val fraction = if (track.isRadio) 1f else if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             val shownMs = dragging?.let { (it * durationMs).toLong() } ?: positionMs
             // Barre « Vague douce » (maquette choisie) : vagues sur la partie lue, pouce creux.
             WaveSeekBar(
                 fraction = fraction,
                 playing = state.isPlaying,
                 background = bg,
-                valueText = "${formatDuration(shownMs / 1000.0)} sur ${formatDuration(durationMs / 1000.0)}",
-                enabled = durationMs > 0,
+                valueText = if (track.isRadio) "En direct" else "${formatDuration(shownMs / 1000.0)} sur ${formatDuration(durationMs / 1000.0)}",
+                enabled = durationMs > 0 && !track.isRadio,
                 onPreview = { dragging = it },
                 onSeek = { f ->
                     val ms = (f * durationMs).toLong()
@@ -321,7 +342,8 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 },
             )
             Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            if (track.isRadio) Text("En direct", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatDuration(shownMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                 Text(formatDuration(durationMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
             }

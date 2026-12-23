@@ -14,6 +14,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.onair.isRadio
+import com.ttroyal.mamusique.onair.isRadioId
 import com.ttroyal.mamusique.party.PartyHost
 import com.ttroyal.mamusique.party.PartyState
 import com.ttroyal.mamusique.player.DjMixer
@@ -85,7 +87,7 @@ data class Playback(
             "shuffle" -> s.copy(shuffle = cmd.optBoolean("value"))
             "repeat" -> s.copy(repeat = repeatMode(cmd.optString("value")))
             "next" -> s.at(index + 1)
-            "previous" -> if (position() > 3 || index == 0) s.movedTo(0.0) else s.at(index - 1)
+            "previous" -> if ((position() > 3 && track?.isRadio != true) || index == 0) s.movedTo(0.0) else s.at(index - 1)
             "take", "queue" -> parse(cmd.optJSONObject("state"), 0) ?: s
             "party_remove" -> queue.place(cmd.optString("id"))?.let { s.without(it) } ?: s
             "party_move" -> {
@@ -626,8 +628,8 @@ class Devices(private val context: Context, private val server: MaServer, privat
             }
             "pause" -> p.pause()
             "next" -> if (p.hasNextMediaItem()) p.seekToNextMediaItem()
-            "previous" -> if (p.currentPosition > 3_000 || !p.hasPreviousMediaItem()) p.seekTo(0) else p.seekToPreviousMediaItem()
-            "seek" -> p.seekTo((c.optDouble("position", 0.0).coerceAtLeast(0.0) * 1000).toLong())
+            "previous" -> if ((p.currentPosition > 3_000 && !isRadioId(p.currentMediaItem?.mediaId)) || !p.hasPreviousMediaItem()) p.seekTo(0) else p.seekToPreviousMediaItem()
+            "seek" -> if (!isRadioId(p.currentMediaItem?.mediaId)) p.seekTo((c.optDouble("position", 0.0).coerceAtLeast(0.0) * 1000).toLong())
             // Refusé par Android en mode Ne pas déranger : sans effet, tant pis.
             "volume" -> runCatching {
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, (c.optDouble("value", 1.0).coerceIn(0.0, 1.0) * maxVolume()).roundToInt(), 0)

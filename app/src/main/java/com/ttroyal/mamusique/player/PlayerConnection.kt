@@ -9,6 +9,8 @@ import androidx.media3.session.SessionToken
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.devices.Playback
+import com.ttroyal.mamusique.onair.isRadio
+import com.ttroyal.mamusique.onair.isRadioId
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -125,6 +127,11 @@ class PlayerConnection(context: Context) {
 
     private fun sync() {
         val c = controller ?: return
+        // Radio : le titre à l'antenne a pu changer.
+        c.currentMediaItem?.takeIf { isRadioId(it.mediaId) }?.toTrack()?.let { t ->
+            val i = c.currentMediaItemIndex
+            if (tracks.getOrNull(i)?.let { it.id == t.id && it != t } == true) tracks = tracks.toMutableList().apply { set(i, t) }
+        }
         _state.value = _state.value.copy(
             queue = tracks,
             index = if (tracks.isEmpty()) -1 else c.currentMediaItemIndex,
@@ -203,11 +210,12 @@ class PlayerConnection(context: Context) {
 
     fun previous() {
         if (!devices.act("previous")) withController {
-            if (currentPosition > 3000 || !hasPreviousMediaItem()) seekTo(0) else seekToPreviousMediaItem()
+            if ((currentPosition > 3000 && !isRadioId(currentMediaItem?.mediaId)) || !hasPreviousMediaItem()) seekTo(0) else seekToPreviousMediaItem()
         }
     }
 
     fun seekTo(ms: Long) {
+        if (state.value.current?.isRadio == true) return
         if (!devices.act("seek") { put("position", ms / 1000.0) }) withController { seekTo(ms) }
     }
 

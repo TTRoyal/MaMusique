@@ -62,6 +62,8 @@ import androidx.compose.runtime.mutableStateOf
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.devices.Devices
 import com.ttroyal.mamusique.devices.DevicesButton
+import com.ttroyal.mamusique.onair.isOnAirId
+import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.player.PlayerUiState
 import com.ttroyal.mamusique.playlists.PlaylistCovers
@@ -121,6 +123,9 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolea
 /** Ouvre la page d'un artiste depuis n'importe quel nom d'artiste (fourni par MainActivity). */
 val LocalOpenArtist = androidx.compose.runtime.staticCompositionLocalOf<((id: String?, name: String, trackId: String?) -> Unit)?> { null }
 
+/** Ouvre la page d'un podcast (fourni par MainActivity). */
+val LocalOpenShow = androidx.compose.runtime.staticCompositionLocalOf<((com.ttroyal.mamusique.onair.Show) -> Unit)?> { null }
+
 /** Rend un nom d'artiste cliquable (par son id, sinon recherché par son nom). */
 @Composable
 fun Modifier.openArtist(artistId: String?, name: String, trackId: String? = null): Modifier {
@@ -147,7 +152,8 @@ fun ArtistLinks(
     val local = LocalOpenArtist.current
     val open: ((String?, String) -> Unit)? = onOpen ?: local?.let { o -> { id, name -> o(id, name, trackId) } }
     val names = com.ttroyal.mamusique.api.ArtistNames.split(artist)
-    if (open == null) {
+    // Radio, podcast : ce n'est pas un artiste.
+    if (open == null || isOnAirId(trackId)) {
         val plain = listOfNotNull(prefix?.takeIf { it.isNotBlank() }, artist.takeIf { it.isNotBlank() }).joinToString(" · ")
         Text(plain, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
         return
@@ -336,7 +342,7 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, devices: Devices,
     LaunchedEffect(track.id, state.isPlaying) {
         while (true) {
             val d = player.durationMs()
-            progress = if (d > 0) player.positionMs().toFloat() / d else 0f
+            progress = if (track.isRadio) 1f else if (d > 0) player.positionMs().toFloat() / d else 0f
             if (!state.isPlaying) break
             delay(500)
         }
@@ -429,7 +435,7 @@ fun PillNavBar(tabs: List<NavTab>, current: String?, onSelect: (NavTab) -> Unit,
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (selected) AppColors.SurfaceAlt else AppColors.Bg)
                     .clickable(role = Role.Tab) { onSelect(tab) }
-                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                    .padding(horizontal = 13.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
