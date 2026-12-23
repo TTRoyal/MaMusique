@@ -4,6 +4,7 @@ import * as auth from './auth.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
 import * as pages from './pages.js';
+import * as party from './party-ui.js';
 import * as player from './player.js';
 import { settings } from './store.js';
 import { $, HEADER, art, artColor, artistLinks, empty, fail, headerColor, html, icon, onPhoto, sheet, sheetItem, skeleton, time, titles, toast } from './ui.js';
@@ -16,7 +17,7 @@ const scrolls = new Map();
 let ctx = null;
 let page = null;
 
-const nav = (cls) => html`<nav class="${cls}" aria-label="Navigation">${TABS.map(([r, i, l]) => html`<a href="#/${r}" data-tab="${r}">${icon(i)}<span>${l}</span></a>`)}</nav>`;
+const nav = (cls, tabs = TABS) => html`<nav class="${cls}" aria-label="Navigation">${tabs.map(([r, i, l]) => html`<a href="#/${r}" data-tab="${r}">${icon(i)}<span>${l}</span></a>`)}</nav>`;
 const controls = html`
   <button class="ib" data-p="shuffle" aria-label="Lecture aléatoire">${icon('shuffle')}</button>
   <button class="ib big" data-p="previous" aria-label="Précédent">${icon('prev')}</button>
@@ -31,9 +32,10 @@ const thumbs = html`
 export function mount(root) {
   root.innerHTML = html`
     <div class="shell">
-      <aside class="side"><div class="panel"><a class="logo" href="#/"><img src="/icons/192.png" alt="">MaMusique</a>${nav('menu')}</div><div class="panel lib" id="lib">${skeleton(4)}</div></aside>
+      <aside class="side"><div class="panel"><a class="logo" href="#/"><img src="/icons/192.png" alt="">MaMusique</a>${nav('menu', [...TABS, party.TAB])}</div><div class="panel lib" id="lib">${skeleton(4)}</div></aside>
       <main id="page" tabindex="-1"></main>
       <aside class="now panel" id="now" aria-label="En cours"></aside>
+      ${party.banner}
       <footer class="bar" id="bar" hidden>
         <div class="cur"><button class="hit" data-p="open" aria-label="Ouvrir le lecteur"></button><span data-f="art"></span><span class="txt"><b data-f="title"></b><small data-f="artist"></small></span></div>
         <button class="go mini" data-p="toggle" aria-label="Lecture">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>
@@ -65,6 +67,7 @@ export function mount(root) {
   $('#page').addEventListener('scroll', (e) => { if (shownHash !== null) scrolls.set(shownHash, e.target.scrollTop); }, { passive: true });
   swipeDown($('#full'));
   player.subscribe(render);
+  party.mount();
   setInterval(clock, 500);
   log.onChange((type) => {
     if (type === 'hide' || type === 'follow') { stale('library', 'home'); sideLibrary(true); }
@@ -179,7 +182,7 @@ async function onClick(e) {
         if (n) { stale('library', 'home'); if (n.id) location.hash = `#/playlist/${encodeURIComponent(n.id)}`; }
       } catch (x) { fail(x, 'Impossible de créer la playlist'); }
       return;
-    default: return page.acts?.[b.dataset.act]?.(ctx);
+    default: return page.acts?.[b.dataset.act]?.(ctx, b);
   }
 }
 
@@ -397,6 +400,7 @@ function account() {
   const draw = () => {
     const { mode, secs } = player.transition();
     return html`<h2>Réglages</h2>
+      <a class="item" href="#/party">${icon('party')}<span>Soirée</span></a>
       ${install && sheetItem('install', 'add', 'Installer l’app sur cet appareil')}
       <label class="opt"><span>Enchaîner les titres en fondu</span><input type="checkbox" class="sw" data-do="fade" ${mode !== 'off' ? html`checked` : ''}></label>
       ${mode !== 'off' && html`<label class="opt"><span>Durée du fondu <b id="secs">${secs} s</b></span><input type="range" min="2" max="20" value="${secs}" id="fadesecs" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée du fondu en secondes"></label>`}
@@ -423,6 +427,7 @@ function account() {
 }
 
 export async function leave() {
+  await party.leave();
   player.clear();
   await log.forget().catch(() => {});
   mix.forget();

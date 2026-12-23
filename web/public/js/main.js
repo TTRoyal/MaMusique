@@ -1,5 +1,6 @@
 import * as auth from './auth.js';
 import * as log from './log.js';
+import * as party from './party.js';
 import * as player from './player.js';
 import { mount } from './shell.js';
 import { settings } from './store.js';
@@ -67,6 +68,7 @@ async function start() {
   await log.init();
   player.restore();
   mount(root);
+  party.resume().catch((e) => console.warn('soirée', e));
   auth.onExpired(() => { player.state.playing && player.toggle(); login('Ta session a expiré, reconnecte-toi.'); });
   log.sync();
   setInterval(log.sync, 5 * 60_000);

@@ -9,8 +9,9 @@ const LAYERS = [
 const smooth = (t) => { const c = Math.min(1, Math.max(0, t)); return c * c * (3 - 2 * c); };
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
-/** `get()` rend {position, duration, playing, background}. Rend une fonction qui arrête la barre. */
-export function waveBar(el, { get, onPreview, onSeek }) {
+/** `get()` rend {position, duration, playing, background}. `knob` : rond à la position, `scale` : agrandissement.
+ *  Rend une fonction qui arrête la barre. */
+export function waveBar(el, { get, onPreview, onSeek, knob = true, scale = () => 1 }) {
   const canvas = el.querySelector('canvas');
   const layer = document.createElement('canvas');
   let clock = 0, last = 0, drag = null, frame = 0, spoken = '', stopped = false;
@@ -21,7 +22,7 @@ export function waveBar(el, { get, onPreview, onSeek }) {
     const { position, duration, playing, background } = get();
     if (playing && !still.matches) clock += Math.min(100, now - last);
     last = now;
-    const w = el.clientWidth, h = el.clientHeight, dpr = devicePixelRatio || 1;
+    const z = scale(), w = el.clientWidth / z, h = el.clientHeight / z, dpr = (devicePixelRatio || 1) * z;
     if (!w) return;
     for (const c of [canvas, layer]) if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
     const base = h - 12;
@@ -37,6 +38,7 @@ export function waveBar(el, { get, onPreview, onSeek }) {
       g.strokeStyle = color;
       g.beginPath(); g.moveTo(3, base); g.lineTo(to, base); g.stroke();
     }
+    if (!knob) return;
     const r = drag === null ? 9 : 11, cx = Math.min(w - r, Math.max(r, x));
     g.fillStyle = 'rgb(0 0 0 / .25)';
     g.beginPath(); g.arc(cx, base + 2, r + 2, 0, 7); g.fill();
