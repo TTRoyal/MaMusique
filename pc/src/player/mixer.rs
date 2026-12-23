@@ -1,18 +1,14 @@
-//! Transitions entre les titres, comme sur l'app Android (DjMixer.kt) :
-//! - DJ : le titre suivant démarre sur un temps du titre en cours, à son tempo (±8 %),
-//!   basses coupées ; à mi-parcours on échange les basses, puis le titre sortant part dans un
-//!   passe-haut. Les temps restent alignés (petites corrections de vitesse) et le tempo revient
-//!   doucement à la normale après la bascule.
-//! - Fondu : fondu enchaîné (durée réglable, 8 s par défaut) (aussi quand le tempo n'est pas connu).
+//! Transitions entre les titres, comme sur l'app Android (DjMixer.kt) : le geste est choisi et le
+//! son du mix fabriqué à l'avance par `dj.rs`, puis le moteur audio le joue à l'échantillon près.
+//! Ici on décide quand s'y prendre, et on fait avancer la file quand le titre suivant tombe.
 
-use super::audio::FxSet;
-use super::beats::BeatGrid;
+use super::audio::{self, Source};
+use super::dj::{self, Gesture};
 use super::{Player, Repeat, Status};
 use crate::api::models::Track;
 use crate::reco::algo::End;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Transition {
@@ -36,9 +32,10 @@ impl Transition {
             Transition::Off => "off",
         });
     }
-    /// Durée choisie pour les transitions DJ et Fondu, en secondes (2 à 20, 8 par défaut).
+    /// Durée choisie, en secondes (2 à 20). Par défaut 16 en DJ, 8 en Fondu.
     pub fn seconds() -> f64 {
-        crate::store::settings().get_f64("transition_secs").unwrap_or(8.0).clamp(2.0, 20.0)
+        let usual = if Transition::get() == Transition::Dj { 16.0 } else { 8.0 };
+        crate::store::settings().get_f64("transition_secs").unwrap_or(usual).clamp(2.0, 20.0)
     }
     pub fn set_seconds(s: f64) {
         crate::store::settings().set("transition_secs", s.clamp(2.0, 20.0).round());
@@ -52,50 +49,53 @@ impl Transition {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(super) enum Phase {
-    #[default]
-    Idle,
-    Prep,
-    Mix,
-    Ramp,
-}
+/// On fabrique le mix cette durée avant qu'il commence.
+const AHEAD: f64 = 14.0;
+/// Temps qu'il faut pour le fabriquer, au pire.
+const NEEDED: f64 = 3.0;
 
 #[derive(Clone)]
-pub(super) struct Plan {
-    cur_id: String,
+struct Job {
+    cur: Track,
     next: Track,
     /// Position dans `order` du titre suivant.
     next_pos: usize,
-    start: f64,
-    length: f64,
-    rate: f64,
-    a: Option<BeatGrid>,
-    b: Option<BeatGrid>,
+    plan: dj::Plan,
 }
 
-impl Plan {
-    fn dj(&self) -> bool {
-        self.a.is_some() && self.b.is_some()
-    }
+#[derive(Default)]
+enum Phase {
+    #[default]
+    Idle,
+    /// Le son du mix est en fabrication.
+    Making(Job),
+    /// Prêt : le moteur le lancera tout seul.
+    Armed(Job),
+    /// Le titre suivant a pris le dessus, le mix se termine.
+    Tail(Job),
 }
 
 #[derive(Default)]
 pub(super) struct MixState {
     phase: Phase,
-    plan: Option<Plan>,
-    speed: f64,
-    ramp_from: f64,
-    ramp_start: Option<Instant>,
-    /// Titre pour lequel il était trop tard pour préparer un mix.
-    skip_id: String,
+    /// Change à chaque abandon : un mix fabriqué pour rien est jeté.
+    generation: u64,
     /// Titre dont on a déjà demandé le préchargement du suivant.
     prefetched_for: String,
+    /// Titre dont le mix n'a pas pu être fait.
+    failed_for: String,
 }
 
-fn smooth(e0: f64, e1: f64, x: f64) -> f64 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+/// La transition telle qu'on l'entend, pour l'animation à l'écran. Temps en secondes.
+#[derive(Clone)]
+pub struct MixView {
+    pub gesture: Gesture,
+    pub from: Track,
+    pub to: Track,
+    pub at: f64,
+    pub beat: f64,
+    pub drop: f64,
+    pub over: f64,
 }
 
 impl Player {
@@ -115,32 +115,25 @@ impl Player {
         q.order.get(pos).and_then(|i| q.tracks.get(*i)).cloned().map(|t| (pos, t))
     }
 
-    /// Remet le mixeur à zéro (nouveau titre chargé, déplacement…).
+    /// Oublie la transition prévue (nouveau titre chargé, déplacement…).
     pub(super) fn mix_reset(&self) {
         let mut m = self.mix.lock().unwrap();
         m.phase = Phase::Idle;
-        m.plan = None;
+        m.generation += 1;
+        m.failed_for.clear();
     }
 
-    /// Une transition vers le titre suivant est prête ou en cours : il ne peut plus changer.
+    /// La transition vers le titre suivant a commencé (ou presque) : il ne peut plus changer.
     pub(super) fn next_committed(&self) -> bool {
-        matches!(self.mix.lock().unwrap().phase, Phase::Prep | Phase::Mix)
-    }
-
-    pub(super) fn mix_step(self: &Arc<Self>) {
-        let phase = self.mix.lock().unwrap().phase;
-        match phase {
-            Phase::Idle => self.plan_if_needed(),
-            Phase::Prep => self.prep(),
-            Phase::Mix => self.mix(),
-            Phase::Ramp => self.ramp(),
+        match &self.mix.lock().unwrap().phase {
+            Phase::Armed(j) => self.engine.position() >= j.plan.start - 1.0,
+            _ => false,
         }
     }
 
     pub(super) fn cancel_mix(&self) {
-        self.engine.aux_cancel();
-        self.engine.set_rate(1.0);
         self.mix_reset();
+        self.engine.disarm();
     }
 
     /// Transition et durée du moment : celles de la playlist en cours, sinon celles de l'app.
@@ -155,196 +148,140 @@ impl Player {
         }
     }
 
-    fn plan_if_needed(self: &Arc<Self>) {
+    /// La transition qu'on entend en ce moment, s'il y en a une.
+    pub fn mix_view(&self) -> Option<MixView> {
+        let at = self.engine.mix_position()?;
+        let m = self.mix.lock().unwrap();
+        let (Phase::Armed(j) | Phase::Tail(j)) = &m.phase else { return None };
+        let p = &j.plan;
+        (at < p.over.max(p.drop + 4.0 * p.beat)).then(|| MixView { gesture: p.gesture, from: j.cur.clone(), to: j.next.clone(), at, beat: p.beat, drop: p.drop, over: p.over })
+    }
+
+    pub(super) fn mix_step(self: &Arc<Self>) {
+        let mut m = self.mix.lock().unwrap();
+        match &m.phase {
+            Phase::Idle => {
+                drop(m);
+                self.prepare_mix();
+            }
+            Phase::Making(_) => {}
+            Phase::Armed(job) => {
+                let job = job.clone();
+                if self.engine.take_dropped() {
+                    m.phase = Phase::Tail(job.clone());
+                    drop(m);
+                    self.hand_over(&job);
+                    return;
+                }
+                drop(m);
+                // La file ou le réglage a changé avant le départ : on refait.
+                let same = self.current().is_some_and(|t| t.id == job.cur.id)
+                    && (self.next_committed() || self.upcoming().is_some_and(|(_, t)| t.id == job.next.id) && self.transition().0 != Transition::Off);
+                if !same {
+                    self.cancel_mix();
+                }
+            }
+            Phase::Tail(_) => {
+                if self.engine.mix_finished() {
+                    m.phase = Phase::Idle;
+                }
+            }
+        }
+    }
+
+    fn prepare_mix(self: &Arc<Self>) {
         let (mode, secs) = self.transition();
         if mode == Transition::Off || !self.engine.is_playing() || *self.status.lock().unwrap() != Status::Ready {
             return;
         }
         let Some(cur) = self.current() else { return };
         let Some((next_pos, next)) = self.upcoming() else { return };
+        let Some(source) = self.engine.current_pcm() else { return };
         let duration = self.engine.duration_decoded().unwrap_or(0.0);
         if duration < 30.0 {
             return;
         }
         let pos = self.engine.position();
-        // Analyse (tempo et niveau sonore) en DJ comme en Fondu.
-        if let Some(pcm) = self.engine.current_pcm() {
-            self.beats.request_pcm(&cur.id, pcm);
-        }
-        let next_file = match self.cache.cached(&next.id) {
-            Some(f) => f,
-            None => {
-                let mut m = self.mix.lock().unwrap();
-                if duration - pos < 60.0 && m.prefetched_for != cur.id {
-                    m.prefetched_for = cur.id.clone();
-                    drop(m);
-                    self.prefetch_next();
-                }
-                return;
+        self.beats.request_pcm(&cur.id, source.clone());
+        let Some(file) = self.cache.cached(&next.id) else {
+            let mut m = self.mix.lock().unwrap();
+            if duration - pos < 90.0 && m.prefetched_for != cur.id {
+                m.prefetched_for = cur.id.clone();
+                drop(m);
+                self.prefetch_next();
             }
+            return;
         };
-        self.beats.request_file(&next.id, next_file.clone());
-        // Fin vraiment audible : on rogne le fondu de sortie déjà présent dans le morceau.
-        let duration = match self.beats.levels(&cur.id) {
-            Some(lv) if lv.end() > 30.0 && lv.end() < duration - 0.5 => lv.end(),
-            _ => duration,
-        };
-        // Le titre suivant entre après son silence du début.
-        let next_start = self.beats.levels(&next.id).map(|lv| lv.start()).filter(|s| *s > 0.05 && *s < 15.0).unwrap_or(0.0);
-        if duration - pos > secs + 17.0 || self.mix.lock().unwrap().skip_id == cur.id {
+        self.beats.request_file(&next.id, file.clone());
+        // Aucun mix ne commence plus d'une minute et demie avant la fin.
+        if duration - pos > 90.0 {
             return;
         }
-        let (a, b) = if mode == Transition::Dj { (self.beats.get(&cur.id), self.beats.get(&next.id)) } else { (None, None) };
-        let mut plan = match (a, b) {
-            (Some(a), Some(b)) if (1.0 - a.bpm / b.bpm).abs() <= 0.08 => {
-                // Mix d'un nombre de temps multiple de 4 proche de la durée choisie,
-                // commencé sur un début de mesure.
-                let beats = ((secs / a.period() / 4.0).round() * 4.0).max(4.0);
-                let length = a.period() * beats;
-                let latest = duration - length - 0.4;
-                let mut k = ((latest - a.offset()) / a.period()).floor() as i64;
-                k -= k.rem_euclid(4);
-                let start = a.offset() + k as f64 * a.period();
-                Plan { cur_id: cur.id.clone(), next: next.clone(), next_pos, start, length, rate: a.bpm / b.bpm, a: Some(a), b: Some(b) }
-            }
-            _ => Plan { cur_id: cur.id.clone(), next: next.clone(), next_pos, start: duration - secs - 0.4, length: secs, rate: 1.0, a: None, b: None },
-        };
-        if plan.start <= pos + 0.3 {
-            self.mix.lock().unwrap().skip_id = cur.id.clone(); // trop tard pour ce titre
+        let (Some(a), Some(b)) = (self.beats.get(&cur.id), self.beats.get(&next.id)) else { return };
+        let Some(plan) = dj::plan(&a, &b, mode == Transition::Dj, secs, turn(), pos + NEEDED) else { return };
+        if plan.start - pos > AHEAD {
             return;
         }
-        if plan.start - pos > 3.0 {
-            return; // on préparera plus tard
-        }
-        // Entrée : premier temps après le silence du début (DJ), ou fin du silence (Fondu).
-        let entry = match plan.b {
-            Some(b) => b.offset() + ((next_start - b.offset()) / b.period()).ceil().max(0.0) * b.period(),
-            None => next_start,
-        };
-        if !plan.dj() {
-            plan.rate = 1.0;
-        }
-        self.engine.aux_prepare(next_file, entry);
-        self.engine.set_fx(FxSet::NEUTRAL, Some(FxSet { gain: 0.0, bass_cut: if plan.dj() { 1.0 } else { 0.0 }, hp_hz: 0.0, rate: plan.rate }));
-        let mut m = self.mix.lock().unwrap();
-        m.speed = plan.rate;
-        m.plan = Some(plan);
-        m.phase = Phase::Prep;
-    }
-
-    fn prep(self: &Arc<Self>) {
-        let Some(p) = self.mix.lock().unwrap().plan.clone() else { return self.cancel_mix() };
-        if self.current().map(|t| t.id) != Some(p.cur_id.clone()) || !self.engine.aux_active() {
-            return self.cancel_mix();
-        }
-        let pos = self.engine.position();
-        // On arme le départ un peu avant : le rendu audio le déclenche à l'échantillon près.
-        if pos >= p.start - 0.5 {
-            if !self.engine.aux_ready() {
-                if pos > p.start + 2.0 {
-                    self.cancel_mix();
-                }
+        let job = Job { cur, next, next_pos, plan };
+        let generation = {
+            let mut m = self.mix.lock().unwrap();
+            if m.failed_for == job.cur.id {
                 return;
             }
-            self.engine.aux_start_at(p.start);
-            if pos >= p.start {
-                self.mix.lock().unwrap().phase = Phase::Mix;
+            m.phase = Phase::Making(job.clone());
+            m.generation
+        };
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let armed = me.make_mix(&job, &source, &file, generation);
+            let mut m = me.mix.lock().unwrap();
+            if m.generation != generation {
+                return;
             }
-        }
+            if armed {
+                m.phase = Phase::Armed(job);
+            } else {
+                m.failed_for = job.cur.id;
+                m.phase = Phase::Idle;
+            }
+        });
     }
 
-    fn mix(self: &Arc<Self>) {
-        let Some(p) = self.mix.lock().unwrap().plan.clone() else { return self.cancel_mix() };
-        if self.current().map(|t| t.id) != Some(p.cur_id.clone()) || !self.engine.aux_active() {
-            return self.cancel_mix();
-        }
-        let pos = self.engine.position();
-        let duration = self.engine.duration_decoded().unwrap_or(p.start + p.length);
-        let x = ((pos - p.start) / p.length).clamp(0.0, 1.0);
-        let speed = self.mix.lock().unwrap().speed;
-        if p.dj() {
-            let swapped = x >= 0.5;
-            let main = FxSet {
-                gain: (1.0 - smooth(0.6, 1.0, x)) as f32,
-                bass_cut: if swapped { 1.0 } else { 0.0 },
-                hp_hz: if x > 0.55 { (40.0 + 900.0 * smooth(0.55, 1.0, x)) as f32 } else { 0.0 },
-                rate: 1.0,
-            };
-            let rate = self.sync_beats(&p, speed);
-            let aux = FxSet { gain: smooth(0.0, 0.3, x) as f32, bass_cut: if swapped { 0.0 } else { 1.0 }, hp_hz: 0.0, rate };
-            self.engine.set_fx(main, Some(aux));
-        } else {
-            let a = x * std::f64::consts::FRAC_PI_2;
-            self.engine.set_fx(FxSet { gain: a.cos() as f32, ..FxSet::NEUTRAL }, Some(FxSet { gain: a.sin() as f32, ..FxSet::NEUTRAL }));
-        }
-        if x >= 1.0 || duration - pos < 0.25 {
-            self.handoff(&p);
-        }
+    fn make_mix(&self, job: &Job, source: &Arc<Source>, file: &std::path::PathBuf, generation: u64) -> bool {
+        let Ok((next, info)) = audio::decode_file_pcm(file) else { return false };
+        let mix = {
+            let Ok(a) = source.pcm.read() else { return false };
+            dj::render(&job.plan, &a, 0, &next)
+        };
+        // Vérifié et armé d'un bloc : un abandon entre les deux laisserait un mix orphelin.
+        let m = self.mix.lock().unwrap();
+        m.generation == generation && self.engine.arm(source, job.plan.start, job.plan.drop, mix, next, info)
     }
 
-    /// Garde les temps du titre suivant alignés sur ceux du titre en cours.
-    fn sync_beats(&self, p: &Plan, speed: f64) -> f64 {
-        let (main_pos, aux_pos) = self.engine.positions();
-        let (Some(a), Some(b), Some(aux_pos)) = (p.a, p.b, aux_pos) else { return speed };
-        let main_beat = (main_pos - a.offset()) / a.period();
-        let aux_beat = (aux_pos - b.offset()) / b.period();
-        let mut err = (aux_beat - aux_beat.floor()) - (main_beat - main_beat.floor());
-        if err > 0.5 {
-            err -= 1.0;
-        }
-        if err < -0.5 {
-            err += 1.0;
-        }
-        // err > 0 : le titre suivant est en avance, on le ralentit un peu.
-        // Correction douce et bornée (±1,5 %) : avant, la vitesse sautait par paliers jusqu'à ±4 %
-        // et faisait « tanguer » le son ; près d'un demi-temps d'écart, on ne corrige pas (sens incertain).
-        let err = if err.abs() > 0.4 { 0.0 } else { err };
-        let target = (p.rate * (1.0 - 0.03 * err)).clamp(p.rate * 0.985, p.rate * 1.015);
-        let mut m = self.mix.lock().unwrap();
-        m.speed += (target - m.speed) * 0.15;
-        m.speed
-    }
-
-    /// Fin du mix : le second lecteur devient le principal, la file avance sans recharger.
-    fn handoff(self: &Arc<Self>, p: &Plan) {
-        let rate = self.mix.lock().unwrap().speed;
-        if !self.engine.promote_aux() {
-            return self.cancel_mix();
-        }
-        self.engine.set_fx(FxSet { rate, ..FxSet::NEUTRAL }, None);
+    /// Le titre suivant a pris le dessus : la file avance, sans rien recharger.
+    fn hand_over(self: &Arc<Self>, job: &Job) {
         self.load_gen.fetch_add(1, Ordering::SeqCst);
         self.end_listen(End::Done);
         {
             let mut q = self.queue.lock().unwrap();
-            if p.next_pos < q.order.len() {
-                q.pos = p.next_pos;
+            let there = |p: usize, q: &super::Queue| q.order.get(p).and_then(|i| q.tracks.get(*i)).is_some_and(|t| t.id == job.next.id);
+            if there(job.next_pos, &q) {
+                q.pos = job.next_pos;
+            } else if there(q.pos + 1, &q) {
+                q.pos += 1;
             }
         }
         *self.status.lock().unwrap() = Status::Ready;
-        self.push_history(&p.next);
+        if job.plan.gesture != Gesture::Fade {
+            crate::store::settings().set("dj_turn", (turn() + 1) as f64);
+        }
+        self.push_history(&job.next);
         self.save(true);
         self.prefetch_next();
-        let mut m = self.mix.lock().unwrap();
-        m.plan = None;
-        if (rate - 1.0).abs() > 0.001 {
-            m.ramp_from = rate;
-            m.ramp_start = Some(Instant::now());
-            m.phase = Phase::Ramp;
-        } else {
-            m.phase = Phase::Idle;
-        }
     }
+}
 
-    /// Retour progressif au tempo d'origine (8 s).
-    fn ramp(&self) {
-        let (from, start) = {
-            let m = self.mix.lock().unwrap();
-            (m.ramp_from, m.ramp_start.unwrap_or_else(Instant::now))
-        };
-        let t = (start.elapsed().as_secs_f64() / 8.0).clamp(0.0, 1.0);
-        self.engine.set_rate(from + (1.0 - from) * smooth(0.0, 1.0, t));
-        if t >= 1.0 {
-            self.mix.lock().unwrap().phase = Phase::Idle;
-        }
-    }
+/// Numéro de la prochaine transition DJ : fait tourner les gestes, même après un redémarrage.
+fn turn() -> u32 {
+    crate::store::settings().get_f64("dj_turn").unwrap_or(0.0) as u32
 }

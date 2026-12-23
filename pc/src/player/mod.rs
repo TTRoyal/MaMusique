@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod beats;
 pub mod cache;
+pub mod dj;
 pub mod mixer;
 mod party_queue;
 mod smart;
@@ -397,7 +398,7 @@ impl Player {
 
     pub fn previous(self: &Arc<Self>) {
         if self.position() > 3.0 {
-            self.engine.seek(0.0);
+            self.seek(0.0);
             return;
         }
         self.end_listen(End::Stop);
@@ -405,7 +406,7 @@ impl Player {
             let mut q = self.queue.lock().unwrap();
             if q.pos == 0 {
                 drop(q);
-                self.engine.seek(0.0);
+                self.seek(0.0);
                 return;
             }
             q.pos -= 1;
