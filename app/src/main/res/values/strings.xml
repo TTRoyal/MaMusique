@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">MaMusique</string>
+    <string name="login_continue">Une fois connecté, continuer dans MaMusique</string>
 </resources>

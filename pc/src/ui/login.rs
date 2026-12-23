@@ -3,8 +3,9 @@
 use super::app::App;
 use super::theme::*;
 use super::widgets::*;
+use crate::auth::LoginProvider;
 use crate::installer::{self, Step};
-use egui::{CornerRadius, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, CornerRadius, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use egui_phosphor::regular as ph;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -14,6 +15,42 @@ fn logo(ui: &mut Ui, size: f32) {
     app_logo_at(ui.painter(), r);
 }
 
+/// Logo du fournisseur (PNG en 48 px), chargé une fois.
+fn provider_logo(ui: &Ui, provider: LoginProvider) -> Option<egui::TextureHandle> {
+    let (key, png): (&str, &[u8]) = match provider {
+        LoginProvider::Google => ("login-google", include_bytes!("../../assets/login/google.png")),
+        LoginProvider::Discord => ("login-discord", include_bytes!("../../assets/login/discord.png")),
+        LoginProvider::Email => return None,
+    };
+    let id = egui::Id::new(key);
+    if let Some(t) = ui.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(t);
+    }
+    let img = image::load_from_memory(png).ok()?.into_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let tex = ui.ctx().load_texture(key, egui::ColorImage::from_rgba_unmultiplied(size, &img), egui::TextureOptions::LINEAR);
+    ui.data_mut(|d| d.insert_temp(id, tex.clone()));
+    Some(tex)
+}
+
+fn provider_button(ui: &mut Ui, provider: LoginProvider, text: &str, bg: Color32, fg: Color32, enabled: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(360.0, 50.0), if enabled { Sense::click() } else { Sense::hover() });
+    let fade = if enabled { 1.0 } else { 0.5 };
+    let bg = if enabled && resp.hovered() { mix(bg, if bg == Color32::WHITE { Color32::BLACK } else { Color32::WHITE }, 0.1) } else { bg };
+    ui.painter().rect_filled(rect, CornerRadius::same(25), bg.gamma_multiply(fade));
+    let fg = fg.gamma_multiply(fade);
+    let g = galley(ui, text, extrabold(15.0), fg, rect.width() - 80.0);
+    let logo = provider_logo(ui, provider);
+    let logo_w = if logo.is_some() { 30.0 } else { 0.0 };
+    let left = rect.center().x - (logo_w + g.size().x) / 2.0;
+    if let Some(t) = logo {
+        let r = Rect::from_center_size(pos2(left + 10.0, rect.center().y), vec2(20.0, 20.0));
+        egui::Image::new((t.id(), r.size())).tint(Color32::WHITE.gamma_multiply(fade)).paint_at(ui, r);
+    }
+    ui.painter().galley(pos2(left + logo_w, rect.center().y - g.size().y / 2.0), g, fg);
+    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
 impl App {
     pub fn login_screen(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect();
@@ -21,7 +58,7 @@ impl App {
         let busy = self.login_busy.load(Ordering::Relaxed);
         let error = self.login_error.lock().unwrap().clone();
         let needs_client = option_env!("SB_CLIENT_ID").unwrap_or("").trim().is_empty();
-        let h = if needs_client { 470.0 } else { 400.0 };
+        let h = if needs_client { 550.0 } else { 480.0 };
         let card = Rect::from_center_size(rect.center(), vec2(440.0, h));
         ui.painter().rect_filled(card, CornerRadius::same(28), BG);
         ui.scope_builder(UiBuilder::new().max_rect(card.shrink(36.0)), |ui| {
@@ -41,13 +78,21 @@ impl App {
                     }
                     ui.add_space(10.0);
                 }
-                let label_txt = if busy { "Connexion en cours…" } else { "Se connecter avec SB'Music" };
-                if pill_button(ui, label_txt, 360.0, true, !busy).clicked() {
-                    self.start_login();
+                // Couleurs des boutons de la page de connexion de SB'Music.
+                let providers = [
+                    (LoginProvider::Google, "Continuer avec Google", Color32::WHITE, Color32::from_rgb(0x1F, 0x1F, 0x1F)),
+                    (LoginProvider::Discord, "Continuer avec Discord", Color32::from_rgb(0x58, 0x65, 0xF2), Color32::WHITE),
+                    (LoginProvider::Email, "E-mail ou clé d'accès", SURFACE2, TEXT),
+                ];
+                for (provider, text, bg, fg) in providers {
+                    if provider_button(ui, provider, text, bg, fg, !busy).clicked() {
+                        self.start_login(provider);
+                    }
+                    ui.add_space(4.0);
                 }
-                ui.add_space(10.0);
+                ui.add_space(6.0);
                 if busy {
-                    label(ui, "Connecte-toi dans la fenêtre SB'Music qui vient de s'ouvrir.", regular(12.5), MUTED);
+                    label(ui, "Connecte-toi dans la fenêtre qui vient de s'ouvrir.", regular(12.5), MUTED);
                 }
                 if let Some(e) = error {
                     let g = wrapped(ui, &e, regular(12.5), DANGER, 360.0, 4);
@@ -58,7 +103,7 @@ impl App {
         });
     }
 
-    pub fn start_login(&mut self) {
+    pub fn start_login(&mut self, provider: LoginProvider) {
         if crate::config::client_id().is_empty() {
             *self.login_error.lock().unwrap() = Some("Renseigne d'abord le client_id de ton app SB'Music.".into());
             return;
@@ -68,13 +113,21 @@ impl App {
         let verifier = crate::auth::random_string(48);
         let state = crate::auth::random_string(16);
         let url = crate::auth::authorize_url(&verifier, &state);
+        // Session déjà ouverte dans la fenêtre de connexion : droit à l'autorisation.
+        // Remis si la connexion aboutit ; sinon l'essai suivant repasse par le fournisseur.
+        let start_url = {
+            let mut settings = crate::store::settings();
+            let open = settings.get_bool("sb_session").unwrap_or(false);
+            settings.set("sb_session", false);
+            if open { url.clone() } else { provider.url() }
+        };
         let auth = self.api.auth.clone();
         let busy = self.login_busy.clone();
         let err = self.login_error.clone();
         let done = self.login_done.clone();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
-            let r = match crate::login_window::run_login(&url) {
+            let r = match crate::login_window::run_login(&url, &start_url) {
                 crate::login_window::LoginOutcome::Callback(cb) => auth.finish_login(&cb, &verifier, &state),
                 crate::login_window::LoginOutcome::Closed => Ok(()),
                 crate::login_window::LoginOutcome::Failed(e) => Err(format!("Fenêtre de connexion impossible : {e}")),
