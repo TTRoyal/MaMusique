@@ -78,6 +78,7 @@ export function mount(root) {
   log.onChange((type) => {
     if (type === 'hide' || type === 'follow') { stale('library', 'home'); sideLibrary(true); }
     if (type === 'station' || type === 'show') redraw();
+    if (type === 'episode' && location.hash.startsWith('#/podcast')) redraw();
     if (type === 'playlist') looks.changed();
     render();
   });

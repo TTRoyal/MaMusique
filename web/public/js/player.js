@@ -114,7 +114,7 @@ for (const d of decks) {
   on('loadedmetadata', () => { if (pendingSeek && Math.abs(d.audio.currentTime - pendingSeek) > 1) d.audio.currentTime = pendingSeek; emit(); });
   // Coupé par le téléphone (appel, casque débranché) : l'affichage doit suivre.
   on('pause', () => {
-    noteEpisode();
+    noteEpisode({ settled: true });
     if (onair.isRadio(d.track) && !d.audio.ended) radio.pausedAt = performance.now();
     if (dj.on()) return; // le mix dit lui-même quand il s'arrête
     if (!d.audio.ended && state.playing && !state.loading) { state.playing = false; emit(); }
@@ -198,11 +198,13 @@ async function askTitle(t) {
 
 /** Note où tu en es dans l'épisode en cours. */
 let notedAt = 0;
-function noteEpisode() {
+function noteEpisode(when) {
   notedAt = performance.now();
   const t = deck.track;
-  if (onair.isPodcast(t) && !pendingSeek) onair.note(t, deck.audio.currentTime, Number.isFinite(deck.audio.duration) ? deck.audio.duration : t.duration || 0);
+  if (onair.isPodcast(t) && !pendingSeek) onair.note(t, deck.audio.currentTime, Number.isFinite(deck.audio.duration) ? deck.audio.duration : t.duration || 0, when);
 }
+// Un autre appareil a avancé dans l'épisode en pause ici : on se place au même endroit.
+onair.whenMoved((id) => { if (current()?.id === id && !state.playing) seek(onair.resumeAt(id)); });
 
 /* ---------- Écoute notée, suite automatique ---------- */
 
@@ -414,7 +416,7 @@ function ramp(to, ms) {
 
 function ended() {
   if (fading || dj.on() || deck.track?.key !== current()?.key) return;
-  noteEpisode();
+  noteEpisode({ settled: true });
   endListen('done');
   if (state.repeat === 'one') return start(current());
   if (!hasNext()) { state.playing = false; pendingSeek = 0; return emit(); }
@@ -424,7 +426,7 @@ function ended() {
 /* ---------- Commandes ---------- */
 
 function go(pos, at = 0) {
-  noteEpisode();
+  noteEpisode({ settled: true });
   const left = deck.track, heard = left && !onair.isOnAir(left) && !fading && (dj.on() || (!deck.audio.paused && !deck.audio.ended && deck.gain > 0.05));
   state.pos = pos;
   pendingSeek = at;
@@ -541,7 +543,7 @@ export function setRepeat(mode) {
 }
 /** Joue ici la file envoyée par un autre appareil, déjà dans l'ordre de lecture. */
 export function take({ queue, index, position: at, playing: on, shuffle, repeat, source, playlist }) {
-  noteEpisode();
+  noteEpisode({ settled: true });
   endListen('stop');
   stopFade();
   skipped = [];
@@ -616,7 +618,7 @@ function save() {
     pos: state.pos - from, at: position(), shuffle: state.shuffle, repeat: state.repeat, source: state.source, playlist: state.playlist,
   });
 }
-addEventListener('pagehide', () => { if (current()) save(); });
+addEventListener('pagehide', () => { if (current()) save(); if (state.playing) noteEpisode({ settled: true, closing: true }); });
 
 export function restore() {
   const s = settings.get('player');
@@ -625,6 +627,9 @@ export function restore() {
   counter = Math.max(counter, ...state.queue.map((t) => t.order || 0));
   Object.assign(state, { pos: Math.min(s.pos, state.queue.length - 1), shuffle: !!s.shuffle, repeat: s.repeat || 'off', source: s.source, playlist: s.playlist });
   pendingSeek = s.at || 0;
+  // L'épisode a pu avancer sur un autre appareil entre-temps.
+  const at = onair.isPodcast(current()) ? onair.resumeAt(current().id) : 0;
+  if (at && Math.abs(at - pendingSeek) > 15) pendingSeek = at;
   emit();
 }
 

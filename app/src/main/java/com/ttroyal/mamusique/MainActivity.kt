@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         app.devices.setForeground(true)
         app.auth.resumeLogin(this)
+        app.sync.wake() // ce qui a été écouté ailleurs entre-temps
     }
 
     override fun onStop() {
