@@ -267,7 +267,7 @@ private fun LiveParty(party: PartyHost, s: PartyState, player: PlayerConnection,
                     fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (s.placeOnline) AppColors.Text else AppColors.Danger,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
-                BigButton("Écouter ici", height = 44, background = AppColors.Accent, color = AppColors.OnAccent, onClick = party::takeHere)
+                BigButton("Écouter ici", height = 44, background = AppColors.Accent, color = AppColors.OnAccent, onClick = { party.takeHere(); com.ttroyal.mamusique.MaMusiqueApp.instance.devices.listenHere() })
             }
         }
         Row(

@@ -202,12 +202,12 @@ impl App {
                 let resp = ui.interact(r, ui.id().with(("sc", key)), Sense::click());
                 ui.painter().rect_filled(r, CornerRadius::same(14), if resp.hovered() { SURFACE2 } else { SURFACE });
                 let art = Rect::from_min_size(r.min, Vec2s::sq(60.0));
+                // Coins gauches arrondis comme la tuile.
+                let corners = CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 };
                 if img.is_some() {
-                    artwork_at(ui, &self.images, art, img.as_deref(), key, 0.0, false, icon);
-                    // Coins gauches arrondis comme la carte
-                    ui.painter().rect_stroke(r, CornerRadius::same(14), egui::Stroke::new(0.0, Color32::TRANSPARENT), egui::StrokeKind::Inside);
+                    artwork_in(ui, &self.images, art, img.as_deref(), key, corners, icon);
                 } else {
-                    ui.painter().rect_filled(art, CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 }, *color);
+                    ui.painter().rect_filled(art, corners, *color);
                     icon_char(ui, art.center(), icon, 22.0, TEXT, *icon == ph::HEART);
                 }
                 let g = wrapped(ui, name, bold(13.5), TEXT, cw - 84.0, 2);
