@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import * as onair from './onair.mjs';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const PROD_DIR = process.env.PROD_DIR || fileURLToPath(new URL('../prod/', import.meta.url));
@@ -25,7 +26,7 @@ const TYPES = {
   '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json',
 };
 const SECURITY = {
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data: blob:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 };
@@ -127,11 +128,19 @@ async function handle(req, res) {
   // Pas de `new URL` : il réécrirait « .. » et permettrait de sortir du préfixe autorisé.
   const [pathname, query = ''] = req.url.split(/\?(.*)/s);
   const search = query ? '?' + query : '';
-  const api = /^\/(sb|v1|stream|artist-photo)(\/|$)/.test(pathname);
+  const api = /^\/(sb|v1|stream|artist-photo|onair)(\/|$)/.test(pathname);
   if (api) {
     if (/(^|\/|%2f)(\.|%2e){1,2}(\/|%2f|$)|\\|%5c/i.test(pathname)) return json(res, 400, { error: 'Adresse invalide' });
     const site = req.headers['sec-fetch-site'];
     if (site && site !== 'same-origin' && site !== 'none') return json(res, 403, { error: 'Réservé à MaMusique' });
+    if (onair.isOnAir(pathname)) {
+      const check = async (token) => {
+        const me = await fetch(`${SB}/api/v1/me`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
+        await me.body?.cancel();
+        return me.status;
+      };
+      return onair.handle(req, res, pathname, query, { json, token: cookie(req, 'sb_stream'), check });
+    }
     if (pathname === '/sb/token' && req.method === 'POST') return relay(req, res, `${SB}/oauth/token`, { auth: null });
     if (pathname.startsWith('/sb/api/')) return relay(req, res, `${SB}/api/v1/${pathname.slice(8)}${search}`);
     if (pathname.startsWith('/v1/')) return relay(req, res, MA + pathname + search);

@@ -3,6 +3,7 @@
 import * as api from './api.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
+import { podcast, podcasts, radios } from './onair-pages.js';
 import * as player from './player.js';
 import {
   HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, playlistLook, prompt,
@@ -146,7 +147,7 @@ const library = {
 
 /* ---------- Listes de titres ---------- */
 
-const head = ({ pic, kind, title, sub, description, buttons, color }) => html`
+export const head = ({ pic, kind, title, sub, description, buttons, color }) => html`
 <header class="head" style="--head:${color || HEADER}"><button class="ib back" data-act="back" aria-label="Retour">${icon('back')}</button>
   ${pic}<div class="who">${kind && html`<small>${kind}</small>`}<h1>${title}</h1>${sub && html`<p>${sub}</p>`}${description && html`<p class="desc">${description}</p>`}</div>
   <div class="acts">${buttons}</div></header>`;
@@ -157,7 +158,7 @@ function trackPage(ctx, { tracks, source, playlist = null, numbered, before, aft
   return html`${head({ ...h, buttons: html`${before}${shuffleButton}<span class="grow"></span>${playButton(source)}` })}
     ${tracks.length ? html`<ul class="rows">${tracks.map((t, i) => trackRow(t, i, { numbered }))}</ul>` : nothing}${after}`;
 }
-const waiting = (h) => html`${head(h)}${skeleton()}`;
+export const waiting = (h) => html`${head(h)}${skeleton()}`;
 
 const simple = (key, title, source, load, sub, nothing) => ({
   key, load,
@@ -268,8 +269,8 @@ const artist = (id) => ({
   },
 });
 
-const FIXED = { '': home, search, library, liked, recent, mix: mixPage };
-const WITH_ID = { album, playlist, artist };
+const FIXED = { '': home, search, library, liked, recent, mix: mixPage, radios, podcasts };
+const WITH_ID = { album, playlist, artist, podcast };
 export function route(hash) {
   const [name = '', id] = hash.replace(/^#?\/?/, '').split('/');
   let decoded;

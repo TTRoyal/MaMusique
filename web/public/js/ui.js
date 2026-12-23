@@ -1,6 +1,7 @@
 // Briques d'affichage communes : gabarits HTML échappés, pochettes, menus, messages.
 import { ICONS } from './icons.js';
 import * as log from './log.js';
+import { isPodcast, isRadio, showOf } from './onair.js';
 import { SEPARATOR, cleanName, hiRes, splitArtists } from './normalize.js';
 
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -79,6 +80,8 @@ async function readColor(url) {
 
 /** `big` : version haute résolution, avec retour à l'image d'origine si elle n'existe pas. */
 export function art(url, seed, { cls = '', big = false, glyph = 'note' } = {}) {
+  // Une image en http serait bloquée sur le site : souvent, la même existe en https.
+  if (url && location.protocol === 'https:') url = url.replace(/^http:/, 'https:');
   const src = url && big ? hiRes(url) : url;
   return html`<span class="art ${cls}" style="background:${tile(seed)}">${icon(glyph)}${url && html`<img src="${src}" ${src !== url ? html`data-alt="${url}"` : ''} alt="" loading="${big ? 'eager' : 'lazy'}" decoding="async" referrerpolicy="no-referrer">`}</span>`;
 }
@@ -134,6 +137,8 @@ export const artistRoute = (id, name) => `#/artist/${encodeURIComponent(id || `n
 
 /** Chaque artiste est cliquable séparément (« Tiësto & Tate McRae »). */
 export function artistLinks(t) {
+  if (isRadio(t)) return t.artist || '';
+  if (isPodcast(t)) return html`<a href="#/podcast/${encodeURIComponent(showOf(t).id)}">${t.artist}</a>`;
   const names = splitArtists(t.artist || '');
   if (names.length < 2) return t.artist ? html`<a href="${artistRoute(t.artistId, cleanName(t.artist))}">${t.artist}</a>` : '';
   const out = [];
