@@ -143,6 +143,7 @@ impl App {
     pub fn new(ctx: &egui::Context, api: Arc<Api>, player: Arc<Player>, images: Arc<crate::images::Images>, updater: Arc<Updater>) -> Self {
         let logged_in = api.auth.logged_in();
         let show_queue = crate::store::settings().get_bool("show_queue").unwrap_or(true);
+        let show_lyrics = crate::store::settings().get_bool("show_lyrics").unwrap_or(false);
         let party = Party::new(ctx, api.clone(), player.clone());
         let devices = Devices::start(ctx, api.clone(), player.clone(), party.clone());
         let mut app = App {
@@ -190,7 +191,7 @@ impl App {
             lib_tab: 0,
             show_queue,
             full_player: false,
-            show_lyrics: crate::store::settings().get_bool("show_lyrics").unwrap_or(false),
+            show_lyrics,
             lyrics: HashMap::new(),
             os_fullscreen: false,
             settings_open: false,

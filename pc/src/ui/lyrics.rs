@@ -118,7 +118,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(half - 30.0);
             for (i, (at, text)) in lines.iter().enumerate() {
-                let text = if text.is_empty() { "♪" } else { text.as_str() };
+                let text = if text.is_empty() { ph::MUSIC_NOTES } else { text.as_str() };
                 let g = wrapped(ui, text, extrabold(26.0), Color32::PLACEHOLDER, w, 6);
                 let (r, resp) = ui.allocate_exact_size(vec2(w, g.size().y + 18.0), Sense::click());
                 if cur == Some(i) && shown != cur && !free {
