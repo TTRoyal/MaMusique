@@ -2,13 +2,13 @@ package com.ttroyal.mamusique.player
 
 import android.content.ComponentName
 import android.content.Context
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.devices.Playback
+import com.ttroyal.mamusique.onair.isOnAirId
 import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.onair.isRadioId
 import kotlinx.coroutines.MainScope
@@ -97,9 +97,6 @@ class PlayerConnection(context: Context) {
                     if (events.contains(Player.EVENT_TIMELINE_CHANGED)) followQueue(c)
                     sync()
                 }
-                override fun onPlayerError(error: PlaybackException) {
-                    _state.value = _state.value.copy(error = "Lecture impossible (${error.errorCodeName})")
-                }
             })
             // Si le service jouait déjà (app rouverte), on reprend sa file.
             if (tracks.isEmpty() && c.mediaItemCount > 0) {
@@ -144,7 +141,7 @@ class PlayerConnection(context: Context) {
             auto = (0 until c.mediaItemCount).filterTo(HashSet()) { c.getMediaItemAt(it).isAuto },
             playlist = c.currentMediaItem?.playlistId,
             nextIndex = if (tracks.isEmpty()) -1 else c.nextMediaItemIndex,
-            error = if (c.playerError == null) null else _state.value.error,
+            error = c.playerError?.shown(trying = c.playWhenReady && !isOnAirId(c.currentMediaItem?.mediaId)),
         )
     }
 

@@ -5,6 +5,7 @@ import * as log from './log.js';
 import * as mix from './mix.js';
 import { hiRes, mainArtist } from './normalize.js';
 import * as onair from './onair.js';
+import { shared as quota } from './quota.js';
 import { earlySkip, weight } from './reco.js';
 import { settings } from './store.js';
 
@@ -76,11 +77,13 @@ async function load(d, track) {
   if (blob) d.url = URL.createObjectURL(blob);
   else await auth.token(); // jeton frais avant de demander le flux
   if (d.track !== track) return false;
+  if (!d.url) quota.note();
   d.audio.src = d.url || `/stream/${encodeURIComponent(track.id)}`;
   return true;
 }
 
 async function start(track, at = 0, soft = false) {
+  clearTimeout(back.timer);
   clearInterval(ramping);
   stopFade();
   leaveRadio();
@@ -108,7 +111,7 @@ function play(d) {
 
 for (const d of decks) {
   const on = (name, fn) => d.audio.addEventListener(name, () => { if (d === deck && d.track) fn(); });
-  on('playing', () => { if (rising) { rising = false; ramp(1, 200); } state.loading = false; state.playing = true; pendingSeek = 0; Object.assign(radio, { since: performance.now(), pausedAt: 0 }); emit(); prefetch(); });
+  on('playing', () => { back.tries = 0; if (rising) { rising = false; ramp(1, 200); } state.loading = false; state.playing = true; pendingSeek = 0; Object.assign(radio, { since: performance.now(), pausedAt: 0 }); emit(); prefetch(); });
   on('waiting', () => { state.loading = true; emit(); });
   on('canplay', () => { if (state.loading && !d.audio.paused) { state.loading = false; emit(); } });
   on('loadedmetadata', () => { if (pendingSeek && Math.abs(d.audio.currentTime - pendingSeek) > 1) d.audio.currentTime = pendingSeek; emit(); });
@@ -145,15 +148,50 @@ async function failed(d) {
     else await auth.token().then((t) => t && navigator.onLine && auth.refresh(t));
     if (d.track !== track || d !== deck) return;
     pendingSeek = at;
+    quota.note();
     d.audio.src = `/stream/${encodeURIComponent(track.id)}`;
     if (state.playing) play(d);
     return;
   }
+  if (d !== deck) return;
+  if (!onair.isOnAir(track)) return comeBack(track, d.audio.currentTime || pendingSeek);
   state.playing = false;
   state.loading = false;
-  state.error = onair.isOnAir(track) ? (navigator.onLine ? 'Impossible de lire cet épisode.' : 'Tu es hors ligne.')
-    : navigator.onLine ? 'Impossible de lire ce titre.' : 'Tu es hors ligne et ce titre n’est pas sur cet appareil.';
+  state.error = navigator.onLine ? 'Impossible de lire cet épisode.' : 'Tu es hors ligne.';
   emit();
+}
+
+/** Le titre ne vient toujours pas : on dit pourquoi et, si c'est passager, on réessaie environ 4 minutes. */
+const back = { tries: 0, timer: 0 };
+async function comeBack(track, at) {
+  const wanted = state.playing;
+  Object.assign(state, { playing: false, loading: false });
+  pendingSeek = at;
+  // La balise audio ne dit pas pourquoi elle échoue : on redemande juste le début du titre.
+  let code = 0;
+  if (navigator.onLine) {
+    try {
+      quota.note();
+      const res = await fetch(`/stream/${encodeURIComponent(track.id)}?once`, { headers: { Range: 'bytes=0-1' }, signal: AbortSignal.timeout(8000) });
+      code = res.status;
+      await res.body?.cancel();
+    } catch { /* coupé */ }
+  }
+  if (current() !== track || state.playing) return;
+  // Le titre répond de nouveau : deux essais, au cas où ce serait le fichier qui ne se lit pas.
+  const passing = !code || code === 408 || code === 429 || code >= 500 || (code < 300 && back.tries < 2);
+  const again = passing && wanted && back.tries < 10;
+  const why = !navigator.onLine ? 'Tu es hors ligne et ce titre n’est pas sur cet appareil'
+    : !code ? 'La connexion est coupée'
+      : code === 429 ? 'SB’Music demande de patienter'
+        : code === 401 ? 'SB’Music refuse la connexion'
+          : code === 404 ? 'Ce titre n’est plus chez SB’Music'
+            : code >= 500 ? 'SB’Music est en panne' : 'Impossible de lire ce titre';
+  state.error = `${why}.${again ? ' La musique reprend toute seule.' : ''}${code >= 400 ? ` (${code})` : ''}`;
+  emit();
+  if (!again) { back.tries = 0; return; }
+  clearTimeout(back.timer);
+  back.timer = setTimeout(() => { if (current() === track && !state.playing && state.error) start(track, pendingSeek); }, Math.min(30_000, 2000 * 2 ** back.tries++));
 }
 
 /* ---------- Radios et podcasts ---------- */
@@ -289,6 +327,7 @@ async function keep(t) {
   const known = await cache.match(key);
   if (known) return known.blob();
   await auth.token();
+  await quota.wait(true);
   const res = await fetch(`/stream/${encodeURIComponent(t.id)}`);
   if (!res.ok) return null;
   const body = await res.blob();
@@ -596,6 +635,7 @@ export function moveInQueue(key, by) {
   prefetch();
 }
 export function clear() {
+  clearTimeout(back.timer);
   stopFade();
   leaveRadio();
   decks.forEach(release);

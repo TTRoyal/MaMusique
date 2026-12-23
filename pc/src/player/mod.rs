@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Repeat {
@@ -547,10 +547,30 @@ impl Player {
         }
         let me = self.clone();
         std::thread::spawn(move || {
-            let res = me.cache.get(&me.api, &track.id);
-            if me.load_gen.load(Ordering::SeqCst) != generation {
-                return;
-            }
+            let wanted = || me.load_gen.load(Ordering::SeqCst) == generation;
+            let mut tries = 0;
+            let res = loop {
+                let res = me.cache.get(&me.api, &track.id, &wanted);
+                if !wanted() {
+                    return;
+                }
+                match res {
+                    // Erreur passagère : on réessaie tout seul, environ 4 minutes.
+                    Err(e) if e.passing && autoplay && tries < 10 => {
+                        *me.status.lock().unwrap() = Status::Error(format!("{}. La musique reprend toute seule.", e.message));
+                        let until = Instant::now() + Duration::from_secs((2 << tries).min(30));
+                        tries += 1;
+                        while Instant::now() < until {
+                            std::thread::sleep(Duration::from_millis(200));
+                            if !wanted() {
+                                return;
+                            }
+                        }
+                        *me.status.lock().unwrap() = Status::Loading;
+                    }
+                    res => break res,
+                }
+            };
             match res {
                 Ok(file) => {
                     me.engine.load(file, start, autoplay);
@@ -558,7 +578,7 @@ impl Player {
                     me.save(true);
                     me.prefetch_next();
                 }
-                Err(e) => *me.status.lock().unwrap() = Status::Error(e),
+                Err(e) => *me.status.lock().unwrap() = Status::Error(e.message),
             }
         });
     }
@@ -569,7 +589,7 @@ impl Player {
             if self.cache.cached(&t.id).is_none() {
                 let me = self.clone();
                 std::thread::spawn(move || {
-                    let _ = me.cache.get(&me.api, &t.id);
+                    let _ = me.cache.get(&me.api, &t.id, &|| true);
                 });
             }
         }

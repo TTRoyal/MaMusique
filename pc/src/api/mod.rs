@@ -3,6 +3,7 @@
 pub mod lyrics;
 pub mod models;
 pub mod normalize;
+mod quota;
 pub mod search;
 
 use crate::auth::Auth;
@@ -12,7 +13,6 @@ use normalize as n;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub struct ApiError {
@@ -39,13 +39,14 @@ fn is_format_error(e: &ApiError) -> bool {
 pub struct Api {
     pub http: reqwest::blocking::Client,
     pub auth: Auth,
+    pub quota: quota::Quota,
     add_variant: AtomicIsize,
     pub last_recommendation_error: Mutex<Option<String>>,
 }
 
 impl Api {
     pub fn new(http: reqwest::blocking::Client, auth: Auth) -> Self {
-        Api { http, auth, add_variant: AtomicIsize::new(-1), last_recommendation_error: Mutex::new(None) }
+        Api { http, auth, quota: Default::default(), add_variant: AtomicIsize::new(-1), last_recommendation_error: Mutex::new(None) }
     }
 
     /// Appel authentifié. 401 : rafraîchit puis réessaie ; 429 : attend Retry-After puis réessaie.
@@ -55,6 +56,8 @@ impl Api {
 
     fn call_inner(&self, path: &str, method: &str, body: Option<&Value>, retry: bool) -> R<Value> {
         let token = self.auth.access_token().ok_or(ApiError { status: 401, message: "Non connecté".into() })?;
+        // Un appui (aimer, ajouter…) n'attend pas derrière les pages.
+        self.quota.wait(method != "GET", &|| true);
         let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET);
         let mut req = self.http.request(m, format!("{}{}", config::API_BASE, path)).header("Accept", "application/json").bearer_auth(&token);
         if method != "GET" {
@@ -71,7 +74,7 @@ impl Api {
             return self.call_inner(path, method, body, false);
         }
         if code == 429 && retry {
-            std::thread::sleep(Duration::from_secs(retry_after.unwrap_or(5).clamp(1, 30)));
+            self.quota.refused(retry_after);
             return self.call_inner(path, method, body, false);
         }
         let parsed: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::Null) };
