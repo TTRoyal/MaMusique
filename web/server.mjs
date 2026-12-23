@@ -15,6 +15,7 @@ const PROD_DIR = process.env.PROD_DIR || fileURLToPath(new URL('../prod/', impor
 const PORT = Number(process.env.PORT || 3000);
 const SB = process.env.SB_BASE || 'https://sb-music.com';
 const MA = process.env.MA_BASE || 'https://mamusique.dev.tweastly.com';
+const LRCLIB = process.env.LRCLIB_BASE || 'https://lrclib.net';
 const DEEZER = process.env.DEEZER_BASE || 'https://api.deezer.com';
 /** Facultatif : sinon l'app le demande une fois à la première connexion. Il n'est pas secret (PKCE). */
 const CLIENT_ID = process.env.SB_CLIENT_ID || '';
@@ -127,7 +128,7 @@ async function handle(req, res) {
   // Pas de `new URL` : il réécrirait « .. » et permettrait de sortir du préfixe autorisé.
   const [pathname, query = ''] = req.url.split(/\?(.*)/s);
   const search = query ? '?' + query : '';
-  const api = /^\/(sb|v1|stream|artist-photo)(\/|$)/.test(pathname);
+  const api = /^\/(sb|v1|stream|artist-photo|lyrics)(\/|$)/.test(pathname);
   if (api) {
     if (/(^|\/|%2f)(\.|%2e){1,2}(\/|%2f|$)|\\|%5c/i.test(pathname)) return json(res, 400, { error: 'Adresse invalide' });
     const site = req.headers['sec-fetch-site'];
@@ -142,6 +143,10 @@ async function handle(req, res) {
     if (pathname === '/artist-photo' && req.method === 'GET') {
       const q = new URLSearchParams(query).get('q') || '';
       return relay(req, res, `${DEEZER}/search/artist?q=${encodeURIComponent(q)}&limit=5`, { auth: null });
+    }
+    if (pathname === '/lyrics' && req.method === 'GET') {
+      const asked = [...new URLSearchParams(query)].filter(([k]) => ['track_name', 'artist_name', 'q'].includes(k));
+      return relay(req, res, `${LRCLIB}/api/search?${new URLSearchParams(asked)}`, { auth: null });
     }
     return json(res, 404, { error: 'Introuvable' });
   }
