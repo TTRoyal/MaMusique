@@ -12,7 +12,9 @@ const AUDIENCE = 'https://mamusique-web.dev.tweastly.com';
 const REPOSITORY_ID = '1504610807';
 const WORKFLOW = '/.github/workflows/release.yml@';
 const CHANNELS = { 'refs/heads/dev': 'dev', 'refs/heads/main': 'prod' };
+/** Toujours là ; les autres `.mjs` à côté d'eux font aussi partie du serveur. */
 const CODE = ['server.mjs', 'deploy.mjs'];
+const isCode = (name) => /^[a-z][a-z-]*\.mjs$/.test(name);
 
 class Refused extends Error {}
 
@@ -79,18 +81,19 @@ export async function install(channel, files, { web, prod }) {
   try {
     fs.rmSync(next, { recursive: true, force: true });
     for (const [name, content] of Object.entries(files)) {
-      const ok = CODE.includes(name) || /^public(\/[\w-][\w.-]*)+$/.test(name);
+      const ok = isCode(name) || /^public(\/[\w-][\w.-]*)+$/.test(name);
       if (!ok || typeof content !== 'string') throw new Refused(`Fichier refusé : ${name}`);
       fs.mkdirSync(path.dirname(path.join(next, name)), { recursive: true });
       fs.writeFileSync(path.join(next, name), Buffer.from(content, 'base64'));
     }
     for (const name of [...CODE, 'public/index.html']) if (!fs.existsSync(path.join(next, name))) throw new Refused(`Fichier manquant : ${name}`);
-    const same = (name) => fs.readFileSync(path.join(next, name)).equals(fs.readFileSync(path.join(web, name)));
+    const code = Object.keys(files).filter(isCode);
+    const same = (name) => fs.existsSync(path.join(web, name)) && fs.readFileSync(path.join(next, name)).equals(fs.readFileSync(path.join(web, name)));
     // Le serveur est commun aux deux versions : il suit dev.
-    const restart = channel === 'dev' && !CODE.every(same);
+    const restart = channel === 'dev' && !code.every(same);
     if (restart) await trial(next);
     swap(path.join(next, 'public'), channel === 'prod' ? prod : path.join(web, 'public'));
-    if (restart) for (const name of CODE) fs.renameSync(path.join(next, name), path.join(web, name));
+    if (restart) for (const name of code) fs.renameSync(path.join(next, name), path.join(web, name));
     return restart;
   } finally {
     fs.rmSync(next, { recursive: true, force: true });
