@@ -400,7 +400,7 @@ function account() {
       ${install && sheetItem('install', 'add', 'Installer l’app sur cet appareil')}
       <label class="opt"><span>Enchaîner les titres en fondu</span><input type="checkbox" class="sw" data-do="fade" ${mode !== 'off' ? html`checked` : ''}></label>
       ${mode !== 'off' && html`<label class="opt"><span>Durée du fondu <b id="secs">${secs} s</b></span><input type="range" min="2" max="20" value="${secs}" id="fadesecs" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée du fondu en secondes"></label>`}
-      ${version && html`<div class="opt"><span>Version<small>${version.channels.includes('prod') ? 'Prod : version stable. Bêta : dernières nouveautés, parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small></span>
+      ${version && html`<div class="opt"><span>Version ${version.version}<small>${version.channels.includes('prod') ? 'Prod : version stable. Bêta : dernières nouveautés, parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small></span>
         <div class="seg">${Object.entries(CHANNELS).map(([id, name]) => html`<button data-do="channel" data-id="${id}" aria-pressed="${String(version.channel === id)}" ${version.channels.includes(id) ? '' : html`disabled`}>${name}</button>`)}</div></div>`}
       ${sheetItem('logout', 'person', 'Se déconnecter', 'danger')}`;
   };
