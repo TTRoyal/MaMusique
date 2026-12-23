@@ -13,12 +13,12 @@ use egui_phosphor::regular as ph;
 use std::time::Duration;
 
 /// Élément de carte (pochette + 2 lignes).
-struct CardItem {
-    key: String,
-    image: Option<String>,
-    title: String,
-    sub: String,
-    round: bool,
+pub(super) struct CardItem {
+    pub key: String,
+    pub image: Option<String>,
+    pub title: String,
+    pub sub: String,
+    pub round: bool,
 }
 
 enum RowAction {
@@ -45,6 +45,9 @@ impl App {
             Screen::Recent => self.recent_page(ui),
             Screen::Mix => self.mix_page(ui),
             Screen::Party => self.party_page(ui),
+            Screen::Radios => self.radios_page(ui),
+            Screen::Podcasts => self.podcasts_page(ui),
+            Screen::Show(id, s) => self.show_page(ui, &id, s),
         }
     }
 
@@ -270,7 +273,7 @@ impl App {
     }
 
     /// Rangée horizontale de cartes ; renvoie l'indice cliqué.
-    fn card_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], card_w: f32) -> Option<usize> {
+    pub(super) fn card_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], card_w: f32) -> Option<usize> {
         let mut clicked = None;
         egui::ScrollArea::horizontal().id_salt(("row", id)).auto_shrink([false, true]).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -315,7 +318,7 @@ impl App {
                     self.search = Some((
                         q.clone(),
                         Load::spawn(&self.ctx, move || {
-                            let results = api.search(&q2, 20).map_err(|e| e.message)?;
+                            let results = api.search_all(&q2).map_err(|e| e.message)?;
                             let playlists = api.search_playlists(&q2, &mine);
                             Ok(SearchData { results, playlists })
                         }),
@@ -327,7 +330,7 @@ impl App {
         }
         let Some((_, load)) = self.search.clone() else {
             ui.add_space(30.0);
-            center_message(ui, "Cherche un titre, un artiste ou un album.", None);
+            center_message(ui, "Cherche un titre, un artiste, un album ou une de tes playlists.", None);
             return;
         };
         ui.horizontal(|ui| {
@@ -354,7 +357,19 @@ impl App {
             return;
         }
         let f = self.search_filter;
-        if f == 0 {
+        let none = match f {
+            1 if r.tracks.is_empty() => Some("Aucun titre trouvé."),
+            2 if r.artists.is_empty() => Some("Aucun artiste trouvé."),
+            3 if r.albums.is_empty() => Some("Aucun album trouvé."),
+            4 if d.playlists.is_empty() => Some("Aucune de tes playlists ne porte ce nom."),
+            _ => None,
+        };
+        if let Some(msg) = none {
+            ui.add_space(20.0);
+            center_message(ui, msg, None);
+            return;
+        }
+        if f == 0 && !(r.tracks.is_empty() && r.artists.is_empty()) {
             ui.add_space(12.0);
             let w = ui.available_width();
             let left_w = (w * 0.42).min(420.0);
@@ -405,18 +420,17 @@ impl App {
     }
 
     fn best_result(&mut self, ui: &mut Ui, r: &SearchResults, w: f32) {
-        let q = self.search_q.trim().to_lowercase();
         // Artiste dont le nom correspond, sinon premier titre.
-        let artist = r.artists.iter().find(|a| a.name.to_lowercase() == q).or(if r.tracks.is_empty() { r.artists.first() } else { None }).cloned();
-        let (r_card, resp) = ui.allocate_exact_size(vec2(w, 260.0), Sense::click());
+        let artist = crate::api::search::best_artist(self.search_q.trim(), r).cloned();
+        let (r_card, resp) = ui.allocate_exact_size(vec2(w, 270.0), Sense::click());
         ui.painter().rect_filled(r_card, CornerRadius::same(24), if resp.hovered() { mix_c(HEADER, 0.05) } else { HEADER });
         let play = Rect::from_center_size(pos2(r_card.right() - 48.0, r_card.bottom() - 48.0), Vec2s::sq(52.0));
         let pr = ui.interact(play, ui.id().with("bestplay"), Sense::click());
         if let Some(a) = artist {
             let art = Rect::from_min_size(r_card.min + vec2(22.0, 22.0), Vec2s::sq(110.0));
             artwork_at(ui, &self.images, art, a.image.as_deref(), &a.id, 0.0, true, ph::USER);
-            text_at(ui, pos2(r_card.left() + 22.0, art.bottom() + 20.0), &a.name, extrabold(30.0), TEXT, w - 44.0);
-            tag(ui, pos2(r_card.left() + 22.0, r_card.bottom() - 60.0), "Artiste");
+            let nr = text_at(ui, pos2(r_card.left() + 22.0, art.bottom() + 16.0), &a.name, extrabold(30.0), TEXT, w - 44.0);
+            tag(ui, pos2(r_card.left() + 22.0, nr.bottom() + 12.0), "Artiste");
             ui.painter().rect_filled(play, CornerRadius::same(18), ACCENT);
             icon_char(ui, play.center(), egui_phosphor::fill::PLAY, 22.0, ON_ACCENT, true);
             if pr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -438,8 +452,9 @@ impl App {
             let art = Rect::from_min_size(r_card.min + vec2(22.0, 22.0), Vec2s::sq(110.0));
             artwork_at(ui, &self.images, art, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 16.0, false, ph::MUSIC_NOTES);
             let tr = text_at(ui, pos2(r_card.left() + 22.0, art.bottom() + 16.0), &t.title, extrabold(28.0), TEXT, w - 44.0);
-            text_at(ui, pos2(r_card.left() + 22.0, tr.bottom() + 2.0), &t.artist, semibold(14.0), ON_HEADER_MUTED, w - 120.0);
-            tag(ui, pos2(r_card.left() + 22.0, r_card.bottom() - 60.0), "Titre");
+            // L'étiquette suit le nom de l'artiste : placée depuis le bas, elle le chevauchait.
+            let ar = text_at(ui, pos2(r_card.left() + 22.0, tr.bottom() + 2.0), &t.artist, semibold(14.0), ON_HEADER_MUTED, w - 120.0);
+            tag(ui, pos2(r_card.left() + 22.0, ar.bottom() + 10.0), "Titre");
             ui.painter().rect_filled(play, CornerRadius::same(18), ACCENT);
             icon_char(ui, play.center(), egui_phosphor::fill::PLAY, 22.0, ON_ACCENT, true);
             if pr.clicked() || resp.clicked() {
@@ -451,7 +466,7 @@ impl App {
     /* ---------- Album / artiste / playlist ---------- */
 
     #[allow(clippy::too_many_arguments)]
-    fn collection_header(&mut self, ui: &mut Ui, key: &str, image: Option<&str>, kind: &str, title: &str, sub: &str, desc: &str, color: Option<Color32>, round: bool) -> Rect {
+    pub(super) fn collection_header(&mut self, ui: &mut Ui, key: &str, image: Option<&str>, kind: &str, title: &str, sub: &str, desc: &str, color: Option<Color32>, round: bool) -> Rect {
         let w = ui.available_width();
         let (r, _) = ui.allocate_exact_size(vec2(w, 260.0), Sense::hover());
         let tint = color.unwrap_or_else(|| self.tint_for(image, key));
@@ -700,16 +715,32 @@ impl App {
                     center_message(ui, "Rien à afficher pour cet artiste pour l'instant.", None);
                 }
                 if !p.top_tracks.is_empty() {
-                    section_title(ui, "Titres phares", None);
                     let expanded = self.artist_expanded.contains(id);
-                    let n = if expanded { 10 } else { 5 };
-                    let shown: Vec<Track> = p.top_tracks.iter().take(n).cloned().collect();
+                    // Dépliée, la liste montre d'abord les titres déjà là, puis tous dès qu'ils arrivent.
+                    let all = if expanded {
+                        if !self.artist_all.contains_key(id) {
+                            let (api, page) = (self.api.clone(), p.clone());
+                            self.artist_all.insert(id.to_string(), Load::spawn(&self.ctx, move || Ok(api.all_artist_tracks(&page))));
+                        }
+                        self.artist_all.get(id).map(|l| l.get().and_then(|r| r.as_ref().as_ref().ok().cloned()))
+                    } else {
+                        None
+                    };
+                    let loading = matches!(all, Some(None));
+                    let shown: Vec<Track> = match all {
+                        Some(Some(list)) => list,
+                        Some(None) => p.top_tracks.clone(),
+                        None => p.top_tracks.iter().take(5).cloned().collect(),
+                    };
+                    let title = if expanded && !loading { format!("Toutes les chansons ({})", shown.len()) } else { "Titres phares".into() };
+                    section_title(ui, &title, None);
                     self.track_list(ui, &shown, &artist.name, true, None, true);
-                    if p.top_tracks.len() > 5 {
+                    if loading {
+                        spinner(ui);
+                    } else {
                         ui.add_space(6.0);
-                        let more = p.top_tracks.len().min(10);
-                        let txt = if expanded { "Afficher moins".to_string() } else { format!("Voir les {more} titres") };
-                        let g = galley(ui, &txt, bold(13.0), TEXT, 300.0);
+                        let txt = if expanded { "Afficher moins" } else { "Voir toutes les chansons" };
+                        let g = galley(ui, txt, bold(13.0), TEXT, 300.0);
                         let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 32.0, 40.0), Sense::click());
                         ui.painter().rect_filled(rect, CornerRadius::same(14), if resp.hovered() { SURFACE2 } else { SURFACE });
                         ui.painter().galley(rect.center() - g.size() / 2.0, g, TEXT);
@@ -744,7 +775,7 @@ impl App {
     }
 
     /// Grille de cartes qui remplit la largeur (colonnes d'au moins `min_w`).
-    fn card_grid(&mut self, ui: &mut Ui, items: &[CardItem], min_w: f32) -> Option<usize> {
+    pub(super) fn card_grid(&mut self, ui: &mut Ui, items: &[CardItem], min_w: f32) -> Option<usize> {
         let gap = 16.0;
         let w = ui.available_width();
         let cols = (((w + gap) / (min_w + gap)).floor() as usize).max(1);
@@ -976,7 +1007,7 @@ impl App {
                 }
             }
             // Cœur + durée + menu
-            let liked = self.is_liked(&t.id);
+            let liked = self.is_liked(t);
             let heart = Rect::from_center_size(pos2(r.right() - 120.0, r.center().y), Vec2s::sq(32.0));
             let hr = ui.interact(heart, ui.id().with(("heart", label_src, i)), Sense::click());
             if liked || hovered || hr.hovered() {
@@ -1145,6 +1176,6 @@ fn album_kind_year(a: &Album) -> String {
 }
 
 /// Icône du gros bouton lecture : pause quand cette liste est en cours de lecture.
-fn play_icon(playing: bool) -> &'static str {
+pub(super) fn play_icon(playing: bool) -> &'static str {
     if playing { egui_phosphor::fill::PAUSE } else { egui_phosphor::fill::PLAY }
 }

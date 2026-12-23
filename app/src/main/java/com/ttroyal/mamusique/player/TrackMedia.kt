@@ -9,6 +9,8 @@ import androidx.media3.common.Player
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.auto.ArtworkProvider
+import com.ttroyal.mamusique.onair.isOnAirId
+import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.playlists.PlaylistCovers
 import com.ttroyal.mamusique.api.Track
 import org.json.JSONArray
@@ -21,6 +23,7 @@ private const val EXTRA_AUTO = "auto"
 private const val EXTRA_PLACED = "placed"
 private const val EXTRA_PLAYLIST = "playlist"
 private const val EXTRA_THUMB = "thumb"
+private const val EXTRA_URL = "url"
 
 /** Titre ajouté par la suite automatique, pas choisi par toi. */
 internal val MediaItem.isAuto get() = mediaMetadata.extras?.getBoolean(EXTRA_AUTO) == true
@@ -37,11 +40,22 @@ internal fun MediaItem.placed(): MediaItem {
     return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
 }
 
+/** D'où vient le son : [url] pour une radio ou un épisode, sinon SB'Music. */
+private fun MediaItem.Builder.setStream(id: String, url: String?) =
+    if (isOnAirId(id)) setUri(url) else setUri(SbApi.streamUrl(id)).setMimeType("audio/ogg")
+
+/** Le même titre, avec l'adresse de son flux : elle se perd entre l'interface et le service. */
+internal fun MediaItem.withStream(): MediaItem =
+    if (localConfiguration != null) this else buildUpon().setStream(mediaId, mediaMetadata.extras?.getString(EXTRA_URL)).build()
+
+/** La même radio, avec le titre qui passe à l'antenne. */
+internal fun MediaItem.withArtist(artist: String): MediaItem =
+    buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setArtist(artist).build()).build()
+
 internal fun Track.toMediaItem(auto: Boolean = false, playlist: String? = null): MediaItem =
     MediaItem.Builder()
         .setMediaId(id)
-        .setUri(SbApi.streamUrl(id))
-        .setMimeType("audio/ogg")
+        .setStream(id, url)
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(title)
@@ -60,6 +74,7 @@ internal fun Track.toMediaItem(auto: Boolean = false, playlist: String? = null):
                     duration?.let { putDouble(EXTRA_DURATION, it) }
                     if (auto) putBoolean(EXTRA_AUTO, true)
                     playlist?.let { putString(EXTRA_PLAYLIST, it) }
+                    url?.let { putString(EXTRA_URL, it) }
                 })
                 .build(),
         )
@@ -75,6 +90,7 @@ internal fun MediaItem.toTrack(): Track = Track(
     duration = mediaMetadata.extras?.takeIf { it.containsKey(EXTRA_DURATION) }?.getDouble(EXTRA_DURATION),
     thumbnail = mediaMetadata.extras?.getString(EXTRA_THUMB)
         ?: mediaMetadata.artworkUri?.toString()?.let(ArtworkProvider::originalOf),
+    url = mediaMetadata.extras?.getString(EXTRA_URL),
 )
 
 /**
@@ -111,6 +127,7 @@ internal class PlaybackMemory(context: Context, name: String = "playback") {
                 t.albumId?.let { put("albumId", it) }
                 t.duration?.let { put("duration", it) }
                 t.thumbnail?.let { put("thumbnail", it) }
+                t.url?.let { put("url", it) }
                 item.playlistId?.let { put("playlist", it) }
             })
         }
@@ -142,7 +159,8 @@ internal class PlaybackMemory(context: Context, name: String = "playback") {
                 albumId = o.optString("albumId").ifEmpty { null },
                 duration = if (o.has("duration")) o.getDouble("duration") else null,
                 thumbnail = o.optString("thumbnail").ifEmpty { null },
-            )
+                url = o.optString("url").ifEmpty { null },
+            ).let { if (it.isRadio) it.copy(artist = it.album.orEmpty()) else it } // le titre à l'antenne a changé depuis
         }
         if (tracks.isEmpty()) null
         else Saved(

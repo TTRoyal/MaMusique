@@ -1,6 +1,8 @@
-//! Lecture partagée entre tes appareils : un seul lecteur, montré et piloté partout (deck.rs). Le son
-//! sort d'un seul appareil. Publie ce qui joue ici, suit ce qui joue ailleurs et le reprend. Routes : « Lecture partagée » dans server/README.md. Même
-//! fonctionnement que devices/Devices.kt. Sans serveur, la lecture d'ici ne change pas.
+//! Lecture partagée entre tes appareils : chacun a son lecteur, et plusieurs peuvent jouer en même
+//! temps. L'interface montre et contrôle celui qu'on a choisi (`Choice`, deck.rs). Publie ce qui joue
+//! ici, suit ce qui joue ailleurs et exécute les commandes reçues. Routes : « Lecture partagée » dans
+//! server/README.md. Même fonctionnement que devices/Devices.kt. Sans serveur, la lecture d'ici ne
+//! change pas.
 
 use crate::api::Api;
 use crate::api::models::Track;
@@ -19,7 +21,7 @@ use std::time::{Duration, Instant};
 /// Titres publiés autour du titre en cours, et taille maximale de l'état (le serveur refuse 64 Ko).
 const AROUND: usize = 200;
 const MAX_BYTES: usize = 60_000;
-/// En pause depuis plus longtemps, un appareil ne reprend plus tout seul : le son sort de celui où l'on appuie.
+/// Tant qu'on n'a rien choisi, un appareil en pause depuis plus longtemps n'est plus contrôlé.
 const RECENT_MS: u64 = 10 * 60_000;
 /// Une commande met un moment à se voir : d'ici là, l'effet attendu reste affiché.
 const HOLD: Duration = Duration::from_secs(4);
@@ -45,6 +47,13 @@ pub struct Playback {
     playlist: Option<String>,
     /// Voir `Player::used`.
     used: u64,
+}
+
+/// Un appareil où rien n'a encore joué.
+impl Default for Playback {
+    fn default() -> Self {
+        Playback { used: 0, ..Playback::of(Queue::default(), false, 0.0, 1.0) }
+    }
 }
 
 impl Playback {
@@ -111,6 +120,8 @@ impl Playback {
         json!({
             "playing": self.playing, "position": self.position(), "volume": self.volume,
             "shuffle": self.shuffle, "repeat": repeat_name(self.repeat), "source": self.label, "playlist": self.playlist, "used": self.used,
+            // Une app d'avant ne le dit pas : le serveur la laisse alors seule à jouer.
+            "multi": true,
             "track": self.track.as_ref().map(track_json), "queue": lines, "index": index, "party": party,
         })
     }
@@ -242,9 +253,46 @@ impl Device {
         self.online && self.state.as_ref().is_some_and(|s| s.playing)
     }
 
-    /// Le son peut sortir de cet appareil tout de suite : il joue, vient de s'arrêter, ou tient la soirée.
-    pub fn reachable(&self) -> bool {
+    /// Il joue, vient de s'arrêter, ou tient la soirée.
+    fn recent(&self) -> bool {
         self.online && self.state.as_ref().is_some_and(|s| s.playing || self.party.is_some() || now_ms().saturating_sub(s.used) < RECENT_MS)
+    }
+}
+
+/// L'appareil choisi derrière le bouton « Appareils ».
+#[derive(Clone, PartialEq, Debug)]
+enum Choice {
+    /// Rien de choisi encore : celui qui joue.
+    Auto,
+    Here,
+    Other(String),
+}
+
+impl Choice {
+    const KEY: &str = "listen_on";
+
+    fn saved() -> Self {
+        match crate::store::settings().get_str(Self::KEY).as_deref() {
+            None | Some("") => Choice::Auto,
+            Some("here") => Choice::Here,
+            Some(id) => Choice::Other(id.into()),
+        }
+    }
+
+    /// L'autre appareil à contrôler, parmi `list` ; `None` : celui-ci. `playing` et `used` : le lecteur d'ici.
+    fn pick<'a>(&self, list: &'a [Device], playing: bool, used: u64) -> Option<&'a Device> {
+        let mut online = list.iter().filter(|d| d.online);
+        match self {
+            Choice::Here => None,
+            // Éteint : on revient sur celui-ci, le temps qu'il réapparaisse.
+            Choice::Other(id) => online.find(|d| d.id == *id),
+            Choice::Auto if playing => None,
+            Choice::Auto => {
+                let last = |d: &Device| d.state.as_ref().map_or(0, |s| s.used);
+                let d = online.filter(|d| d.track().is_some() && d.recent()).max_by_key(|d| (d.party.is_some(), d.playing(), last(d)))?;
+                (d.party.is_some() || d.playing() || last(d) > used).then_some(d)
+            }
+        }
     }
 }
 
@@ -253,8 +301,6 @@ struct Inner {
     list: Vec<Device>,
     /// Commandes envoyées il y a peu : l'état d'avant ne doit pas revenir à l'écran.
     hold: HashMap<String, Instant>,
-    /// Volume à envoyer, au plus quelques fois par seconde.
-    volume: Option<(String, f32)>,
     offline: bool,
     error: Option<String>,
 }
@@ -265,6 +311,7 @@ pub struct Devices {
     party: Arc<Party>,
     ctx: egui::Context,
     inner: Mutex<Inner>,
+    choice: Mutex<Choice>,
     /// Le serveur a pu perdre notre état : à republier même sans changement.
     republish: AtomicBool,
     /// L'app se ferme : seul `publish_last` publie encore.
@@ -276,7 +323,7 @@ pub struct Devices {
 impl Devices {
     pub fn start(ctx: &egui::Context, api: Arc<Api>, player: Arc<Player>, party: Arc<Party>) -> Arc<Self> {
         let (outbox, inbox) = channel::<Value>();
-        let me = Arc::new(Devices { api, player, party, ctx: ctx.clone(), inner: Mutex::default(), republish: AtomicBool::new(true), closing: AtomicBool::new(false), outbox });
+        let me = Arc::new(Devices { api, player, party, ctx: ctx.clone(), inner: Mutex::default(), choice: Mutex::new(Choice::saved()), republish: AtomicBool::new(true), closing: AtomicBool::new(false), outbox });
         let (a, b, c) = (me.clone(), me.clone(), me.clone());
         std::thread::spawn(move || a.publish());
         std::thread::spawn(move || b.listen());
@@ -324,19 +371,51 @@ impl Devices {
         self.lock().error.clone()
     }
 
-    /// L'autre appareil que montre le lecteur : celui qui joue, sinon le dernier à avoir joué.
-    /// `None` : c'est celui-ci.
+    /// L'autre appareil que montre et contrôle le lecteur ; `None` : c'est celui-ci.
     pub fn shown(&self) -> Option<Device> {
-        if crate::party::active() || self.player.wants_play() {
+        // Une soirée d'ici se gère d'ici.
+        if crate::party::active() {
             return None;
         }
-        if let Some(d) = self.party().filter(|d| d.track().is_some()) {
-            return Some(d);
+        let choice = self.choice().clone();
+        choice.pick(&self.lock().list, self.player.wants_play(), self.player.used()).cloned()
+    }
+
+    fn choice(&self) -> MutexGuard<'_, Choice> {
+        self.choice.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn choose(&self, c: Choice) {
+        let id = match &c {
+            Choice::Other(id) => id.clone(),
+            _ => "here".into(),
+        };
+        crate::store::settings().set(Choice::KEY, id);
+        *self.choice() = c;
+        self.ctx.request_repaint();
+    }
+
+    /// « Écouter ici, les autres continuent ».
+    pub fn listen_here(&self) {
+        self.choose(Choice::Here);
+    }
+
+    /// « Contrôler un autre appareil ».
+    pub fn control(&self, d: &Device) {
+        self.choose(Choice::Other(d.id.clone()));
+    }
+
+    /// On se sert du lecteur d'ici alors que l'appareil choisi est éteint : on y reste s'il revient.
+    pub fn settle_here(&self) {
+        let away = matches!(*self.choice(), Choice::Other(_));
+        if away && !crate::party::active() {
+            self.listen_here();
         }
-        let used = |d: &Device| d.state.as_ref().map_or(0, |s| s.used);
-        let i = self.lock();
-        let d = i.list.iter().filter(|d| d.track().is_some()).max_by_key(|d| (d.playing(), used(d)))?;
-        (d.playing() || used(d) > self.player.used() || self.player.current().is_none()).then(|| d.clone())
+    }
+
+    /// Ce que joue cet ordinateur, même quand on en contrôle un autre.
+    pub fn local(&self) -> (Option<Track>, bool) {
+        (self.player.current(), self.player.is_playing())
     }
 
     /* ---------- Piloter les autres ---------- */
@@ -361,7 +440,7 @@ impl Devices {
                 _ => {}
             }
         }
-        if let Some(s) = target.and_then(|d| d.state.as_mut()).map(Arc::make_mut) {
+        if let Some(s) = target.map(|d| Arc::make_mut(d.state.get_or_insert_default())) {
             s.used = now_ms();
             match cmd["action"].as_str().unwrap_or("") {
                 a @ ("play" | "pause") => {
@@ -388,49 +467,20 @@ impl Devices {
         self.ctx.request_repaint();
     }
 
-    pub fn set_volume(self: &Arc<Self>, id: &str, v: f32) {
-        let mut i = self.lock();
-        if let Some(s) = i.list.iter_mut().find(|d| d.id == id).and_then(|d| d.state.as_mut()) {
-            Arc::make_mut(s).volume = v;
-        }
-        i.hold.insert(id.to_string(), Instant::now());
-        if i.volume.replace((id.to_string(), v)).is_none() {
-            let me = self.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(150));
-                let last = me.lock().volume.take();
-                if let Some((id, v)) = last {
-                    me.outbox.send(json!({ "to": id, "cmd": { "action": "volume", "value": v } })).ok();
-                }
-            });
+    /// « Écouter ici » pendant une soirée : elle continue sur cet ordinateur.
+    pub fn take_party(&self, d: &Device) {
+        if let (Some(p), Some(s)) = (&d.party, &d.state) {
+            self.player.touch();
+            self.party.adopt(p, s);
+            self.listen_here();
         }
     }
 
-    /// « Écouter ici » : reprend la lecture de l'autre appareil, que le serveur met alors en pause,
-    /// et la soirée avec.
-    pub fn take(&self, d: &Device) {
-        self.player.touch();
-        match (&d.party, &d.state) {
-            (Some(p), Some(s)) => self.party.adopt(p, s),
-            (None, Some(s)) => self.load(s, s.position(), true),
-            _ => {}
-        }
-    }
-
-    /// « Envoyer » : l'autre appareil reprend la lecture d'ici.
-    pub fn give(self: &Arc<Self>, d: &Device) {
-        if crate::party::active() {
-            return self.send(&d.id, json!({ "action": "party_take" }));
-        }
-        let state = self.shown().and_then(|d| d.state).map_or_else(|| self.here(), |s| (*s).clone());
-        self.send(&d.id, json!({ "action": "take", "state": Playback { playing: true, ..state }.json() }));
-    }
-
-    /// Amène ici la lecture d'un autre appareil.
-    pub fn load(&self, s: &Playback, position: f64, playing: bool) {
+    /// Joue ici ce qu'un autre appareil a lancé.
+    fn load(&self, s: &Playback) {
         if !s.queue.is_empty() {
             self.player.touch();
-            self.player.take(s.as_queue(), position, playing);
+            self.player.take(s.as_queue(), s.position(), s.playing);
         }
     }
 
@@ -438,7 +488,7 @@ impl Devices {
 
     fn here(&self) -> Playback {
         let q = self.player.queue.lock().unwrap().clone();
-        Playback { used: self.player.used(), ..Playback::of(q, self.player.is_playing(), self.player.position(), self.player.volume()) }
+        Playback { used: self.player.used(), track: self.player.current(), ..Playback::of(q, self.player.is_playing(), self.player.position(), self.player.volume()) }
     }
 
     fn snapshot(&self) -> Value {
@@ -459,11 +509,13 @@ impl Devices {
     }
 
     /// Ce dont un changement se publie, sauf la position, qui avance toute seule.
-    fn signature(&self) -> (bool, u32, bool, &'static str, usize, Vec<String>, Option<Value>) {
+    fn signature(&self) -> (bool, u32, bool, &'static str, usize, Vec<String>, Option<Value>, Option<String>) {
         let party = self.party.share();
+        // Ce qui passe à la radio change sans changer de titre.
+        let on_air = self.player.current().filter(|t| t.is_radio()).map(|t| t.artist);
         let q = self.player.queue.lock().unwrap();
         let ids = q.order.iter().filter_map(|i| q.tracks.get(*i)).map(|t| t.id.clone()).collect();
-        (self.player.is_playing(), (self.player.volume() * 100.0).round() as u32, q.shuffle, repeat_name(q.repeat), q.pos, ids, party)
+        (self.player.is_playing(), (self.player.volume() * 100.0).round() as u32, q.shuffle, repeat_name(q.repeat), q.pos, ids, party, on_air)
     }
 
     fn publish(self: Arc<Self>) {
@@ -605,15 +657,15 @@ impl Devices {
             "repeat" => p.queue.lock().unwrap().repeat = parse_repeat(&c["value"]),
             "party_take" => {
                 let from = self.lock().list.iter().find(|d| c["from"] == d.id.as_str()).cloned();
-                if let Some(d) = from.filter(|d| d.party.is_some()) {
-                    self.take(&d);
+                if let Some(d) = from {
+                    self.take_party(&d);
                 }
             }
             a if a.starts_with("party_") => self.party.command(c),
             // La file d'une soirée ne se remplace pas par une autre.
             "take" if !crate::party::active() => {
                 if let Some(s) = Playback::parse(&c["state"], Duration::ZERO) {
-                    self.load(&s, s.position(), s.playing);
+                    self.load(&s);
                 }
             }
             "queue" if !crate::party::active() => {
@@ -645,6 +697,34 @@ mod tests {
         // Jamais au-delà de la fin du titre.
         assert_eq!(Playback::parse(&v, Duration::from_secs(500)).unwrap().position(), 60.0);
         assert!(Playback::parse(&Value::Null, Duration::ZERO).is_none());
+    }
+
+    #[test]
+    fn the_choice_decides_which_player_is_shown() {
+        let device = |id: &str, online: bool, playing: bool, used: u64| Device {
+            id: id.into(),
+            name: id.into(),
+            phone: true,
+            online,
+            state: Some(Arc::new(Playback { playing, used, track: Some(Track::default()), ..Default::default() })),
+            party: None,
+        };
+        let now = now_ms();
+        let list = [device("tel", true, true, now), device("salon", true, false, now - 1000), device("off", false, false, now)];
+        let pick = |c: Choice, playing| c.pick(&list, playing, 0).map(|d| d.id.clone());
+        // Sans choix : celui qui joue, sauf si on écoute déjà ici.
+        assert_eq!(pick(Choice::Auto, false).as_deref(), Some("tel"));
+        assert_eq!(pick(Choice::Auto, true), None);
+        // Un choix tient, quoi que fassent les autres.
+        assert_eq!(pick(Choice::Here, false), None);
+        assert_eq!(pick(Choice::Other("salon".into()), true).as_deref(), Some("salon"));
+        // Éteint ou inconnu : retour ici.
+        assert_eq!(pick(Choice::Other("off".into()), false), None);
+        assert_eq!(pick(Choice::Other("?".into()), false), None);
+        // En pause depuis longtemps : on ne le suit plus tout seul.
+        assert!(Choice::Auto.pick(&[device("tel", true, false, now - RECENT_MS - 1)], false, 0).is_none());
+        // Un appareil où rien n'a joué s'affiche vide.
+        assert!(Playback::default().track.is_none() && Playback::default().queue.is_empty());
     }
 
     #[test]

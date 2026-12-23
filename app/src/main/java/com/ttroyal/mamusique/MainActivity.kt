@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,6 +18,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Podcasts
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -62,7 +63,10 @@ import com.ttroyal.mamusique.ui.screens.LibraryScreen
 import com.ttroyal.mamusique.ui.screens.LoginScreen
 import com.ttroyal.mamusique.ui.screens.PlayerScreen
 import com.ttroyal.mamusique.ui.screens.PlaylistScreen
+import com.ttroyal.mamusique.ui.screens.PodcastsScreen
+import com.ttroyal.mamusique.ui.screens.RadiosScreen
 import com.ttroyal.mamusique.ui.screens.SearchScreen
+import com.ttroyal.mamusique.ui.screens.ShowScreen
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.MaMusiqueTheme
 import kotlinx.coroutines.launch
@@ -103,16 +107,6 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    /** Touches de volume : celui de l'appareil d'où sort le son. */
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        val step = when (keyCode) {
-            KeyEvent.KEYCODE_VOLUME_UP -> 0.05f
-            KeyEvent.KEYCODE_VOLUME_DOWN -> -0.05f
-            else -> 0f
-        }
-        return step != 0f && app.devices.changeVolume(step) || super.onKeyDown(keyCode, event)
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
@@ -132,6 +126,8 @@ private object Routes {
     const val HOME = "home"
     const val SEARCH = "search"
     const val LIBRARY = "library"
+    const val RADIOS = "radios"
+    const val PODCASTS = "podcasts"
     const val PLAYER = "player"
     const val ALBUM = "album/{id}"
     const val ARTIST = "artist/{id}"
@@ -144,6 +140,8 @@ private object Routes {
 private val tabs = listOf(
     NavTab(Routes.HOME, "Accueil", Icons.Filled.Home),
     NavTab(Routes.SEARCH, "Recherche", Icons.Filled.Search),
+    NavTab(Routes.RADIOS, "Radios", Icons.Filled.Radio),
+    NavTab(Routes.PODCASTS, "Podcasts", Icons.Filled.Podcasts),
     NavTab(Routes.LIBRARY, "Bibliothèque", Icons.Filled.LibraryMusic),
 )
 
@@ -185,6 +183,9 @@ private fun MainApp(app: MaMusiqueApp) {
     val baseOpenArtist = rememberArtistOpener(api, toArtist)
     val openArtist: (String?, String, String?) -> Unit = { id, name, trackId -> playerOpen = false; baseOpenArtist(id, name, trackId) }
     val toAlbumClosing: (String) -> Unit = { playerOpen = false; toAlbum(it) }
+    // Podcasts déjà vus dans une liste : l'en-tête de leur page s'affiche tout de suite.
+    val shows = remember { HashMap<String, com.ttroyal.mamusique.onair.Show>() }
+    val toShow: (com.ttroyal.mamusique.onair.Show) -> Unit = { if (it.author.isNotEmpty() || it.id !in shows) shows[it.id] = it; playerOpen = false; push("show:${it.id}") }
     val toArtistClosing: (String) -> Unit = { playerOpen = false; toArtist(it) }
     // Retour dans l'app : on recharge les playlists (modifiées ailleurs, ex. sur le PC).
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -198,7 +199,7 @@ private fun MainApp(app: MaMusiqueApp) {
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    androidx.compose.runtime.CompositionLocalProvider(com.ttroyal.mamusique.ui.components.LocalOpenArtist provides openArtist) {
+    androidx.compose.runtime.CompositionLocalProvider(com.ttroyal.mamusique.ui.components.LocalOpenArtist provides openArtist, com.ttroyal.mamusique.ui.components.LocalOpenShow provides toShow) {
     TrackActionsHost(api, player, onAlbum = toAlbumClosing, onArtist = toArtistClosing) {
     Box(Modifier.fillMaxSize()) {
     Scaffold(
@@ -209,8 +210,7 @@ private fun MainApp(app: MaMusiqueApp) {
                 // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
                 com.ttroyal.mamusique.update.UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
                 com.ttroyal.mamusique.party.PartyBanner(app.party, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
-                val away by app.devices.shown.collectAsState()
-                MiniPlayer(playerState, player, elsewhere = away?.reachable == true, onDevices = { app.devices.sheet.value = true }) { playerOpen = true }
+                MiniPlayer(playerState, player, app.devices) { playerOpen = true }
                 PillNavBar(tabs, current = route, onSelect = { pages.clear(); nav.switchTab(it.route) })
             }
         },
@@ -240,6 +240,8 @@ private fun MainApp(app: MaMusiqueApp) {
                 ) { TabRoot { SearchScreen(api, player, toAlbum, toArtist, toPlaylist) } }
             }
             composable(Routes.LIBRARY) { TabRoot { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked, onRecent = toRecent) } }
+            composable(Routes.RADIOS) { TabRoot { RadiosScreen(player) } }
+            composable(Routes.PODCASTS) { TabRoot { PodcastsScreen(player, toShow) } }
         }
         // Pile des pages ouvertes, la dernière au-dessus.
         for (page in pages) {
@@ -255,6 +257,7 @@ private fun MainApp(app: MaMusiqueApp) {
                         r.startsWith("album:") -> AlbumScreen(r.removePrefix("album:"), api, player, back, toArtist)
                         r.startsWith("artist:") -> ArtistScreen(r.removePrefix("artist:"), api, player, back, toAlbum, toArtist)
                         r.startsWith("playlist:") -> PlaylistScreen(r.removePrefix("playlist:"), api, player, back)
+                        r.startsWith("show:") -> r.removePrefix("show:").let { ShowScreen(it, shows[it], player, back) }
                         r == "liked" -> LikedScreen(api, player, back)
                         r == "recent" -> RecentScreen(api, player, back)
                         r == "mix" -> MixScreen(api, player, back)
@@ -287,7 +290,7 @@ private fun MainApp(app: MaMusiqueApp) {
         },
         label = "playlistEditor",
     ) { e -> if (e != null) com.ttroyal.mamusique.playlists.PlaylistEditorScreen(e, api) }
-    com.ttroyal.mamusique.devices.DevicesSheet(app.devices, playerState)
+    com.ttroyal.mamusique.devices.DevicesSheet(app.devices, player)
     }
     }
     }

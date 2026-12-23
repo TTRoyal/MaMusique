@@ -70,9 +70,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.ttroyal.mamusique.api.SbApi
+import com.ttroyal.mamusique.onair.OnAir
+import com.ttroyal.mamusique.onair.Show
+import com.ttroyal.mamusique.onair.isOnAir
+import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.rememberPlayerLook
 import com.ttroyal.mamusique.ui.components.Artwork
+import com.ttroyal.mamusique.ui.components.LocalOpenShow
 import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.QueueList
 import com.ttroyal.mamusique.ui.components.TrackRow
@@ -96,7 +101,15 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
     val bg = if (look.header != null) lookBg else artworkBg
     val accent = look.accent ?: AppColors.Accent
 
+    val devices = com.ttroyal.mamusique.MaMusiqueApp.instance.devices
+    val away by devices.shown.collectAsState()
+
     if (track == null) {
+        // Appareil où rien ne joue : retour à la page, où l'on choisit un titre. Le délai laisse le lecteur se charger.
+        LaunchedEffect(Unit) {
+            delay(800)
+            onClose()
+        }
         Box(Modifier.fillMaxSize().background(AppColors.Header), contentAlignment = Alignment.Center) {
             Text("Rien en lecture.", color = AppColors.OnHeaderMuted)
         }
@@ -118,11 +131,24 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
 
     // Like : on demande l'état à l'API pour chaque titre.
     var liked by remember(track.id) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(track.id) {
+    // Radio ou podcast : le cœur le garde dans « Tes radios » ou « Tes podcasts ».
+    val stations by OnAir.stations.collectAsState()
+    val shows by OnAir.shows.collectAsState()
+    LaunchedEffect(track.id, stations, shows) {
+        if (track.isOnAir) {
+            liked = OnAir.isLiked(track, stations, shows)
+            return@LaunchedEffect
+        }
+        if (liked != null) return@LaunchedEffect
         // Si l'état ne peut pas être lu, on affiche quand même le cœur (vide).
         liked = runCatching { api.areLiked(listOf(track.id)).firstOrNull() }.getOrNull() ?: false
     }
     var showQueue by remember { mutableStateOf(false) }
+    // Paroles à la place de la pochette : le choix est gardé d'un titre et d'un lancement à l'autre.
+    val playerPrefs = remember { context.getSharedPreferences("player_ui", android.content.Context.MODE_PRIVATE) }
+    var showLyrics by remember { mutableStateOf(playerPrefs.getBoolean("lyrics", false)) }
+    val lyrics = com.ttroyal.mamusique.ui.components.rememberLyrics(track)
+    val coverAlpha by androidx.compose.animation.core.animateFloatAsState(if (showLyrics && lyrics.available) 0f else 1f, tween(250), label = "coverAlpha")
 
     // Précharge la pochette du titre suivant pour que le fondu se fasse sans attente.
     LaunchedEffect(state.next?.thumbnail) {
@@ -189,15 +215,18 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 Icon(Icons.Filled.KeyboardArrowDown, "Réduire", tint = AppColors.Text, modifier = Modifier.size(30.dp))
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
+                val place = away?.name
+                if (place != null) {
+                    Text("Sur $place", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = AppColors.OnHeaderMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else Text(
                     if (state.source != null) "LECTURE DEPUIS" else "EN LECTURE",
                     fontSize = 11.sp, letterSpacing = 0.8.sp, color = AppColors.OnHeaderMuted,
                 )
-                state.source?.let {
+                state.source?.takeIf { place == null }?.let {
                     Text(it.replaceFirstChar { c -> c.uppercase() }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
             }
-            com.ttroyal.mamusique.devices.DevicesButton(com.ttroyal.mamusique.MaMusiqueApp.instance.devices)
+            com.ttroyal.mamusique.devices.DevicesButton(devices, accent)
             IconButton(onClick = { showQueue = true }) {
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, "File d’attente", tint = AppColors.Text)
             }
@@ -229,21 +258,37 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 targetState = shown,
                 animationSpec = androidx.compose.animation.core.tween(450, easing = { t -> t * t * (3f - 2f * t) }),
                 label = "cover",
+                modifier = Modifier.graphicsLayer { alpha = coverAlpha },
             ) { (id, thumb) -> Artwork(thumb, side, seed = id) }
+            androidx.compose.animation.AnimatedVisibility(
+                showLyrics && lyrics.available,
+                enter = androidx.compose.animation.fadeIn(tween(250)),
+                exit = androidx.compose.animation.fadeOut(tween(250)),
+            ) {
+                com.ttroyal.mamusique.ui.components.LyricsView(
+                    track,
+                    lyrics,
+                    positionMs = player::positionMs,
+                    onSeek = { player.seekTo(it); positionMs = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 Text(track.title, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val show = Show.of(track)
+                val openShow = LocalOpenShow.current
                 // Chaque artiste est touchable séparément.
                 com.ttroyal.mamusique.ui.components.ArtistLinks(
                     track.artist, track.artistId, track.id, AppColors.OnHeaderMuted, 15.sp,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = 4.dp).then(show?.let { s -> Modifier.clickable(role = Role.Button, onClickLabel = "Voir le podcast") { openShow?.invoke(s) } } ?: Modifier),
                     onOpen = { id, name -> onArtist(id, name, track.id) },
                 )
             }
             val actions = LocalTrackActions.current
-            if (actions != null) {
+            if (actions != null && !track.isOnAir) {
                 IconButton(onClick = { actions.open(track, null) }) {
                     Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Ajouter à une playlist", tint = AppColors.Text)
                 }
@@ -251,7 +296,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             // « Je n'aime pas » : pouce vers le bas, à gauche du cœur (même règle que sur PC).
             val disliked by com.ttroyal.mamusique.api.Dislikes.ids.collectAsState()
             val isDisliked = track.id in disliked
-            IconButton(onClick = {
+            if (!track.isOnAir) IconButton(onClick = {
                 val next = !isDisliked
                 com.ttroyal.mamusique.api.Dislikes.set(track, next)
                 if (next) {
@@ -274,6 +319,12 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 IconButton(onClick = {
                     val next = !isLiked
                     liked = next
+                    if (track.isOnAir) {
+                        OnAir.like(track, next)
+                        val what = if (track.isRadio) (if (next) "Ajoutée à tes radios" else "Retirée de tes radios") else if (next) "Podcast suivi" else "Podcast retiré"
+                        Toast.makeText(context, what, Toast.LENGTH_SHORT).show()
+                        return@IconButton
+                    }
                     scope.launch {
                         runCatching { api.setLiked(listOf(track.id), next) }
                             .onSuccess { PageCache.refresh("liked") }
@@ -293,15 +344,15 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
         }
 
         Column {
-            val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+            val fraction = if (track.isRadio) 1f else if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             val shownMs = dragging?.let { (it * durationMs).toLong() } ?: positionMs
             // Barre « Vague douce » (maquette choisie) : vagues sur la partie lue, pouce creux.
             WaveSeekBar(
                 fraction = fraction,
                 playing = state.isPlaying,
                 background = bg,
-                valueText = "${formatDuration(shownMs / 1000.0)} sur ${formatDuration(durationMs / 1000.0)}",
-                enabled = durationMs > 0,
+                valueText = if (track.isRadio) "En direct" else "${formatDuration(shownMs / 1000.0)} sur ${formatDuration(durationMs / 1000.0)}",
+                enabled = durationMs > 0 && !track.isRadio,
                 onPreview = { dragging = it },
                 onSeek = { f ->
                     val ms = (f * durationMs).toLong()
@@ -310,7 +361,8 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 },
             )
             Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            if (track.isRadio) Text("En direct", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatDuration(shownMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
                 Text(formatDuration(durationMs / 1000.0), color = AppColors.OnHeaderMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
             }
@@ -358,15 +410,23 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             }
         }
 
-        Row(Modifier.fillMaxWidth().clickable { showQueue = true }, verticalAlignment = Alignment.CenterVertically) {
+        // Hauteur gardée sans le bouton : la pochette ne bouge pas d'un titre à l'autre.
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = com.ttroyal.mamusique.ui.components.LYRICS_BUTTON_HEIGHT).clickable { showQueue = true },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 state.next?.let { "À suivre : ${it.title}" } ?: "Fin de la file",
                 fontSize = 12.sp,
                 color = AppColors.OnHeaderMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
             )
+            if (lyrics.available) com.ttroyal.mamusique.ui.components.LyricsButton(showLyrics, accent) {
+                showLyrics = it
+                playerPrefs.edit().putBoolean("lyrics", it).apply()
+            }
         }
         state.error?.let { Text(it, color = AppColors.Danger, fontSize = 13.sp) }
     }

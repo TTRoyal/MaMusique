@@ -162,6 +162,9 @@ impl Player {
         }
         let Some(cur) = self.current() else { return };
         let Some((next_pos, next)) = self.upcoming() else { return };
+        if cur.is_on_air() || next.is_on_air() {
+            return;
+        }
         let duration = self.engine.duration_decoded().unwrap_or(0.0);
         if duration < 30.0 {
             return;

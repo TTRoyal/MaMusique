@@ -18,7 +18,9 @@ import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.metadata.MetadataRenderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import android.os.Bundle
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
@@ -35,11 +37,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import com.ttroyal.mamusique.MainActivity
 import com.ttroyal.mamusique.MaMusiqueApp
-import com.ttroyal.mamusique.api.SbApi
+import com.ttroyal.mamusique.onair.Directory
+import com.ttroyal.mamusique.onair.OnAir
+import com.ttroyal.mamusique.onair.isOnAirId
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
@@ -58,17 +63,22 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var memory: PlaybackMemory
     private var mixer: DjMixer? = null
     private var smartQueue: SmartQueue? = null
+    private var onAir: OnAirPlayer? = null
 
     /** Lecteur audio seul, avec les effets DJ dans la chaîne de sortie. */
     @OptIn(UnstableApi::class)
-    private fun audioOnly(fx: DjAudioProcessor) = RenderersFactory { handler, _, audioListener, _, _ ->
+    private fun audioOnly(fx: DjAudioProcessor) = RenderersFactory { handler, _, audioListener, _, metadataOutput ->
         // Vitesse appliquée par l'AudioTrack (étirement matériel) : les petits changements de tempo
         // des transitions DJ ne vident plus la chaîne audio à chaque fois (source de saccades).
         val sink = DefaultAudioSink.Builder(this)
             .setAudioProcessors(arrayOf(fx))
             .setEnableAudioTrackPlaybackParams(true)
             .build()
-        arrayOf(MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audioListener, sink))
+        arrayOf(
+            MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audioListener, sink),
+            // Titre à l'antenne des radios.
+            MetadataRenderer(metadataOutput, handler.looper),
+        )
     }
     private val handler = Handler(Looper.getMainLooper())
 
@@ -108,10 +118,13 @@ class PlaybackService : MediaLibraryService() {
             .build()
 
         // Cache disque des flux : un titre déjà écouté (ou préchargé) redémarre sans réseau.
-        val dataSource = CacheDataSource.Factory()
+        val music = CacheDataSource.Factory()
             .setCache(StreamCache.get(this))
             .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(streamClient))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val dataSource = StreamDataSource.Factory(music, OkHttpDataSource.Factory(Directory.http))
+        // Podcasts en AAC brut : on peut aussi s'y déplacer.
+        val extractors = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
 
         // Démarrage rapide : on lance la lecture dès 0,5 s de son en mémoire (2,5 s par défaut).
         val loadControl = DefaultLoadControl.Builder()
@@ -122,7 +135,7 @@ class PlaybackService : MediaLibraryService() {
         val mainFx = DjAudioProcessor()
         val player = ExoPlayer.Builder(this)
             .setRenderersFactory(audioOnly(mainFx))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource, extractors))
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -138,7 +151,7 @@ class PlaybackService : MediaLibraryService() {
         val auxFx = DjAudioProcessor()
         val auxPlayer = ExoPlayer.Builder(this)
             .setRenderersFactory(audioOnly(auxFx))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource, extractors))
             .setLoadControl(
                 // Second lecteur (titre suivant du mix) : 2,5 s en mémoire avant de démarrer, pour ne pas hoqueter.
                 DefaultLoadControl.Builder().setBufferDurationsMs(15_000, 60_000, 2_500, 2_500).build(),
@@ -149,14 +162,11 @@ class PlaybackService : MediaLibraryService() {
             )
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-        mixer = DjMixer(this, player, mainFx, auxPlayer, auxFx, BeatAnalyzer(this, dataSource))
+        mixer = DjMixer(this, player, mainFx, auxPlayer, auxFx, BeatAnalyzer(this, music))
 
         smartQueue = SmartQueue(player, app.reco, scope).also(player::addListener)
         app.party.attach(player, mixer)
         app.devices.attach(player, mixer)
-
-        // Précharge le début du titre suivant de la file : il démarre instantanément.
-        player.preloadConfiguration = ExoPlayer.PreloadConfiguration(10_000_000L)
 
         // Reprise : on recharge la dernière file, en pause, à la dernière position.
         memory = PlaybackMemory(this)
@@ -170,6 +180,7 @@ class PlaybackService : MediaLibraryService() {
             }
             aside.clear()
         }
+        onAir = OnAirPlayer(player).also(player::addListener)
         player.addListener(object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) {
                 if (events.containsAny(
@@ -182,7 +193,7 @@ class PlaybackService : MediaLibraryService() {
                 // Historique local : chaque titre qui commence vraiment à jouer.
                 if (p.isPlaying && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                     // L'historique nourrit les recommandations : on n'y met pas les titres d'une soirée.
-                    if (!MaMusiqueApp.instance.party.active) p.currentMediaItem?.let { PlayHistory.record(it.toTrack()) }
+                    if (!MaMusiqueApp.instance.party.active) p.currentMediaItem?.takeIf { !isOnAirId(it.mediaId) }?.let { PlayHistory.record(it.toTrack()) }
                 }
                 if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
                     PlaybackStatus.playing.value = p.isPlaying
@@ -214,7 +225,8 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         })
-        refreshLiked(player)
+        // Radio ou podcast gardé depuis l'appli ou un autre appareil.
+        scope.launch { combine(OnAir.stations, OnAir.shows) { _, _ -> }.collect { refreshLiked(player) } }
     }
 
     /* ---------- Boutons en plus : j'aime et aléatoire ---------- */
@@ -243,7 +255,8 @@ class PlaybackService : MediaLibraryService() {
     private fun refreshLiked(p: Player) {
         val id = p.currentMediaItem?.mediaId ?: return
         scope.launch {
-            val liked = runCatching {
+            val onAir = p.currentMediaItem?.takeIf { isOnAirId(id) }?.toTrack()
+            val liked = if (onAir != null) OnAir.isLiked(onAir) else runCatching {
                 (application as MaMusiqueApp).api.areLiked(listOf(id)).firstOrNull()
             }.getOrNull() ?: false
             if (session?.player?.currentMediaItem?.mediaId == id) {
@@ -257,6 +270,7 @@ class PlaybackService : MediaLibraryService() {
         val p = session?.player ?: return
         val id = p.currentMediaItem?.mediaId ?: return
         val next = !currentLiked
+        if (isOnAirId(id)) return OnAir.like(p.currentMediaItem!!.toTrack(), next)
         currentLiked = next
         session?.setMediaButtonPreferences(buttons(p))
         scope.launch {
@@ -270,16 +284,11 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Lien entre la session et l'extérieur (appli, notification, Android Auto).
-     * - Les MediaItem envoyés par l'interface peuvent arriver sans leur URI : on la reconstruit
-     *   à partir de l'id du titre.
+     * - Les MediaItem envoyés par l'interface peuvent arriver sans leur URI : on la reconstruit.
      * - Android Auto parcourt [AutoLibrary] et demande de jouer ses éléments (`play|…`, `shuffle|…`)
      *   ou une recherche vocale (« Ok Google, mets … sur MaMusique »).
      */
     private inner class LibraryCallback : MediaLibrarySession.Callback {
-        private fun withUri(item: MediaItem) =
-            if (item.localConfiguration != null) item
-            else item.buildUpon().setUri(SbApi.streamUrl(item.mediaId)).setMimeType("audio/ogg").build()
-
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
             MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(
@@ -308,14 +317,14 @@ class PlaybackService : MediaLibraryService() {
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> {
             if (mediaItems.none { AutoLibrary.isAutoId(it.mediaId) || isSearch(it) }) {
-                return Futures.immediateFuture(mediaItems.map(::withUri).toMutableList())
+                return Futures.immediateFuture(mediaItems.map { it.withStream() }.toMutableList())
             }
             return scope.future {
                 mediaItems.flatMap { item ->
                     when {
                         isSearch(item) -> library.playFromSearch(item.requestMetadata.searchQuery.orEmpty())
                         AutoLibrary.isAutoId(item.mediaId) -> library.resolve(item.mediaId)?.let { (list, i) -> list.drop(i) } ?: emptyList()
-                        else -> listOf(withUri(item))
+                        else -> listOf(item.withStream())
                     }
                 }.toMutableList()
             }
@@ -449,6 +458,8 @@ class PlaybackService : MediaLibraryService() {
         handler.removeCallbacks(savePositionTick)
         (application as MaMusiqueApp).party.detach()
         (application as MaMusiqueApp).devices.detach()
+        onAir?.release()
+        onAir = null
         smartQueue?.release()
         smartQueue = null
         mixer?.release()

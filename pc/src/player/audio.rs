@@ -4,12 +4,19 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use opus_pure::{MAX_PACKET_SAMPLES, OggOpusReader, Trim};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 pub const RATE: f64 = 48_000.0;
 
+/// Radio ou podcast : ce qui est décodé d'avance, et gardé derrière, en trames.
+const AHEAD: usize = 60 * 48_000;
+const BEHIND: usize = 30 * 48_000;
+/// Après un manque de données, on attend cette avance pour ne pas hacher le son.
+const CUSHION: f64 = 1.5 * RATE;
+
 /// PCM décodé (stéréo entrelacé, i16), rempli au fil du décodage.
+#[derive(Default)]
 pub struct Source {
     pub pcm: RwLock<Vec<i16>>,
     pub done: AtomicBool,
@@ -17,11 +24,68 @@ pub struct Source {
     /// Qualité du flux : « Opus · 48 kHz · 160 kb/s ».
     pub info: Mutex<Option<String>>,
     cancel: AtomicBool,
+    /// Lu sur internet (stream.rs) : seule une fenêtre autour de la lecture reste dans `pcm`.
+    window: bool,
+    /// Trame du titre à laquelle commence `pcm` ; ne change que sous le verrou d'écriture.
+    base: AtomicUsize,
+    /// Trame en cours de lecture.
+    played: AtomicUsize,
+    /// En attente d'assez de son d'avance.
+    filling: AtomicBool,
+    /// Ce qui passe à la radio, si elle le dit.
+    pub on_air: Mutex<Option<String>>,
 }
 
 impl Source {
-    fn frames(&self) -> usize {
-        self.pcm.read().map(|p| p.len() / 2).unwrap_or(0)
+    /// Source lue sur internet à partir de `start` secondes.
+    pub fn stream(start: f64) -> Self {
+        let at = (start.max(0.0) * RATE) as usize;
+        Source { window: true, base: AtomicUsize::new(at), played: AtomicUsize::new(at), filling: AtomicBool::new(true), ..Default::default() }
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Trame à laquelle s'arrête ce qui est décodé.
+    pub fn frames(&self) -> usize {
+        self.pcm.read().map(|p| self.base.load(Ordering::Relaxed) + p.len() / 2).unwrap_or(0)
+    }
+
+    /// Comme `append` ; une source lue sur internet attend que la lecture avance, et oublie ce qui est passé.
+    fn push(&self, chunk: &[i16]) {
+        if self.window {
+            while self.frames() > self.played.load(Ordering::Relaxed) + AHEAD {
+                if self.cancelled() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            self.forget_old();
+        }
+        self.append(chunk);
+    }
+
+    fn forget_old(&self) {
+        let base = self.base.load(Ordering::Relaxed);
+        let from = self.played.load(Ordering::Relaxed).saturating_sub(BEHIND);
+        // Par gros morceaux : chaque fois, le reste est recopié (hors du verrou d'écriture).
+        if from < base + BEHIND {
+            return;
+        }
+        let (kept, cut) = {
+            let Ok(p) = self.pcm.read() else { return };
+            let cut = (from - base).min(p.len() / 2);
+            let mut v = Vec::with_capacity((AHEAD + 3 * BEHIND) * 2);
+            v.extend_from_slice(&p[cut * 2..]);
+            (v, cut)
+        };
+        if let Ok(mut p) = self.pcm.write() {
+            let old = std::mem::replace(&mut *p, kept);
+            self.base.store(base + cut, Ordering::Relaxed);
+            drop(p);
+            drop(old);
+        }
     }
 
     /// Ajoute du PCM décodé sans bloquer la lecture : quand le tampon doit grandir,
@@ -204,8 +268,39 @@ impl Engine {
 
     /// Charge un fichier .ogg et commence à le décoder ; démarre à `start` secondes.
     pub fn load(&self, file: PathBuf, start: f64, autoplay: bool) -> Arc<Source> {
+        let src = Arc::new(Source::default());
+        self.install(src.clone(), start, autoplay);
+        spawn_decode(file, src.clone());
+        src
+    }
+
+    /// Radio (`live`) ou épisode de podcast, lu directement sur internet.
+    pub fn load_stream(&self, url: String, start: f64, autoplay: bool, live: bool) {
+        let src = Arc::new(Source::stream(start));
+        self.install(src.clone(), start, autoplay);
+        super::stream::spawn(url, src, start, live);
+    }
+
+    /// Cette position est-elle déjà en mémoire ? Sinon il faut relire la source à cet endroit.
+    pub fn in_memory(&self, secs: f64) -> bool {
+        let p = self.play.lock().unwrap();
+        let at = (secs.max(0.0) * RATE) as usize;
+        p.source.as_ref().is_some_and(|s| !s.window || (at >= s.base.load(Ordering::Relaxed) && at < s.frames()))
+    }
+
+    /// La source a assez d'avance pour jouer (ou a fini, ou échoué).
+    pub fn stream_ready(&self) -> bool {
+        let p = self.play.lock().unwrap();
+        p.source.as_ref().is_some_and(|s| s.done.load(Ordering::Relaxed) || s.frames() as f64 > p.pos + CUSHION)
+    }
+
+    /// Ce qui passe à la radio en ce moment.
+    pub fn on_air(&self) -> Option<String> {
+        self.play.lock().unwrap().source.as_ref()?.on_air.lock().unwrap().clone()
+    }
+
+    fn install(&self, src: Arc<Source>, start: f64, autoplay: bool) {
         self.ensure_stream();
-        let src = Arc::new(Source { pcm: RwLock::new(Vec::new()), done: AtomicBool::new(false), error: Mutex::new(None), info: Mutex::new(None), cancel: AtomicBool::new(false) });
         let _old;
         {
             let mut p = self.play.lock().unwrap();
@@ -213,7 +308,7 @@ impl Engine {
             if let Some(old) = &_old {
                 old.cancel.store(true, Ordering::Relaxed);
             }
-            p.source = Some(src.clone());
+            p.source = Some(src);
             p.pos = (start.max(0.0) * RATE).floor();
             p.playing = autoplay;
             p.fx = Fx::default();
@@ -223,15 +318,13 @@ impl Engine {
         }
         self.ended.store(false, Ordering::Relaxed);
         self.generation.fetch_add(1, Ordering::Relaxed);
-        spawn_decode(file, src.clone());
-        src
     }
 
     /* ---------- Transitions (second lecteur) ---------- */
 
     /// Prépare le titre suivant dans le second lecteur, à `entry` secondes, sans le lancer.
     pub fn aux_prepare(&self, file: PathBuf, entry: f64) {
-        let src = Arc::new(Source { pcm: RwLock::new(Vec::new()), done: AtomicBool::new(false), error: Mutex::new(None), info: Mutex::new(None), cancel: AtomicBool::new(false) });
+        let src = Arc::new(Source::default());
         spawn_decode(file, src.clone());
         let mut p = self.play.lock().unwrap();
         if let Some(a) = p.aux.take() {
@@ -390,6 +483,9 @@ impl Engine {
     pub fn seek(&self, secs: f64) {
         let mut p = self.play.lock().unwrap();
         p.pos = (secs.max(0.0) * RATE).floor();
+        if let Some(s) = &p.source {
+            s.played.store(p.pos as usize, Ordering::Relaxed);
+        }
         // Un déplacement manuel annule une transition en cours.
         if let Some(a) = p.aux.take() {
             a.source.cancel.store(true, Ordering::Relaxed);
@@ -433,7 +529,7 @@ impl Engine {
 
 /// Décode un fichier entier en PCM 48 kHz stéréo (analyse du tempo).
 pub fn decode_file_pcm(file: &PathBuf) -> Result<Vec<i16>, String> {
-    let src = Source { pcm: RwLock::new(Vec::new()), done: AtomicBool::new(false), error: Mutex::new(None), info: Mutex::new(None), cancel: AtomicBool::new(false) };
+    let src = Source::default();
     decode(file, &src)?;
     Ok(src.pcm.into_inner().unwrap_or_default())
 }
@@ -508,16 +604,19 @@ impl Resampler {
 }
 
 fn decode_any(file: &PathBuf, src: &Source) -> Result<(), String> {
+    let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    decode_media(symphonia::core::io::MediaSourceStream::new(Box::new(f), Default::default()), src, 0.0)
+}
+
+/// Décode à partir de `start` secondes.
+pub fn decode_media(mss: symphonia::core::io::MediaSourceStream, src: &Source, start: f64) -> Result<(), String> {
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::{CODEC_TYPE_NULL, CODEC_TYPE_OPUS, DecoderOptions};
     use symphonia::core::errors::Error as SErr;
-    use symphonia::core::formats::FormatOptions;
-    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
     use symphonia::core::meta::MetadataOptions;
     use symphonia::core::probe::Hint;
 
-    let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-    let mss = MediaSourceStream::new(Box::new(f), Default::default());
     let probed = symphonia::default::get_probe()
         .format(&Hint::new(), mss, &FormatOptions::default(), &MetadataOptions::default())
         .map_err(|e| format!("format audio non reconnu : {e}"))?;
@@ -555,6 +654,19 @@ fn decode_any(file: &PathBuf, src: &Source) -> Result<(), String> {
     let lossless = matches!(codec_name.as_str(), "FLAC" | "ALAC" | "WAV");
     let bits = params.bits_per_sample.filter(|_| lossless).map(|b| format!(" · {b} bits")).unwrap_or_default();
     *src.info.lock().unwrap() = Some(format!("{codec_name} · {rate_txt}{bits}"));
+    // Trames à passer quand la source ne permet pas de se déplacer.
+    let mut skip = 0usize;
+    if start > 0.5 {
+        match format.seek(SeekMode::Coarse, SeekTo::Time { time: start.into(), track_id: Some(tid) }) {
+            Ok(_) => {
+                if let Dec::Sym(d) = &mut dec {
+                    d.reset();
+                }
+            }
+            Err(_) => skip = (start * in_rate as f64) as usize,
+        }
+    }
+    let mut heard = false;
     let mut rs = Resampler::new(in_rate);
     let mut chunk: Vec<i16> = Vec::with_capacity(96_000);
     let mut frames: Vec<[f32; 2]> = Vec::new();
@@ -567,7 +679,7 @@ fn decode_any(file: &PathBuf, src: &Source) -> Result<(), String> {
             Ok(p) => p,
             Err(SErr::IoError(_)) | Err(SErr::ResetRequired) => break,
             Err(e) => {
-                if src.frames() > 0 || !chunk.is_empty() {
+                if heard {
                     break;
                 }
                 return Err(e.to_string());
@@ -609,14 +721,20 @@ fn decode_any(file: &PathBuf, src: &Source) -> Result<(), String> {
                 }
             }
         }
+        if skip > 0 {
+            let n = skip.min(frames.len());
+            frames.drain(..n);
+            skip -= n;
+        }
+        heard |= !frames.is_empty();
         rs.push(&frames, &mut chunk);
         if chunk.len() >= 96_000 {
-            src.append(&chunk);
+            src.push(&chunk);
             chunk.clear();
         }
     }
-    src.append(&chunk);
-    if src.frames() == 0 {
+    src.push(&chunk);
+    if !heard {
         return Err("aucun son décodé".into());
     }
     Ok(())
@@ -688,6 +806,13 @@ fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, en
     // (try_read rendait un tampon entier de silence au moindre conflit : saccades).
     let Ok(pcm) = src.pcm.read() else { return };
     let done = src.done.load(Ordering::Relaxed);
+    let base = src.base.load(Ordering::Relaxed);
+    if src.filling.load(Ordering::Relaxed) {
+        if !done && (base + pcm.len() / 2) as f64 <= p.pos + CUSHION {
+            return;
+        }
+        src.filling.store(false, Ordering::Relaxed);
+    }
     let vol = p.volume * p.volume; // courbe plus naturelle
     // Entrée calée du second lecteur : s'il démarre en retard (tampon audio), on l'avance d'autant.
     let main_pos = p.pos;
@@ -708,7 +833,7 @@ fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, en
     for frame in out.chunks_mut(out_channels) {
         let (mut l, mut r) = (0.0f32, 0.0f32);
         if main_alive {
-            match sample(&pcm, p.pos) {
+            match sample(&pcm, p.pos - base as f64) {
                 Some((a, b)) => {
                     let (a, b) = p.fx.process(a, b);
                     l += a;
@@ -717,6 +842,7 @@ fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, en
                 }
                 None => {
                     main_alive = false;
+                    src.filling.store(src.window, Ordering::Relaxed);
                     // Pendant un mix, c'est le mixeur qui enchaîne (le second lecteur continue).
                     if done && aux_pcm.is_none() {
                         ended.store(true, Ordering::Relaxed);
@@ -744,6 +870,7 @@ fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, en
             frame[1] = r;
         }
     }
+    src.played.store(p.pos as usize, Ordering::Relaxed);
     if !main_alive && done && aux_pcm.is_none() && ended.load(Ordering::Relaxed) {
         p.playing = false;
     }
@@ -814,8 +941,38 @@ mod tests {
     use super::*;
 
     fn src_of(frames: usize, value: i16) -> Arc<Source> {
-        let s = Source { pcm: RwLock::new(vec![value; frames * 2]), done: AtomicBool::new(true), error: Mutex::new(None), info: Mutex::new(None), cancel: AtomicBool::new(false) };
+        let s = Source { pcm: RwLock::new(vec![value; frames * 2]), done: AtomicBool::new(true), ..Default::default() };
         Arc::new(s)
+    }
+
+    /// Une radio de 5 min : la mémoire reste bornée, rien ne manque, et un trou attend le coussin.
+    #[test]
+    fn a_stream_keeps_a_window() {
+        let ended = AtomicBool::new(false);
+        let src = Arc::new(Source::stream(100.0));
+        let mut p = Play { source: Some(src.clone()), pos: 100.0 * RATE, playing: true, volume: 1.0, fx: Fx::default(), aux: None };
+        let mut out = vec![0f32; 2 * 48_000];
+        src.push(&vec![8_000; 48_000 * 2]);
+        render_into(&mut p, &mut out, 2, 1.0, &ended);
+        assert_eq!(p.pos, 100.0 * RATE, "pas assez d'avance");
+        for _ in 0..300 {
+            src.push(&vec![8_000; 48_000 * 2]);
+            out.fill(0.0);
+            render_into(&mut p, &mut out, 2, 1.0, &ended);
+            if p.pos > 101.0 * RATE {
+                assert!(out.iter().all(|x| (x - 8_000.0 / 32_768.0).abs() < 1e-3));
+            }
+        }
+        assert_eq!(p.pos, 400.0 * RATE);
+        assert_eq!(src.frames(), 401 * 48_000);
+        assert!(src.pcm.read().unwrap().len() < (AHEAD + 3 * BEHIND) * 2);
+        for _ in 0..2 {
+            render_into(&mut p, &mut out, 2, 1.0, &ended);
+        }
+        assert!(src.filling.load(Ordering::Relaxed) && !ended.load(Ordering::Relaxed) && p.playing);
+        src.done.store(true, Ordering::Relaxed);
+        render_into(&mut p, &mut out, 2, 1.0, &ended);
+        assert!(ended.load(Ordering::Relaxed));
     }
 
     #[test]
@@ -899,7 +1056,7 @@ mod tests {
             if !p.exists() {
                 continue;
             }
-            let src = Source { pcm: RwLock::new(Vec::new()), done: AtomicBool::new(false), error: Mutex::new(None), info: Mutex::new(None), cancel: AtomicBool::new(false) };
+            let src = Source::default();
             let r = decode(&p, &src);
             let secs = src.frames() as f64 / RATE;
             println!("{name}: {r:?} {secs:.2}s {:?}", src.info.lock().unwrap());

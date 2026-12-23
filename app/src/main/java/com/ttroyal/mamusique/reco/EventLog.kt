@@ -8,6 +8,9 @@ import com.ttroyal.mamusique.api.Dislikes
 import com.ttroyal.mamusique.api.HiddenPlaylists
 import com.ttroyal.mamusique.api.LocalFollows
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.onair.OnAir
+import com.ttroyal.mamusique.onair.Show
+import com.ttroyal.mamusique.onair.Station
 import com.ttroyal.mamusique.playlists.PlaylistStyles
 import com.ttroyal.mamusique.ui.components.refreshPlaylists
 import org.json.JSONArray
@@ -24,6 +27,7 @@ internal fun Track.toJson() = JSONObject().apply {
     albumId?.let { put("albumId", it) }
     duration?.let { put("duration", it) }
     thumbnail?.let { put("thumbnail", it) }
+    url?.let { put("url", it) }
 }
 
 internal fun trackFrom(o: JSONObject) = Track(
@@ -35,6 +39,7 @@ internal fun trackFrom(o: JSONObject) = Track(
     albumId = o.optString("albumId").ifEmpty { null },
     duration = if (o.has("duration")) o.getDouble("duration") else null,
     thumbnail = o.optString("thumbnail").ifEmpty { null },
+    url = if (o.isNull("url")) null else o.optString("url").ifEmpty { null },
 )
 
 /**
@@ -47,6 +52,8 @@ internal fun trackFrom(o: JSONObject) = Track(
  *     {…,"type":"hide","at":<ms>,"playlist":{"id":"…"},"on":true}
  *     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
  *     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}  (tous les réglages, voir PlaylistStyle)
+ *     {…,"type":"station","at":<ms>,"station":{"id","name","url","image","about"},"on":true}
+ *     {…,"type":"show","at":<ms>,"show":{"id","name","author","image"},"on":true}
  */
 object EventLog {
     private const val MAX = 4000
@@ -89,6 +96,14 @@ object EventLog {
     fun playlist(id: String, settings: JSONObject, at: Long) = append(json("playlist", at) {
         put("playlist", JSONObject().put("id", id)); put("settings", settings)
     })
+
+    /** Radio gardée ou podcast suivi, ou plus : [type] « station » ou « show ». */
+    fun onAir(type: String, what: JSONObject, on: Boolean) = append(json(type, System.currentTimeMillis()) { put(type, what); put("on", on) })
+
+    /** Radios et podcasts connus du journal (hors du thread principal). */
+    fun onAirChoices(): List<JSONObject> = io.submit<List<JSONObject>> {
+        choices(lines(file)).filterKeys { it.type == "station" || it.type == "show" }.values.sortedBy { it.optLong("at") }
+    }.get()
 
     /** Derniers réglages de playlist connus du journal (hors du thread principal). */
     fun playlists(): List<JSONObject> = io.submit<List<JSONObject>> { choices(lines(file)).filterKeys { it.type == "playlist" }.values.toList() }.get()
@@ -187,6 +202,7 @@ object EventLog {
             "dislike" -> o.optJSONObject("track")?.optString("id")
             "hide", "playlist" -> o.optJSONObject("playlist")?.optString("id")
             "follow" -> o.optJSONObject("artist")?.optString("name")?.let { ArtistNames.clean(it).lowercase() }
+            "station", "show" -> o.optJSONObject(type)?.optString("id")
             else -> null
         }
         return if (target.isNullOrEmpty()) null else Choice(type, target)
@@ -208,6 +224,8 @@ object EventLog {
         Dislikes.receive(dislikes.associate { it.getJSONObject("track").getString("id") to it.optBoolean("on") })
         for (o in lists) when (o.optString("type")) {
             "playlist" -> PlaylistStyles.receive(o)
+            "station" -> Station.from(o.getJSONObject("station"))?.let { OnAir.receive(it, o.optBoolean("on")) }
+            "show" -> Show.from(o.getJSONObject("show"))?.let { OnAir.receive(it, o.optBoolean("on")) }
             "hide" -> HiddenPlaylists.receive(o.getJSONObject("playlist").getString("id"), o.optBoolean("on"))
             "follow" -> {
                 val a = o.getJSONObject("artist")
@@ -215,7 +233,7 @@ object EventLog {
                 LocalFollows.receive(Artist(ArtistNames.id(name), name, a.optString("image").ifEmpty { null }), o.optBoolean("on"))
             }
         }
-        if (lists.any { it.optString("type") != "playlist" }) refreshPlaylists()
+        if (lists.any { it.optString("type") in setOf("hide", "follow") }) refreshPlaylists()
     }
 
     private fun snapshot(lines: List<String>): Snapshot {

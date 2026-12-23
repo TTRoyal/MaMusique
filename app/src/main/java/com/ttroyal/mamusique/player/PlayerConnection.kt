@@ -9,10 +9,13 @@ import androidx.media3.session.SessionToken
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.devices.Playback
+import com.ttroyal.mamusique.onair.isRadio
+import com.ttroyal.mamusique.onair.isRadioId
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.guava.await
@@ -45,8 +48,8 @@ data class PlayerUiState(
 
 /**
  * Côté interface : se connecte au [PlaybackService] via un MediaController et expose
- * l'état du lecteur sous forme de StateFlow pour Compose. Quand le son sort d'un autre de tes
- * appareils, montre et pilote son lecteur (voir Devices) : comme pc/src/deck.rs.
+ * l'état du lecteur sous forme de StateFlow pour Compose. Quand on a choisi de contrôler un autre
+ * de tes appareils, montre et pilote son lecteur (voir Devices) : comme pc/src/deck.rs.
  */
 class PlayerConnection(context: Context) {
     private val scope = MainScope()
@@ -63,9 +66,12 @@ class PlayerConnection(context: Context) {
     /** Le lecteur d'ici seulement. */
     private val _state = MutableStateFlow(PlayerUiState())
 
-    /** Le lecteur commun : celui d'ici, ou celui de l'appareil d'où sort le son. */
-    val state: StateFlow<PlayerUiState> = combine(_state, devices.shown) { here, d -> d?.state?.let(::mirror) ?: here }
+    /** Le lecteur montré : celui d'ici, ou celui de l'appareil contrôlé. */
+    val state: StateFlow<PlayerUiState> = combine(_state, devices.shown) { here, d -> if (d == null) here else mirror(d.state ?: Playback.EMPTY) }
         .stateIn(scope, SharingStarted.Eagerly, _state.value)
+
+    /** Ce qui joue ici, même quand on contrôle un autre appareil. */
+    val here: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private fun mirror(s: Playback) = PlayerUiState(
         queue = s.queue,
@@ -121,6 +127,11 @@ class PlayerConnection(context: Context) {
 
     private fun sync() {
         val c = controller ?: return
+        // Radio : le titre à l'antenne a pu changer.
+        c.currentMediaItem?.takeIf { isRadioId(it.mediaId) }?.toTrack()?.let { t ->
+            val i = c.currentMediaItemIndex
+            if (tracks.getOrNull(i)?.let { it.id == t.id && it != t } == true) tracks = tracks.toMutableList().apply { set(i, t) }
+        }
         _state.value = _state.value.copy(
             queue = tracks,
             index = if (tracks.isEmpty()) -1 else c.currentMediaItemIndex,
@@ -143,21 +154,22 @@ class PlayerConnection(context: Context) {
     }
 
     /** Position et durée (ms) à lire régulièrement depuis l'écran du lecteur. */
-    fun positionMs(): Long = devices.shown.value?.state?.let { (it.position() * 1000).toLong() } ?: controller?.currentPosition ?: 0L
-    fun durationMs(): Long = devices.shown.value?.state?.let { (it.duration * 1000).toLong() } ?: controller?.duration?.takeIf { it > 0 } ?: 0L
+    fun positionMs(): Long = devices.shown.value?.let { ((it.state?.position() ?: 0.0) * 1000).toLong() } ?: controller?.currentPosition ?: 0L
+    fun durationMs(): Long = devices.shown.value?.let { ((it.state?.duration ?: 0.0) * 1000).toLong() } ?: controller?.duration?.takeIf { it > 0 } ?: 0L
 
     fun playQueue(list: List<Track>, startIndex: Int = 0, source: String? = null, shuffle: Boolean = false, playlist: String? = null) {
         if (if (shuffle) party.play(list.shuffled(), 0) else party.play(list, startIndex)) return
         val start = if (shuffle && list.isNotEmpty()) list.indices.random() else startIndex
         val d = devices.shown.value
-        if (d?.state != null && d.reachable && list.isNotEmpty()) {
+        if (d != null) {
+            if (list.isEmpty()) return
             val queue = if (shuffle) listOf(list[start]) + (list.take(start) + list.drop(start + 1)).shuffled() else list
             val i = if (shuffle) 0 else start.coerceIn(list.indices)
-            val s = d.state.movedTo(0.0).copy(playing = true, shuffle = shuffle, track = queue[i], queue = queue, index = i, auto = emptySet(), source = source, playlist = playlist)
+            val s = (d.state ?: Playback.EMPTY).movedTo(0.0).copy(playing = true, shuffle = shuffle, track = queue[i], queue = queue, index = i, auto = emptySet(), source = source, playlist = playlist)
             devices.act("take") { put("state", s.toJson()) }
             return
         }
-        devices.touch()
+        devices.usedHere()
         tracks = list
         _state.value = _state.value.copy(queue = list, index = start, error = null, source = source, playlist = playlist)
         memory.source = source
@@ -172,6 +184,7 @@ class PlayerConnection(context: Context) {
     /** Ajoute un titre juste après celui en cours (ou lance la lecture si rien ne joue). */
     fun playNext(track: Track) {
         if (party.playNext(track)) return
+        if (devices.shown.value?.let { it.state?.track == null } == true) return playQueue(listOf(track))
         if (devices.edit { it.copy(queue = it.queue.toMutableList().apply { add(it.index + 1, track) }) }) return
         val c = controller
         if (c == null || tracks.isEmpty()) return playQueue(listOf(track))
@@ -184,7 +197,7 @@ class PlayerConnection(context: Context) {
     fun isFrom(source: String?): Boolean = source != null && state.value.source == source && state.value.queue.isNotEmpty()
 
     /** Bouton lecture d'une page : pause/reprise si la file vient déjà de cette page, sinon [start]. */
-    fun playOrToggle(source: String?, start: () -> Unit) { if (isFrom(source) && !party.elsewhere) toggle() else start() }
+    fun playOrToggle(source: String?, start: () -> Unit) { if (isFrom(source) && !party.shown()) toggle() else start() }
 
     fun toggle() {
         if (devices.act(if (state.value.isPlaying) "pause" else "play")) return
@@ -197,34 +210,33 @@ class PlayerConnection(context: Context) {
 
     fun previous() {
         if (!devices.act("previous")) withController {
-            if (currentPosition > 3000 || !hasPreviousMediaItem()) seekTo(0) else seekToPreviousMediaItem()
+            if ((currentPosition > 3000 && !isRadioId(currentMediaItem?.mediaId)) || !hasPreviousMediaItem()) seekTo(0) else seekToPreviousMediaItem()
         }
     }
 
     fun seekTo(ms: Long) {
+        if (state.value.current?.isRadio == true) return
         if (!devices.act("seek") { put("position", ms / 1000.0) }) withController { seekTo(ms) }
     }
 
     fun playIndex(i: Int) {
-        if (party.elsewhere) {
+        if (party.shown()) {
             state.value.queue.getOrNull(i)?.let { party.jump(it.id) }
             return
         }
-        val s = devices.shown.value?.state
-        if (s != null && devices.act("take") { put("state", s.at(i).toJson()) }) return
-        devices.touch()
+        if (devices.act("take") { devices.shown.value?.state?.let { put("state", it.at(i).toJson()) } }) return
         withController { seekTo(i, 0L); play() }
     }
 
     /** Déplace un titre de la file (places dans l'ordre de lecture) ; faux s'il ne peut plus bouger. */
     fun moveInQueue(from: Int, to: Int, id: String): Boolean = when {
-        party.elsewhere -> party.moveShown(from, to, id)
+        party.shown() -> party.moveShown(from, to, id)
         devices.edit { if (it.queue.getOrNull(from)?.id == id && to in it.index + 1..it.queue.lastIndex) it.moved(from, to) else it } -> true
         else -> party.move(from, to, id)
     }
 
     fun removeFromQueue(at: Int, id: String): Boolean = when {
-        party.elsewhere -> party.removeShown(at, id)
+        party.shown() -> party.removeShown(at, id)
         devices.edit { if (it.queue.getOrNull(at)?.id == id) it.without(at) else it } -> true
         else -> party.remove(at, id)
     }

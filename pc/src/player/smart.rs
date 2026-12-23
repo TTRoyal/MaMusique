@@ -24,6 +24,7 @@ pub(super) struct Smart {
 impl Player {
     /// L'écoute en cours est terminée : à appeler avant de changer de titre.
     pub(super) fn end_listen(&self, end: End) {
+        self.note_episode();
         let mut s = self.smart.lock().unwrap();
         let Some((track, played, duration)) = s.listening.take() else { return };
         if played < 0.5 {
@@ -52,7 +53,8 @@ impl Player {
         if !self.is_playing() {
             return;
         }
-        let Some(cur) = self.current() else { return };
+        // Les radios et les podcasts ne disent rien de tes goûts musicaux.
+        let Some(cur) = self.current().filter(|t| !t.is_on_air()) else { return };
         let duration = self.duration();
         let changed = self.smart.lock().unwrap().listening.as_ref().is_some_and(|l| l.0.id != cur.id);
         if changed {
@@ -86,7 +88,7 @@ impl Player {
             if !last && !(is_auto && skips >= 2) {
                 return;
             }
-            let heard: Vec<Track> = q.order.iter().take(q.pos + 1).filter_map(|i| q.tracks.get(*i)).cloned().collect();
+            let heard: Vec<Track> = q.order.iter().take(q.pos + 1).filter_map(|i| q.tracks.get(*i)).filter(|t| !t.is_on_air()).cloned().collect();
             (heard, q.tracks.iter().map(|t| t.id.clone()).collect::<HashSet<_>>(), is_auto)
         };
         let avoid: HashSet<String> = {

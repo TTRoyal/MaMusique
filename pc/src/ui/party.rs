@@ -88,8 +88,9 @@ impl App {
         }
     }
 
+    /// Le lecteur montré est-il celui d'une soirée ?
     pub fn party_on(&self) -> bool {
-        crate::party::active() || self.devices.party().is_some()
+        crate::party::active() || self.devices.shown().is_some_and(|d| d.party.is_some())
     }
 
     /// Nombre d'invités pendant une soirée.
@@ -112,7 +113,7 @@ impl App {
         }
     }
 
-    /// Lance une lecture depuis une page : dans la soirée si elle joue sur un autre appareil, sinon ici.
+    /// Lance une lecture depuis une page : dans la soirée si c'est elle qu'on contrôle, sinon dans le lecteur montré.
     pub fn starter(&self) -> impl Fn(Vec<Track>, usize, &str) + Send + 'static {
         self.starter_from(None)
     }
@@ -120,7 +121,7 @@ impl App {
     /// Comme `starter`, en disant de quelle playlist viennent les titres.
     fn starter_from(&self, playlist: Option<String>) -> impl Fn(Vec<Track>, usize, &str) + Send + 'static {
         let (devices, player) = (self.devices.clone(), self.player.clone());
-        move |tracks, index, label| match devices.party().filter(|d| d.online) {
+        move |tracks, index, label| match devices.shown().filter(|d| d.party.is_some()) {
             Some(d) => {
                 // Une commande est limitée en taille : les titres autour de celui choisi.
                 let from = index.saturating_sub(10).min(tracks.len());
@@ -142,7 +143,7 @@ impl App {
 
     /// Titre à lire juste après celui en cours.
     pub fn play_after(&self, t: Track) {
-        match self.devices.party().filter(|d| d.online) {
+        match self.devices.shown().filter(|d| d.party.is_some()) {
             Some(d) => self.devices.send_party(&d, json!({ "action": "party_next", "tracks": [track_json(&t)] })),
             None => self.player.play_next(t),
         }
@@ -150,7 +151,7 @@ impl App {
 
     /// Titre ajouté à la file, avant les suggestions.
     pub fn play_later(&self, t: Track) {
-        match self.devices.party().filter(|d| d.online) {
+        match self.devices.shown().filter(|d| d.party.is_some()) {
             Some(d) => self.devices.send_party(&d, json!({ "action": "party_add", "tracks": [track_json(&t)] })),
             None => self.player.enqueue(t),
         }
@@ -248,7 +249,7 @@ impl App {
                 let here = action(ui, None, "Écouter ici", None, ACCENT, ON_ACCENT);
                 left = here.rect.left() - 16.0;
                 if here.on_hover_text("La musique continue sur ce PC. Le QR code et le lien ne changent pas.").clicked() {
-                    self.devices.take(d);
+                    self.devices.take_party(d);
                 }
             }
         });
@@ -464,7 +465,7 @@ impl App {
                         Some(d) if d.online => self.devices.send_party(&d, json!({ "action": "party_end" })),
                         // Il ne répond plus : on la reprend, le temps de la terminer.
                         Some(d) => {
-                            self.devices.take(&d);
+                            self.devices.take_party(&d);
                             self.party.stop();
                         }
                         None => self.party.stop(),
@@ -601,7 +602,7 @@ impl App {
             Some(s) => (s.position(), s.duration(), s.playing),
             None => (self.player.position(), self.player.duration(), self.player.is_playing()),
         };
-        let f = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let f = if cur.is_radio() { 1.0 } else if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
         // La vague du lecteur, agrandie pour se voir de loin.
         let z = 1.6 * k;
         let base = y + 10.0 * z;
