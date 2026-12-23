@@ -1290,6 +1290,11 @@ fn show_audio_quality() -> bool {
 /// Durée des fondus au changement de titre (pochette et couleur de fond).
 const SWAP_FADE: f64 = 0.45;
 
+/// Décélération (ouverture/fermeture du lecteur).
+pub fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
 fn ease(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
