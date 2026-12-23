@@ -20,6 +20,12 @@ impl App {
         crate::store::settings().set("show_lyrics", on);
     }
 
+    /// Le titre a des paroles à montrer. Faux tant qu'on ne sait pas ; vrai si la recherche
+    /// a échoué (réseau), pour pouvoir réessayer.
+    pub fn has_lyrics(&mut self, t: &Track) -> bool {
+        !t.is_on_air() && self.lyrics_of(t).get().is_some_and(|r| !matches!(r.as_ref(), Ok(Lyrics::NotFound | Lyrics::Instrumental)))
+    }
+
     /// Paroles du titre, demandées une seule fois.
     fn lyrics_of(&mut self, t: &Track) -> Load<Lyrics> {
         if let Some(l) = self.lyrics.get(&t.id) {
@@ -35,9 +41,16 @@ impl App {
     }
 
     /// Bouton « Paroles » du lecteur plein écran (allumé quand elles sont affichées).
-    pub fn lyrics_button(&mut self, ui: &mut Ui, rect: Rect, accent: Color32) {
+    /// `show` : de 0 (titre sans paroles) à 1.
+    pub fn lyrics_button(&mut self, ui: &mut Ui, rect: Rect, accent: Color32, show: f32) {
+        if show <= 0.0 {
+            return;
+        }
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        ui.multiply_opacity(show);
+        let ui = &mut ui;
         let on = self.show_lyrics;
-        let r = ui.interact(rect, ui.id().with("fp_lyrics"), Sense::click());
+        let r = ui.interact(rect, egui::Id::new("fp_lyrics"), if show < 1.0 { Sense::hover() } else { Sense::click() });
         let bg = if on { accent } else { Color32::from_white_alpha(if r.hovered() { 40 } else { 22 }) };
         ui.painter().rect_filled(rect, CornerRadius::same(16), bg);
         let fg = if on { ON_ACCENT } else { TEXT };
@@ -51,14 +64,14 @@ impl App {
     }
 
     pub fn lyrics_view(&mut self, ui: &mut Ui, rect: Rect, t: &Track) {
+        if !self.has_lyrics(t) {
+            return;
+        }
         let load = self.lyrics_of(t);
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(Align::Min)));
         ui.set_clip_rect(rect.intersect(ui.clip_rect()));
         let ui = &mut ui;
-        let Some(res) = load.get() else {
-            egui::Spinner::new().size(34.0).color(TEXT).paint_at(ui, Rect::from_center_size(rect.center(), vec2(34.0, 34.0)));
-            return;
-        };
+        let Some(res) = load.get() else { return };
         match res.as_ref() {
             Ok(Lyrics::Synced(lines)) => self.synced_lines(ui, rect, t, lines),
             Ok(Lyrics::Plain(lines)) => {
@@ -71,8 +84,8 @@ impl App {
                     }
                 });
             }
-            Ok(Lyrics::Instrumental) => message(ui, rect, ph::MUSIC_NOTES, "Titre instrumental, sans paroles."),
-            Ok(Lyrics::NotFound) => message(ui, rect, ph::MICROPHONE_STAGE, "Pas de paroles trouvées pour ce titre."),
+            // La pochette reste affichée (voir has_lyrics).
+            Ok(Lyrics::Instrumental | Lyrics::NotFound) => {}
             Err(e) => {
                 message(ui, rect, ph::WARNING_CIRCLE, e);
                 let b = Rect::from_center_size(rect.center() + vec2(0.0, 62.0), vec2(140.0, 44.0));

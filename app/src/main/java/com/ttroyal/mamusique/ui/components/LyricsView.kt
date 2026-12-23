@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,7 +23,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lyrics
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +51,7 @@ import com.ttroyal.mamusique.api.LyricLine
 import com.ttroyal.mamusique.api.Lyrics
 import com.ttroyal.mamusique.api.LyricsApi
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.onair.isOnAir
 import com.ttroyal.mamusique.ui.theme.AppColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -61,16 +62,19 @@ private const val HANDS_OFF_MS = 4_000L
 /** La ligne s'allume un peu avant d'être chantée. */
 private const val LEAD_MS = 200L
 
+val LYRICS_BUTTON_HEIGHT = 40.dp
+
 /** Bouton « Paroles » du lecteur, allumé quand elles sont affichées. */
 @Composable
 fun LyricsButton(on: Boolean, accent: Color, onChange: (Boolean) -> Unit) {
     val fg = if (on) AppColors.OnAccent else AppColors.Text
     Row(
         Modifier
+            .height(LYRICS_BUTTON_HEIGHT)
             .clip(RoundedCornerShape(14.dp))
             .background(if (on) accent else Color.White.copy(alpha = 0.10f))
             .toggleable(on, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -79,14 +83,28 @@ fun LyricsButton(on: Boolean, accent: Color, onChange: (Boolean) -> Unit) {
     }
 }
 
-/** Paroles du titre en cours, à la place de la pochette. */
+/** Paroles d'un titre ; [result] est vide tant qu'on ne sait pas. */
+class LyricsState {
+    var result by mutableStateOf<Result<Lyrics>?>(null)
+        internal set
+    internal var attempt by mutableIntStateOf(0)
+
+    /** Quelque chose à montrer. Vrai aussi si la recherche a échoué (réseau), pour pouvoir réessayer. */
+    val available: Boolean
+        get() = result?.let { it.isFailure || it.getOrNull() is Lyrics.Synced || it.getOrNull() is Lyrics.Plain } ?: false
+
+    fun retry() { attempt++ }
+}
+
+/** Cherche les paroles dès que le titre est affiché : le bouton n'apparaît que s'il y en a. */
 @Composable
-fun LyricsView(track: Track, positionMs: () -> Long, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
-    var attempt by remember(track.id) { mutableIntStateOf(0) }
-    var result by remember(track.id) { mutableStateOf<Result<Lyrics>?>(null) }
-    LaunchedEffect(track.id, attempt) {
-        result = null
-        result = try {
+fun rememberLyrics(track: Track): LyricsState {
+    val state = remember(track.id) { LyricsState() }
+    LaunchedEffect(state, state.attempt) {
+        // Ni radios ni podcasts.
+        if (track.isOnAir) return@LaunchedEffect
+        state.result = null
+        state.result = try {
             Result.success(LyricsApi.of(track))
         } catch (e: CancellationException) {
             throw e
@@ -94,24 +112,27 @@ fun LyricsView(track: Track, positionMs: () -> Long, onSeek: (Long) -> Unit, mod
             Result.failure(e)
         }
     }
+    return state
+}
+
+/** Paroles du titre en cours, à la place de la pochette. */
+@Composable
+fun LyricsView(track: Track, lyrics: LyricsState, positionMs: () -> Long, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
     Box(modifier, contentAlignment = Alignment.Center) {
-        val r = result
-        if (r == null) {
-            CircularProgressIndicator(color = AppColors.Text, strokeWidth = 3.dp, modifier = Modifier.size(34.dp))
-        } else if (r.isFailure) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        val r = lyrics.result ?: return@Box
+        when (val l = r.getOrNull()) {
+            null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Message("Impossible de charger les paroles.")
-                TextButton(onClick = { attempt++ }) { Text("Réessayer", color = AppColors.Text, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = lyrics::retry) { Text("Réessayer", color = AppColors.Text, fontWeight = FontWeight.Bold) }
             }
-        } else when (val l = r.getOrThrow()) {
             is Lyrics.Synced -> SyncedLines(track.id, l.lines, positionMs, onSeek)
             is Lyrics.Plain -> LazyColumn(Modifier.fillMaxSize().fadedEdges(), contentPadding = PaddingValues(vertical = 24.dp)) {
                 itemsIndexed(l.lines) { _, line ->
                     Text(line, fontSize = 19.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 3.dp))
                 }
             }
-            Lyrics.Instrumental -> Message("Titre instrumental, sans paroles.")
-            Lyrics.NotFound -> Message("Pas de paroles trouvées pour ce titre.")
+            // La pochette reste affichée (voir LyricsState.available).
+            Lyrics.Instrumental, Lyrics.NotFound -> {}
         }
     }
 }
