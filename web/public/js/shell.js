@@ -2,6 +2,7 @@
 import * as api from './api.js';
 import * as auth from './auth.js';
 import * as log from './log.js';
+import * as lyrics from './lyricsview.js';
 import * as mix from './mix.js';
 import * as pages from './pages.js';
 import * as player from './player.js';
@@ -39,7 +40,7 @@ export function mount(root) {
         <div class="cur"><button class="hit" data-p="open" aria-label="Ouvrir le lecteur"></button><span data-f="art"></span><span class="txt"><b data-f="title"></b><small data-f="artist"></small></span></div>
         <button class="go mini" data-p="toggle" aria-label="Lecture">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>
         <div class="mid"><div class="ctl">${controls}</div><div class="line"><span data-f="pos"></span><input type="range" min="0" max="1000" value="0" data-f="range" aria-label="Position dans le titre"><span data-f="dur"></span></div></div>
-        <div class="end">${thumbs}<button class="ib" data-p="mute" aria-label="Couper le son">${icon('volume', 'off')}${icon('mute', 'onn')}</button><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"></div>
+        <div class="end"><button class="ib gone" data-p="openlyrics" aria-label="Paroles" title="Paroles">${icon('lyrics')}</button>${thumbs}<button class="ib" data-p="mute" aria-label="Couper le son">${icon('volume', 'off')}${icon('mute', 'onn')}</button><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"></div>
         <i class="thin" data-f="thin"></i>
       </footer>
       ${nav('tabs')}
@@ -47,14 +48,14 @@ export function mount(root) {
     <div class="full" id="full" role="dialog" aria-modal="true" aria-label="Lecteur" hidden></div>`;
   $('#full').innerHTML = html`
     <header><button class="ib" data-p="close" aria-label="Réduire">${icon('collapse')}</button><p><small data-f="from"></small><b data-f="source"></b></p><button class="ib" data-p="queue" aria-label="File d’attente">${icon('queue')}</button></header>
-    <div class="cover" data-f="cover"></div>
+    <div class="cover"><div class="pic" data-f="cover"></div><div class="lyrics" id="lyrics" role="region" aria-label="Paroles" tabindex="0"></div></div>
     <div class="side2">
       <div class="name"><span class="txt"><b data-f="title"></b><small data-f="artist"></small></span>${thumbs}</div>
       <div class="wave" role="slider" tabindex="0" aria-label="Position dans le titre" aria-valuemin="0"><canvas></canvas></div>
       <div class="times"><span data-f="pos"></span><span data-f="dur"></span></div>
       <div class="ctl">${controls}</div>
       <p class="err" data-f="error" role="alert"></p>
-      <button class="nextup" data-p="queue" data-f="nextup"></button>
+      <div class="foot"><button class="nextup" data-p="queue" data-f="nextup"></button><button class="words-on gone" data-p="lyrics">${icon('lyrics')}Paroles</button></div>
       <section class="queue panel" data-f="queue"></section>
     </div>`;
 
@@ -66,6 +67,7 @@ export function mount(root) {
   $('#page').addEventListener('scroll', (e) => { if (shownHash !== null) scrolls.set(shownHash, e.target.scrollTop); }, { passive: true });
   swipeDown($('#full'));
   player.subscribe(render);
+  lyrics.mount();
   setInterval(clock, 500);
   log.onChange((type) => {
     if (type === 'hide' || type === 'follow') { stale('library', 'home'); sideLibrary(true); }
@@ -232,6 +234,8 @@ function playerAction(name, el) {
     case 'mute': if (player.state.volume) { quietVolume = player.state.volume; player.volume(0); } else player.volume(quietVolume); return;
     case 'open': if (!t || !$('#full').hidden) return; history.pushState({ full: true }, ''); return fullscreen(true);
     case 'close': return history.state?.full ? history.back() : fullscreen(false);
+    case 'lyrics': return lyrics.show(!lyrics.isOn());
+    case 'openlyrics': lyrics.show(true); return playerAction('open');
     case 'queue': return queueSheet();
     case 'add': return pages.pickPlaylist(t, ctx).catch((e) => fail(e, 'Impossible de charger tes playlists'));
     case 'like': return like(t, !liked.on);
@@ -355,6 +359,7 @@ function fullscreen(on) {
   el.hidden = !on;
   el.style.transform = '';
   $('.shell').inert = on;
+  lyrics.opened(on);
   if (on) {
     stopWave = waveBar($('.wave'), {
       get: () => ({ position: player.position(), duration: player.duration(), playing: player.state.playing && !player.state.loading, background: fullColor, colors: waveColors }),
@@ -368,7 +373,7 @@ function fullscreen(on) {
 /** Glisser vers le bas ferme le lecteur. */
 function swipeDown(el) {
   let from = null, at = 0, moved = 0;
-  el.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse' && !e.target.closest('.wave, .queue')) { from = e.clientY; at = e.timeStamp; moved = 0; } });
+  el.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse' && !e.target.closest('.wave, .queue, .lyrics')) { from = e.clientY; at = e.timeStamp; moved = 0; } });
   el.addEventListener('pointermove', (e) => { if (from === null) return; moved = Math.max(0, e.clientY - from); if (moved > 8) el.style.transform = `translateY(${moved}px)`; });
   const end = (e) => {
     if (from === null) return;
