@@ -9,9 +9,11 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import * as deploy from './deploy.mjs';
 
-const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
-const PROD_DIR = process.env.PROD_DIR || fileURLToPath(new URL('../prod/', import.meta.url));
+const WEB = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(WEB, 'public');
+const PROD_DIR = process.env.PROD_DIR || path.join(WEB, '../prod');
 const PORT = Number(process.env.PORT || 3000);
 const SB = process.env.SB_BASE || 'https://sb-music.com';
 const MA = process.env.MA_BASE || 'https://mamusique.dev.tweastly.com';
@@ -72,12 +74,12 @@ function json(res, code, value) {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value));
 }
 
-async function readBody(req) {
+async function readBody(req, max = MAX_BODY) {
   const parts = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw Object.assign(new Error('Envoi trop gros'), { code: 413 });
+    if (size > max) throw Object.assign(new Error('Envoi trop gros'), { code: 413 });
     parts.push(chunk);
   }
   return Buffer.concat(parts);
@@ -124,6 +126,22 @@ async function relay(req, res, url, { auth = req.headers.authorization, stream =
   await pipeline(Readable.fromWeb(up.body), res);
 }
 
+/** Nouvelle version envoyée par GitHub (voir deploy.mjs). */
+async function update(req, res) {
+  try {
+    const channel = await deploy.authorize(req.headers.authorization);
+    const restart = await deploy.install(channel, JSON.parse(await readBody(req, 8 * 1024 * 1024)), { web: WEB, prod: PROD_DIR });
+    channels[channel] = load(channel === 'prod' ? PROD_DIR : PUBLIC);
+    console.log('Mise à jour', channel, restart ? 'avec redémarrage' : '');
+    // start.sh relance aussitôt le serveur, avec le nouveau code.
+    if (restart) res.on('finish', () => setTimeout(() => process.exit(0), 200));
+    json(res, 200, { channel, restart });
+  } catch (e) {
+    console.error('Mise à jour refusée :', e.message);
+    json(res, deploy.isRefusal(e) ? 403 : 500, { error: e.message });
+  }
+}
+
 async function handle(req, res) {
   // Pas de `new URL` : il réécrirait « .. » et permettrait de sortir du préfixe autorisé.
   const [pathname, query = ''] = req.url.split(/\?(.*)/s);
@@ -150,8 +168,9 @@ async function handle(req, res) {
     }
     return json(res, 404, { error: 'Introuvable' });
   }
+  if (pathname === '/deploy' && req.method === 'POST') return update(req, res);
   if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: 'Méthode refusée' });
-  if (pathname === '/config.json') return json(res, 200, { clientId: CLIENT_ID, channel: channelOf(req), channels: Object.keys(channels) });
+  if (pathname === '/config.json') return json(res, 200, { clientId: CLIENT_ID, channel: channelOf(req), channels: Object.keys(channels), version: String(channels[channelOf(req)].get('/version.txt')?.body || '') });
   if (pathname === '/health') return res.end('ok');
   const files = channels[channelOf(req)];
   const file = files.get(pathname);
