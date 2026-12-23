@@ -3,6 +3,7 @@ import * as devices from './devices.js';
 import * as log from './log.js';
 import * as player from './player.js';
 import * as shared from './shared.js';
+import * as onair from './onair.js';
 import { init as initPlaylists } from './playlists.js';
 import { mount } from './shell.js';
 import { settings } from './store.js';
@@ -69,6 +70,7 @@ async function start() {
   if (!auth.loggedIn()) return login(error);
   await log.init();
   await shared.init();
+  onair.init();
   await initPlaylists();
   player.restore();
   mount(root);

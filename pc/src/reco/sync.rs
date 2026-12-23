@@ -134,10 +134,13 @@ mod tests {
     #[ignore]
     fn round_trip() {
         let base = std::env::var("SYNC_URL").unwrap();
-        // Choix à faire avant, par exemple SYNC_DO="follow:Ninho unfollow:Jul hide:p1".
+        crate::onair::init();
+        // Choix à faire avant, par exemple SYNC_DO="follow:Ninho unfollow:Jul hide:p1 transition:fade".
         for c in std::env::var("SYNC_DO").unwrap_or_default().split_whitespace() {
             let (what, target) = c.split_once(':').unwrap();
-            if what == "hide" {
+            if what == "transition" {
+                crate::shared::set(what, target);
+            } else if what == "hide" {
                 crate::api::hide_playlist(target, true);
                 super::log::hide(target);
             } else {
@@ -153,6 +156,7 @@ mod tests {
         follows.sort();
         let mut hidden = crate::api::hidden_playlists();
         hidden.sort();
-        println!("ÉTAT listens={} disliked={no:?} follows={follows:?} hidden={hidden:?} pending={}", s.listens.len(), super::log::pending(9999).len());
+        let transition = crate::store::settings().get_str("transition");
+        println!("ÉTAT listens={} disliked={no:?} follows={follows:?} hidden={hidden:?} transition={:?} pending={}", s.listens.len(), transition, super::log::pending(9999).len());
     }
 }

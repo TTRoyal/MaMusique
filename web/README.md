@@ -33,7 +33,8 @@ sert qu'à un compte SB'Music, n'ouvre jamais une adresse interne et n'envoie ja
 
 Une station ou un épisode circule comme un titre, avec un id `radio:…` ou `podcast:…` et un champ `url`.
 Toute fonction qui touche aux titres SB'Music doit les laisser de côté : `isOnAir()` de `onair.js`.
-Favoris partagés par le journal (`station`, `show`) ; la position dans un épisode reste sur l'appareil.
+Partagés par le journal : favoris (`station`, `show`) et position dans chaque épisode (`episode`), envoyée à la
+pause, au changement, à la fermeture et toutes les 2 min. La plus récente gagne, et un épisode en pause s'y place.
 
 Pas encore ici : soirée.
 

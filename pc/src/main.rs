@@ -59,6 +59,7 @@ impl eframe::App for MainApp {
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         if focused && !self.focused && app.api.auth.logged_in() {
             app.reload_playlists();
+            reco::sync::wake();
         }
         self.focused = focused;
         app.images.pump(&ctx);

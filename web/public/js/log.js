@@ -26,6 +26,7 @@ function choiceKey(e) {
     case 'station': return e.station?.id && `station:${e.station.id}`;
     case 'show': return e.show?.id && `show:${e.show.id}`;
     case 'setting': return e.setting?.id && `setting:${e.setting.id}`;
+    case 'episode': return e.track?.id && `episode:${e.track.id}`;
     case 'follow': return e.artist?.name && `follow:${cleanName(e.artist.name).toLowerCase()}`;
   }
 }
@@ -43,9 +44,12 @@ function take(e) {
 }
 
 export async function init() {
-  for (const e of await tx('events', 'readonly', (s) => s.getAll())) take(e);
+  const all = await tx('events', 'readonly', (s) => s.getAll());
+  all.forEach(take);
   listens.sort((a, b) => a.at - b.at);
   const old = listens.splice(0, Math.max(0, listens.length - KEEP));
+  // Les positions d'épisode remplacées par une plus récente ne servent plus.
+  old.push(...all.filter((e) => e.type === 'episode' && choices.get(choiceKey(e)) !== e));
   if (old.length) await tx('events', 'readwrite', (s) => { old.forEach((e) => s.delete(e.uid)); });
 }
 
@@ -53,10 +57,12 @@ export async function init() {
 export const trackJson = (t) => Object.fromEntries(
   ['id', 'title', 'artist', 'artistId', 'album', 'albumId', 'thumbnail', 'duration', 'url'].map((k) => [k, t[k]]).filter(([, v]) => v !== null && v !== undefined && v !== ''));
 
-/** `hold` : gardé ici sans partir, jusqu'à `release`. */
-export async function add(type, data, { hold = false } = {}) {
+/** `hold` : gardé ici sans partir, jusqu'à `release`. `closing` : la page se ferme, l'envoi part tout de suite. */
+export async function add(type, data, { hold = false, closing = false } = {}) {
   const e = { v: 1, uid: crypto.randomUUID(), device: 'web', deviceId: deviceId(), type, at: Date.now(), ...data };
   const isChoice = take(e);
+  // Renvoyé à la prochaine ouverture : le serveur ignore ce qu'il a déjà.
+  if (closing) farewell('/v1/sync', { cursor: settings.get('sync_cursor', 0), events: [e] });
   await tx(['events', 'outbox'], 'readwrite', (s, out) => { s.put(e); if (!hold) out.add(e); });
   if (isChoice) changed.forEach((fn) => fn(type));
   wake();
@@ -81,6 +87,8 @@ export const isFollowed = (name) => choices.get(`follow:${cleanName(name).toLowe
 /** Radios gardées et podcasts suivis, le dernier ajouté d'abord. */
 export const stations = () => active('station').sort((a, b) => b.at - a.at).map((e) => e.station);
 export const shows = () => active('show').sort((a, b) => b.at - a.at).map((e) => e.show);
+/** Dernière position connue de chaque épisode de podcast, tous appareils confondus. */
+export const episodes = () => [...choices.values()].filter((e) => e.type === 'episode');
 export const isKept = (id) => choices.get(`station:${id}`)?.on === true;
 export const isSubscribed = (id) => choices.get(`show:${id}`)?.on === true;
 /** Réglages communs à tous les appareils : [nom, valeur]. */

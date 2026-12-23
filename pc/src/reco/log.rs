@@ -8,6 +8,7 @@
 //!     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
 //!     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}   (tous les réglages, voir playlists.rs)
 //!     {…,"type":"setting","at":<ms>,"setting":{"id":"transition"},"value":"dj"}   (réglages communs, voir shared.rs)
+//!     {…,"type":"episode","at":<ms>,"track":{…},"position":<s>,"duration":<s>}   (où tu en es dans un épisode de podcast)
 
 use super::algo::{End, Listen};
 use crate::api::models::Track;
@@ -181,6 +182,7 @@ fn choice(o: &Value) -> Option<Choice> {
         "station" => Some(("station", s("station", "id")?)),
         "show" => Some(("show", s("show", "id")?)),
         "setting" => Some(("setting", s("setting", "id")?)),
+        "episode" => Some(("episode", s("track", "id")?)),
         _ => None,
     }
 }
@@ -230,6 +232,12 @@ pub fn apply(list: &[Value]) {
             Some(("show", _)) => {
                 if let Ok(s) = serde_json::from_value(o["show"].clone()) {
                     crate::onair::receive_show(s, is_on(o));
+                }
+                continue;
+            }
+            Some(("episode", _)) => {
+                if let (Some(t), Some(position)) = (track_from(&o["track"]), o["position"].as_f64()) {
+                    crate::onair::receive_progress(t, position, o["duration"].as_f64().unwrap_or(0.0), o["at"].as_u64().unwrap_or(0));
                 }
                 continue;
             }
@@ -350,6 +358,26 @@ pub fn on_air(kind: &str, what: Value, on: bool) {
     super::sync::wake();
 }
 
+/// Où tu en es dans un épisode de podcast.
+pub fn episode(t: &Track, position: f64, duration: f64, at: i64) {
+    let r = |x: f64| (x * 10.0).round() / 10.0;
+    append(json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "episode", "at": at, "track": track_json(t), "position": r(position), "duration": r(duration) }));
+    super::sync::wake();
+}
+
+/// Les positions déjà dans le journal, les plus récentes seulement.
+pub fn episode_events() -> Vec<Value> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    choices(lines(&file()).iter().map(String::as_str)).into_iter().filter(|(c, _)| c.0 == "episode").map(|(_, o)| o).collect()
+}
+
+/// Oublie les positions remplacées par une plus récente.
+fn drop_old_episodes(all: &mut Vec<String>) {
+    let parsed = |l: &String| serde_json::from_str::<Value>(l).ok().filter(|o| o["type"] == "episode");
+    let latest: HashSet<String> = choices(all.iter().map(String::as_str)).into_iter().filter(|(c, _)| c.0 == "episode").map(|(_, o)| o["uid"].to_string()).collect();
+    all.retain(|l| parsed(l).is_none_or(|o| latest.contains(&o["uid"].to_string())));
+}
+
 /// Les radios et podcasts du journal, du plus ancien au plus récent.
 pub fn on_air_events() -> Vec<Value> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -399,6 +427,7 @@ pub fn read() -> Snapshot {
         dates.sort_unstable();
         let from = dates[dates.len().saturating_sub(KEEP)..].first().copied().unwrap_or(0);
         all.retain(|l| at(l).is_none_or(|a| a >= from));
+        drop_old_episodes(&mut all);
         let _ = replace(&file(), &all);
     }
     parse(all.iter().map(String::as_str))
@@ -424,6 +453,15 @@ mod tests {
         assert_eq!(parse(format!("{android}\n{off}").lines()).disliked.len(), 1);
         let off = off.replace("\"at\":4", "\"at\":6");
         assert_eq!(parse(format!("{off}\n{android}").lines()).disliked.len(), 0);
+    }
+
+    #[test]
+    fn keeps_the_latest_episode_position() {
+        let e = |uid: &str, id: &str, at: i64| json!({ "uid": uid, "type": "episode", "at": at, "track": { "id": id }, "position": 1.0 }).to_string();
+        let other = r#"{"uid":"x","type":"nouveau"}"#.to_string();
+        let mut all = vec![e("1", "podcast:a", 5), e("2", "podcast:a", 9), other.clone(), e("3", "podcast:a", 7), e("4", "podcast:b", 1)];
+        drop_old_episodes(&mut all);
+        assert_eq!(all, [e("2", "podcast:a", 9), other, e("4", "podcast:b", 1)]);
     }
 
     #[test]

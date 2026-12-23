@@ -9,6 +9,7 @@ import com.ttroyal.mamusique.api.HiddenPlaylists
 import com.ttroyal.mamusique.api.LocalFollows
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.onair.OnAir
+import com.ttroyal.mamusique.onair.Progress
 import com.ttroyal.mamusique.onair.Show
 import com.ttroyal.mamusique.onair.Station
 import com.ttroyal.mamusique.playlists.PlaylistStyles
@@ -55,6 +56,7 @@ internal fun trackFrom(o: JSONObject) = Track(
  *     {…,"type":"station","at":<ms>,"station":{"id","name","url","image","about"},"on":true}
  *     {…,"type":"setting","at":<ms>,"setting":{"id":"transition"},"value":"dj"}  (réglages communs, voir SharedSettings)
  *     {…,"type":"show","at":<ms>,"show":{"id","name","author","image"},"on":true}
+ *     {…,"type":"episode","at":<ms>,"track":{…},"position":<s>,"duration":<s>}  (où tu en es dans un épisode de podcast)
  */
 object EventLog {
     private const val MAX = 4000
@@ -103,6 +105,16 @@ object EventLog {
 
     /** Radio gardée ou podcast suivi, ou plus : [type] « station » ou « show ». */
     fun onAir(type: String, what: JSONObject, on: Boolean) = append(json(type, System.currentTimeMillis()) { put(type, what); put("on", on) })
+
+    /** Où tu en es dans un épisode de podcast. */
+    fun episode(p: Progress) = append(json("episode", p.at) {
+        put("track", p.track.toJson())
+        put("position", Math.round(p.position * 10) / 10.0)
+        put("duration", Math.round(p.duration * 10) / 10.0)
+    })
+
+    /** Dernières positions connues du journal (hors du thread principal). */
+    fun episodes(): List<JSONObject> = io.submit<List<JSONObject>> { choices(lines(file)).filterKeys { it.type == "episode" }.values.toList() }.get()
 
     /** Radios et podcasts connus du journal (hors du thread principal). */
     fun onAirChoices(): List<JSONObject> = io.submit<List<JSONObject>> {
@@ -216,7 +228,7 @@ object EventLog {
     private fun choice(o: JSONObject): Choice? {
         val type = o.optString("type")
         val target = when (type) {
-            "dislike" -> o.optJSONObject("track")?.optString("id")
+            "dislike", "episode" -> o.optJSONObject("track")?.optString("id")
             "hide", "playlist" -> o.optJSONObject("playlist")?.optString("id")
             "follow" -> o.optJSONObject("artist")?.optString("name")?.let { ArtistNames.clean(it).lowercase() }
             "station", "show", "setting" -> o.optJSONObject(type)?.optString("id")
@@ -248,6 +260,7 @@ object EventLog {
             "setting" -> SharedSettings.receive(o.getJSONObject("setting").getString("id"), o.opt("value"))
             "station" -> Station.from(o.getJSONObject("station"))?.let { OnAir.receive(it, o.optBoolean("on")) }
             "show" -> Show.from(o.getJSONObject("show"))?.let { OnAir.receive(it, o.optBoolean("on")) }
+            "episode" -> runCatching { Progress(trackFrom(o.getJSONObject("track")), o.getDouble("position"), o.optDouble("duration", 0.0), o.getLong("at")) }.onSuccess { OnAir.receive(it) }
             "hide" -> HiddenPlaylists.receive(o.getJSONObject("playlist").getString("id"), o.optBoolean("on"))
             "follow" -> {
                 val a = o.getJSONObject("artist")
@@ -276,7 +289,12 @@ object EventLog {
             // peut en envoyer d'anciennes : l'ordre des lignes ne suffit pas).
             fun at(line: String) = parse(line)?.takeIf { it.optString("type") == "listen" }?.optLong("at")
             val from = all.mapNotNull(::at).sorted().takeLast(KEEP).firstOrNull() ?: 0L
-            all = all.filter { l -> at(l).let { it == null || it >= from } }
+            // Les positions d'épisode remplacées par une plus récente ne servent plus.
+            val latest = choices(all).filterKeys { it.type == "episode" }.values.mapTo(HashSet()) { it.optString("uid") }
+            all = all.filter { l ->
+                val o = parse(l)
+                if (o?.optString("type") == "episode") o.optString("uid") in latest else at(l).let { it == null || it >= from }
+            }
             runCatching { replace(file, all) }
         }
         snapshot(all)
