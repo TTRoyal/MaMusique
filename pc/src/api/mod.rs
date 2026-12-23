@@ -2,6 +2,7 @@
 
 pub mod models;
 pub mod normalize;
+pub mod search;
 
 use crate::auth::Auth;
 use crate::config;
@@ -170,8 +171,10 @@ impl Api {
                         return Ok(p);
                     }
                 }
+                // Titre sans id d'album : on rassemble les titres du même album par la recherche.
+                let tracks = self.album_tracks_by_name(&t);
                 let album = Album { id: id.into(), title: t.album.clone().unwrap_or_else(|| t.title.clone()), artist: Some(t.artist.clone()), image: t.thumbnail.clone(), ..Default::default() };
-                Ok(AlbumPage { album, tracks: vec![t] })
+                Ok(AlbumPage { album, tracks })
             }
             Err(e) => Err(e),
         }
@@ -705,8 +708,7 @@ impl Api {
     }
 
     pub fn search_playlists(&self, q: &str, mine: &[Playlist]) -> Vec<Playlist> {
-        let ql = q.to_lowercase();
-        let mut out: Vec<Playlist> = mine.iter().filter(|p| p.name.to_lowercase().contains(&ql)).cloned().collect();
+        let mut out: Vec<Playlist> = mine.iter().filter(|p| search::matches(&p.name, q)).cloned().collect();
         if let Ok(v) = self.get(&format!("/search?q={}&type=playlist&limit=20", enc(q))) {
             let hidden = hidden_playlists();
             out.extend(n::items(n::unwrap(&v, "playlists"), &["playlists"]).iter().map(n::playlist).filter(|p| !p.id.is_empty() && !hidden.contains(&p.id)));

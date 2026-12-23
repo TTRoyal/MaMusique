@@ -6,6 +6,7 @@ import com.ttroyal.mamusique.Config
 import com.ttroyal.mamusique.auth.TokenStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -114,6 +115,52 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         return if (r.isEmpty()) r.copy(raw = log.toString().trim()) else r
     }
 
+    /**
+     * Recherche de l'écran Recherche : titres, artistes et albums. [search] reste la réponse
+     * brute de SB'Music (les pages artistes construites par leur nom s'en servent).
+     */
+    suspend fun searchAll(q: String): SearchResults = coroutineScope {
+        val known = async { publicArtists(q) }
+        val r = search(q, limit = 50)
+        val artists = SearchExtras.artists(q, r.artists, r.tracks, known.await())
+            // Photos manquantes : une recherche publique par nom, en parallèle.
+            .map { a -> async { if (a.image.isNullOrBlank()) a.copy(image = deezerPhoto(a.name)) else a } }
+            .awaitAll()
+        r.copy(tracks = r.tracks.distinctBy { it.id }, artists = artists, albums = SearchExtras.albums(q, r.albums, r.tracks))
+    }
+
+    /** Artistes du catalogue public Deezer (tolère les fautes de frappe). Vide en cas d'échec. */
+    private suspend fun publicArtists(q: String): List<PublicArtist> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder().url("https://api.deezer.com/search/artist?q=${enc(q)}&limit=10").build()
+            val call = http.newCall(req).apply { timeout().timeout(4, java.util.concurrent.TimeUnit.SECONDS) }
+            call.execute().use { res ->
+                val data = (Json.parseToJsonElement(res.body.string()) as? JsonObject)?.get("data") as? JsonArray
+                data.orEmpty().mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    fun field(k: String) = (o[k] as? JsonPrimitive)?.content
+                    PublicArtist(
+                        name = field("name") ?: return@mapNotNull null,
+                        // « /artist// » : image vide de Deezer.
+                        image = field("picture_xl")?.takeIf { it.isNotBlank() && "/artist//" !in it },
+                        fans = field("nb_fan")?.toLongOrNull() ?: 0,
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** Titres du même album que [t], trouvés par la recherche (au moins [t]). */
+    private suspend fun albumTracksByName(t: Track): List<Track> {
+        val album = t.album?.takeIf { it.isNotBlank() } ?: return listOf(t)
+        val artist = ArtistNames.split(t.artist).first()
+        val found = runCatching { search("$album $artist", limit = 50).tracks }.getOrDefault(emptyList()).filter { x ->
+            x.album != null && SearchExtras.fold(x.album) == SearchExtras.fold(album) &&
+                ArtistNames.split(x.artist).any { SearchExtras.fold(it) == SearchExtras.fold(artist) }
+        }
+        return (if (found.any { it.id == t.id }) found else listOf(t) + found).distinctBy { it.id }
+    }
+
     private suspend fun albumById(id: String): AlbumPage = coroutineScope {
         val a = async { call("/albums/${enc(id)}") }
         val t = async { runCatching { JsonArray(allPages("/albums/${enc(id)}/tracks", "tracks")) }.getOrNull() }
@@ -139,8 +186,9 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val track = N.track(N.unwrap(trackJson, "track") ?: throw e).let { if (it.id.isEmpty()) it.copy(id = id) else it }
         val albumId = track.albumId
         if (albumId != null && albumId != id) runCatching { albumById(albumId) }.getOrNull()
-            ?: AlbumPage(Album(id, track.album ?: track.title, track.artist, track.thumbnail), listOf(track))
-        else AlbumPage(Album(id, track.album ?: track.title, track.artist, track.thumbnail), listOf(track))
+            ?: AlbumPage(Album(id, track.album ?: track.title, track.artist, track.thumbnail), albumTracksByName(track))
+        // Titre sans id d'album : on rassemble les titres du même album par la recherche.
+        else AlbumPage(Album(id, track.album ?: track.title, track.artist, track.thumbnail), albumTracksByName(track))
     }
 
     suspend fun artist(id: String): ArtistPage = if (ArtistNames.isByName(id)) artistByName(ArtistNames.nameOf(id)) else coroutineScope {
@@ -245,7 +293,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
                 data?.firstNotNullOfOrNull { el ->
                     val o = el as? JsonObject ?: return@firstNotNullOfOrNull null
                     val n = (o["name"] as? JsonPrimitive)?.content ?: return@firstNotNullOfOrNull null
-                    if (ArtistNames.same(n, name)) (o["picture_xl"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() } else null
+                    if (ArtistNames.same(n, name)) (o["picture_xl"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && "/artist//" !in it } else null
                 }
             }
         }.getOrNull()
@@ -544,7 +592,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
      * et on complète avec tes playlists dont le nom correspond.
      */
     suspend fun searchPlaylists(q: String, mine: List<Playlist>): List<Playlist> {
-        val local = mine.filter { it.name.contains(q, ignoreCase = true) }
+        val local = mine.filter { SearchExtras.matches(it.name, q) }
         val remote = runCatching {
             N.items(N.unwrap(call("/search?q=${enc(q)}&type=playlist&limit=20"), "playlists"), "playlists").map(N::playlist)
         }.getOrDefault(emptyList()).filter { it.id.isNotEmpty() }

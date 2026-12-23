@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Playlist
+import com.ttroyal.mamusique.api.SearchExtras
 import com.ttroyal.mamusique.api.SearchResults
 import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.player.PlayerConnection
@@ -77,11 +78,10 @@ private sealed interface Best {
 
 private fun bestResult(q: String, r: SearchResults): Best? {
     val needle = q.trim().lowercase()
-    r.artists.firstOrNull { it.name.lowercase() == needle }?.let { return Best.OfArtist(it) }
+    SearchExtras.bestArtist(q, r)?.let { return Best.OfArtist(it) }
     r.albums.firstOrNull { it.title.lowercase() == needle }?.let { return Best.OfAlbum(it) }
     if (r.tracks.isNotEmpty()) return Best.OfTrack(0)
     r.albums.firstOrNull()?.let { return Best.OfAlbum(it) }
-    r.artists.firstOrNull()?.let { return Best.OfArtist(it) }
     return null
 }
 
@@ -107,7 +107,7 @@ fun SearchScreen(
     LaunchedEffect(query, filter, mine.data) {
         val q = query.trim()
         if (q.length < 2) { playlists = emptyList(); return@LaunchedEffect }
-        val local = mine.data.orEmpty().filter { it.name.contains(q, ignoreCase = true) }
+        val local = mine.data.orEmpty().filter { SearchExtras.matches(it.name, q) }
         playlists = local
         if (filter != 3) return@LaunchedEffect
         val key = "searchPl:${q.lowercase()}"
@@ -128,7 +128,7 @@ fun SearchScreen(
         delay(350)
         loading = true
         try {
-            val r = api.search(q)
+            val r = api.searchAll(q)
             PageCache.put(key, r)
             results = r
             error = null
@@ -184,7 +184,7 @@ fun SearchScreen(
             r == null && loading -> Column { repeat(6) { TrackRowSkeleton() } }
             r == null -> EmptyText("Tape au moins 2 lettres pour chercher.")
             filter == 3 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
-                if (playlists.isEmpty()) item { EmptyText("Aucune playlist trouvée.") }
+                if (playlists.isEmpty()) item { EmptyText("Aucune de tes playlists ne porte ce nom.") }
                 items(playlists, key = { "pl-" + it.id }) { p ->
                     ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
                         Previews.playlists[p.id] = p; onPlaylist(p.id)
@@ -208,21 +208,31 @@ fun SearchScreen(
                     if (best != null) item {
                         BestCard(best, r, onPlay = { i -> player.playQueue(r.tracks, i, source = "Recherche « ${query.trim()} »") }, onAlbum = onAlbum, onArtist = onArtist)
                     }
-                    if ((filter == null || filter == 0) && r.tracks.isNotEmpty()) {
-                        if (filter == null) item { SectionTitle("Titres") }
-                        itemsIndexed(r.tracks) { i, t ->
+                    val all = filter == null
+                    // « Tout » montre un aperçu de chaque type ; les filtres donnent la liste complète.
+                    if ((all || filter == 2) && r.artists.isNotEmpty()) {
+                        if (all) item { SectionTitle("Artistes") }
+                        items(if (all) r.artists.take(3) else r.artists, key = { "ar-" + it.id }) { a ->
+                            ResultRow(a.image, a.name, "Artiste", round = true) {
+                                Previews.artists[a.id] = a; onArtist(a.id)
+                            }
+                        }
+                    }
+                    if ((all || filter == 0) && r.tracks.isNotEmpty()) {
+                        if (all) item { SectionTitle("Titres") }
+                        itemsIndexed(if (all) r.tracks.take(6) else r.tracks) { i, t ->
                             TrackRow(t, onClick = { player.playQueue(r.tracks, i, source = "Recherche « ${query.trim()} »") }, active = state.current?.id == t.id, subtitlePrefix = "Titre")
                         }
                     }
-                    if ((filter == null || filter == 1) && r.albums.isNotEmpty()) {
-                        if (filter == null) item { SectionTitle("Albums") }
-                        items(r.albums, key = { "al-" + it.id }) { a ->
+                    if ((all || filter == 1) && r.albums.isNotEmpty()) {
+                        if (all) item { SectionTitle("Albums") }
+                        items(if (all) r.albums.take(5) else r.albums, key = { "al-" + it.id }) { a ->
                             ResultRow(a.image, a.title, listOfNotNull("Album", a.artist).joinToString(" · ")) {
                                 Previews.albums[a.id] = a; onAlbum(a.id)
                             }
                         }
                     }
-                    if (filter == null && playlists.isNotEmpty()) {
+                    if (all && playlists.isNotEmpty()) {
                         item { SectionTitle("Tes playlists") }
                         items(playlists, key = { "pl-" + it.id }) { p ->
                             ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
@@ -230,14 +240,13 @@ fun SearchScreen(
                             }
                         }
                     }
-                    if ((filter == null || filter == 2) && r.artists.isNotEmpty()) {
-                        if (filter == null) item { SectionTitle("Artistes") }
-                        items(r.artists, key = { "ar-" + it.id }) { a ->
-                            ResultRow(a.image, a.name, "Artiste", round = true) {
-                                Previews.artists[a.id] = a; onArtist(a.id)
-                            }
-                        }
+                    val none = when {
+                        filter == 0 && r.tracks.isEmpty() -> "Aucun titre trouvé."
+                        filter == 1 && r.albums.isEmpty() -> "Aucun album trouvé."
+                        filter == 2 && r.artists.isEmpty() -> "Aucun artiste trouvé."
+                        else -> null
                     }
+                    if (none != null) item { EmptyText(none) }
                 }
             }
         }
