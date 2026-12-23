@@ -9,7 +9,7 @@ use egui::{Align2, Color32, CornerRadius, Rect, Sense, Ui, UiBuilder, pos2, vec2
 use egui_phosphor::regular as ph;
 use std::sync::Arc;
 
-const GAP: f32 = 8.0;
+pub const GAP: f32 = 8.0;
 
 impl App {
     pub fn shell(&mut self, ui: &mut Ui) {
@@ -376,7 +376,8 @@ impl App {
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 34.0;
                 let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
-                text_at(ui, pos2(r.left(), r.center().y - 10.0), "En cours", extrabold(16.0), TEXT, w);
+                let title = self.devices.shown().map_or("En cours".to_string(), |d| format!("En cours sur {}", d.name));
+                text_at(ui, pos2(r.left(), r.center().y - 10.0), &title, extrabold(16.0), TEXT, w);
                 if icon_button(ui, ph::X, 32.0, 14.0, Some(SURFACE), TEXT, false).clicked() {
                     self.show_queue = false;
                     crate::store::settings().set("show_queue", false);
@@ -389,7 +390,12 @@ impl App {
                     center_message(ui, "La file est vide : ajoute des titres, ou laisse tes invités choisir.", None);
                     ui.vertical_centered(|ui| self.fill_button(ui));
                 } else {
-                    center_message(ui, "Rien en lecture pour l'instant.", None);
+                    let (title, text) = self.nothing_playing();
+                    ui.add_space(40.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new(title).font(extrabold(16.0)));
+                        ui.label(egui::RichText::new(text).font(regular(13.0)).color(MUTED));
+                    });
                 }
                 return;
             };
@@ -495,6 +501,11 @@ impl App {
                 let t = t.clone();
                 self.toggle_like(&t);
             }
+        } else {
+            let (title, text) = self.nothing_playing();
+            let (x, tw) = (rect.left() + 24.0, (rect.width() * 0.25 - 24.0).max(120.0));
+            text_at(ui, pos2(x, rect.center().y - 20.0), &title, bold(14.0), TEXT, tw);
+            text_at(ui, pos2(x, rect.center().y + 2.0), text, regular(12.5), ON_HEADER_MUTED, tw);
         }
 
         // Centre : commandes + progression
@@ -505,20 +516,23 @@ impl App {
             self.progress_row(ui);
         });
 
-        // Droite : file, plein écran, volume
+        // Droite : file, plein écran, et le volume quand on écoute ici (celui d'un autre appareil se règle sur lui).
+        let here = self.devices.shown().is_none();
         let rw = 270.0;
         let right = Rect::from_min_max(pos2(rect.right() - rw - 20.0, rect.top()), pos2(rect.right() - 20.0, rect.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
-            let mut vol = pl.volume();
-            if let Some(v) = slider_bar(ui, "vol", vol, 100.0, true, self.bar_colors()) {
-                vol = v;
-                pl.set_volume(v);
-            }
-            let vr = ui.min_rect();
-            wheel_volume(ui, vr.expand2(vec2(0.0, 10.0)), &pl);
-            let vicon = volume_icon(vol);
-            if icon_button(ui, vicon, 32.0, 18.0, None, TEXT, false).on_hover_text("Couper le son").clicked() {
-                toggle_mute(ui, &pl);
+            if here {
+                let mut vol = pl.volume();
+                if let Some(v) = slider_bar(ui, "vol", vol, 100.0, true, self.bar_colors()) {
+                    vol = v;
+                    pl.set_volume(v);
+                }
+                let vr = ui.min_rect();
+                wheel_volume(ui, vr.expand2(vec2(0.0, 10.0)), &pl);
+                let vicon = volume_icon(vol);
+                if icon_button(ui, vicon, 32.0, 18.0, None, TEXT, false).on_hover_text("Couper le son").clicked() {
+                    toggle_mute(ui, &pl);
+                }
             }
             if icon_button(ui, if self.full_player { ph::CORNERS_IN } else { ph::CORNERS_OUT }, 32.0, 18.0, None, TEXT, false).on_hover_text("Lecteur plein écran (F11)").clicked() {
                 self.full_player = !self.full_player;
@@ -530,7 +544,7 @@ impl App {
                 self.show_queue = !self.show_queue;
                 crate::store::settings().set("show_queue", self.show_queue);
             }
-            self.devices_button(ui);
+            self.devices_button(ui, rect);
         });
     }
 
@@ -655,14 +669,18 @@ impl App {
             self.full_player = false;
         }
         let label_src = pl.with_queue(|q| q.label.clone());
-        if !label_src.is_empty() {
+        let away = self.devices.shown();
+        if let Some(d) = &away {
+            let g = galley(ui, &format!("Sur {}", d.name), extrabold(14.0), TEXT, panel.width() * 0.5);
+            ui.painter().galley(pos2(panel.center().x - g.size().x / 2.0, top + 22.0 - g.size().y / 2.0), g, TEXT);
+        } else if !label_src.is_empty() {
             let cx = panel.center().x;
             ui.painter().text(pos2(cx, top + 12.0), Align2::CENTER_CENTER, "Lecture depuis", bold(12.0), ON_HEADER_MUTED);
             let g = galley(ui, &label_src, extrabold(14.0), TEXT, panel.width() * 0.5);
             ui.painter().galley(pos2(cx - g.size().x / 2.0, top + 22.0), g, TEXT);
         }
-        // Volume : seulement l'icône ; la barre glisse à sa gauche au survol (molette, flèches, clic sur l'icône = couper).
-        {
+        // Volume d'ici : seulement l'icône ; la barre glisse à sa gauche au survol (molette, flèches, clic sur l'icône = couper).
+        if away.is_none() {
             let ib = Rect::from_min_size(pos2(panel.right() - 84.0, top), Vec2s::sq(44.0));
             let full = Rect::from_min_size(pos2(ib.left() - 140.0, top), vec2(140.0, 44.0));
             let id_show = ui.id().with("fp_vol_show");
@@ -944,7 +962,6 @@ impl App {
     fn dialogs(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.party_end_dialog(&ctx);
-        self.devices_dialog(&ctx);
         if let Some(d) = &mut self.dialog {
             let mut close = false;
             let mut action: Option<Box<dyn FnOnce(&mut App)>> = None;

@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -103,16 +102,6 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    /** Touches de volume : celui de l'appareil d'où sort le son. */
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        val step = when (keyCode) {
-            KeyEvent.KEYCODE_VOLUME_UP -> 0.05f
-            KeyEvent.KEYCODE_VOLUME_DOWN -> -0.05f
-            else -> 0f
-        }
-        return step != 0f && app.devices.changeVolume(step) || super.onKeyDown(keyCode, event)
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
@@ -209,8 +198,7 @@ private fun MainApp(app: MaMusiqueApp) {
                 // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
                 com.ttroyal.mamusique.update.UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
                 com.ttroyal.mamusique.party.PartyBanner(app.party, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
-                val away by app.devices.shown.collectAsState()
-                MiniPlayer(playerState, player, elsewhere = away?.reachable == true, onDevices = { app.devices.sheet.value = true }) { playerOpen = true }
+                MiniPlayer(playerState, player, app.devices) { playerOpen = true }
                 PillNavBar(tabs, current = route, onSelect = { pages.clear(); nav.switchTab(it.route) })
             }
         },
@@ -287,7 +275,7 @@ private fun MainApp(app: MaMusiqueApp) {
         },
         label = "playlistEditor",
     ) { e -> if (e != null) com.ttroyal.mamusique.playlists.PlaylistEditorScreen(e, api) }
-    com.ttroyal.mamusique.devices.DevicesSheet(app.devices, playerState)
+    com.ttroyal.mamusique.devices.DevicesSheet(app.devices, player)
     }
     }
     }
