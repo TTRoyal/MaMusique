@@ -37,6 +37,9 @@ const trackCard = (list) => (t, i) => html`<li class="card" data-track="${t.id}"
 
 const greeting = () => { const h = new Date().getHours(); return h >= 5 && h < 12 ? 'Bonjour' : h >= 12 && h < 18 ? 'Bon après-midi' : 'Bonsoir'; };
 
+/** L'historique à jour (ici et sur les autres appareils), puis ce que `loaded` a en plus. */
+const withHistory = (loaded) => api.uniq([...log.history(), ...loaded]);
+
 const home = {
   key: 'home',
   skeleton: () => html`<div class="pad"><h1>${greeting()}</h1></div>${skeleton()}`,
@@ -49,13 +52,12 @@ const home = {
     if (!me && !playlists.length && !m.tracks.length) await api.me(); // tout a échoué : montrer pourquoi
     const seed = l.artists[0] || null;
     const related = seed ? await none(api.relatedArtists(seed.id)) : [];
-    const recent = [...new Map([...log.history(), ...l.recent].map((t) => [t.id, t])).values()];
-    return { me, releases, playlists, artists: l.artists, recent, mix: m, seed, related: related.filter((a) => a.id) };
+    return { me, releases, playlists, artists: l.artists, recent: l.recent, mix: m, seed, related: related.filter((a) => a.id) };
   },
   view(d, ctx) {
     const f = ctx.filter ?? 0;
     const music = f !== 2, lists = f !== 1;
-    const recent = d.recent.slice(0, 12);
+    const recent = withHistory(d.recent).slice(0, 12);
     const picks = d.mix.tracks.filter((t) => !log.isDisliked(t.id));
     ctx.lists = { recent: { tracks: recent, source: 'tes écoutes récentes' }, mix: { tracks: picks, source: 'ton mix du jour' } };
     const covers = [...new Set(picks.map((t) => t.thumbnail).filter(Boolean))].slice(0, 3);
@@ -166,15 +168,15 @@ function trackPage(ctx, { tracks, source, playlist = null, numbered, before, aft
 }
 export const waiting = (h) => html`${head(h)}${skeleton()}`;
 
-const simple = (key, title, source, load, sub, nothing) => ({
+const simple = (key, title, source, load, sub, nothing, now = (tracks) => tracks) => ({
   key, load,
   color: (d) => d[0]?.thumbnail,
   skeleton: () => waiting({ pic: art(null, title, { cls: 'xl' }), title }),
-  view: (tracks, ctx) => trackPage(ctx, { tracks, source, title, color: ctx.color, pic: art(tracks[0]?.thumbnail, title, { cls: 'xl', big: true }), sub: sub(tracks), none: empty(nothing) }),
+  view: (loaded, ctx) => { const tracks = now(loaded); return trackPage(ctx, { tracks, source, title, color: ctx.color, pic: art(tracks[0]?.thumbnail, title, { cls: 'xl', big: true }), sub: sub(tracks), none: empty(nothing) }); },
 });
 
 const liked = simple('liked', 'Titres likés', 'tes titres likés', api.likedTracks, (l) => `Playlist · ${titles(l.length)}`, 'Touche le cœur d’un titre pour le retrouver ici.');
-const recent = simple('recent', 'Récemment écoutés', 'tes écoutes récentes', api.recentlyPlayed, (l) => titles(l.length), 'Tes prochaines écoutes apparaîtront ici.');
+const recent = simple('recent', 'Récemment écoutés', 'tes écoutes récentes', api.recentlyPlayed, (l) => titles(l.length), 'Tes prochaines écoutes apparaîtront ici.', withHistory);
 const mixPage = simple('mix', 'Ton mix du jour', 'ton mix du jour', async () => (await mix.mix()).tracks, (l) => `${titles(l.length)} · pour toi`, 'Écoute ou aime quelques titres pour avoir ton mix.');
 
 const album = (id) => ({

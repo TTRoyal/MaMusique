@@ -91,7 +91,7 @@ class AutoLibrary(private val context: Context) {
     private suspend fun home(): List<MediaItem> = coroutineScope {
         val saved = async { runCatching { api.savedAlbums() }.getOrDefault(emptyList()) }
         val fresh = async { runCatching { api.newReleases() }.getOrDefault(emptyList()) }
-        val recentAlbums = PlayHistory.load().map { it.first }
+        val recentAlbums = PlayHistory.recent()
             .filter { !it.albumId.isNullOrEmpty() }
             .distinctBy { it.albumId }
             .take(8)
