@@ -119,6 +119,7 @@ mod tests {
     #[ignore]
     fn round_trip() {
         let base = std::env::var("SYNC_URL").unwrap();
+        crate::onair::init();
         // Choix à faire avant, par exemple SYNC_DO="follow:Ninho unfollow:Jul hide:p1".
         for c in std::env::var("SYNC_DO").unwrap_or_default().split_whitespace() {
             let (what, target) = c.split_once(':').unwrap();

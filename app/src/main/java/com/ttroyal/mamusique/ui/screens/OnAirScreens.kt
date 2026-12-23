@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.onair.Directory
 import com.ttroyal.mamusique.onair.Episode
@@ -172,6 +173,8 @@ fun PodcastsScreen(player: PlayerConnection, onShow: (Show) -> Unit) {
     val mine by OnAir.shows.collectAsState()
     val progress by OnAir.progress.collectAsState()
     val started = remember(progress) { progress.started() }
+    // « Reprendre » doit connaître ce qui vient d'être écouté ailleurs.
+    LaunchedEffect(Unit) { MaMusiqueApp.instance.sync.wake() }
     val load = rememberLoad(if (q.isEmpty()) "podcasts:$genre" else "podcasts?${q.lowercase()}") {
         if (q.isEmpty()) Directory.topShows(PODCAST_GENRES[genre].second) else Directory.searchShows(q)
     }

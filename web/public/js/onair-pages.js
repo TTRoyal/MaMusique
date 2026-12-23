@@ -111,6 +111,8 @@ export const podcasts = finder({
   view: (list) => html`<ul class="cards">${list.map(showCard)}</ul>`,
   mine(ctx) { const l = log.shows(); return html`${resume(ctx)}${l.length > 0 && section('Tes podcasts', shelf(l.map(showCard)))}`; },
 });
+// « Reprendre » doit connaître ce qui vient d'être écouté ailleurs.
+podcasts.load = async () => { log.wake(); return null; };
 podcasts.acts.resume = (ctx, b) => {
   const t = ctx.lists.resume.tracks[b.dataset.i];
   if (player.current()?.id === t.id) return player.toggle();

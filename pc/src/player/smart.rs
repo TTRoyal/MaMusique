@@ -24,7 +24,7 @@ pub(super) struct Smart {
 impl Player {
     /// L'écoute en cours est terminée : à appeler avant de changer de titre.
     pub(super) fn end_listen(&self, end: End) {
-        self.note_episode();
+        self.note_episode(true);
         let mut s = self.smart.lock().unwrap();
         let Some((track, played, duration)) = s.listening.take() else { return };
         if played < 0.5 {

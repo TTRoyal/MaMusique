@@ -585,6 +585,7 @@ impl Player {
 
     /// À appeler à chaque image : enchaîne les titres, signale les erreurs, sauvegarde.
     pub fn tick(self: &Arc<Self>) {
+        self.follow_episode();
         self.mix_step();
         if self.current().is_some_and(|t| t.is_on_air()) {
             self.stream_step();
@@ -633,15 +634,23 @@ impl Player {
             }
             *last = Instant::now();
         }
-        self.note_episode();
+        self.note_episode(force);
         let s = Saved { queue: self.queue.lock().unwrap().clone(), position: self.position(), volume: self.volume(), used: self.used() };
         crate::store::write_json("playback.json", &s);
     }
 
-    /// Retient où tu en es dans l'épisode en cours.
-    fn note_episode(&self) {
+    /// Un autre appareil a avancé dans l'épisode en pause ici : on se place au même endroit.
+    fn follow_episode(&self) {
+        let Some(t) = self.current().filter(|t| t.is_podcast()) else { return };
+        if crate::onair::take_moved(&t.id) && !self.wants_play() {
+            self.seek(crate::onair::resume_at(&t.id));
+        }
+    }
+
+    /// Retient où tu en es dans l'épisode en cours. `settled` : à partager tout de suite.
+    fn note_episode(&self, settled: bool) {
         if let Some(t) = self.current().filter(|t| t.is_podcast()) {
-            crate::onair::note(&t, self.position(), self.duration());
+            crate::onair::note(&t, self.position(), self.duration(), settled);
         }
     }
 
