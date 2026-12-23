@@ -86,7 +86,9 @@ let main = !navigator.locks;
 let started = false;
 let sent = null;
 let sentAt = { position: 0, at: 0 };
-let publishing = false;
+let publishing = null;
+/** La page se ferme : plus rien ne doit partir après l'adieu de `leave`. */
+let closing = false;
 let timer = 0;
 
 function snapshot() {
@@ -107,19 +109,20 @@ const soon = (ms = 250) => { clearTimeout(timer); timer = setTimeout(publish, ms
 
 async function publish() {
   // Pendant un chargement, la lecture n'a pas vraiment commencé : on attend la suite.
-  if (!started || !main || publishing || !auth.loggedIn() || (player.state.loading && player.state.playing)) return;
+  if (!started || closing || !main || publishing || !auth.loggedIn() || (player.state.loading && player.state.playing)) return;
   const sig = signature();
   const now = player.position();
   const expected = sentAt.position + (player.state.playing ? (Date.now() - sentAt.at) / 1000 : 0);
   if (sig === sent && Math.abs(now - expected) < 1.5) return;
-  publishing = true;
+  publishing = new AbortController();
+  const limit = setTimeout(() => publishing?.abort(), 15_000);
   let retry = 0;
   sent = sig;
   sentAt = { position: now, at: Date.now() };
-  try { await log.server('/v1/player', json(snapshot())); } catch (e) {
+  try { await log.server('/v1/player', { ...json(snapshot()), signal: publishing.signal }); } catch (e) {
     sent = null;
     retry = e.status === 403 ? 600_000 : 5000;
-  } finally { publishing = false; }
+  } finally { clearTimeout(limit); publishing = null; }
   if (retry) soon(retry); else if (signature() !== sent) soon();
 }
 
@@ -150,6 +153,8 @@ function lead(steal = false) {
 
 /** Page fermée : elle disparaît tout de suite des autres appareils. */
 function leave() {
+  closing = true;
+  publishing?.abort();
   if (started && main) log.farewell('/v1/player', { ...snapshot(), playing: false, gone: true });
 }
 
@@ -250,7 +255,7 @@ export function start() {
   soon();
   setInterval(publish, 5000);
   addEventListener('pagehide', leave);
-  addEventListener('pageshow', (e) => { if (e.persisted) { changed(); poke(); } });
+  addEventListener('pageshow', (e) => { closing = false; if (e.persisted) { changed(); poke(); } });
   addEventListener('online', poke);
   // Un téléphone coupe les pages cachées : au retour, l'attente en cours est morte.
   let hidden = 0;
