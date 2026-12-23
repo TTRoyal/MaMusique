@@ -156,7 +156,18 @@ fun WaveSeekBar(
             drawLine(AppColors.ProgressTrack, Offset(0f, base), Offset(size.width, base), stroke, StrokeCap.Round)
             if (pos > 0f) drawLine(AppColors.Accent, Offset(0f, base), Offset(pos, base), stroke, StrokeCap.Round)
             val r = thumb.toPx() / 2
-            drawCircle(Color.Black.copy(alpha = 0.25f), r + 3.dp.toPx(), Offset(pos, base + 2.dp.toPx()))
+            // Ombre douce et centrée : un léger halo qui s'estompe, au lieu d'un disque sombre décalé.
+            val halo = r + 4.dp.toPx()
+            drawCircle(
+                Brush.radialGradient(
+                    (r / halo) to Color.Black.copy(alpha = 0.18f),
+                    1f to Color.Transparent,
+                    center = Offset(pos, base + 0.5.dp.toPx()),
+                    radius = halo,
+                ),
+                halo,
+                Offset(pos, base + 0.5.dp.toPx()),
+            )
             drawCircle(background, r, Offset(pos, base))
             drawCircle(AppColors.Text, r - 1.25.dp.toPx(), Offset(pos, base), style = Stroke(2.5.dp.toPx()))
         }
