@@ -55,19 +55,19 @@ impl App {
     /* ---------- Barre latérale ---------- */
 
     fn sidebar(&mut self, ui: &mut Ui, rect: Rect) {
-        let nav = Rect::from_min_size(rect.min, vec2(rect.width(), 214.0));
+        let nav = Rect::from_min_size(rect.min, vec2(rect.width(), 306.0));
         ui.painter().rect_filled(nav, CornerRadius::same(24), BG);
         let p = ui.painter().clone();
         // Logo
         let logo = Rect::from_min_size(nav.min + vec2(24.0, 20.0), vec2(32.0, 32.0));
         app_logo_at(&p, logo);
         text_at(ui, pos2(logo.right() + 10.0, logo.top() + 4.0), "MaMusique", extrabold(18.0), TEXT, 200.0);
-        let items = [(ph::HOUSE, "Accueil", Screen::Home), (ph::MAGNIFYING_GLASS, "Recherche", Screen::Search), (ph::USERS_THREE, "Soirée", Screen::Party)];
+        let items = [(ph::HOUSE, "Accueil", Screen::Home), (ph::MAGNIFYING_GLASS, "Recherche", Screen::Search), (ph::RADIO, "Radios", Screen::Radios), (ph::MICROPHONE, "Podcasts", Screen::Podcasts), (ph::USERS_THREE, "Soirée", Screen::Party)];
         let guests = self.party_guests_count();
         for (i, (icon, name, target)) in items.into_iter().enumerate() {
             let r = Rect::from_min_size(nav.min + vec2(16.0, 70.0 + i as f32 * 46.0), vec2(nav.width() - 32.0, 42.0));
             let resp = ui.interact(r, ui.id().with(("nav", i)), Sense::click());
-            let active = self.screen == target;
+            let active = self.screen == target || (target == Screen::Podcasts && matches!(self.screen, Screen::Show(..)));
             if active || resp.hovered() {
                 p.rect_filled(r, CornerRadius::same(14), if active { SURFACE2 } else { SURFACE });
             }
@@ -419,7 +419,7 @@ impl App {
                 self.open_artist_of(&c, &n);
             }
             let heart = Rect::from_center_size(pos2(card.right() - 36.0, ty + 20.0), vec2(40.0, 40.0));
-            let liked = self.is_liked(&cur.id);
+            let liked = self.is_liked(&cur);
             let hr = ui.interact(heart, ui.id().with("np_heart"), Sense::click());
             ui.painter().circle_filled(heart.center(), 20.0, if hr.hovered() { TRACK } else { SURFACE2 });
             icon_char(ui, heart.center(), ph::HEART, 18.0, if liked { ACCENT } else { TEXT }, liked);
@@ -478,20 +478,24 @@ impl App {
                 let c = t.clone();
                 self.open_artist_of(&c, &name);
             }
-            let liked = self.is_liked(&t.id);
+            let liked = self.is_liked(t);
             let hx = art.right() + 14.0 + tw.min(tr.width().max(ar.width())) + 22.0;
-            let thumb = Rect::from_center_size(pos2(hx, rect.center().y), vec2(32.0, 32.0));
-            let dr = ui.interact(thumb, ui.id().with("bar_dislike"), Sense::click());
-            if dr.hovered() {
-                ui.painter().circle_filled(thumb.center(), 16.0, Color32::from_white_alpha(16));
+            // « Je n'aime pas » règle les recommandations de musique : rien à dire d'une radio ou d'un podcast.
+            let music = !t.is_on_air();
+            if music {
+                let thumb = Rect::from_center_size(pos2(hx, rect.center().y), vec2(32.0, 32.0));
+                let dr = ui.interact(thumb, ui.id().with("bar_dislike"), Sense::click());
+                if dr.hovered() {
+                    ui.painter().circle_filled(thumb.center(), 16.0, Color32::from_white_alpha(16));
+                }
+                let disliked = self.is_disliked(&t.id);
+                icon_char(ui, thumb.center(), ph::THUMBS_DOWN, 18.0, if disliked { ACCENT } else { TEXT }, disliked);
+                if dr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if disliked { "Annuler « Je n'aime pas »" } else { "Je n'aime pas" }).clicked() {
+                    let t = t.clone();
+                    self.toggle_dislike(&t);
+                }
             }
-            let disliked = self.is_disliked(&t.id);
-            icon_char(ui, thumb.center(), ph::THUMBS_DOWN, 18.0, if disliked { ACCENT } else { TEXT }, disliked);
-            if dr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if disliked { "Annuler « Je n'aime pas »" } else { "Je n'aime pas" }).clicked() {
-                let t = t.clone();
-                self.toggle_dislike(&t);
-            }
-            let heart = Rect::from_center_size(pos2(hx + 36.0, rect.center().y), vec2(32.0, 32.0));
+            let heart = Rect::from_center_size(pos2(hx + if music { 36.0 } else { 0.0 }, rect.center().y), vec2(32.0, 32.0));
             let hr = ui.interact(heart, ui.id().with("bar_heart"), Sense::click());
             if hr.hovered() {
                 ui.painter().circle_filled(heart.center(), 16.0, Color32::from_white_alpha(16));
@@ -622,19 +626,21 @@ impl App {
         let pl = self.player.clone();
         let pos = pl.position();
         let dur = pl.duration();
+        let live = pl.current().is_some_and(|t| t.is_radio());
         ui.horizontal(|ui| {
             let w = ui.available_width();
             let tw = 44.0;
             let (r, _) = ui.allocate_exact_size(vec2(tw, 16.0), Sense::hover());
             ui.painter().text(pos2(r.right() - 6.0, r.center().y), Align2::RIGHT_CENTER, format_secs(pos), regular(11.5), ON_HEADER_MUTED);
-            let frac = if dur > 0.0 { (pos / dur) as f32 } else { 0.0 };
+            // En direct : toujours au bout.
+            let frac = if live { 1.0 } else if dur > 0.0 { (pos / dur) as f32 } else { 0.0 };
             if let Some(f) = seek_bar(ui, "seek", frac, w - tw * 2.0 - 16.0, self.bar_colors()) {
                 if dur > 0.0 {
                     pl.seek(f as f64 * dur);
                 }
             }
             let (r, _) = ui.allocate_exact_size(vec2(tw, 16.0), Sense::hover());
-            ui.painter().text(pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, format_secs(dur), regular(11.5), ON_HEADER_MUTED);
+            ui.painter().text(pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, if live { "Direct".into() } else { format_secs(dur) }, regular(11.5), ON_HEADER_MUTED);
         });
     }
 
@@ -781,24 +787,33 @@ impl App {
         y += 26.0;
         if let Some(q) = &quality {
             let qr = text_at(ui, pos2(x, y + 6.0), q, semibold(13.0), ON_HEADER_MUTED, col_w - 124.0);
-            ui.interact(qr, ui.id().with("fp_q"), Sense::hover()).on_hover_text("Qualité du flux SB'Music");
+            ui.interact(qr, ui.id().with("fp_q"), Sense::hover()).on_hover_text("Qualité du flux");
             y += 24.0;
         }
         let heart = Rect::from_min_size(pos2(x + col_w - 52.0, y - 52.0), Vec2s::sq(52.0));
         let hr = ui.interact(heart, ui.id().with("fp_heart"), Sense::click());
         ui.painter().rect_filled(heart, CornerRadius::same(18), hover_bg(&hr));
-        let liked = self.is_liked(&cur.id);
+        let liked = self.is_liked(&cur);
         icon_char(ui, heart.center(), ph::HEART, 24.0, accent, liked);
-        if hr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if liked { "Retirer des titres likés" } else { "Ajouter aux titres likés" }).clicked() {
+        if hr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(match (cur.is_radio(), cur.is_podcast(), liked) {
+            (true, _, true) => "Retirer de tes radios",
+            (true, _, false) => "Ajouter à tes radios",
+            (_, true, true) => "Ne plus suivre ce podcast",
+            (_, true, false) => "Suivre ce podcast",
+            (_, _, true) => "Retirer des titres likés",
+            _ => "Ajouter aux titres likés",
+        }).clicked() {
             self.toggle_like(&cur);
         }
-        let thumb = heart.translate(vec2(-56.0, 0.0));
-        let dr = ui.interact(thumb, ui.id().with("fp_dislike"), Sense::click());
-        ui.painter().rect_filled(thumb, CornerRadius::same(18), hover_bg(&dr));
-        let disliked = self.is_disliked(&cur.id);
-        icon_char(ui, thumb.center(), ph::THUMBS_DOWN, 24.0, if disliked { accent } else { TEXT }, disliked);
-        if dr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if disliked { "Annuler « Je n'aime pas »" } else { "Je n'aime pas" }).clicked() {
-            self.toggle_dislike(&cur);
+        if !cur.is_on_air() {
+            let thumb = heart.translate(vec2(-56.0, 0.0));
+            let dr = ui.interact(thumb, ui.id().with("fp_dislike"), Sense::click());
+            ui.painter().rect_filled(thumb, CornerRadius::same(18), hover_bg(&dr));
+            let disliked = self.is_disliked(&cur.id);
+            icon_char(ui, thumb.center(), ph::THUMBS_DOWN, 24.0, if disliked { accent } else { TEXT }, disliked);
+            if dr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if disliked { "Annuler « Je n'aime pas »" } else { "Je n'aime pas" }).clicked() {
+                self.toggle_dislike(&cur);
+            }
         }
         y += 28.0;
 
@@ -810,8 +825,8 @@ impl App {
         let hit = Rect::from_center_size(pos2(zone.center().x, base_y - 4.0), vec2(col_w, 44.0));
         let br = ui.interact(hit, ui.id().with("fp_seek"), Sense::click_and_drag());
         let drag_id = ui.id().with("fp_seek_drag");
-        let mut frac = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
-        if let Some(p) = br.interact_pointer_pos() {
+        let mut frac = if cur.is_radio() { 1.0 } else if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        if let Some(p) = br.interact_pointer_pos().filter(|_| dur > 0.0) {
             if br.dragged() || br.is_pointer_button_down_on() {
                 frac = ((p.x - zone.left()) / zone.width()).clamp(0.0, 1.0);
                 ui.data_mut(|d| d.insert_temp(drag_id, frac));
@@ -831,7 +846,7 @@ impl App {
                 pl.seek((pos + if r { 5.0 } else { -5.0 }).clamp(0.0, dur));
             }
         }
-        let shown = if br.dragged() || br.is_pointer_button_down_on() { frac as f64 * dur } else { pos };
+        let shown = if dur > 0.0 && (br.dragged() || br.is_pointer_button_down_on()) { frac as f64 * dur } else { pos };
         br.widget_info(|| egui::WidgetInfo::slider(true, shown, format!("Position dans le titre : {} sur {}", format_secs(shown), format_secs(dur))));
         let px = zone.left() + zone.width() * frac;
         wave_progress(ui, zone.left(), px, base_y, pl.is_playing(), 1.0, 1.0, accent);
@@ -849,7 +864,7 @@ impl App {
         }
         let time_c = Color32::from_rgb(0xBC, 0xCB, 0xE6);
         ui.painter().text(pos2(x, zone.bottom() + 10.0), Align2::LEFT_TOP, format_secs(shown), semibold(13.0), time_c);
-        ui.painter().text(pos2(x + col_w, zone.bottom() + 10.0), Align2::RIGHT_TOP, format_secs(dur), semibold(13.0), time_c);
+        ui.painter().text(pos2(x + col_w, zone.bottom() + 10.0), Align2::RIGHT_TOP, if cur.is_radio() { "En direct".into() } else { format_secs(dur) }, semibold(13.0), time_c);
         y += 70.0;
 
         // Commandes : réparties sur 460 px.
@@ -1154,6 +1169,9 @@ pub fn screen_key(s: &Screen) -> String {
         Screen::Recent => "recent".into(),
         Screen::Mix => "mix".into(),
         Screen::Party => "party".into(),
+        Screen::Radios => "radios".into(),
+        Screen::Podcasts => "podcasts".into(),
+        Screen::Show(id, _) => format!("show:{id}"),
     }
 }
 

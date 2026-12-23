@@ -163,6 +163,7 @@ pub fn track(raw: &Value) -> Track {
         album_id: str_of(get(o, "albumId")).or_else(|| album_v.and_then(|a| str_of(get(a, "id")))),
         duration,
         thumbnail: image_of(o).or_else(|| album_v.filter(|a| a.is_object()).and_then(image_of)),
+        url: None,
     }
 }
 

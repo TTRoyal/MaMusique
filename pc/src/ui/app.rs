@@ -6,6 +6,7 @@ use crate::api::Api;
 use crate::api::models::*;
 use crate::deck::Deck;
 use crate::devices::Devices;
+use crate::onair::{self, Show};
 use crate::party::Party;
 use crate::player::Player;
 use crate::update::Updater;
@@ -24,6 +25,9 @@ pub enum Screen {
     Recent,
     Mix,
     Party,
+    Radios,
+    Podcasts,
+    Show(String, Option<Show>),
 }
 
 pub struct HomeData {
@@ -99,6 +103,8 @@ pub struct App {
     pub search: Option<(String, Load<SearchData>)>,
     pub search_filter: usize,
     pub focus_search: bool,
+
+    pub on_air: super::onair::OnAirPages,
 
     pub home_filter: usize,
     pub lib_tab: usize,
@@ -183,6 +189,7 @@ impl App {
             search: None,
             search_filter: 0,
             focus_search: false,
+            on_air: Default::default(),
             home_filter: 0,
             lib_tab: 0,
             show_queue,
@@ -302,12 +309,23 @@ impl App {
         self.playlist_pages.insert(id.to_string(), Load::spawn(&self.ctx, move || api.playlist(&id2).map_err(|e| e.message)));
     }
 
-    pub fn is_liked(&self, id: &str) -> bool {
-        self.liked.lock().unwrap().contains(id)
+    /// Pour une radio : gardée ; pour un épisode : podcast suivi.
+    pub fn is_liked(&self, t: &Track) -> bool {
+        if t.is_on_air() {
+            return onair::is_kept(&t.id) || t.show_id().is_some_and(onair::is_followed);
+        }
+        self.liked.lock().unwrap().contains(&t.id)
     }
 
     pub fn toggle_like(&mut self, t: &Track) {
-        let like = !self.is_liked(&t.id);
+        let like = !self.is_liked(t);
+        if let Some(s) = onair::Station::of(t) {
+            return self.keep_station(&s, like);
+        }
+        if let Some(id) = t.show_id() {
+            let s = Show { id: id.into(), name: t.artist.clone(), image: t.thumbnail.clone(), ..Default::default() };
+            return self.follow_show(&s, like);
+        }
         {
             let mut l = self.liked.lock().unwrap();
             if like {
@@ -355,7 +373,7 @@ impl App {
         crate::api::set_disliked(&t.id, on);
         crate::reco::log::dislike(t, on);
         if on {
-            if self.is_liked(&t.id) {
+            if self.is_liked(t) {
                 self.toggle_like(t);
             }
             if self.player.current().is_some_and(|c| c.id == t.id) {
@@ -428,6 +446,12 @@ impl App {
     /// Ouvre la page d'un des artistes d'un titre (« A & B » : chaque nom est un lien).
     /// L'id d'artiste du titre est celui de l'artiste principal (le premier nom).
     pub fn open_artist_of(&mut self, t: &Track, name: &str) {
+        if let Some(id) = t.show_id() {
+            return self.open(Screen::Show(id.into(), None));
+        }
+        if t.is_radio() {
+            return self.open(Screen::Radios);
+        }
         let names = crate::api::split_artists(&t.artist);
         let is_main = names.first().is_some_and(|n| n == name);
         match &t.artist_id {

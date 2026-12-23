@@ -488,7 +488,7 @@ impl Devices {
 
     fn here(&self) -> Playback {
         let q = self.player.queue.lock().unwrap().clone();
-        Playback { used: self.player.used(), ..Playback::of(q, self.player.is_playing(), self.player.position(), self.player.volume()) }
+        Playback { used: self.player.used(), track: self.player.current(), ..Playback::of(q, self.player.is_playing(), self.player.position(), self.player.volume()) }
     }
 
     fn snapshot(&self) -> Value {
@@ -509,11 +509,13 @@ impl Devices {
     }
 
     /// Ce dont un changement se publie, sauf la position, qui avance toute seule.
-    fn signature(&self) -> (bool, u32, bool, &'static str, usize, Vec<String>, Option<Value>) {
+    fn signature(&self) -> (bool, u32, bool, &'static str, usize, Vec<String>, Option<Value>, Option<String>) {
         let party = self.party.share();
+        // Ce qui passe à la radio change sans changer de titre.
+        let on_air = self.player.current().filter(|t| t.is_radio()).map(|t| t.artist);
         let q = self.player.queue.lock().unwrap();
         let ids = q.order.iter().filter_map(|i| q.tracks.get(*i)).map(|t| t.id.clone()).collect();
-        (self.player.is_playing(), (self.player.volume() * 100.0).round() as u32, q.shuffle, repeat_name(q.repeat), q.pos, ids, party)
+        (self.player.is_playing(), (self.player.volume() * 100.0).round() as u32, q.shuffle, repeat_name(q.repeat), q.pos, ids, party, on_air)
     }
 
     fn publish(self: Arc<Self>) {

@@ -16,6 +16,9 @@ pub struct Track {
     pub duration: Option<f64>,
     #[serde(default)]
     pub thumbnail: Option<String>,
+    /// Adresse du son d'une radio ou d'un épisode de podcast (voir onair.rs).
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

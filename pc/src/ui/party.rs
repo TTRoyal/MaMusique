@@ -602,7 +602,7 @@ impl App {
             Some(s) => (s.position(), s.duration(), s.playing),
             None => (self.player.position(), self.player.duration(), self.player.is_playing()),
         };
-        let f = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let f = if cur.is_radio() { 1.0 } else if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
         // La vague du lecteur, agrandie pour se voir de loin.
         let z = 1.6 * k;
         let base = y + 10.0 * z;
