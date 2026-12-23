@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -98,7 +99,7 @@ fun DevicesSheet(devices: Devices, player: PlayerConnection) {
             }
             if (list.isNotEmpty()) Label("Contrôler un autre appareil", Modifier.padding(top = 8.dp))
             for (d in list) {
-                DeviceRow(if (d.phone) Icons.Filled.Smartphone else Icons.Filled.Computer, d.name, playingText(d.state?.track, d.playing), d.playing, active = d.id == shown?.id, enabled = !locked) {
+                DeviceRow(kindIcon(d.kind), d.name, playingText(d.state?.track, d.playing), d.playing, active = d.id == shown?.id, enabled = !locked) {
                     devices.control(d)
                     close()
                 }
@@ -113,6 +114,12 @@ fun DevicesSheet(devices: Devices, player: PlayerConnection) {
             }
         }
     }
+}
+
+private fun kindIcon(kind: String) = when (kind) {
+    "android" -> Icons.Filled.Smartphone
+    "web" -> Icons.Filled.Public
+    else -> Icons.Filled.Computer
 }
 
 private fun playingText(t: Track?, playing: Boolean) = when {

@@ -237,7 +237,8 @@ fn repeat_name(r: Repeat) -> &'static str {
 pub struct Device {
     pub id: String,
     pub name: String,
-    pub phone: bool,
+    /// « pc », « android » ou « web ».
+    pub kind: String,
     pub online: bool,
     pub state: Option<Arc<Playback>>,
     /// La soirée qui joue sur cet appareil (`Party::share`).
@@ -602,7 +603,7 @@ impl Devices {
             Device {
             id: d["id"].as_str().unwrap_or("").into(),
             name: d["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Appareil").into(),
-            phone: d["kind"] == "android",
+            kind: d["kind"].as_str().unwrap_or("").into(),
             online,
             state: state.map(|s| Arc::new(Playback { playing: s.playing && online, ..s })),
             party: Some(&d["state"]["party"]).filter(|p| p.is_object() && (online || self.alive(p))).cloned(),
@@ -704,7 +705,7 @@ mod tests {
         let device = |id: &str, online: bool, playing: bool, used: u64| Device {
             id: id.into(),
             name: id.into(),
-            phone: true,
+            kind: "android".into(),
             online,
             state: Some(Arc::new(Playback { playing, used, track: Some(Track::default()), ..Default::default() })),
             party: None,

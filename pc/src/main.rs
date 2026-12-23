@@ -146,7 +146,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("--login") => {
-            login_window::login_main(args.get(2).cloned().unwrap_or_default());
+            let auth_url = args.get(2).cloned().unwrap_or_default();
+            let start_url = args.get(3).cloned().unwrap_or_else(|| auth_url.clone());
+            login_window::login_main(auth_url, start_url);
             return;
         }
         Some("--uninstall") => {

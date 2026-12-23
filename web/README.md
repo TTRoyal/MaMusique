@@ -1,0 +1,71 @@
+# MaMusique Web
+
+La même app dans un navigateur, installable (PWA). JavaScript sans étape de construction : ce qui est
+dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépendance.
+
+| Fichier | Rôle |
+| --- | --- |
+| `server.mjs` | fichiers + relais vers SB'Music (`/sb/api/`, `/sb/token`, `/stream/:id`), le serveur MaMusique (`/v1/`), les photos Deezer et les paroles LRCLIB (`/lyrics`) |
+| `deploy.mjs`, `tools/deploy.mjs` | réception et envoi des mises à jour |
+| `public/js/api.js`, `normalize.js`, `auth.js` | API SB'Music, mêmes replis que `pc/src/api/` |
+| `public/js/reco.js`, `mix.js` | recommandations. **Même algorithme que `pc/src/reco/algo.rs` et `Reco.kt`** : les modifier ensemble |
+| `public/js/log.js` | journal d'écoutes et synchro, format de `pc/src/reco/log.rs` |
+| `public/js/lyrics.js`, `lyricsview.js` | paroles (LRCLIB) et leur affichage. **Mêmes règles que `pc/src/api/lyrics.rs` et `Lyrics.kt`** : les modifier ensemble |
+| `onair.mjs`, `public/js/onair.js`, `onair-pages.js` | radios et podcasts, comme `pc/src/onair.rs` et `OnAir.kt` |
+| `public/js/player.js` | file, fondu, suite automatique, écran verrouillé |
+| `public/js/devices.js`, `playback.js` | lecture partagée : publie le lecteur d'ici, suit et commande les autres. **Mêmes règles que `pc/src/devices.rs` et `Devices.kt`** |
+| `public/js/deck.js` | le lecteur que montre l'interface : `player.js`, ou celui de l'appareil choisi. L'interface importe `deck.js`, jamais `player.js` |
+| `public/js/devices-ui.js` | bouton et liste « Appareils » |
+| `public/js/playlists.js`, `playlist-editor.js`, `playlists.css` | cover, couleur et transition par playlist. **Mêmes calculs et même format que `pc/src/playlists.rs` et `PlaylistStyles.kt`** |
+| `public/js/pages.js`, `shell.js`, `ui.js`, `wave.js`, `app.css` | interface |
+| `public/sw.js` | ouverture hors ligne ; tout nouveau fichier JS doit être ajouté à sa liste |
+
+Le relais existe parce que l'API n'annonce pas d'accès depuis un autre site. Il n'enregistre rien.
+
+Plusieurs onglets ouverts font un seul appareil : celui où on lance la musique la joue, les autres se taisent.
+
+## Radios et podcasts
+
+`onair.mjs` lit les annuaires publics (Radio Browser, Apple) et relaie le son des radios : beaucoup sont
+en http, que le navigateur refuse, et lui seul peut lire le titre à l'antenne. Un épisode est lu
+directement chez son hébergeur, et par le relais seulement si ça échoue. Le relais (`/stream/onair/`) ne
+sert qu'à un compte SB'Music, n'ouvre jamais une adresse interne et n'envoie jamais le jeton.
+
+Une station ou un épisode circule comme un titre, avec un id `radio:…` ou `podcast:…` et un champ `url`.
+Toute fonction qui touche aux titres SB'Music doit les laisser de côté : `isOnAir()` de `onair.js`.
+Favoris partagés par le journal (`station`, `show`) ; la position dans un épisode reste sur l'appareil.
+
+Pas encore ici : soirée et transitions DJ (un fondu à la place).
+
+## Connexion
+
+Dans l'application du tableau de bord dev.sb-music.com, ajouter l'adresse de retour
+`https://mamusique-web.dev.tweastly.com/callback`. Le `client_id` vient de la variable `SB_CLIENT_ID`,
+sinon l'app le demande à la première connexion.
+
+## Développement
+
+```sh
+npm start        # http://localhost:3000 ; SB_BASE, MA_BASE, DEEZER_BASE et LRCLIB_BASE changent les serveurs appelés
+                 # RADIO_BASE et APPLE_BASE aussi, avec ONAIR_ALLOW_LOCAL=1 pour un faux serveur local
+npm test
+npm i && npm run assets   # seulement pour changer la police ou les icônes
+```
+
+## DevHub
+
+Projet `mamusique-web` (Node 22, port 3000, public), lancé par `/workspace/start.sh`, qui relance le serveur
+dès qu'il s'arrête. **Ne rien copier à la main** : `release.yml` met le site à jour après chaque sortie,
+avec le même numéro que l'APK et l'exe. Un push sur `dev` met à jour la Bêta, un push sur `main` la Prod.
+Les pages ouvertes prennent la nouvelle version au lancement suivant.
+
+GitHub signe un jeton que `deploy.mjs` vérifie (ce dépôt, ce workflow, la branche `dev` ou `main`) : il n'y
+a aucun secret à garder. Un nouveau `server.mjs` est d'abord démarré à côté, et refusé s'il ne répond pas.
+Pour revenir en arrière, annuler le commit sur la branche. L'envoi précédent reste dans `public.old`
+et `prod.old`.
+
+### Prod et Bêta
+
+Le choix est dans les réglages de l'app (cookie `mm_channel`), à la même adresse. Bêta est
+`/workspace/web/public`, Prod est `/workspace/prod`. `server.mjs` est commun aux deux et suit `dev` : il
+doit rester compatible avec la version Prod, comme les données gardées dans le navigateur.

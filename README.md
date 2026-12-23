@@ -67,6 +67,13 @@ avec une clé de l'Android Keystore et rafraîchis automatiquement.
   frappe, et l'app réessaie une fois après un `429` (en respectant `Retry-After`).
 - **Audio** : `/streams/:id` renvoie de l'Ogg/Opus, lu nativement par ExoPlayer.
 
+## Trois apps, une seule version
+
+**Chaque modification se fait sur Android (`app/`), PC (`pc/`) et web (`web/`)**, et chaque sortie contient les trois.
+Un push sur `dev` sort la Bêta N, un push sur `main` la Prod N : `release.yml` publie l'APK et l'exe, puis met
+le site https://mamusique-web.dev.tweastly.com au même numéro. Titre des commits : `Android :`, `PC :` ou
+`Web :` si une seule app est touchée. Voir `web/README.md` pour la version web.
+
 ## Structure
 
 ```

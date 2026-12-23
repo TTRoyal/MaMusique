@@ -1,6 +1,7 @@
 name: Release
 
-# Une seule release par build, avec l'APK Android et l'exe PC dedans.
+# Une seule version pour les trois : la release porte l'APK Android et l'exe PC, et le site web passe
+# au même numéro juste après.
 # main = prod : release « build-N » marquée Latest.
 # dev  = bêta : pré-release « beta-N ».
 # Les apps listent les releases, gardent celles de leur canal (préfixe du tag) et y prennent leur fichier.
@@ -79,8 +80,18 @@ jobs:
           name: MaMusique-PC-exe
           path: MaMusique.exe
 
+  web-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test
+        working-directory: web
+
   release:
-    needs: [android, pc]
+    needs: [android, pc, web-test]
     if: github.ref_name == 'main' || github.ref_name == 'dev'
     runs-on: ubuntu-latest
     steps:
@@ -101,16 +112,21 @@ jobs:
             --jq "[.[] | select(.tag_name | test(\"$OLD\"))][0].target_commitish // empty")
           if [ -n "$PREV" ] && git cat-file -e "$PREV" 2>/dev/null; then RANGE="$PREV..$GITHUB_SHA"; else RANGE="-1 $GITHUB_SHA"; fi
           # Nouveautés lisibles par app : titres des commits, sans fusions ni préfixe « PC : ».
-          # Chaque app n'affiche que sa section (## Android / ## PC).
+          # Chaque app n'affiche que sa section (## Android / ## PC / ## Web).
           android=$(git log --no-merges --format='%s' $RANGE -- app | grep -viE '^(PC|Merge)' | head -15 | sed 's/^/• /')
           pc=$(git log --no-merges --format='%s' $RANGE -- pc | grep -viE '^Merge' \
             | sed -E 's/^PC( Rust)? ?: ?//' | sed -E 's/^(.)/\U\1/' | head -15 | sed 's/^/• /')
+          web=$(git log --no-merges --format='%s' $RANGE -- web | grep -viE '^Merge' \
+            | sed -E 's/^Web ?: ?//' | sed -E 's/^(.)/\U\1/' | head -15 | sed 's/^/• /')
           {
             echo "## Android"
             echo "${android:-• Améliorations et corrections.}"
             echo
             echo "## PC"
             echo "${pc:-• Améliorations et corrections.}"
+            echo
+            echo "## Web"
+            echo "${web:-• Améliorations et corrections.}"
           } > notes.md
           cat notes.md
           if [ "$CHANNEL" = "prod" ]; then
@@ -135,3 +151,20 @@ jobs:
                 --target "$GITHUB_SHA" --title "Bêta $BUILD (passerelle $p)" --notes-file notes.md --prerelease --latest=false
             done
           fi
+
+  # Le site passe à la version qui vient de sortir. Aucun secret : GitHub signe un jeton (id-token)
+  # que le site vérifie, voir web/deploy.mjs.
+  web:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/deploy.mjs
+        working-directory: web
