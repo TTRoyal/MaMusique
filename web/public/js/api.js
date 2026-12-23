@@ -1,5 +1,6 @@
 // API SB'Music v1. Mêmes appels et mêmes replis que pc/src/api/mod.rs.
 import * as auth from './auth.js';
+import * as find from './find.js';
 import * as log from './log.js';
 import * as n from './normalize.js';
 
@@ -110,6 +111,15 @@ export async function search(q, limit = 20) {
   return r;
 }
 
+/** Recherche de la page Recherche. `search` reste la réponse brute (pages artistes par leur nom). */
+export async function searchAll(q) {
+  const [r, known] = await Promise.all([search(q, 50), deezerArtists(q)]);
+  const artists = find.artistsFor(q, r.artists, r.tracks, known);
+  // Photos manquantes : une recherche publique par nom, en parallèle.
+  await Promise.all(artists.filter((a) => !a.image).map(async (a) => { a.image = await artistPhoto(a.name); }));
+  return { tracks: uniq(r.tracks), artists, albums: find.albumsFor(q, r.albums, r.tracks) };
+}
+
 export async function searchPlaylists(q) {
   const v = await quiet(call(`/search?q=${enc(q)}&type=playlist&limit=20`), null);
   return n.items(n.unwrap(v, 'playlists'), ['playlists']).map(n.playlist).filter((p) => p.id && !log.isHidden(p.id));
@@ -133,11 +143,52 @@ export async function album(id) {
     if (!v) throw e;
     const t = { ...n.track(n.unwrap(v, 'track')), id };
     if (t.albumId && t.albumId !== id) { const p = await quiet(albumById(t.albumId), null); if (p) return p; }
-    return { album: { id, title: t.album || t.title, artist: t.artist, image: t.thumbnail }, tracks: [t] };
+    return { album: { id, title: t.album || t.title, artist: t.artist, image: t.thumbnail }, tracks: await albumTracksByName(t) };
   }
 }
 
+/** Titres du même album que `t`, trouvés par la recherche (au moins `t`). */
+async function albumTracksByName(t) {
+  if (!t.album?.trim()) return [t];
+  const artist = n.splitArtists(t.artist)[0] || '';
+  const r = await quiet(search(`${t.album} ${artist}`, 50), { tracks: [] });
+  const same = find.songsOf(artist, r.tracks).filter((x) => find.fold(x.album) === find.fold(t.album));
+  return uniq(same.some((x) => x.id === t.id) ? same : [t, ...same]);
+}
+
+/** Page d'un artiste, titres du plus au moins populaire. */
 export async function artist(id) {
+  const p = await artistUnsorted(id);
+  return { ...p, tracks: find.byPopularity(p.tracks, await popularTitles(p.artist.name)) };
+}
+
+/** Toutes ses chansons : celles de sa page, la suite de la recherche sur son nom, puis ses albums.
+ *  Seulement quand on déplie la liste : jusqu'à une vingtaine de requêtes (limite : 40 par 30 s). */
+export async function allArtistTracks({ artist: a, tracks: top, albums: shown }) {
+  const found = [...top];
+  const seen = new Set();
+  for (let i = 0; i < 4; i++) {
+    const v = await quiet(call(`/search?q=${enc(a.name)}&type=track&limit=50&offset=${i * 50}`), null);
+    const list = n.searchResults(v).tracks;
+    found.push(...list);
+    // `offset` n'est pas documenté : s'il est ignoré, la même page revient et on s'arrête.
+    if (!list.filter((t) => !seen.has(t.id) && seen.add(t.id)).length) break;
+  }
+  const more = a.id.startsWith('name:') ? [] : (await quiet(allPages(`/artists/${enc(a.id)}/albums`, ['albums']), [])).map(n.album);
+  const albums = uniq(uniq([...shown, ...more, ...find.albumsFor('', [], find.songsOf(a.name, found))].filter((x) => x.id)), (x) => find.fold(x.title)).slice(0, 15);
+  for (let i = 0; i < albums.length; i += 4) {
+    const lists = await Promise.all(albums.slice(i, i + 4).map((x) => {
+      // Album connu par un de ses titres : une seule recherche, au lieu des quatre requêtes de la page album.
+      const song = found.find((t) => t.id === x.id);
+      return quiet(song ? albumTracksByName(song) : album(x.id).then((p) => p.tracks), []);
+    }));
+    found.push(...lists.flat().map((t) => (t.artist ? t : { ...t, artist: a.name })));
+  }
+  const songs = uniq(uniq([...top, ...find.songsOf(a.name, await hydrate(found))]), (t) => find.fold(t.title));
+  return find.byPopularity(songs, await popularTitles(a.name));
+}
+
+async function artistUnsorted(id) {
   if (id.startsWith('name:')) return artistByName(n.cleanName(id.slice(5)));
   const e = enc(id);
   const [a, top, albums, related] = await Promise.all([
@@ -154,25 +205,37 @@ async function artistByName(name) {
   const same = (s) => s.trim().toLowerCase() === name.toLowerCase();
   const r = await search(name, 50);
   const real = r.artists.find((a) => same(a.name));
-  if (real) { const p = await quiet(artist(real.id), null); if (p) return p; }
+  if (real) { const p = await quiet(artistUnsorted(real.id), null); if (p) return p; }
   const has = (s) => n.splitArtists(s || '').some(same);
   const tracks = uniq(r.tracks.filter((t) => has(t.artist)));
   const albums = uniq([
     ...r.albums.filter((a) => has(a.artist)),
-    ...tracks.filter((t) => t.albumId && t.album).map((t) => ({ id: t.albumId, title: t.album, artist: name, image: t.thumbnail })),
+    // Sans id d'album, l'id du titre suffit : `album` retrouve l'album à partir de lui.
+    ...uniq(tracks.filter((t) => t.album?.trim()).map((t) => ({ id: t.albumId || t.id, title: t.album, artist: name, image: t.thumbnail })), (a) => find.fold(a.title)),
   ]);
   const others = tracks.flatMap((t) => n.splitArtists(t.artist)).filter((s) => !same(s));
   const related = uniq(others.map((s) => ({ id: `name:${s}`, name: s, image: null })), (a) => a.id.toLowerCase());
-  const image = real?.image || (await quiet(artistPhoto(name), null)) || tracks.find((t) => t.thumbnail)?.thumbnail || null;
+  const image = real?.image || (await artistPhoto(name)) || tracks.find((t) => t.thumbnail)?.thumbnail || null;
   return { artist: { id: `name:${name}`, name, image }, tracks, albums, related };
 }
 
-/** Photo tirée du catalogue public de Deezer, seulement si le nom correspond exactement. */
-async function artistPhoto(name) {
-  const res = await fetch(`/artist-photo?q=${enc(name)}`);
-  const v = await res.json();
-  const url = v.data?.find((a) => a.name?.trim().toLowerCase() === name.toLowerCase())?.picture_xl;
-  return url && !url.includes('/artist//') ? url : null;
+/** Catalogue public Deezer, par notre serveur. Vide en cas d'échec : il ne fait que compléter. */
+async function deezer(path) {
+  try {
+    const res = await fetch(path, { signal: AbortSignal.timeout(4000) });
+    return res.ok ? await res.json() : null;
+  } catch { return null; }
+}
+const deezerArtists = async (q) => find.publicArtists(await deezer(`/artist-photo?q=${enc(q)}`));
+/** L'artiste qui porte exactement ce nom, le plus suivi s'il y a des homonymes. */
+const deezerArtist = async (name) => (await deezerArtists(name)).filter((a) => find.fold(a.name) === find.fold(name)).sort((a, b) => b.fans - a.fans)[0];
+const artistPhoto = async (name) => (await deezerArtist(name))?.image || null;
+
+/** Titres d'un artiste du plus au moins écouté (SB'Music ne donne pas de popularité). */
+async function popularTitles(name) {
+  const a = await deezerArtist(name);
+  const v = a && await deezer(`/artist-top?id=${a.id}`);
+  return (v?.data || []).filter((t) => t.title).sort((x, y) => (y.rank || 0) - (x.rank || 0)).map((t) => t.title);
 }
 
 export const newReleases = async () => n.items(await call('/browse/new-releases'), ['albums']).map(n.album).filter((a) => a.id);
