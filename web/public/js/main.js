@@ -1,6 +1,7 @@
 import * as auth from './auth.js';
 import * as log from './log.js';
 import * as player from './player.js';
+import { init as initPlaylists } from './playlists.js';
 import { mount } from './shell.js';
 import { settings } from './store.js';
 import { $, html } from './ui.js';
@@ -65,6 +66,7 @@ async function start() {
   }
   if (!auth.loggedIn()) return login(error);
   await log.init();
+  await initPlaylists();
   player.restore();
   mount(root);
   auth.onExpired(() => { player.state.playing && player.toggle(); login('Ta session a expiré, reconnecte-toi.'); });

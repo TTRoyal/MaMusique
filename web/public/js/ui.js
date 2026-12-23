@@ -1,6 +1,5 @@
 // Briques d'affichage communes : gabarits HTML échappés, pochettes, menus, messages.
 import { ICONS } from './icons.js';
-import * as log from './log.js';
 import { SEPARATOR, cleanName, hiRes, splitArtists } from './normalize.js';
 
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -92,40 +91,6 @@ export function avatar(artist, cls = '') {
   if (artist.image) return art(artist.image, artist.id, { cls: `round ${cls}`, big: cls.includes('xl') });
   const initials = (artist.name || '').split(/\s+/).filter(Boolean).slice(0, 2).map((s) => s[0].toUpperCase()).join('');
   return html`<span class="art round ${cls}" style="background:${tile(artist.id)}"><b>${initials}</b></span>`;
-}
-
-/** Apparence choisie pour une playlist dans les apps (couverture, couleur, description). */
-export function playlistLook(p, tracks = []) {
-  const s = log.playlistSettings(p.id);
-  const c = s?.cover;
-  const drawn = c?.kind === 'drawn';
-  const covers = [...new Set(tracks.map((t) => t.thumbnail).filter(Boolean))];
-  let image = p.image || covers[0] || null;
-  if (drawn) image = null;
-  if (c?.kind === 'photo') image = photos.get(`${p.id}:${c.photo}`) || (loadPhoto(p.id, c.photo), image);
-  if (c?.kind === 'first') image = covers[0] || image;
-  const color = /^#[0-9a-f]{6}$/i.test(s?.color || '') ? s.color : null;
-  return {
-    image, color, settings: s,
-    art: (cls, big) => (drawn
-      ? html`<span class="art ${cls}" style="background:${color || tile(p.id)}">${icon({ coeur: 'heart' }[c.icon] || (ICONS[c.icon] ? c.icon : 'note'))}</span>`
-      : c?.kind === 'mosaic' && covers.length >= 4
-        ? html`<span class="art mosaic ${cls}">${covers.slice(0, 4).map((u) => html`<img src="${u}" alt="" referrerpolicy="no-referrer">`)}</span>`
-        : art(image, p.id, { cls, big })),
-  };
-}
-const photos = new Map();
-const photoReady = new Set();
-export const onPhoto = (fn) => photoReady.add(fn);
-async function loadPhoto(id, version) {
-  const key = `${id}:${version}`;
-  if (photos.has(key)) return;
-  photos.set(key, null);
-  try {
-    const res = await log.server(`/v1/playlists/${encodeURIComponent(id)}/cover`);
-    photos.set(key, URL.createObjectURL(await res.blob()));
-    photoReady.forEach((fn) => fn());
-  } catch { /* pas de photo : l'image d'origine reste */ }
 }
 
 /* ---------- Textes et lignes ---------- */
