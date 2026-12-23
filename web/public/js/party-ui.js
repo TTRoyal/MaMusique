@@ -29,7 +29,7 @@ function lecteur(v) {
   const st = v.device.state || {};
   return {
     cur: st.track || null, next: (st.queue || []).slice((st.index ?? -1) + 1).map((t) => ({ title: '', artist: '', ...t, key: t.id })), playing: !!st.playing,
-    position: () => devices.positionOf(v.device), duration: () => st.track?.duration || 0,
+    position: () => (v.device.state ? devices.positionOf(v.device.state) : 0), duration: () => st.track?.duration || 0,
   };
 }
 
@@ -43,7 +43,7 @@ const setGuest = (v, guest, rights) => to(v, { action: 'party_guest', guest, ...
 /** La musique de la soirée continue sur cet appareil ; le lien des invités ne change pas. */
 async function takeHere(device) {
   player.unlock();
-  await party.adopt(device.party, { ...device.state, position: devices.positionOf(device) });
+  await party.adopt(device.party, device.state);
   devices.listenHere();
 }
 

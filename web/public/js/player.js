@@ -293,6 +293,14 @@ const shuffled = (list) => {
   return a;
 };
 
+/** Ordre de lecture d'une liste et place du premier titre. `any` : l'aléatoire choisit aussi le premier. */
+export function arrange(list, index, shuffle, any) {
+  if (!shuffle) return [list, index];
+  const rest = [...list];
+  const [head] = rest.splice(any ? Math.floor(Math.random() * rest.length) : index, 1);
+  return [[head, ...shuffled(rest)], 0];
+}
+
 /** La playlist en cours a changé de nom. */
 export function renamePlaylist(id, source) {
   if (state.playlist === id) state.source = source;
@@ -304,13 +312,7 @@ export function playQueue(tracks, index = 0, { source = null, shuffle, playlist 
   endListen('stop');
   skipped = [];
   if (shuffle !== undefined) state.shuffle = shuffle;
-  const list = tracks.map((t) => entry(t));
-  if (state.shuffle) {
-    const firstOne = shuffle ? Math.floor(Math.random() * list.length) : index;
-    const [head] = list.splice(firstOne, 1);
-    state.queue = [head, ...shuffled(list)];
-    index = 0;
-  } else state.queue = list;
+  [state.queue, index] = arrange(tracks.map((t) => entry(t)), index, state.shuffle, shuffle);
   Object.assign(state, { source, playlist });
   return go(index);
 }
@@ -374,10 +376,35 @@ export function setShuffle(on) {
   emit();
   prefetch();
 }
-export function cycleRepeat() {
-  state.repeat = { off: 'all', all: 'one', one: 'off' }[state.repeat];
+export const REPEATS = { off: 'all', all: 'one', one: 'off' };
+export const cycleRepeat = () => setRepeat(REPEATS[state.repeat]);
+export function setRepeat(mode) {
+  if (!REPEATS[mode]) return;
+  state.repeat = mode;
   save();
   emit();
+}
+/** Joue ici la file envoyée par un autre appareil, déjà dans l'ordre de lecture. */
+export function take({ queue, index, position: at, playing: on, shuffle, repeat, source, playlist }) {
+  endListen('stop');
+  stopFade();
+  skipped = [];
+  Object.assign(state, { queue: queue.map((t) => entry(t)), shuffle, repeat, source, playlist });
+  if (on) return go(index, at);
+  release(deck);
+  Object.assign(state, { pos: index, playing: false, loading: false, error: null });
+  pendingSeek = at;
+  save();
+  emit();
+}
+/** File changée depuis un autre appareil : le titre en cours continue. */
+export function replaceQueue(s) {
+  const t = current();
+  if (t?.id !== s.queue[s.index]?.id) return;
+  Object.assign(state, { queue: s.queue.map((x, i) => (i === s.index ? t : entry(x))), pos: s.index, shuffle: s.shuffle, repeat: s.repeat });
+  save();
+  emit();
+  prefetch();
 }
 export function volume(v) {
   state.volume = v;

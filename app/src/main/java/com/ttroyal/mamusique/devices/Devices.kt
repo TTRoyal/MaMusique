@@ -203,7 +203,7 @@ private fun repeatName(mode: Int) = when (mode) {
     else -> "off"
 }
 
-data class Device(val id: String, val name: String, val phone: Boolean, val online: Boolean, val state: Playback?, /** La soirée qui joue sur cet appareil (PartyHost.share). */ val party: JSONObject? = null) {
+data class Device(val id: String, val name: String, /** « pc », « android » ou « web ». */ val kind: String, val online: Boolean, val state: Playback?, /** La soirée qui joue sur cet appareil (PartyHost.share). */ val party: JSONObject? = null) {
     val playing get() = online && state?.playing == true
 
     /** Il joue, vient de s'arrêter, ou tient la soirée. */
@@ -569,7 +569,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
                     Device(
                         id = id,
                         name = d.optString("name").ifEmpty { "Appareil" },
-                        phone = d.optString("kind") == "android",
+                        kind = d.optString("kind"),
                         online = online,
                         // Un appareil éteint sans prévenir s'est arrêté : sa position n'avance plus.
                         state = Playback.parse(state, if (online) d.optLong("age_ms") else 0)?.let { if (online) it else it.copy(playing = false) },

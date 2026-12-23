@@ -107,6 +107,7 @@ function open(next) {
   Object.assign(s, { phase: 'on', url: config + next.path });
   found.clear();
   player.setParty(play);
+  devices.lead();
   changed();
   publish(next);
   listen(next);
@@ -188,13 +189,15 @@ export async function adopt(info, state) {
   if (s.phase !== 'off' || !info?.code || !info.token || !info.path) return;
   s.phase = 'starting';
   if (!(await takeLock()) || !(await base().catch(() => null))) { freeLock(); s.phase = 'off'; return changed(); }
+  // La préparation a pris un moment, la musique a avancé là-bas.
+  const at = state ? devices.positionOf(state) : 0;
   setAside();
   fromShare(info);
   const pos = state?.index ?? 0;
   const queue = (state?.queue || []).map((t, i) => player.entry({ title: '', artist: '', ...t }, { auto: !!t.auto, placed: i > pos && !t.auto }));
   if (queue[pos]) {
     Object.assign(player.state, { queue, shuffle: false, repeat: 'off', source: null, playlist: null });
-    player.open(pos, state.position || 0, !!state.playing);
+    player.open(pos, at, !!state.playing);
   } else player.silence();
   open({ code: info.code, token: info.token, path: info.path, hop: (info.hop || 1) + 1, after: 0 });
 }

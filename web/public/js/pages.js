@@ -5,7 +5,7 @@ import * as find from './find.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
 import { page as party } from './party-ui.js';
-import * as player from './player.js';
+import * as player from './deck.js';
 import {
   HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, prompt,
   section, sheet, sheetItem, shelf, skeleton, tile, titles, toast, trackRow,
