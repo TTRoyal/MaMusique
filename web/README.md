@@ -35,9 +35,13 @@ sert qu'à un compte SB'Music, n'ouvre jamais une adresse interne et n'envoie ja
 
 Une station ou un épisode circule comme un titre, avec un id `radio:…` ou `podcast:…` et un champ `url`.
 Toute fonction qui touche aux titres SB'Music doit les laisser de côté : `isOnAir()` de `onair.js`.
-Favoris partagés par le journal (`station`, `show`) ; la position dans un épisode reste sur l'appareil.
+Partagés par le journal : favoris (`station`, `show`) et position dans chaque épisode (`episode`), envoyée à la
+pause, au changement, à la fermeture et toutes les 2 min. La plus récente gagne, et un épisode en pause s'y place.
 
-Pas encore ici : transitions DJ (un fondu à la place).
+## Mode DJ
+
+`dj.js` est la troisième copie du moteur (`pc/src/player/beats.rs` et `dj.rs`, `DjAnalysis.kt` et
+`DjMix.kt`), à garder identique. `dj-worker.js` calcule, `dj-mix.js` joue, `decks.js` dessine les platines.
 
 ## Connexion
 

@@ -1,5 +1,6 @@
 // Lecteur : file, transitions en fondu, suite automatique, écran verrouillé.
 import * as auth from './auth.js';
+import * as dj from './dj-mix.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
 import { hiRes, mainArtist } from './normalize.js';
@@ -39,7 +40,7 @@ let deck = decks[0];
 let fading = null;
 
 const setVolume = (d) => { d.audio.volume = Math.min(1, Math.max(0, d.gain * state.volume)); };
-export const position = () => (onair.isRadio(current()) ? 0 : deck.track ? deck.audio.currentTime || pendingSeek || 0 : pendingSeek || 0);
+export const position = () => (onair.isRadio(current()) ? 0 : dj.position() ?? (deck.track && deck.track.key === current()?.key ? deck.audio.currentTime || pendingSeek || 0 : pendingSeek || 0));
 export function duration() {
   if (onair.isRadio(current())) return 0;
   const d = deck.track?.key === current()?.key ? deck.audio.duration : NaN;
@@ -83,7 +84,8 @@ async function load(d, track) {
   return true;
 }
 
-async function start(track, at = 0) {
+async function start(track, at = 0, soft = false) {
+  clearInterval(ramping);
   stopFade();
   leaveRadio();
   if (!at && onair.isPodcast(track)) at = onair.resumeAt(track.id);
@@ -91,7 +93,9 @@ async function start(track, at = 0) {
   state.loading = true;
   state.playing = true;
   pendingSeek = at;
-  deck.gain = 1;
+  // Après un titre qu'on vient de passer, le son revient en douceur.
+  rising = soft;
+  deck.gain = soft ? 0 : 1;
   setVolume(deck);
   emit();
   if (!(await load(deck, track))) return;
@@ -108,14 +112,15 @@ function play(d) {
 
 for (const d of decks) {
   const on = (name, fn) => d.audio.addEventListener(name, () => { if (d === deck && d.track) fn(); });
-  on('playing', () => { state.loading = false; state.playing = true; pendingSeek = 0; Object.assign(radio, { since: performance.now(), pausedAt: 0 }); emit(); prefetch(); });
+  on('playing', () => { if (rising) { rising = false; ramp(1, 200); } state.loading = false; state.playing = true; pendingSeek = 0; Object.assign(radio, { since: performance.now(), pausedAt: 0 }); emit(); prefetch(); });
   on('waiting', () => { state.loading = true; emit(); });
   on('canplay', () => { if (state.loading && !d.audio.paused) { state.loading = false; emit(); } });
   on('loadedmetadata', () => { if (pendingSeek && Math.abs(d.audio.currentTime - pendingSeek) > 1) d.audio.currentTime = pendingSeek; emit(); });
   // Coupé par le téléphone (appel, casque débranché) : l'affichage doit suivre.
   on('pause', () => {
-    noteEpisode();
+    noteEpisode({ settled: true });
     if (onair.isRadio(d.track) && !d.audio.ended) radio.pausedAt = performance.now();
+    if (dj.on()) return; // le mix dit lui-même quand il s'arrête
     if (!d.audio.ended && state.playing && !state.loading) { state.playing = false; emit(); }
   });
   on('timeupdate', tick);
@@ -197,11 +202,13 @@ async function askTitle(t) {
 
 /** Note où tu en es dans l'épisode en cours. */
 let notedAt = 0;
-function noteEpisode() {
+function noteEpisode(when) {
   notedAt = performance.now();
   const t = deck.track;
-  if (onair.isPodcast(t) && !pendingSeek) onair.note(t, deck.audio.currentTime, Number.isFinite(deck.audio.duration) ? deck.audio.duration : t.duration || 0);
+  if (onair.isPodcast(t) && !pendingSeek) onair.note(t, deck.audio.currentTime, Number.isFinite(deck.audio.duration) ? deck.audio.duration : t.duration || 0, when);
 }
+// Un autre appareil a avancé dans l'épisode en pause ici : on se place au même endroit.
+onair.whenMoved((id) => { if (current()?.id === id && !state.playing) seek(onair.resumeAt(id)); });
 
 /* ---------- Écoute notée, suite automatique ---------- */
 
@@ -216,7 +223,7 @@ function tick() {
   const step = Math.min(1, (now - lastTick) / 1000);
   lastTick = now;
   const t = current();
-  if (!t || deck.audio.paused) return;
+  if (!t || deck.track?.key !== t.key || (deck.audio.paused && !dj.on())) return;
   if (onair.isOnAir(t)) {
     if (listening) endListen('stop');
     if (onair.isRadio(t)) return void askTitle(t);
@@ -275,33 +282,42 @@ let prefetching = null;
 async function prefetch() {
   const t = upNext()[0];
   if (!t || onair.isOnAir(t) || prefetching === t.id || !('caches' in window)) return;
-  const key = `/audio/${encodeURIComponent(t.id)}`;
   prefetching = t.id;
-  try {
-    const cache = await caches.open(AUDIO_CACHE);
-    if (await cache.match(key)) return;
-    await auth.token();
-    const res = await fetch(`/stream/${encodeURIComponent(t.id)}`);
-    if (!res.ok) return;
-    const body = await res.blob();
-    if (body.size < 1024) return;
-    await cache.put(key, new Response(body, { headers: { 'Content-Type': res.headers.get('Content-Type') || 'audio/ogg' } }));
-    const keys = await cache.keys(); // du plus ancien au plus récent
-    for (const k of keys.slice(0, Math.max(0, keys.length - MAX_CACHED))) await cache.delete(k);
-  } catch (e) { console.warn('préchargement', e.message); } finally { if (prefetching === t.id) prefetching = null; }
+  try { await keep(t); } catch (e) { console.warn('préchargement', e.message); } finally { if (prefetching === t.id) prefetching = null; }
+}
+
+/** Le son complet d'un titre, gardé sur l'appareil ; null s'il n'est pas disponible. */
+async function keep(t) {
+  const key = `/audio/${encodeURIComponent(t.id)}`;
+  const cache = await caches.open(AUDIO_CACHE);
+  const known = await cache.match(key);
+  if (known) return known.blob();
+  await auth.token();
+  const res = await fetch(`/stream/${encodeURIComponent(t.id)}`);
+  if (!res.ok) return null;
+  const body = await res.blob();
+  if (body.size < 1024) return null;
+  await cache.put(key, new Response(body, { headers: { 'Content-Type': res.headers.get('Content-Type') || 'audio/ogg' } }));
+  const keys = await cache.keys(); // du plus ancien au plus récent
+  for (const k of keys.slice(0, Math.max(0, keys.length - MAX_CACHED))) await cache.delete(k);
+  return body;
 }
 
 /* ---------- Transitions ---------- */
 
-export const transition = () => ({ mode: settings.get('transition', 'fade'), secs: settings.get('transition_secs', 8) });
+/** « dj », « fade » ou « off ». Durée par défaut : 16 s en DJ, 8 s en fondu, comme sur PC et Android. */
+export function transition() {
+  const mode = settings.get('transition', 'dj');
+  return { mode, secs: settings.get('transition_secs', mode === 'dj' ? 16 : 8) };
+}
 function transitionFor(track) {
   const s = state.playlist && !track.auto ? log.playlistSettings(state.playlist) : null;
-  // Le mode DJ (calage des tempos) n'existe pas ici : il devient un fondu de même durée.
-  if (s?.transition && s.transition !== 'app') return { mode: s.transition === 'off' ? 'off' : 'fade', secs: s.transition_secs || 8 };
+  if (s?.transition && s.transition !== 'app') return { mode: s.transition, secs: s.transition_secs || 8 };
   return transition();
 }
 
 function stopFade() {
+  dj.cancel();
   if (!fading) return;
   clearInterval(fading.timer);
   release(fading.out);
@@ -311,12 +327,18 @@ function stopFade() {
 function maybeFade() {
   const t = current();
   const next = upNext()[0];
+  if (dj.on()) return;
   if (fading || !next || onair.isOnAir(next) || state.repeat === 'one') return;
   const { mode, secs } = transitionFor(t);
+  if (mode === 'dj') {
+    if (!onair.isOnAir(t) && 'caches' in window && dj.step({ out: deck, into: decks.find((d) => d !== deck), from: t, to: next, secs })) return;
+    // Titre trop long ou indéchiffrable par ce navigateur : un fondu à la place.
+  } else dj.cancel();
   const total = deck.audio.duration;
   if (mode === 'off' || !Number.isFinite(total) || total < secs * 3) return;
   const left = total - deck.audio.currentTime;
   if (left > secs || left < 0.5) return;
+  dj.cancel();
   crossfade(next, left);
 }
 
@@ -351,9 +373,56 @@ async function crossfade(next, secs) {
   }, 50);
 }
 
+dj.connect({
+  blobOf: keep,
+  turn: () => settings.get('dj_turn', 0),
+  nextTurn: () => settings.set('dj_turn', settings.get('dj_turn', 0) + 1),
+  volume: () => state.volume,
+  level(d, x) { d.gain = x; dj.loudness(d.audio, x, state.volume); },
+  load,
+  release(d) { d.audio.muted = deck.audio.muted = false; release(d); },
+  play,
+  tick,
+  isNext: (track) => upNext()[0]?.key === track.key && state.repeat !== 'one',
+  changed: () => emit(),
+  /** Le titre suivant a pris le dessus : le mix continue, mais c'est lui qu'on affiche. */
+  handover() {
+    endListen('done');
+    deck = decks.find((d) => d !== deck);
+    state.pos++;
+    state.loading = false;
+    pendingSeek = 0;
+    save();
+    emit();
+    prefetch();
+  },
+  lost() { state.playing = false; deck.audio.pause(); emit(); },
+});
+export const mixView = dj.view;
+export const mixing = dj.showing;
+
+/* ---------- Fondu léger quand on passe un titre ---------- */
+
+let ramping = 0;
+/** Le prochain titre arrive en douceur. */
+let rising = false;
+/** Amène le son à `to` en `ms`. */
+function ramp(to, ms) {
+  clearInterval(ramping);
+  const mixed = dj.on(), from = mixed ? dj.level() : deck.gain, t0 = performance.now(), d = deck;
+  return new Promise((done) => {
+    ramping = setInterval(() => {
+      const x = Math.min(1, (performance.now() - t0) / ms), v = from + (to - from) * x * x * (3 - 2 * x);
+      if (mixed) dj.level(v);
+      if (!mixed) { d.gain = v; setVolume(d); }
+      if (x === 1) { clearInterval(ramping); done(); }
+    }, 12);
+  });
+}
+
 function ended() {
-  if (fading) return;
-  noteEpisode();
+  if (fading || dj.on() || deck.track?.key !== current()?.key) return;
+  noteEpisode({ settled: true });
   endListen('done');
   if (state.repeat === 'one') return start(current());
   if (!hasNext()) { state.playing = false; pendingSeek = 0; return emit(); }
@@ -363,10 +432,17 @@ function ended() {
 /* ---------- Commandes ---------- */
 
 function go(pos, at = 0) {
-  noteEpisode();
+  noteEpisode({ settled: true });
+  const left = deck.track, heard = left && !onair.isOnAir(left) && !fading && (dj.on() || (!deck.audio.paused && !deck.audio.ended && deck.gain > 0.05));
   state.pos = pos;
+  pendingSeek = at;
   save();
-  return start(current(), at);
+  if (!heard || !state.playing || onair.isOnAir(current())) return start(current(), at);
+  dj.leave();
+  // Le titre qu'on quitte s'efface en 160 ms ; un autre appui entre-temps prend la suite.
+  emit();
+  const track = current();
+  return ramp(0, 160).then(() => { if (current() === track && state.playing) return start(track, pendingSeek, true); });
 }
 
 const shuffled = (list) => {
@@ -404,6 +480,8 @@ export function toggle() {
   if (state.playing) {
     state.playing = false;
     clearTimeout(radio.timer);
+    if (dj.on()) dj.pause();
+    if (dj.on()) { state.loading = false; save(); return emit(); }
     stopFade();
     deck.gain = 1;
     setVolume(deck);
@@ -412,6 +490,7 @@ export function toggle() {
     save();
     return emit();
   }
+  if (dj.resume()) { state.playing = true; return emit(); }
   // Après un redémarrage ou une erreur, le titre n'est pas encore chargé.
   if (deck.track?.key !== current().key || state.error || !deck.audio.src || (radio.pausedAt && performance.now() - radio.pausedAt > 3000)) return start(current(), pendingSeek);
   state.playing = true;
@@ -446,6 +525,8 @@ export function seek(secs) {
   setVolume(deck);
   if (deck.track?.key === current().key && deck.audio.readyState > 0) deck.audio.currentTime = at;
   else pendingSeek = at;
+  // Pendant un mix, le titre suivant attendait encore.
+  if (state.playing && deck.track && deck.audio.paused && !state.loading) play(deck);
   save();
   emit();
 }
@@ -469,7 +550,7 @@ export function setRepeat(mode) {
 }
 /** Joue ici la file envoyée par un autre appareil, déjà dans l'ordre de lecture. */
 export function take({ queue, index, position: at, playing: on, shuffle, repeat, source, playlist }) {
-  noteEpisode();
+  noteEpisode({ settled: true });
   endListen('stop');
   stopFade();
   skipped = [];
@@ -494,6 +575,7 @@ export function volume(v) {
   state.volume = v;
   settings.set('volume', v);
   decks.forEach(setVolume);
+  dj.sound();
   emit();
 }
 export function playNext(track) {
@@ -590,7 +672,7 @@ function save() {
   savedAt = performance.now();
   settings.set('player', saved());
 }
-addEventListener('pagehide', () => { if (current()) save(); });
+addEventListener('pagehide', () => { if (current()) save(); if (state.playing) noteEpisode({ settled: true, closing: true }); });
 
 export const restore = () => apply(settings.get('player'));
 /** Reprend un état rendu par `saved`, en pause. */
@@ -600,6 +682,9 @@ export function apply(s) {
   counter = Math.max(counter, ...state.queue.map((t) => t.order || 0));
   Object.assign(state, { pos: Math.min(s.pos, state.queue.length - 1), shuffle: !!s.shuffle, repeat: s.repeat || 'off', source: s.source, playlist: s.playlist });
   pendingSeek = s.at || 0;
+  // L'épisode a pu avancer sur un autre appareil entre-temps.
+  const at = onair.isPodcast(current()) ? onair.resumeAt(current().id) : 0;
+  if (at && Math.abs(at - pendingSeek) > 15) pendingSeek = at;
   emit();
 }
 

@@ -57,6 +57,8 @@ export const upNext = () => state.queue.slice(state.pos + 1);
 export const hasNext = () => { const { queue, pos, repeat } = state; return pos + 1 < queue.length || (repeat === 'all' && queue.length > 0); };
 export const position = () => { const t = there(); return t ? positionOf(t.s) : player.position(); };
 export const duration = () => { const t = there(); return t ? t.s.track?.duration || 0 : player.duration(); };
+/** Le mix DJ à l'écran : seulement celui qu'on entend ici. */
+export const mixView = () => (there() ? null : player.mixView());
 export const playing = (source) => state.source === source && state.playing;
 export const playOrToggle = (source, fn) => (state.source === source && current() ? toggle() : fn());
 

@@ -88,6 +88,9 @@ Le plus grand `at` gagne pour une même cible ; `on: false` annule. Le détail e
 | `hide` | `playlist.id` | playlist masquée, faute de pouvoir la supprimer sur SB'Music |
 | `follow` | `artist.name` | artiste suivi par son nom, faute d'identifiant SB'Music |
 | `playlist` | `playlist.id` | tous les réglages d'une playlist, dans `settings` |
+| `station` | `station.id` | radio gardée |
+| `show` | `show.id` | podcast suivi |
+| `episode` | `track.id` | où tu en es dans un épisode de podcast : `position` et `duration` en secondes, sans `on` |
 
 ## Mix du jour : `/v1/mix/{day}`
 
