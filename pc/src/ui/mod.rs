@@ -3,6 +3,7 @@ pub mod load;
 pub mod login;
 pub mod pages;
 pub mod playlist_editor;
+pub mod decks;
 pub mod devices;
 mod party;
 mod queue;

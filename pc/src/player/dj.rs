@@ -68,6 +68,20 @@ impl Plan {
     pub fn total(&self) -> f64 {
         self.over + GLIDE_S + REST_S
     }
+
+    /// Où en sont les deux disques à l'instant `at` du mix (s), pour l'animation.
+    pub fn platters(&self, at: f64) -> (f64, f64) {
+        let b = at / self.beat;
+        let drop = self.drop / self.beat;
+        let a = if self.gesture == Gesture::Fade { at } else { head(self.gesture, b, drop, self.beat * SR).0 * self.beat };
+        let next = if self.gesture == Gesture::Scratch && at < self.drop {
+            // Geste agrandi : à l'échelle réelle, on le verrait à peine.
+            hand(b - drop + 4.0).0 * 2.5
+        } else {
+            (at - self.b_at).max(0.0) * self.rate
+        };
+        (a, next)
+    }
 }
 
 /// Le son du mix, et où en est le titre suivant quand il prend le dessus et à la fin.
@@ -387,6 +401,11 @@ fn hand(s: f64) -> (f64, f64) {
     let cut = if f < 0.5 { 1.0 } else { 0.55 };
     let edge = (f.min(1.0 - f) * 40.0).min(1.0);
     (depth * 0.5 * (1.0 - (2.0 * PI * f).cos()), cut * edge)
+}
+
+/// Niveau du scratch à l'instant `at` du mix (s), pour l'animation.
+pub fn scratch_level(p: &Plan, at: f64) -> f64 {
+    hand((at - p.drop) / p.beat + 4.0).1
 }
 
 fn frame(pcm: &[i16], pos: f64) -> [f64; 2] {

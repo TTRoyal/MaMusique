@@ -68,7 +68,7 @@ enum Phase {
     #[default]
     Idle,
     /// Le son du mix est en fabrication.
-    Making(Job),
+    Making,
     /// Prêt : le moteur le lancera tout seul.
     Armed(Job),
     /// Le titre suivant a pris le dessus, le mix se termine.
@@ -86,16 +86,21 @@ pub(super) struct MixState {
     failed_for: String,
 }
 
-/// La transition telle qu'on l'entend, pour l'animation à l'écran. Temps en secondes.
+/// La transition telle qu'on l'entend, pour l'animation à l'écran.
 #[derive(Clone)]
 pub struct MixView {
-    pub gesture: Gesture,
+    pub plan: dj::Plan,
     pub from: Track,
     pub to: Track,
+    /// Où en est le mix (s).
     pub at: f64,
-    pub beat: f64,
-    pub drop: f64,
-    pub over: f64,
+}
+
+impl MixView {
+    /// Fin de l'animation : le titre sortant est fini, et le suivant est tombé depuis une mesure.
+    pub fn end(&self) -> f64 {
+        self.plan.over.max(self.plan.drop + 4.0 * self.plan.beat)
+    }
 }
 
 impl Player {
@@ -148,13 +153,13 @@ impl Player {
         }
     }
 
-    /// La transition qu'on entend en ce moment, s'il y en a une.
+    /// Le geste de DJ qu'on entend en ce moment, s'il y en a un.
     pub fn mix_view(&self) -> Option<MixView> {
         let at = self.engine.mix_position()?;
         let m = self.mix.lock().unwrap();
         let (Phase::Armed(j) | Phase::Tail(j)) = &m.phase else { return None };
-        let p = &j.plan;
-        (at < p.over.max(p.drop + 4.0 * p.beat)).then(|| MixView { gesture: p.gesture, from: j.cur.clone(), to: j.next.clone(), at, beat: p.beat, drop: p.drop, over: p.over })
+        let v = MixView { plan: j.plan.clone(), from: j.cur.clone(), to: j.next.clone(), at };
+        (v.plan.gesture != Gesture::Fade && at < v.end()).then_some(v)
     }
 
     pub(super) fn mix_step(self: &Arc<Self>) {
@@ -164,7 +169,7 @@ impl Player {
                 drop(m);
                 self.prepare_mix();
             }
-            Phase::Making(_) => {}
+            Phase::Making => {}
             Phase::Armed(job) => {
                 let job = job.clone();
                 if self.engine.take_dropped() {
@@ -228,7 +233,7 @@ impl Player {
             if m.failed_for == job.cur.id {
                 return;
             }
-            m.phase = Phase::Making(job.clone());
+            m.phase = Phase::Making;
             m.generation
         };
         let me = self.clone();
@@ -273,7 +278,8 @@ impl Player {
         }
         *self.status.lock().unwrap() = Status::Ready;
         if job.plan.gesture != Gesture::Fade {
-            crate::store::settings().set("dj_turn", (turn() + 1) as f64);
+            let next = turn() + 1;
+            crate::store::settings().set("dj_turn", next as f64);
         }
         self.push_history(&job.next);
         self.save(true);

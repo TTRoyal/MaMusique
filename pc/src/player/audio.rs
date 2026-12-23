@@ -69,6 +69,8 @@ struct Overlay {
     /// Position du titre suivant à ce moment-là, et à la fin du mix.
     b_drop: f64,
     b_end: f64,
+    /// Dernière trame du mix : le titre suivant reprend là, à la trame `b_end`.
+    end: f64,
     dropped: bool,
     /// Le mixeur a été prévenu du changement de titre.
     told: bool,
@@ -111,7 +113,7 @@ impl Play {
         let overlay = self.overlay.take();
         let Some(source) = self.source.clone().filter(|_| self.playing) else { return None };
         let (mix, pos) = match overlay {
-            Some(o) if o.playing && o.pos < (o.mix.len() / 2) as f64 => (Some(o.mix), o.pos),
+            Some(o) if o.playing && o.pos < o.end => (Some(o.mix), o.pos),
             _ => (None, self.pos),
         };
         self.faded = 0.0;
@@ -205,6 +207,8 @@ impl Engine {
     /// Arme un mix : il remplace le titre en cours quand celui-ci atteint `start` (secondes), à
     /// l'échantillon près. Refusé (faux) si le titre a changé ou si c'est trop tard.
     pub fn arm(&self, current: &Arc<Source>, start: f64, drop: f64, mix: super::dj::Mix, next: Vec<i16>, info: Option<String>) -> bool {
+        // La lecture interpole avec la trame d'après : on s'arrête une trame avant la fin.
+        let end = (mix.pcm.len() / 2).saturating_sub(1) as f64;
         let next = Source { pcm: RwLock::new(next), done: AtomicBool::new(true), error: Mutex::new(None), info: Mutex::new(info), cancel: AtomicBool::new(false) };
         let overlay = Overlay {
             mix: Arc::new(mix.pcm),
@@ -213,8 +217,9 @@ impl Engine {
             playing: false,
             drop: (drop * RATE).floor(),
             next: Arc::new(next),
-            b_drop: mix.b_drop * RATE,
-            b_end: mix.b_end * RATE,
+            b_drop: (mix.b_drop * RATE).round(),
+            b_end: (mix.b_end * RATE).round() - 1.0,
+            end,
             dropped: false,
             told: false,
             old: None,
@@ -230,7 +235,7 @@ impl Engine {
     /// Avancement du mix en cours, en secondes ; None s'il n'a pas commencé ou s'il est fini.
     pub fn mix_position(&self) -> Option<f64> {
         let p = self.play.lock().unwrap();
-        p.overlay.as_ref().filter(|o| o.playing && o.pos < (o.mix.len() / 2) as f64).map(|o| o.pos / RATE)
+        p.overlay.as_ref().filter(|o| o.playing && o.pos < o.end).map(|o| o.pos / RATE)
     }
 
     /// Vrai une fois, quand le titre suivant a pris le dessus.
@@ -248,7 +253,7 @@ impl Engine {
     /// Libère un mix terminé. Renvoie vrai s'il n'y en a plus.
     pub fn mix_finished(&self) -> bool {
         let mut p = self.play.lock().unwrap();
-        let done = p.overlay.as_ref().is_none_or(|o| o.told && o.pos >= (o.mix.len() / 2) as f64);
+        let done = p.overlay.as_ref().is_none_or(|o| o.told && o.pos >= o.end);
         let old = if done { p.overlay.take() } else { None };
         drop(p);
         drop(old);
@@ -635,15 +640,15 @@ fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, en
                 continue;
             }
             Some(o) if !o.dropped => until(o.pos, o.drop),
-            Some(o) if o.pos < (o.mix.len() / 2) as f64 => until(o.pos, (o.mix.len() / 2) as f64),
+            Some(o) if o.pos < o.end => until(o.pos, o.end),
             _ => n,
         };
         let (now, later) = rest.split_at_mut(part * out_channels);
         rest = later;
-        let mixing = p.overlay.as_ref().is_some_and(|o| o.playing && o.pos < (o.mix.len() / 2) as f64);
+        let mixing = p.overlay.as_ref().is_some_and(|o| o.playing && o.pos < o.end);
         if mixing {
             let o = p.overlay.as_mut().unwrap();
-            let total = (o.mix.len() / 2) as f64;
+            let total = o.end;
             // Vitesse du titre affiché : la sienne, ou celle du suivant une fois qu'il a pris le dessus.
             let rate = if o.dropped { (o.b_end - o.b_drop) / (total - o.drop).max(1.0) } else { 1.0 };
             for frame in now.chunks_mut(out_channels) {
@@ -801,7 +806,7 @@ mod tests {
         let mut p = playing(a);
         p.overlay = Some(Overlay {
             mix: Arc::new(vec![8_000; 6_000]), pos: 0.0, start: 1000.0, playing: false, drop: 2000.0,
-            next: b.clone(), b_drop: 5000.0, b_end: 6100.0, dropped: false, told: false, old: None,
+            next: b.clone(), b_drop: 5000.0, b_end: 6099.0, end: 2999.0, dropped: false, told: false, old: None,
         });
         let mut all = Vec::new();
         for _ in 0..10 {

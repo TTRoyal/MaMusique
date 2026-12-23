@@ -70,6 +70,11 @@ impl Deck {
         }
     }
 
+    /// Le geste de DJ en cours, quand le son sort d'ici.
+    pub fn mix_view(&self) -> Option<crate::player::mixer::MixView> {
+        if self.devices.shown().is_some() { None } else { self.here.mix_view() }
+    }
+
     pub fn audio_info(&self) -> Option<String> {
         if self.devices.shown().is_some() { None } else { self.here.audio_info() }
     }

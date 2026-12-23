@@ -337,7 +337,7 @@ impl App {
                 use crate::player::mixer::Transition;
                 let t = Transition::get();
                 let resp = ui.button(format!("{}  Transitions : {}", ph::VINYL_RECORD, t.label()));
-                let resp = resp.on_hover_text("DJ : mix calé sur le tempo. Fondu : fondu enchaîné. Aucune : enchaînement simple.");
+                let resp = resp.on_hover_text("DJ : scratch, rembobinage, montée, écho… calés sur la musique. Fondu : fondu enchaîné. Aucune : enchaînement simple.");
                 if resp.clicked() {
                     Transition::set(match t {
                         Transition::Dj => Transition::Fade,
@@ -400,6 +400,9 @@ impl App {
             ui.painter().rect_filled(card, CornerRadius::same(24), tint);
             let art = Rect::from_min_size(card.min + vec2(16.0, 16.0), Vec2s::sq(w - 32.0));
             crossfade_art(ui, &self.images, "np_art", art, cur.thumbnail.as_deref(), cur.album_id.as_deref().unwrap_or(&cur.id), 18.0, false);
+            if let Some(v) = self.player.mix_view() {
+                super::decks::scene(ui, &self.images, art, 18.0, &v, self.play_accent);
+            }
             let art_resp = ui.interact(art, ui.id().with("np_art"), Sense::click());
             if art_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.full_player = true;
@@ -457,6 +460,9 @@ impl App {
         if let Some(t) = &cur {
             let art = Rect::from_min_size(pos2(rect.left() + 20.0, rect.center().y - 28.0), Vec2s::sq(56.0));
             artwork_at(ui, &self.images, art, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 12.0, false, ph::MUSIC_NOTES);
+            if let Some(v) = pl.mix_view() {
+                super::decks::mini(ui, &self.images, art, &v, self.play_accent);
+            }
             if ui.interact(art, ui.id().with("bar_art"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.full_player = !self.full_player;
             }
@@ -729,6 +735,9 @@ impl App {
         ui.painter().add(egui::epaint::Shadow { offset: [0, 24], blur: 64, spread: 0, color: Color32::from_black_alpha(100) }.as_shape(art, CornerRadius::same(24)));
         let hi = cur.thumbnail.as_deref().map(|u| self.images.hi(u));
         crossfade_art(ui, &self.images, "fp_art", art, hi.as_deref().or(cur.thumbnail.as_deref()), &key, 24.0, false);
+        if let Some(v) = pl.mix_view() {
+            super::decks::scene(ui, &self.images, art, 24.0, &v, accent);
+        }
 
         // Colonne de droite : on mesure d'abord pour la centrer verticalement.
         let x = art.right() + gap;
