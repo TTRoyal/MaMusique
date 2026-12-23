@@ -117,4 +117,15 @@ export const cleanName = (s) => s.replace(/^[\s,;&+/()·–-]+|[\s,;&+/()·–-]
 export const splitArtists = (s) => s.split(new RegExp(SEPARATOR.source, 'i')).map(cleanName).filter(Boolean);
 export const mainArtist = (t) => (splitArtists(t.artist)[0] ?? t.artist).toLowerCase();
 
+/**
+ * « Récemment écoutés » : ce qui a démarré ici (`started`), réuni avec les écoutes du journal, qui
+ * contient aussi celles des autres appareils. Mêmes règles que pc/src/player/history.rs.
+ */
+export function recentTracks(started, listens, max = 100) {
+  // Le journal note la fin de l'écoute : on revient à son début.
+  const all = [...started, ...listens.map((e) => ({ track: e.track, at: e.at - (e.played || 0) * 1000 }))]
+    .filter((e) => e.track?.id).sort((a, b) => b.at - a.at);
+  return uniqBy(all.map((e) => ({ title: '', artist: '', ...e.track })), (t) => t.id).slice(0, max);
+}
+
 export const uniqBy = (list, key) => { const seen = new Set(); return list.filter((x) => { const k = key(x); return !seen.has(k) && seen.add(k); }); };

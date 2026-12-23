@@ -136,11 +136,11 @@ impl App {
             ui.add_space(18.0);
             self.mix_card(ui, &mix_tracks);
         }
-        if music && !d.recent.is_empty() {
+        let recent = self.with_history(&d.recent, 20);
+        if music && !recent.is_empty() {
             if section_title(ui, "Récemment écoutés", Some("Tout voir")) {
                 self.open(Screen::Recent);
             }
-            let recent: Vec<Track> = d.recent.iter().take(20).cloned().collect();
             let items: Vec<CardItem> = recent.iter().map(|t| CardItem { key: t.album_id.clone().unwrap_or(t.id.clone()), image: t.thumbnail.clone(), title: t.title.clone(), sub: t.artist.clone(), round: false }).collect();
             if let Some(i) = self.card_row(ui, "recent", &items, 170.0) {
                 self.play_tracks(recent.clone(), i, "tes écoutes récentes");
@@ -920,13 +920,27 @@ impl App {
         }
     }
 
+    /// L'historique à jour, puis ce que `loaded` a en plus.
+    fn with_history(&self, loaded: &[Track], max: usize) -> Vec<Track> {
+        let mut all = self.player.history();
+        all.extend_from_slice(loaded);
+        crate::api::dedup_by(&mut all, |t| t.id.clone());
+        all.truncate(max);
+        all
+    }
+
     fn recent_page(&mut self, ui: &mut Ui) {
         if self.recent.is_none() {
             let api = self.api.clone();
             let h = self.player.history();
             self.recent = Some(Load::spawn(&self.ctx, move || Ok(api.recently_played(h))));
         }
-        if self.simple_list_page(ui, "Récemment écoutés", SURFACE2, ph::CLOCK_COUNTER_CLOCKWISE, self.recent.clone(), "tes écoutes récentes") {
+        // La liste suit les écoutes d'ici et des autres appareils sans tout redemander.
+        let shown = match self.recent.as_ref().and_then(|l| l.get()).as_deref() {
+            Some(Ok(l)) => Some(Load::ready(self.with_history(l, usize::MAX))),
+            _ => self.recent.clone(),
+        };
+        if self.simple_list_page(ui, "Récemment écoutés", SURFACE2, ph::CLOCK_COUNTER_CLOCKWISE, shown, "tes écoutes récentes") {
             self.recent = None;
         }
     }

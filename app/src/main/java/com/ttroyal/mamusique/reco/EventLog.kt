@@ -11,6 +11,7 @@ import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.Show
 import com.ttroyal.mamusique.onair.Station
+import com.ttroyal.mamusique.player.PlayHistory
 import com.ttroyal.mamusique.playlists.PlaylistStyles
 import com.ttroyal.mamusique.ui.components.refreshPlaylists
 import org.json.JSONArray
@@ -186,6 +187,7 @@ object EventLog {
         val fresh = received.filter { it.optString("uid").isNotEmpty() && known.add(it.optString("uid")) }
         val new = fresh.map { it.toString() }
         add(file, new)
+        if (fresh.any { it.optString("type") == "listen" }) PlayHistory.changed()
         val latest = choices(all + new)
         if (sent > 0) replace(outbox, lines(outbox).drop(sent))
         fresh.mapNotNull(::choice).distinct().mapNotNull { latest[it] }

@@ -4,6 +4,7 @@ pub mod audio;
 pub mod beats;
 pub mod cache;
 pub mod dj;
+pub mod history;
 pub mod mixer;
 mod party_queue;
 mod smart;
@@ -140,7 +141,7 @@ pub struct Player {
     /// Le titre en cours de chargement démarrera tout seul.
     autoplay: AtomicBool,
     last_save: Mutex<Instant>,
-    history: Mutex<Vec<Track>>,
+    history: history::History,
     beats: Arc<beats::Beats>,
     mix: Mutex<mixer::MixState>,
     smart: Mutex<smart::Smart>,
@@ -179,7 +180,7 @@ impl Player {
             load_gen: AtomicU64::new(0),
             autoplay: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
-            history: Mutex::new(crate::store::read_json("history.json").unwrap_or_default()),
+            history: history::History::load(),
             beats: beats::Beats::new(),
             mix: Mutex::new(mixer::MixState::default()),
             smart: Mutex::new(smart::Smart::default()),
@@ -268,8 +269,9 @@ impl Player {
         self.engine.set_volume(v);
     }
 
+    /// Titres écoutés récemment, ici et sur les autres appareils.
     pub fn history(&self) -> Vec<Track> {
-        self.history.lock().unwrap().clone()
+        self.history.tracks()
     }
 
     pub fn play_queue(self: &Arc<Self>, tracks: Vec<Track>, index: usize, label: &str) {
@@ -578,11 +580,7 @@ impl Player {
         if crate::party::active() || t.is_on_air() {
             return;
         }
-        let mut h = self.history.lock().unwrap();
-        h.retain(|x| x.id != t.id);
-        h.insert(0, t.clone());
-        h.truncate(100);
-        crate::store::write_json("history.json", &*h);
+        self.history.push(t);
     }
 
     /// À appeler à chaque image : enchaîne les titres, signale les erreurs, sauvegarde.

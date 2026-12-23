@@ -220,7 +220,7 @@ function tick() {
     if (now - savedAt > 5000) save();
     return;
   }
-  if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0 }; }
+  if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0 }; log.started(t); }
   listening.played += step;
   listening.duration = duration();
   if (now - savedAt > 5000) save();

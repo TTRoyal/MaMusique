@@ -75,7 +75,7 @@ export function mount(root) {
   setInterval(clock, 500);
   log.onChange((type) => {
     if (type === 'hide' || type === 'follow') { stale('library', 'home'); sideLibrary(true); }
-    if (type === 'station' || type === 'show') redraw();
+    if (type === 'station' || type === 'show' || (type === 'listen' && ['home', 'recent'].includes(page?.key))) redraw();
     if (type === 'playlist') looks.changed();
     render();
   });

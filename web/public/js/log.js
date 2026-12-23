@@ -1,7 +1,7 @@
 // Journal des écoutes et des choix (« Je n'aime pas », artistes suivis, playlists), au format commun
 // décrit dans pc/src/reco/log.rs, partagé avec les autres appareils par le serveur MaMusique.
 import * as auth from './auth.js';
-import { cleanName, uniqBy } from './normalize.js';
+import { cleanName, recentTracks } from './normalize.js';
 import { kv, settings, tx } from './store.js';
 
 const KEEP = 3000;
@@ -82,7 +82,14 @@ export const shows = () => active('show').sort((a, b) => b.at - a.at).map((e) =>
 export const isKept = (id) => choices.get(`station:${id}`)?.on === true;
 export const isSubscribed = (id) => choices.get(`show:${id}`)?.on === true;
 export const playlistSettings = (id) => choices.get(`playlist:${id}`)?.settings || null;
-export const history = () => uniqBy(listens.slice(-300).reverse().map((e) => ({ title: '', artist: '', ...e.track })), (t) => t.id).slice(0, 50);
+/** Titres écoutés récemment, ici et sur les autres appareils. */
+export const history = () => recentTracks(settings.get('started', []), listens);
+/** Un titre démarre ici : l'écoute n'entre au journal qu'à sa fin, et la page peut être fermée avant. */
+export function started(track) {
+  const others = settings.get('started', []).filter((s) => s.track.id !== track.id);
+  settings.set('started', [{ track: trackJson(track), at: Date.now() }, ...others].slice(0, 50));
+  changed.forEach((fn) => fn('listen'));
+}
 
 /* ---------- Serveur MaMusique ---------- */
 
@@ -166,7 +173,7 @@ async function exchange() {
     });
     // Seulement une fois les événements écrits.
     settings.set('sync_cursor', v.cursor);
-    const types = new Set(fresh.filter(take).map((e) => e.type));
+    const types = new Set(fresh.filter((e) => take(e) || e.type === 'listen').map((e) => e.type));
     listens.sort((a, b) => a.at - b.at);
     types.forEach((t) => changed.forEach((fn) => fn(t)));
     if (!v.more && keys.length < BATCH) return;
@@ -195,6 +202,7 @@ export async function forget() {
   settings.set('sync_cursor', null);
   settings.set('device_id', null);
   settings.set('introduced', null);
+  settings.set('started', null);
   known = null;
   listens = [];
   choices.clear();

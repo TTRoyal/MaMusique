@@ -158,6 +158,9 @@ pub fn commit(sent: usize, received: &[Value]) -> std::io::Result<Vec<Value>> {
     let fresh: Vec<&Value> = received.iter().filter(|v| uid(v).is_some_and(|u| known.insert(u))).collect();
     let new: Vec<String> = fresh.iter().map(|v| v.to_string()).collect();
     add(&file(), &new)?;
+    if fresh.iter().any(|v| v["type"] == "listen") {
+        crate::player::history::changed();
+    }
     all.extend(new);
     let mut latest = choices(all.iter().map(String::as_str));
     let changed = fresh.iter().filter_map(|v| latest.remove(&choice(v)?)).collect();
