@@ -107,7 +107,7 @@ object LyricsApi {
         return Lyrics.NotFound
     }
 
-    private val TIME = Regex("""^\[(\d+):(\d+(?:\.\d+)?)]\s*""")
+    private val TIME = Regex("""^\[(\d+):(\d+(?:\.\d+)?)\]\s*""")
 
     /** « [01:23.45] texte » ; plusieurs temps possibles sur une ligne. */
     private fun parseLrc(s: String): List<LyricLine> = s.lines().flatMap { line ->
@@ -122,7 +122,7 @@ object LyricsApi {
     }.sortedBy { it.atMs }
 
     private const val NOISE = """\b(feat|ft|featuring|official|officiel|video|audio|lyrics|remaster|remastered|clip)\b"""
-    private val NOISY_PART = Regex("""\([^)]*$NOISE[^)]*\)|\[[^]]*$NOISE[^]]*]""", RegexOption.IGNORE_CASE)
+    private val NOISY_PART = Regex("""\([^)]*$NOISE[^)]*\)|\[[^\]]*$NOISE[^\]]*\]""", RegexOption.IGNORE_CASE)
     private val NOISY_END = Regex(""" - (?:(?! - ).)*$NOISE.*$""", RegexOption.IGNORE_CASE)
     private val FEAT = Regex(""" (feat|ft)\.? .*$""", RegexOption.IGNORE_CASE)
     private val SPACES = Regex("""\s+""")
