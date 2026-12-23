@@ -2,6 +2,7 @@
 
 pub mod models;
 pub mod normalize;
+pub mod search;
 
 use crate::auth::Auth;
 use crate::config;
@@ -170,14 +171,23 @@ impl Api {
                         return Ok(p);
                     }
                 }
+                // Titre sans id d'album : on rassemble les titres du même album par la recherche.
+                let tracks = self.album_tracks_by_name(&t);
                 let album = Album { id: id.into(), title: t.album.clone().unwrap_or_else(|| t.title.clone()), artist: Some(t.artist.clone()), image: t.thumbnail.clone(), ..Default::default() };
-                Ok(AlbumPage { album, tracks: vec![t] })
+                Ok(AlbumPage { album, tracks })
             }
             Err(e) => Err(e),
         }
     }
 
+    /// Page d'un artiste, titres du plus au moins populaire.
     pub fn artist(&self, id: &str) -> R<ArtistPage> {
+        let mut page = self.artist_unsorted(id)?;
+        page.top_tracks = search::by_popularity(page.top_tracks, &self.popular_titles(&page.artist.name));
+        Ok(page)
+    }
+
+    fn artist_unsorted(&self, id: &str) -> R<ArtistPage> {
         if let Some(name) = id.strip_prefix("name:") {
             return self.artist_by_name(&clean_artist_name(name));
         }
@@ -214,7 +224,7 @@ impl Api {
     /// Suit `next` quand il est donné, sinon avance l'offset du nombre reçu (l'API peut plafonner
     /// `limit`) ; s'arrête sur `total`, une page vide ou une page sans rien de nouveau.
     /// `first` : première page déjà reçue (ex. titres inclus dans /playlists/:id).
-    fn all_pages(&self, path: &str, keys: &[&str], first: Option<Value>) -> R<Vec<Value>> {
+    pub(super) fn all_pages(&self, path: &str, keys: &[&str], first: Option<Value>) -> R<Vec<Value>> {
         let sep = if path.contains('?') { '&' } else { '?' };
         let mut with_limit = true;
         let first = match first {
@@ -451,7 +461,7 @@ impl Api {
         let r = self.search(name, 50)?;
         // Un vrai artiste du même nom : on prend sa page.
         if let Some(a) = r.artists.iter().find(|a| norm(&a.name) == me && !a.id.is_empty()) {
-            if let Ok(p) = self.artist(&a.id) {
+            if let Ok(p) = self.artist_unsorted(&a.id) {
                 return Ok(p);
             }
         }
@@ -460,11 +470,14 @@ impl Api {
         dedup_by(&mut tracks, |t| t.id.clone());
         let mut albums: Vec<Album> = r.albums.iter().filter(|a| a.artist.as_deref().is_some_and(has_me)).cloned().collect();
         for t in &tracks {
-            if let (Some(aid), Some(title)) = (t.album_id.as_deref().filter(|s| !s.is_empty()), t.album.as_deref().filter(|s| !s.is_empty())) {
+            // Sans id d'album, l'id du titre suffit : `album` retrouve l'album à partir de lui.
+            let aid = t.album_id.as_deref().filter(|s| !s.is_empty()).unwrap_or(&t.id);
+            if let Some(title) = t.album.as_deref().filter(|s| !s.trim().is_empty()) {
                 albums.push(Album { id: aid.to_string(), title: title.to_string(), artist: Some(name.to_string()), image: t.thumbnail.clone(), ..Default::default() });
             }
         }
         dedup_by(&mut albums, |a| a.id.clone());
+        dedup_by(&mut albums, |a| search::fold(&a.title));
         let mut related: Vec<Artist> = Vec::new();
         for t in &tracks {
             for n in split_artists(&t.artist) {
@@ -705,8 +718,7 @@ impl Api {
     }
 
     pub fn search_playlists(&self, q: &str, mine: &[Playlist]) -> Vec<Playlist> {
-        let ql = q.to_lowercase();
-        let mut out: Vec<Playlist> = mine.iter().filter(|p| p.name.to_lowercase().contains(&ql)).cloned().collect();
+        let mut out: Vec<Playlist> = mine.iter().filter(|p| search::matches(&p.name, q)).cloned().collect();
         if let Ok(v) = self.get(&format!("/search?q={}&type=playlist&limit=20", enc(q))) {
             let hidden = hidden_playlists();
             out.extend(n::items(n::unwrap(&v, "playlists"), &["playlists"]).iter().map(n::playlist).filter(|p| !p.id.is_empty() && !hidden.contains(&p.id)));

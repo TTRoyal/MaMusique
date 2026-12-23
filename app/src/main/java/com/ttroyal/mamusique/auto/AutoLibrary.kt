@@ -105,7 +105,7 @@ class AutoLibrary(private val context: Context) {
     }
 
     private suspend fun searchItems(query: String): List<MediaItem> {
-        val res = api.search(query)
+        val res = api.searchAll(query)
         val tracks = res.tracks.filter { it.id.isNotEmpty() }.distinctBy { it.id }
         tracksOf[SEARCH + query] = tracks
         return buildList {
