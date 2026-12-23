@@ -144,6 +144,10 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
         liked = runCatching { api.areLiked(listOf(track.id)).firstOrNull() }.getOrNull() ?: false
     }
     var showQueue by remember { mutableStateOf(false) }
+    // Paroles à la place de la pochette : le choix est gardé d'un titre et d'un lancement à l'autre.
+    val playerPrefs = remember { context.getSharedPreferences("player_ui", android.content.Context.MODE_PRIVATE) }
+    var showLyrics by remember { mutableStateOf(playerPrefs.getBoolean("lyrics", false)) }
+    val coverAlpha by androidx.compose.animation.core.animateFloatAsState(if (showLyrics && !track.isOnAir) 0f else 1f, tween(250), label = "coverAlpha")
 
     // Précharge la pochette du titre suivant pour que le fondu se fasse sans attente.
     LaunchedEffect(state.next?.thumbnail) {
@@ -253,7 +257,20 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 targetState = shown,
                 animationSpec = androidx.compose.animation.core.tween(450, easing = { t -> t * t * (3f - 2f * t) }),
                 label = "cover",
+                modifier = Modifier.graphicsLayer { alpha = coverAlpha },
             ) { (id, thumb) -> Artwork(thumb, side, seed = id) }
+            androidx.compose.animation.AnimatedVisibility(
+                showLyrics && !track.isOnAir,
+                enter = androidx.compose.animation.fadeIn(tween(250)),
+                exit = androidx.compose.animation.fadeOut(tween(250)),
+            ) {
+                com.ttroyal.mamusique.ui.components.LyricsView(
+                    track,
+                    positionMs = player::positionMs,
+                    onSeek = { player.seekTo(it); positionMs = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         Row(verticalAlignment = Alignment.Bottom) {
@@ -398,8 +415,12 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 color = AppColors.OnHeaderMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
             )
+            if (!track.isOnAir) com.ttroyal.mamusique.ui.components.LyricsButton(showLyrics, accent) {
+                showLyrics = it
+                playerPrefs.edit().putBoolean("lyrics", it).apply()
+            }
         }
         state.error?.let { Text(it, color = AppColors.Danger, fontSize = 13.sp) }
     }

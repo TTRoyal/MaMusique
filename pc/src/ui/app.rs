@@ -112,6 +112,9 @@ pub struct App {
     pub lib_tab: usize,
     pub show_queue: bool,
     pub full_player: bool,
+    /// Paroles à la place de la pochette dans le lecteur plein écran.
+    pub show_lyrics: bool,
+    pub lyrics: HashMap<String, Load<crate::api::lyrics::Lyrics>>,
     /// Fenêtre passée en plein écran (comme F11) par le bouton du lecteur.
     pub os_fullscreen: bool,
     pub settings_open: bool,
@@ -148,6 +151,7 @@ impl App {
     pub fn new(ctx: &egui::Context, api: Arc<Api>, player: Arc<Player>, images: Arc<crate::images::Images>, updater: Arc<Updater>) -> Self {
         let logged_in = api.auth.logged_in();
         let show_queue = crate::store::settings().get_bool("show_queue").unwrap_or(true);
+        let show_lyrics = crate::store::settings().get_bool("show_lyrics").unwrap_or(false);
         let party = Party::new(ctx, api.clone(), player.clone());
         let devices = Devices::start(ctx, api.clone(), player.clone(), party.clone());
         let mut app = App {
@@ -197,6 +201,8 @@ impl App {
             lib_tab: 0,
             show_queue,
             full_player: false,
+            show_lyrics,
+            lyrics: HashMap::new(),
             os_fullscreen: false,
             settings_open: false,
             gh_token_input: String::new(),

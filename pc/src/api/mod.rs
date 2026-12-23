@@ -1,5 +1,6 @@
 //! Accès à l'API SB'Music v1 (appels bloquants, lancés depuis des threads).
 
+pub mod lyrics;
 pub mod models;
 pub mod normalize;
 pub mod search;
