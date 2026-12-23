@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.devices.setForeground(true)
+        app.auth.resumeLogin(this)
     }
 
     override fun onStop() {
