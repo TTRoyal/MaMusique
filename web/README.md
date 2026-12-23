@@ -12,13 +12,18 @@ dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépend
 | `public/js/log.js` | journal d'écoutes et synchro, format de `pc/src/reco/log.rs` |
 | `public/js/lyrics.js`, `lyricsview.js` | paroles (LRCLIB) et leur affichage. **Mêmes règles que `pc/src/api/lyrics.rs` et `Lyrics.kt`** : les modifier ensemble |
 | `public/js/player.js` | file, fondu, suite automatique, écran verrouillé |
+| `public/js/devices.js`, `playback.js` | lecture partagée : publie le lecteur d'ici, suit et commande les autres. **Mêmes règles que `pc/src/devices.rs` et `Devices.kt`** |
+| `public/js/deck.js` | le lecteur que montre l'interface : `player.js`, ou celui de l'appareil choisi. L'interface importe `deck.js`, jamais `player.js` |
+| `public/js/devices-ui.js` | bouton et liste « Appareils » |
 | `public/js/playlists.js`, `playlist-editor.js`, `playlists.css` | cover, couleur et transition par playlist. **Mêmes calculs et même format que `pc/src/playlists.rs` et `PlaylistStyles.kt`** |
 | `public/js/pages.js`, `shell.js`, `ui.js`, `wave.js`, `app.css` | interface |
 | `public/sw.js` | ouverture hors ligne ; tout nouveau fichier JS doit être ajouté à sa liste |
 
 Le relais existe parce que l'API n'annonce pas d'accès depuis un autre site. Il n'enregistre rien.
 
-Pas encore ici : lecture partagée entre appareils, soirée et transitions DJ (un fondu à la place).
+Plusieurs onglets ouverts font un seul appareil : celui où on lance la musique la joue, les autres se taisent.
+
+Pas encore ici : soirée et transitions DJ (un fondu à la place).
 
 ## Connexion
 

@@ -52,7 +52,11 @@ impl App {
                         }
                         for d in &list {
                             let sub = playing_text(d.track(), d.playing());
-                            let icon = if d.phone { ph::DEVICE_MOBILE } else { ph::DESKTOP };
+                            let icon = match d.kind.as_str() {
+                                "android" => ph::DEVICE_MOBILE,
+                                "web" => ph::GLOBE,
+                                _ => ph::DESKTOP,
+                            };
                             let active = shown.as_ref().is_some_and(|s| s.id == d.id);
                             if device_row(ui, &d.id, icon, &d.name, &sub, d.playing(), active, !locked) {
                                 self.devices.control(d);

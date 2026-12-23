@@ -1,6 +1,6 @@
 // Paroles du titre en cours, à la place de la pochette dans le lecteur plein écran.
 import { fetchLyrics, lineAt } from './lyrics.js';
-import * as player from './player.js';
+import * as player from './deck.js';
 import { settings } from './store.js';
 import { $, html, icon } from './ui.js';
 
