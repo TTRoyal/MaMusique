@@ -3,6 +3,7 @@ import * as auth from './auth.js';
 import * as find from './find.js';
 import * as log from './log.js';
 import * as n from './normalize.js';
+import { shared as quota } from './quota.js';
 
 const BASE = 'https://sb-music.com/api/v1';
 const enc = encodeURIComponent;
@@ -18,6 +19,8 @@ export class ApiError extends Error {
 export async function call(path, method = 'GET', body, retry = true) {
   const token = await auth.token();
   if (!token) throw new ApiError(401, 'Non connecté');
+  // Un appui (aimer, ajouter…) n'attend pas derrière les pages.
+  await quota.wait(method !== 'GET');
   let res;
   try {
     res = await fetch('/sb/api' + path, {
@@ -27,7 +30,7 @@ export async function call(path, method = 'GET', body, retry = true) {
   } catch { throw new ApiError(0, navigator.onLine ? 'Connexion impossible, réessaie.' : 'Tu es hors ligne.'); }
   if (res.status === 401 && retry && (await auth.refresh(token))) return call(path, method, body, false);
   if (res.status === 429 && retry) {
-    await sleep(Math.min(30, Math.max(1, Number(res.headers.get('Retry-After')) || 5)) * 1000);
+    quota.refused(res.headers.get('Retry-After'));
     return call(path, method, body, false);
   }
   const text = await res.text();

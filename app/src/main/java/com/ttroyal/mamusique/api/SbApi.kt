@@ -41,7 +41,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     /**
      * Appel authentifié.
      * - 401 : rafraîchit le token puis réessaie une fois.
-     * - 429 : attend `Retry-After` (max 30 s) puis réessaie une fois.
+     * - 429 : attend `Retry-After` (max 30 s) puis réessaie une fois. [ApiQuota] évite d'en arriver là.
      */
     private suspend fun call(path: String, method: String = "GET", body: JsonElement? = null, retry: Boolean = true): JsonElement? {
         val token = tokens.validAccessToken() ?: throw ApiException(401, "Non connecté")
@@ -59,6 +59,12 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             )
             .build()
 
+        while (true) {
+            // Un appui (aimer, ajouter…) n'attend pas derrière les pages.
+            val wait = ApiQuota.shared.take(music = method != "GET")
+            if (wait == 0L) break
+            delay(wait)
+        }
         val (code, retryAfter, text) = withContext(Dispatchers.IO) {
             http.newCall(req).execute().use { Triple(it.code, it.header("Retry-After"), it.body.string()) }
         }
@@ -66,7 +72,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             if (tokens.refresh(token) != null) return call(path, method, body, retry = false)
         }
         if (code == 429 && retry) {
-            delay((retryAfter?.toLongOrNull() ?: 5L).coerceIn(1, 30) * 1000)
+            ApiQuota.shared.refused(retryAfter)
             return call(path, method, body, retry = false)
         }
         Log.d(TAG, "$method $path -> $code ${text.take(2000)}")

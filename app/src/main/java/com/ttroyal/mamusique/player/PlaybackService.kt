@@ -69,6 +69,7 @@ class PlaybackService : MediaLibraryService() {
     private var mixer: DjMixer? = null
     private var smartQueue: SmartQueue? = null
     private var onAir: OnAirPlayer? = null
+    private var recovery: Recovery? = null
 
     /** Lecteur audio seul, avec les mix DJ montés juste avant la sortie. */
     @OptIn(UnstableApi::class)
@@ -124,17 +125,7 @@ class PlaybackService : MediaLibraryService() {
                 .apply { setSmallIcon(com.ttroyal.mamusique.R.drawable.ic_notification) },
         )
 
-        // Le flux /streams/:id demande le header Authorization : on l'ajoute à chaque requête,
-        // avec un token toujours frais (rafraîchi si besoin).
-        val streamClient = app.http.newBuilder()
-            .addInterceptor { chain ->
-                val token = app.tokenStore.validAccessTokenBlocking()
-                val req = chain.request().newBuilder().apply {
-                    if (token != null) header("Authorization", "Bearer $token")
-                }.build()
-                chain.proceed(req)
-            }
-            .build()
+        val streamClient = app.http.newBuilder().addInterceptor(MusicRequests(app.tokenStore)).build()
 
         // Cache disque des flux : un titre déjà écouté (ou préchargé) redémarre sans réseau.
         val music = CacheDataSource.Factory()
@@ -186,6 +177,7 @@ class PlaybackService : MediaLibraryService() {
             aside.clear()
         }
         onAir = OnAirPlayer(player).also(player::addListener)
+        recovery = Recovery(player).also(player::addListener)
         player.addListener(object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) {
                 if (events.containsAny(
@@ -465,6 +457,8 @@ class PlaybackService : MediaLibraryService() {
         (application as MaMusiqueApp).devices.detach()
         onAir?.release()
         onAir = null
+        recovery?.release()
+        recovery = null
         smartQueue?.release()
         smartQueue = null
         mixer?.release()
