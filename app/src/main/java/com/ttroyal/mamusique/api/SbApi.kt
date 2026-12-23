@@ -174,7 +174,12 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             .distinctBy { SearchExtras.fold(it.title) }
             .take(15)
         for (group in albums.chunked(4)) {
-            group.map { a -> async { attempt { album(a.id).tracks }.orEmpty() } }.awaitAll().flatten()
+            group.map { a ->
+                // Album connu par un de ses titres : une seule recherche, au lieu des quatre
+                // requêtes de la page album.
+                val song = found.firstOrNull { it.id == a.id }
+                async { (if (song != null) attempt { albumTracksByName(song) } else attempt { album(a.id).tracks }).orEmpty() }
+            }.awaitAll().flatten()
                 // Titres d'album livrés sans artiste : ce sont ceux de l'artiste de la page.
                 .mapTo(found) { if (it.artist.isBlank()) it.copy(artist = name) else it }
         }

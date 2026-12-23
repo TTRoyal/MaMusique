@@ -216,11 +216,22 @@ impl Api {
         albums.truncate(ALBUMS_READ);
         for group in albums.chunks(4) {
             let pages: Vec<_> = std::thread::scope(|s| {
-                let jobs: Vec<_> = group.iter().map(|a| s.spawn(|| self.album(&a.id))).collect();
-                jobs.into_iter().filter_map(|j| j.join().ok()?.ok()).collect()
+                let jobs: Vec<_> = group
+                    .iter()
+                    .map(|a| {
+                        // Album connu par un de ses titres : une seule recherche, au lieu des
+                        // quatre requêtes de la page album.
+                        let song = found.iter().find(|t| t.id == a.id).cloned();
+                        s.spawn(move || match song {
+                            Some(t) => self.album_tracks_by_name(&t),
+                            None => self.album(&a.id).map(|p| p.tracks).unwrap_or_default(),
+                        })
+                    })
+                    .collect();
+                jobs.into_iter().filter_map(|j| j.join().ok()).collect()
             });
-            for p in pages {
-                found.extend(p.tracks.into_iter().map(|mut t| {
+            for tracks in pages {
+                found.extend(tracks.into_iter().map(|mut t| {
                     // Titres d'album livrés sans artiste : ce sont ceux de l'artiste de la page.
                     if t.artist.trim().is_empty() {
                         t.artist = name.clone();
