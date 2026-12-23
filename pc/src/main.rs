@@ -15,6 +15,7 @@ mod player;
 mod playlists;
 mod reco;
 mod server;
+mod shared;
 mod tray;
 mod store;
 mod ui;

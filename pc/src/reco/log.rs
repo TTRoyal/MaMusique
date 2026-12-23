@@ -7,6 +7,7 @@
 //!     {…,"type":"hide","at":<ms>,"playlist":{"id":"…"},"on":true}
 //!     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
 //!     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}   (tous les réglages, voir playlists.rs)
+//!     {…,"type":"setting","at":<ms>,"setting":{"id":"transition"},"value":"dj"}   (réglages communs, voir shared.rs)
 //!     {…,"type":"episode","at":<ms>,"track":{…},"position":<s>,"duration":<s>}   (où tu en es dans un épisode de podcast)
 
 use super::algo::{End, Listen};
@@ -183,6 +184,7 @@ fn choice(o: &Value) -> Option<Choice> {
         "playlist" => Some(("playlist", s("playlist", "id")?)),
         "station" => Some(("station", s("station", "id")?)),
         "show" => Some(("show", s("show", "id")?)),
+        "setting" => Some(("setting", s("setting", "id")?)),
         "episode" => Some(("episode", s("track", "id")?)),
         _ => None,
     }
@@ -196,9 +198,10 @@ fn is_on(o: &Value) -> bool {
     o.get("on").and_then(Value::as_bool) == Some(true)
 }
 
-/// Pour chaque choix, son événement le plus récent.
+/// Pour chaque choix, son événement le plus récent. À la même date (`at` à 1 : date inconnue), le
+/// plus grand `uid` gagne, pour que tous les appareils gardent le même.
 fn choices<'a>(lines: impl Iterator<Item = &'a str>) -> HashMap<Choice, Value> {
-    let at = |o: &Value| o.get("at").and_then(Value::as_i64).unwrap_or(0);
+    let at = |o: &Value| (o.get("at").and_then(Value::as_i64).unwrap_or(0), o.get("uid").and_then(Value::as_str).unwrap_or("").to_string());
     let mut m: HashMap<Choice, Value> = HashMap::new();
     for o in lines.filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
         let Some(c) = choice(&o) else { continue };
@@ -217,6 +220,10 @@ pub fn apply(list: &[Value]) {
             Some(("hide", id)) => crate::api::hide_playlist(&id, is_on(o)),
             Some(("playlist", _)) => {
                 crate::playlists::receive(o);
+                continue;
+            }
+            Some(("setting", id)) => {
+                crate::shared::receive(&id, &o["value"]);
                 continue;
             }
             Some(("station", _)) => {
@@ -253,6 +260,7 @@ pub fn apply(list: &[Value]) {
 /// Ceux d'ici partent avec `at` à 1 (date inconnue), et ceux que l'autre appareil a envoyés
 /// quand cette app ne les comprenait pas encore sont repris du journal.
 fn share_lists() {
+    share_settings();
     const DONE: &str = "lists_shared";
     if crate::store::settings().get_bool(DONE) == Some(true) {
         return;
@@ -264,6 +272,36 @@ fn share_lists() {
     let old: Vec<String> = hidden.chain(followed).filter(|o| choice(o).is_some_and(|c| !known.contains_key(&c))).map(|o| o.to_string()).collect();
     apply(&known.into_values().collect::<Vec<_>>());
     // D'abord ce qui part : une coupure entre les deux ferait au pire un envoi en double.
+    if add(&outbox(), &old).is_ok() && add(&file(), &old).is_ok() {
+        crate::store::settings().set(DONE, true);
+    }
+}
+
+fn setting_json(id: &str, value: Value, at: i64) -> Value {
+    json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "setting", "at": at, "setting": { "id": id }, "value": value })
+}
+
+/// Réglage commun à tous les appareils.
+pub fn setting(id: &str, value: Value) {
+    append(setting_json(id, value, now_ms()));
+    super::sync::wake();
+}
+
+/// Une seule fois, comme `share_lists` : réunit les réglages d'avant leur partage.
+fn share_settings() {
+    const DONE: &str = "settings_shared";
+    if crate::store::settings().get_bool(DONE) == Some(true) {
+        return;
+    }
+    let mut known = choices(lines(&file()).iter().map(String::as_str));
+    known.retain(|c, _| c.0 == "setting");
+    let mine = |k: &&str| {
+        // Verrou rendu avant `setting_json`, qui lit aussi les réglages.
+        let v = crate::store::settings().get(k).cloned();
+        v.map(|v| setting_json(k, v, 1))
+    };
+    let old: Vec<String> = crate::shared::KEYS.iter().filter(|k| !known.contains_key(&("setting", k.to_string()))).filter_map(mine).map(|o| o.to_string()).collect();
+    apply(&known.into_values().collect::<Vec<_>>());
     if add(&outbox(), &old).is_ok() && add(&file(), &old).is_ok() {
         crate::store::settings().set(DONE, true);
     }
@@ -440,5 +478,13 @@ mod tests {
         assert!(!is_on(&m[&("follow", "ninho".to_string())]));
         assert!(is_on(&m[&("hide", "p1".to_string())]));
         assert_eq!(parse([hidden.as_str(), on.as_str()].into_iter()).disliked.len(), 0);
+        // Même date : le même gagne partout, quel que soit l'ordre d'arrivée.
+        let mut a = setting_json("transition", json!("dj"), 1);
+        let mut b = setting_json("transition", json!("off"), 1);
+        (a["uid"], b["uid"]) = (json!("a"), json!("b"));
+        let (a, b) = (a.to_string(), b.to_string());
+        for order in [[&a, &b], [&b, &a]] {
+            assert_eq!(choices(order.into_iter().map(String::as_str))[&("setting", "transition".to_string())]["value"], "off");
+        }
     }
 }

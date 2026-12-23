@@ -89,6 +89,7 @@ Le plus grand `at` gagne pour une même cible ; `on: false` annule. Le détail e
 | `follow` | `artist.name` | artiste suivi par son nom, faute d'identifiant SB'Music |
 | `playlist` | `playlist.id` | tous les réglages d'une playlist, dans `settings` |
 | `station` | `station.id` | radio gardée |
+| `setting` | `setting.id` | réglage commun, dans `value` : `transition`, `transition_secs`, `party_control` |
 | `show` | `show.id` | podcast suivi |
 | `episode` | `track.id` | où tu en es dans un épisode de podcast : `position` et `duration` en secondes, sans `on` |
 
@@ -130,7 +131,8 @@ joue : quand l'un démarre, le serveur envoie `pause` aux autres qui ne l'ont pa
 200 titres au plus autour de `index`, le tout fait 64 Ko au plus. `used` (ms depuis 1970) : dernière fois que
 ce lecteur a joué ou changé. Tant qu'on n'a rien choisi, une app
 montre celui qui joue, sinon celui qui s'est arrêté il y a moins de 10 min. `gone: true` :
-l'app se ferme, à traiter comme hors ligne.
+l'app se ferme, à traiter comme hors ligne. `journal` : dernière position du journal où cet appareil a envoyé des
+événements ; un appareil dont le curseur est plus petit appelle `/v1/sync` tout de suite, sans attendre 5 min.
 
 **Écouter** en continu, `GET /v1/player?rev=N` : répond dès qu'il y a du nouveau, sinon après 25 s
 (délai client : 35 s). Rappeler aussitôt avec le `rev` reçu, `0` la première fois.

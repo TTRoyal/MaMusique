@@ -42,10 +42,21 @@ class Sync(
 
     fun wake() { wake.trySend(Unit) }
 
+    /**
+     * Dernière position du journal où ce téléphone a envoyé quelque chose. Publiée avec le lecteur
+     * (`journal`) : un appareil moins avancé se synchronise tout de suite, sans attendre 5 min.
+     */
+    @Volatile var sent = 0L
+        private set
+    @Volatile var onSent: () -> Unit = {}
+
+    /** Un autre appareil a envoyé des événements jusqu'à [journal]. */
+    fun catchUp(journal: Long) { if (journal > store.cursor) wake() }
+
     /** Fait avant chaque synchro : ce qui doit arriver au serveur avant les événements. */
     @Volatile var before: suspend () -> Unit = {}
 
-    /** Synchronise au lancement, après chaque écoute, et toutes les 5 min tant que l'app tourne. */
+    /** Synchronise au lancement, après chaque écoute, dès qu'un autre appareil a du nouveau, et toutes les 5 min par sécurité. */
     fun start(loggedIn: () -> Boolean) {
         EventLog.onNew = ::wake
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -99,6 +110,10 @@ class Sync(
             EventLog.apply(EventLog.commit(lines.size, received))
             // Seulement une fois les événements écrits.
             store.cursor = next
+            if (lines.isNotEmpty()) {
+                sent = next
+                onSent()
+            }
             if (!res.optBoolean("more") && lines.size < BATCH) return
         }
     }
