@@ -2,6 +2,8 @@
 
 pub const API_BASE: &str = "https://sb-music.com/api/v1";
 pub const AUTHORIZE_URL: &str = "https://sb-music.com/oauth/authorize";
+/// Ouvre la session SB'Music ; `?idp=google|discord` va droit au fournisseur.
+pub const PROVIDER_LOGIN_URL: &str = "https://sb-music.com/auth/oidc/login";
 pub const TOKEN_URL: &str = "https://sb-music.com/oauth/token";
 pub const REDIRECT_SCHEME: &str = "com.mamusique.app";
 pub const REDIRECT_URI: &str = "com.mamusique.app://callback";

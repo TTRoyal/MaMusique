@@ -1,5 +1,5 @@
 //! Fenêtre de connexion intégrée (WebView2 sous Windows), lancée dans un sous-processus
-//! `MaMusique.exe --login <url>` : elle affiche la page SB'Music habillée en Bleu nuit
+//! `MaMusique.exe --login <autorisation> [départ]` : elle affiche la page SB'Music habillée en Bleu nuit
 //! et capte elle-même com.mamusique.app://callback, puis l'écrit sur la sortie standard.
 
 use crate::config;
@@ -23,12 +23,13 @@ pub enum LoginOutcome {
 }
 
 /// Lance la fenêtre de connexion et attend son résultat (à appeler depuis un thread).
-pub fn run_login(url: &str) -> LoginOutcome {
+/// Elle s'ouvre sur `start_url` (le fournisseur choisi), puis passe à `auth_url` une fois la session ouverte.
+pub fn run_login(auth_url: &str, start_url: &str) -> LoginOutcome {
     let exe = match std::env::current_exe() {
         Ok(e) => e,
         Err(e) => return LoginOutcome::Failed(e.to_string()),
     };
-    let mut child = match Command::new(exe).arg("--login").arg(url).stdout(Stdio::piped()).spawn() {
+    let mut child = match Command::new(exe).arg("--login").arg(auth_url).arg(start_url).stdout(Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) => return LoginOutcome::Failed(e.to_string()),
     };
@@ -100,8 +101,8 @@ fn icon() -> Option<Icon> {
     Icon::from_rgba(img.into_raw(), w, h).ok()
 }
 
-/// Point d'entrée du sous-processus `--login <url>`.
-pub fn login_main(auth_url: String) {
+/// Point d'entrée du sous-processus `--login <autorisation> [départ]`.
+pub fn login_main(auth_url: String, start_url: String) {
     let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = WindowBuilder::new()
@@ -116,7 +117,7 @@ pub fn login_main(auth_url: String) {
     let reloads = std::cell::Cell::new(0u32);
     let nav_proxy = proxy.clone();
     let builder = WebViewBuilder::new_with_web_context(&mut ctx)
-        .with_url(&auth_url)
+        .with_url(&start_url)
         .with_background_color((11, 16, 24, 255))
         .with_initialization_script(script(&auth_url))
         .with_navigation_handler(move |url: String| {

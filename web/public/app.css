@@ -175,6 +175,23 @@ main:focus { outline: none; }
 .err { color: var(--danger); font-size: 13px; } .err:empty { display: none; }
 .full .queue { display: none; }
 
+/* Paroles, à la place de la pochette */
+.cover > * { grid-area: 1 / 1; transition: opacity .25s, visibility .25s; }
+.words .pic, .cover:not(.words) .lyrics { opacity: 0; visibility: hidden; }
+.lyrics { position: relative; width: 100cqw; height: 100cqh; overflow: hidden auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; -webkit-mask: linear-gradient(transparent, #000 18%, #000 82%, transparent); mask: linear-gradient(transparent, #000 18%, #000 82%, transparent); }
+.lyrics button:not(.line) { display: block; width: 100%; padding: 9px 0; text-align: left; font-size: 26px; font-weight: 800; line-height: 1.25; letter-spacing: -.3px; opacity: .45; transition: opacity .25s; }
+.lyrics [aria-current] { opacity: 1 !important; }
+.lyrics button .i { height: 32px; width: 28px; }
+.synced { padding: calc(50cqh - 26px) 0; }
+.plain { padding: 16cqh 0; } .plain p { font-size: 19px; font-weight: 700; line-height: 1.4; min-height: .8em; margin-bottom: 6px; }
+.error { display: grid; place-content: center; justify-items: center; gap: 18px; text-align: center; }
+.sr { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.gone { opacity: 0; visibility: hidden; }
+.foot { display: flex; align-items: center; gap: 12px; min-height: 44px; } .foot .nextup { flex: 1; min-height: 44px; }
+.words-on { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px 0 14px; border-radius: 16px; background: rgb(255 255 255 / .09); font-weight: 700; flex: none; transition: opacity .2s, visibility .2s, background-color .2s; }
+.words-on .i { width: 20px; height: 20px; }
+.words-on[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+
 /* Feuilles et boîtes */
 .sheet { border: 0; padding: 0; color: var(--text); background: var(--surface); width: 100%; max-width: 100%; max-height: 82dvh; margin: auto 0 0; border-radius: 24px 24px 0 0; animation: up .28s var(--ease); overscroll-behavior: contain; }
 @keyframes up { from { transform: translateY(40%); opacity: 0; } }
@@ -263,7 +280,8 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bo
   .cover { align-self: center; width: 100%; height: min(100%, 38vw); } .cover .art { box-shadow: 0 24px 60px rgb(0 0 0 / .35); border-radius: 24px; }
   .side2 { align-self: center; height: min(100%, max(38vw, 460px)); } .name b { font-size: clamp(30px, 4vw, 56px); } .name .txt small { font-size: 18px; }
   .full .ctl { justify-content: center; gap: 20px; } .full .go { background: var(--accent); color: var(--on-accent); width: 76px; height: 76px; border-radius: 24px; }
-  .nextup { display: none; } .full .queue { display: block; flex: 1; min-height: 0; overflow: auto; padding: 16px 0; touch-action: auto; } .queue h2 { padding: 0 24px 6px; } .queue .row { padding-inline: 18px; } .queue .tools { opacity: 0; } .queue .row:hover .tools, .queue .row:focus-within .tools { opacity: 1; }
+  .nextup { display: none; } .foot { display: contents; } .words-on { position: absolute; top: 24px; right: clamp(40px, 7vw, 120px); } .lyrics button:not(.line):hover { opacity: .8; }
+  .full .queue { display: block; flex: 1; min-height: 0; overflow: auto; padding: 16px 0; touch-action: auto; } .queue h2 { padding: 0 24px 6px; } .queue .row { padding-inline: 18px; } .queue .tools { opacity: 0; } .queue .row:hover .tools, .queue .row:focus-within .tools { opacity: 1; }
   ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: var(--surface2); border-radius: 4px; } ::-webkit-scrollbar-track { background: none; margin: 16px 0; }
 }
 @media (min-width: 1240px) {

@@ -5,11 +5,12 @@ dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépend
 
 | Fichier | Rôle |
 | --- | --- |
-| `server.mjs` | fichiers + relais vers SB'Music (`/sb/api/`, `/sb/token`, `/stream/:id`), le serveur MaMusique (`/v1/`) et les photos Deezer |
+| `server.mjs` | fichiers + relais vers SB'Music (`/sb/api/`, `/sb/token`, `/stream/:id`), le serveur MaMusique (`/v1/`), les photos Deezer et les paroles LRCLIB (`/lyrics`) |
 | `deploy.mjs`, `tools/deploy.mjs` | réception et envoi des mises à jour |
 | `public/js/api.js`, `normalize.js`, `auth.js` | API SB'Music, mêmes replis que `pc/src/api/` |
 | `public/js/reco.js`, `mix.js` | recommandations. **Même algorithme que `pc/src/reco/algo.rs` et `Reco.kt`** : les modifier ensemble |
 | `public/js/log.js` | journal d'écoutes et synchro, format de `pc/src/reco/log.rs` |
+| `public/js/lyrics.js`, `lyricsview.js` | paroles (LRCLIB) et leur affichage. **Mêmes règles que `pc/src/api/lyrics.rs` et `Lyrics.kt`** : les modifier ensemble |
 | `public/js/player.js` | file, fondu, suite automatique, écran verrouillé |
 | `public/js/devices.js`, `playback.js` | lecture partagée : publie le lecteur d'ici, suit et commande les autres. **Mêmes règles que `pc/src/devices.rs` et `Devices.kt`** |
 | `public/js/deck.js` | le lecteur que montre l'interface : `player.js`, ou celui de l'appareil choisi. L'interface importe `deck.js`, jamais `player.js` |
@@ -35,7 +36,7 @@ sinon l'app le demande à la première connexion.
 ## Développement
 
 ```sh
-npm start        # http://localhost:3000 ; SB_BASE, MA_BASE et DEEZER_BASE changent les serveurs appelés
+npm start        # http://localhost:3000 ; SB_BASE, MA_BASE, DEEZER_BASE et LRCLIB_BASE changent les serveurs appelés
 npm test
 npm i && npm run assets   # seulement pour changer la police ou les icônes
 ```
