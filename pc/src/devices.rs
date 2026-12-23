@@ -493,7 +493,9 @@ impl Devices {
     }
 
     fn snapshot(&self) -> Value {
-        self.here().json_with(self.party.share())
+        let mut state = self.here().json_with(self.party.share());
+        state["journal"] = json!(crate::reco::sync::SENT.load(Ordering::Relaxed));
+        state
     }
 
     pub fn closing(&self) {
@@ -510,13 +512,13 @@ impl Devices {
     }
 
     /// Ce dont un changement se publie, sauf la position, qui avance toute seule.
-    fn signature(&self) -> (bool, u32, bool, &'static str, usize, Vec<String>, Option<Value>, Option<String>) {
+    fn signature(&self) -> (bool, u32, bool, &'static str, usize, Vec<String>, Option<Value>, Option<String>, i64) {
         let party = self.party.share();
         // Ce qui passe à la radio change sans changer de titre.
         let on_air = self.player.current().filter(|t| t.is_radio()).map(|t| t.artist);
         let q = self.player.queue.lock().unwrap();
         let ids = q.order.iter().filter_map(|i| q.tracks.get(*i)).map(|t| t.id.clone()).collect();
-        (self.player.is_playing(), (self.player.volume() * 100.0).round() as u32, q.shuffle, repeat_name(q.repeat), q.pos, ids, party, on_air)
+        (self.player.is_playing(), (self.player.volume() * 100.0).round() as u32, q.shuffle, repeat_name(q.repeat), q.pos, ids, party, on_air, crate::reco::sync::SENT.load(Ordering::Relaxed))
     }
 
     fn publish(self: Arc<Self>) {
@@ -596,6 +598,8 @@ impl Devices {
     }
 
     fn receive(&self, r: &Value) {
+        let journal = r["devices"].as_array().into_iter().flatten().filter_map(|d| d["state"]["journal"].as_i64()).max();
+        crate::reco::sync::catch_up(journal.unwrap_or(0));
         let list = r["devices"].as_array().into_iter().flatten().map(|d| {
             let (online, age) = (d["online"] == true && d["state"]["gone"] != true, Duration::from_millis(d["age_ms"].as_u64().unwrap_or(0)));
             // Un appareil éteint sans prévenir s'est arrêté : sa position n'avance plus.

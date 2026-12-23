@@ -71,7 +71,6 @@ struct Inner {
     filling: bool,
     /// Les nouveaux invités peuvent mettre en pause et changer de titre (sinon : ajouts seulement).
     /// Le serveur applique ensuite le droit de chacun.
-    control: bool,
     /// Début, en ms depuis 1970 : la soirée peut changer d'appareil.
     since: u64,
     /// Pas de nouvelles du serveur depuis la dernière requête.
@@ -143,6 +142,11 @@ fn with_waiting(p: Person, added: &HashMap<String, (String, String)>, current: O
     Person { waiting, ..p }
 }
 
+/// Les nouveaux invités peuvent-ils piloter la lecture ? Réglage commun à tous les appareils.
+fn new_guests_control() -> bool {
+    crate::store::settings().get_bool("party_control").unwrap_or(true)
+}
+
 fn person(v: &Value) -> Person {
     let name = v["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Invité");
     Person { id: v["id"].as_str().unwrap_or("").into(), name: name.into(), control: v["control"] != false, blocked: v["blocked"] == true, waiting: 0 }
@@ -154,7 +158,6 @@ fn track_json(t: &Track) -> Value {
 
 impl Party {
     pub fn new(ctx: &egui::Context, api: Arc<Api>, player: Arc<Player>) -> Arc<Self> {
-        let control = crate::store::settings().get_bool("party_control").unwrap_or(true);
         Arc::new(Party {
             api,
             player,
@@ -167,7 +170,6 @@ impl Party {
                 guests: 0,
                 people: vec![],
                 filling: false,
-                control,
                 since: 0,
                 offline: false,
                 error: None,
@@ -193,7 +195,7 @@ impl Party {
             guests: i.guests,
             people,
             filling: i.filling,
-            control: i.control,
+            control: new_guests_control(),
             offline: i.offline,
             error: i.error.clone(),
             added: i.added.clone(),
@@ -201,8 +203,7 @@ impl Party {
     }
 
     pub fn set_control(&self, on: bool) {
-        crate::store::settings().set("party_control", on);
-        self.lock().control = on;
+        crate::shared::set("party_control", on);
     }
 
     pub fn start(self: &Arc<Self>, host: String) {
@@ -272,7 +273,7 @@ impl Party {
         let by: serde_json::Map<String, Value> = i.added.iter().map(|(t, (g, n))| (t.clone(), json!([g, n]))).collect();
         Some(json!({
             "code": s.code, "token": s.token, "hop": s.hop, "path": i.url.strip_prefix(server::BASE), "host": i.host, "since": i.since,
-            "control": i.control, "guests": i.guests, "people": people, "by": by, "filling": i.filling, "offline": i.offline, "error": i.error,
+            "control": new_guests_control(), "guests": i.guests, "people": people, "by": by, "filling": i.filling, "offline": i.offline, "error": i.error,
         }))
     }
 
@@ -290,7 +291,7 @@ impl Party {
             i.url = format!("{}{path}", server::BASE);
             i.host = info["host"].as_str().unwrap_or("").into();
             i.since = info["since"].as_u64().unwrap_or_else(now_ms);
-            i.control = info["control"] != false;
+            crate::shared::receive("party_control", &json!(info["control"] != false));
             i.guests = info["guests"].as_u64().unwrap_or(0);
             i.people = info["people"].as_array().into_iter().flatten().map(person).collect();
             i.added = added_from(info);
@@ -519,7 +520,7 @@ impl Party {
             v
         };
         json!({
-            "host": i.host, "control": true, "join_control": i.control, "playing": playing,
+            "host": i.host, "control": true, "join_control": new_guests_control(), "playing": playing,
             "track": track.as_ref().map(line),
             "queue": next.iter().take(30).map(line).collect::<Vec<_>>(),
         })

@@ -1,0 +1,43 @@
+// Réglages communs à tous les appareils, partagés par le journal (événement `setting`, le plus récent
+// gagne). Mêmes noms et mêmes règles que pc/src/shared.rs et SharedSettings.kt.
+import * as log from './log.js';
+import { settings } from './store.js';
+
+const VALID = {
+  transition: (v) => (['dj', 'fade', 'off'].includes(v) ? v : null),
+  transition_secs: (v) => (Number.isFinite(v) ? Math.round(Math.min(20, Math.max(2, v))) : null),
+  party_control: (v) => (typeof v === 'boolean' ? v : null),
+};
+export const valid = (key, value) => VALID[key]?.(value) ?? null;
+
+const listeners = new Set();
+/** `fn(key, value)` : un réglage a changé sur un autre appareil. Rend de quoi se désabonner. */
+export const onReceive = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+
+/** Réglage changé ici : gardé, puis envoyé aux autres appareils. */
+export function set(key, value) {
+  settings.set(key, value);
+  return log.add('setting', { setting: { id: key }, value });
+}
+
+function receive() {
+  for (const [key, raw] of log.sharedSettings()) {
+    const value = valid(key, raw);
+    if (value === null || settings.get(key) === value) continue;
+    settings.set(key, value);
+    listeners.forEach((fn) => fn(key, value));
+  }
+}
+
+export async function init() {
+  receive();
+  log.onChange((type) => { if (type === 'setting') receive(); });
+  if (settings.get('settings_shared')) return;
+  // Une seule fois : les réglages d'avant leur partage, sans date (`at` à 1), donc un choix daté gagne.
+  const known = new Map(log.sharedSettings());
+  for (const key of Object.keys(VALID)) {
+    const value = valid(key, settings.get(key));
+    if (value !== null && !known.has(key)) await log.add('setting', { setting: { id: key }, value, at: 1 });
+  }
+  settings.set('settings_shared', true);
+}
