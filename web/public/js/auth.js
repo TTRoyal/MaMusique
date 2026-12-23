@@ -64,7 +64,7 @@ export async function login() {
 }
 
 /**
- * Ouvre la session SB'Music avec Google ou Discord dans une autre fenêtre. SB'Music ne sait pas revenir
+ * Ouvre la session SB'Music dans une autre fenêtre, avec Google, Discord ou sans choix fait d'avance. SB'Music ne sait pas revenir
  * ensuite vers une app : l'autorisation (`login`) se demande après, la session étant ouverte.
  */
 export function openProvider(id) {
@@ -72,7 +72,7 @@ export function openProvider(id) {
   const height = 720;
   const place = matchMedia('(pointer: fine)').matches
     ? `popup,width=${width},height=${height},left=${screenX + (outerWidth - width) / 2},top=${screenY + (outerHeight - height) / 2}` : '';
-  return window.open(`${PROVIDER}?idp=${id}`, 'sb-login', place);
+  return window.open(PROVIDER + (id ? `?idp=${id}` : ''), 'sb-login', place);
 }
 
 class Rejected extends Error {}

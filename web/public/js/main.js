@@ -19,15 +19,15 @@ function login(error = '', change = false) {
     <form>${ask && html`<label>Client ID SB'Music<input name="client" value="${auth.clientId()}" required autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <small>Il est sur dev.sb-music.com, dans ton application. Ajoutes-y aussi cette adresse de retour : <code>${auth.REDIRECT_URI}</code></small>`}
     ${Object.entries(PROVIDERS).map(([id, [name, logo]]) => html`<button class="${id}" value="${id}">${logo}Continuer avec ${name}</button>`)}
-    <button class="other">E-mail ou clé d'accès</button>
+    <button class="other" value="sb">E-mail ou clé d'accès</button>
     ${!ask && !auth.hasBuiltClientId() && html`<button type="button" class="link">Changer le Client ID</button>`}</form><p class="err" role="alert">${error}</p></main>`;
   $('.link')?.addEventListener('click', () => login('', true));
   $('form').addEventListener('submit', (e) => {
     e.preventDefault();
     if (ask) settings.set('client_id', e.target.client.value.trim());
-    const provider = e.submitter?.value;
-    const win = provider && auth.openProvider(provider);
-    if (win) return waitFor(PROVIDERS[provider][0], win);
+    const id = e.submitter?.value;
+    const win = auth.openProvider(PROVIDERS[id] && id);
+    if (win) return waitFor(PROVIDERS[id]?.[0] || "SB'Music", win);
     authorize();
   });
 }
