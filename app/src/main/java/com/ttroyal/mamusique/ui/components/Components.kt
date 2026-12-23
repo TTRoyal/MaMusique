@@ -25,10 +25,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,8 @@ import com.ttroyal.mamusique.api.ImageUrl
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.runtime.mutableStateOf
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.devices.Devices
+import com.ttroyal.mamusique.devices.DevicesButton
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.player.PlayerUiState
 import com.ttroyal.mamusique.playlists.PlaylistCovers
@@ -325,8 +328,8 @@ fun EmptyText(text: String) {
 
 /** Mini-lecteur en carte arrondie bleu nuit, au-dessus de la barre d'onglets. */
 @Composable
-fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, elsewhere: Boolean, onDevices: () -> Unit, onOpen: () -> Unit) {
-    val track = state.current ?: return
+fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, devices: Devices, onOpen: () -> Unit) {
+    val track = state.current ?: return EmptyMiniPlayer(devices)
     var progress by remember { mutableFloatStateOf(0f) }
     val look = rememberPlayerLook(state.playlist)
     val tint by animateColorAsState(look.playerBar ?: AppColors.MiniPlayer, tween(450), label = "miniPlayer")
@@ -353,7 +356,7 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, elsewhere: Boolea
                 Text(track.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ArtistLinks(track.artist, track.artistId, track.id, AppColors.MiniPlayerMuted, 12.sp)
             }
-            IconButton(onClick = onDevices) { Icon(Icons.Filled.Devices, "Tes appareils", tint = if (elsewhere) (look.accent ?: AppColors.Accent) else AppColors.Text, modifier = Modifier.size(20.dp)) }
+            DevicesButton(devices, look.accent ?: AppColors.Accent, 20.dp)
             Box(
                 Modifier
                     .size(44.dp)
@@ -369,12 +372,43 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, elsewhere: Boolea
                     modifier = Modifier.size(22.dp),
                 )
             }
+            IconButton(onClick = player::next, enabled = state.hasNext) {
+                Icon(Icons.Filled.SkipNext, "Titre suivant", tint = if (state.hasNext) AppColors.Text else AppColors.MiniPlayerMuted.copy(alpha = 0.5f), modifier = Modifier.size(24.dp))
+            }
         }
         // Fine barre de progression en bas de la carte.
         Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(2.dp).background(if (look.playerBar != null) AppColors.Text.copy(alpha = 0.2f) else AppColors.ProgressTrack)) {
             Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(2.dp).background(AppColors.Text))
         }
         Spacer(Modifier.height(6.dp))
+    }
+}
+
+/** Rien ne joue sur le lecteur montré : le bouton « Appareils » reste là tant qu'il y en a d'autres. */
+@Composable
+private fun EmptyMiniPlayer(devices: Devices) {
+    val shown by devices.shown.collectAsState()
+    val list by devices.list.collectAsState()
+    if (list.none { it.online }) return
+    val name = shown?.name
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
+            .clip(RoundedCornerShape(AppShapes.Card))
+            .background(AppColors.MiniPlayer)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(AppColors.Header), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.MusicNote, null, tint = AppColors.TextMuted, modifier = Modifier.size(20.dp))
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(if (name == null) "Rien en lecture ici" else "Rien sur $name", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val hint = if (name != null) "Choisis un titre, il se lancera là-bas." else if (list.any { it.playing }) "Choisis un titre, les autres continuent." else "Choisis un titre."
+            Text(hint, fontSize = 12.sp, color = AppColors.MiniPlayerMuted, maxLines = 2)
+        }
+        DevicesButton(devices, size = 20.dp)
     }
 }
 

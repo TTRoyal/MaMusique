@@ -133,6 +133,8 @@ data class Playback(
             .putOpt("source", source)
             .putOpt("playlist", playlist)
             .put("used", used)
+            // Une app d'avant ne le dit pas : le serveur la laisse alors seule à jouer.
+            .put("multi", true)
             .put("track", track?.toJson() ?: JSONObject.NULL)
             .put("queue", JSONArray(lines))
             .put("index", index)
@@ -145,6 +147,12 @@ data class Playback(
         /** Titres publiés autour du titre en cours, et taille maximale (le serveur refuse 64 Ko). */
         private const val AROUND = 200
         private const val MAX_BYTES = 60_000
+
+        /** Un appareil où rien n'a encore joué. */
+        val EMPTY = Playback(
+            playing = false, position = 0.0, at = 0, volume = 1f, shuffle = false, repeat = Player.REPEAT_MODE_OFF,
+            track = null, queue = emptyList(), index = 0, auto = emptySet(), used = 0,
+        )
 
         fun parse(o: JSONObject?, ageMs: Long): Playback? {
             if (o == null) return null
@@ -196,19 +204,21 @@ private fun repeatName(mode: Int) = when (mode) {
 data class Device(val id: String, val name: String, val phone: Boolean, val online: Boolean, val state: Playback?, /** La soirée qui joue sur cet appareil (PartyHost.share). */ val party: JSONObject? = null) {
     val playing get() = online && state?.playing == true
 
-    /** Le son peut sortir de cet appareil tout de suite : il joue, vient de s'arrêter, ou tient la soirée. */
-    val reachable get() = online && state != null && (state.playing || party != null || System.currentTimeMillis() - state.used < RECENT_MS)
+    /** Il joue, vient de s'arrêter, ou tient la soirée. */
+    val recent get() = online && state != null && (state.playing || party != null || System.currentTimeMillis() - state.used < RECENT_MS)
 
     private companion object {
-        /** En pause depuis plus longtemps, un appareil ne reprend plus tout seul : le son sort de celui où l'on appuie. */
+        /** Tant qu'on n'a rien choisi, un appareil en pause depuis plus longtemps n'est plus contrôlé. */
         const val RECENT_MS = 10 * 60_000L
     }
 }
 
 /**
- * Lecture partagée entre tes appareils : un seul lecteur, montré et piloté partout (PlayerConnection).
- * Le son sort d'un seul appareil. Publie ce qui joue ici, suit ce qui joue ailleurs et le reprend. Routes : « Lecture partagée » dans server/README.md. Même fonctionnement
- * que pc/src/devices.rs. Sans serveur, la lecture d'ici ne change pas.
+ * Lecture partagée entre tes appareils : chacun a son lecteur, et plusieurs peuvent jouer en même
+ * temps. L'interface montre et contrôle celui qu'on a choisi ([shown], PlayerConnection). Publie ce
+ * qui joue ici, suit ce qui joue ailleurs et exécute les commandes reçues. Routes : « Lecture
+ * partagée » dans server/README.md. Même fonctionnement que pc/src/devices.rs. Sans serveur, la
+ * lecture d'ici ne change pas.
  * Tout se passe sur le thread principal, sauf le réseau.
  */
 @OptIn(UnstableApi::class)
@@ -219,7 +229,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
     private val _list = MutableStateFlow<List<Device>>(emptyList())
     val list: StateFlow<List<Device>> = _list.asStateFlow()
 
-    /** L'autre appareil que montre le lecteur : celui qui joue, sinon le dernier à avoir joué. null : celui-ci. */
+    /** L'autre appareil que montre et contrôle le lecteur. null : celui-ci. */
     private val _shown = MutableStateFlow<Device?>(null)
     val shown: StateFlow<Device?> = _shown.asStateFlow()
 
@@ -227,7 +237,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    /** La feuille « Tes appareils » est ouverte. */
+    /** La feuille « Appareils » est ouverte. */
     val sheet = MutableStateFlow(false)
 
     private var player: ExoPlayer? = null
@@ -235,6 +245,9 @@ class Devices(private val context: Context, private val server: MaServer, privat
     private val memory = PlaybackMemory(context)
     private val prefs = context.getSharedPreferences("lecteur", Context.MODE_PRIVATE)
     private var used = prefs.getLong("used", 0)
+
+    /** L'appareil choisi derrière le bouton « Appareils » : [HERE], l'id d'un autre, ou null (rien de choisi encore : celui qui joue). */
+    private var choice = prefs.getString("choice", null)
     private var wasRunning = false
 
     /** Provenance de la file reçue d'un autre appareil, à montrer dans le lecteur. */
@@ -270,6 +283,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
 
     init {
         party.send = ::sendParty
+        party.shown = { _shown.value?.party != null }
         party.othersOnline = { _list.value.any { it.online } }
         scope.launch {
             party.here.collect {
@@ -367,18 +381,34 @@ class Devices(private val context: Context, private val server: MaServer, privat
         val soiree = if (party.here.value.phase != PartyState.Phase.OFF) null
         else _list.value.filter { it.party != null }.maxWithOrNull(compareBy<Device>({ it.online }, { it.party?.optLong("hop") }))
         party.remote.value = soiree
-        val last = _list.value.filter { it.state?.track != null }.maxWithOrNull(compareBy<Device>({ it.playing }, { it.state?.used }))
+        val online = _list.value.filter { it.online }
+        val id = choice
         _shown.value = when {
-            here || party.active -> null
-            soiree?.state?.track != null -> soiree
-            last == null -> null
-            last.playing || (last.state?.used ?: 0) > used || (player?.mediaItemCount ?: 0) == 0 -> last
-            else -> null
+            // Une soirée d'ici se gère d'ici.
+            party.active || id == HERE -> null
+            // Éteint : on revient sur celui-ci, le temps qu'il réapparaisse.
+            id != null -> online.find { it.id == id }
+            here -> null
+            else -> online.filter { it.state?.track != null && it.recent }
+                .maxWithOrNull(compareBy<Device>({ it.party != null }, { it.playing }, { it.state?.used }))
+                ?.takeIf { it.party != null || it.playing || (it.state?.used ?: 0) > used }
         }
     }
 
+    private fun choose(id: String) {
+        choice = id
+        prefs.edit().putString("choice", id).apply()
+        refresh()
+    }
+
+    /** « Écouter ici, les autres continuent ». */
+    fun listenHere() = choose(HERE)
+
+    /** « Contrôler un autre appareil ». */
+    fun control(d: Device) = choose(d.id)
+
     /** Ce lecteur vient de servir. */
-    fun touch() {
+    private fun touch() {
         used = System.currentTimeMillis()
         prefs.edit().putLong("used", used).apply()
     }
@@ -387,47 +417,27 @@ class Devices(private val context: Context, private val server: MaServer, privat
 
     private fun command(action: String) = JSONObject().put("action", action)
 
-    /** Une commande pour l'appareil qui joue ; faux si c'est celui-ci. */
+    /** Une commande pour l'appareil contrôlé ; faux si c'est ici qu'il faut agir. */
     fun act(action: String, args: JSONObject.() -> Unit = {}): Boolean {
         val d = _shown.value
-        val s = d?.state
-        if (d == null || s == null) {
-            touch()
+        if (d == null) {
+            usedHere()
             return false
         }
-        val cmd = command(action).apply(args)
-        if (d.reachable) {
-            send(d, cmd)
-        } else if (action == "play" || d.party != null) {
-            take(d)
-        } else {
-            // Éteint, ou en pause depuis longtemps : la lecture continue ici.
-            val next = s.after(cmd)
-            load(if (action == "shuffle" && next.shuffle) next.copy(queue = next.queue.take(next.index + 1) + next.queue.drop(next.index + 1).shuffled()) else next)
-        }
+        send(d, command(action).apply(args))
         return true
     }
 
-    /** Volume de l'appareil d'où sort le son ; faux si c'est celui-ci. */
-    fun changeVolume(step: Float): Boolean {
-        val d = _shown.value?.takeIf { it.reachable } ?: return false
-        setVolume(d, ((d.state?.volume ?: 0f) + step).coerceIn(0f, 1f))
-        return true
-    }
-
-    fun setVolume(d: Device, v: Float) = send(d, command("volume").put("value", v.toDouble()))
-
-    /** Change la file de l'appareil qui joue ; faux si c'est celui-ci. */
-    fun edit(change: (Playback) -> Playback): Boolean {
-        val s = _shown.value?.state ?: return act("queue")
-        return act("queue") { put("state", change(s).toJson()) }
-    }
-
-    /** « Écouter ici » : reprend la lecture de l'autre appareil, que le serveur met alors en pause, et la soirée avec. */
-    fun take(d: Device) {
-        val s = d.state ?: return
+    /** On se sert du lecteur d'ici. Si l'appareil choisi est éteint, on y reste quand il revient. */
+    fun usedHere() {
         touch()
-        if (d.party != null) party.adopt(d.party, s) else load(s.movedTo(s.position()).copy(playing = true))
+        if (choice != null && choice != HERE && !party.active) listenHere()
+    }
+
+    /** Change la file de l'appareil contrôlé ; faux si c'est ici qu'il faut le faire. */
+    fun edit(change: (Playback) -> Playback): Boolean {
+        val s = _shown.value?.let { it.state ?: Playback.EMPTY } ?: return act("queue")
+        return act("queue") { put("state", change(s).toJson()) }
     }
 
     /** Commande de la soirée, avec son effet attendu. */
@@ -444,22 +454,15 @@ class Devices(private val context: Context, private val server: MaServer, privat
         send(d, cmd)
     }
 
-    /** « Envoyer » : l'autre appareil reprend la lecture d'ici. */
-    fun give(d: Device) {
-        if (party.active) return send(d, command("party_take"))
-        val s = _shown.value?.state ?: here(player ?: return)
-        send(d, command("take").put("state", s.movedTo(s.position()).copy(playing = true).toJson()))
-    }
-
     /** Envoie une commande et montre tout de suite son effet attendu. */
     private fun send(d: Device, cmd: JSONObject) {
         hold[d.id] = SystemClock.elapsedRealtime()
-        _list.value = _list.value.map { if (it.id == d.id) it.copy(state = it.state?.after(cmd)) else it }
+        _list.value = _list.value.map { if (it.id == d.id) it.copy(state = (it.state ?: Playback.EMPTY).after(cmd)) else it }
         refresh()
         outbox.trySend(JSONObject().put("to", d.id).put("cmd", cmd))
     }
 
-    /** Amène ici la lecture d'un autre appareil. */
+    /** Joue ici ce qu'un autre appareil a lancé. */
     private fun load(s: Playback) {
         val p = player ?: return
         if (s.queue.isEmpty()) return
@@ -607,7 +610,9 @@ class Devices(private val context: Context, private val server: MaServer, privat
         val p = player ?: return
         val action = c.optString("action")
         if (action == "party_take") {
-            _list.value.find { it.id == c.optString("from") && it.party != null }?.let(::take)
+            _list.value.find { it.id == c.optString("from") }?.let { d ->
+                if (d.party != null && d.state != null) party.adopt(d.party, d.state)
+            }
         } else if (action.startsWith("party_")) {
             party.run(action, c)
         }
@@ -636,6 +641,9 @@ class Devices(private val context: Context, private val server: MaServer, privat
     }
 
     private companion object {
+        /** Valeur de [choice] : cet appareil. */
+        const val HERE = "here"
+
         /** Une commande met un moment à se voir : d'ici là, l'effet attendu reste affiché. */
         const val HOLD_MS = 4_000L
 

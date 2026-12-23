@@ -96,7 +96,15 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
     val bg = if (look.header != null) lookBg else artworkBg
     val accent = look.accent ?: AppColors.Accent
 
+    val devices = com.ttroyal.mamusique.MaMusiqueApp.instance.devices
+    val away by devices.shown.collectAsState()
+
     if (track == null) {
+        // Appareil où rien ne joue : retour à la page, où l'on choisit un titre. Le délai laisse le lecteur se charger.
+        LaunchedEffect(Unit) {
+            delay(800)
+            onClose()
+        }
         Box(Modifier.fillMaxSize().background(AppColors.Header), contentAlignment = Alignment.Center) {
             Text("Rien en lecture.", color = AppColors.OnHeaderMuted)
         }
@@ -193,15 +201,18 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 Icon(Icons.Filled.KeyboardArrowDown, "Réduire", tint = AppColors.Text, modifier = Modifier.size(30.dp))
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
+                val place = away?.name
+                if (place != null) {
+                    Text("Sur $place", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = AppColors.OnHeaderMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else Text(
                     if (state.source != null) "LECTURE DEPUIS" else "EN LECTURE",
                     fontSize = 11.sp, letterSpacing = 0.8.sp, color = AppColors.OnHeaderMuted,
                 )
-                state.source?.let {
+                state.source?.takeIf { place == null }?.let {
                     Text(it.replaceFirstChar { c -> c.uppercase() }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
             }
-            com.ttroyal.mamusique.devices.DevicesButton(com.ttroyal.mamusique.MaMusiqueApp.instance.devices)
+            com.ttroyal.mamusique.devices.DevicesButton(devices, accent)
             IconButton(onClick = { showQueue = true }) {
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, "File d’attente", tint = AppColors.Text)
             }
