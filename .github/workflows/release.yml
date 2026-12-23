@@ -10,6 +10,7 @@ on:
     paths-ignore:
       - "desktop/**"
       - "server/**"
+      - "web/**"
       - ".github/workflows/desktop.yml"
       - "**.md"
   workflow_dispatch:
