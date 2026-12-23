@@ -98,6 +98,24 @@ object SearchExtras {
         return list.distinctBy { it.id }.take(MAX_ALBUMS)
     }
 
+    private val GUESTS = Regex("\\((feat|ft|avec |with )[^)]*\\)?|\\[(feat|ft)[^\\]]*\\]?|\\s(feat|ft)\\.?\\s.*")
+
+    /** Titre sans la mention des invités, écrite différemment selon les catalogues. */
+    private fun songKey(title: String) = fold(title.lowercase().replace(GUESTS, " "))
+
+    /** Les titres classés d'abord, du plus au moins populaire ; les autres gardent leur ordre à la suite. */
+    fun byPopularity(tracks: List<Track>, popular: List<String>): List<Track> {
+        val place = HashMap<String, Int>()
+        popular.forEachIndexed { i, t -> place.putIfAbsent(songKey(t), i) }
+        return tracks.sortedBy { place[songKey(it.title)] ?: Int.MAX_VALUE }
+    }
+
+    /** Les titres où joue l'artiste [name] (seul ou avec d'autres). */
+    fun songsOf(name: String, tracks: List<Track>): List<Track> {
+        val me = fold(name)
+        return tracks.filter { t -> t.id.isNotBlank() && (fold(t.artist) == me || ArtistNames.split(t.artist).any { fold(it) == me }) }
+    }
+
     /**
      * Artiste à mettre en « Meilleur résultat » : nom exact, ou début du nom de l'artiste du
      * premier titre. Il doit avoir un titre dans les résultats, sinon un homonyme obscur

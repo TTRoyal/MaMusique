@@ -89,6 +89,8 @@ pub struct App {
     pub home: Option<Load<HomeData>>,
     pub albums: HashMap<String, Load<AlbumPage>>,
     pub artists: HashMap<String, Load<ArtistPage>>,
+    /// Toutes les chansons d\'un artiste, chargées à la demande.
+    pub artist_all: HashMap<String, Load<Vec<Track>>>,
     pub playlist_pages: HashMap<String, Load<PlaylistPage>>,
     pub recent: Option<Load<Vec<Track>>>,
     pub mix: Option<Load<Vec<Track>>>,
@@ -174,6 +176,7 @@ impl App {
             home: None,
             albums: HashMap::new(),
             artists: HashMap::new(),
+            artist_all: HashMap::new(),
             playlist_pages: HashMap::new(),
             recent: None,
             mix: None,

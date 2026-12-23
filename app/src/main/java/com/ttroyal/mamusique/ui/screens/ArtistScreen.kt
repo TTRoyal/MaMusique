@@ -138,6 +138,12 @@ fun ArtistScreen(
     val listState = rememberLazyListState()
     val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     var showAll by remember(id) { mutableStateOf(false) }
+    // Toutes les chansons, chargées quand on déplie la liste.
+    var allTracks by remember(id) { mutableStateOf<List<Track>?>(PageCache.get("artistAll:$id")) }
+    LaunchedEffect(id, showAll, page != null) {
+        if (!showAll || page == null || allTracks != null) return@LaunchedEffect
+        allTracks = api.allArtistTracks(page).also { PageCache.put("artistAll:$id", it) }
+    }
     val state by player.state.collectAsState()
     val playingHere = state.source == source && state.queue.isNotEmpty() && state.isPlaying
 
@@ -157,17 +163,21 @@ fun ArtistScreen(
             if (page == null) {
                 items(6) { TrackRowSkeleton() }
             } else {
-                item { SectionTitle("Titres phares") }
+                val full = if (showAll) allTracks else null
+                val shown = full ?: if (showAll) tracks else tracks.take(5)
+                val queue = full ?: tracks
+                item { SectionTitle(if (full != null) "Toutes les chansons (${full.size})" else "Titres phares") }
                 if (tracks.isEmpty()) item { EmptyText("Aucun titre phare.") }
-                val shown = if (showAll) tracks.take(10) else tracks.take(5)
                 itemsIndexed(shown, key = { i, t -> "t$i-${t.id}" }) { i, t ->
-                    TopTrackRow(i + 1, t, active = state.current?.id == t.id) { player.playQueue(tracks, i, source = source) }
+                    TopTrackRow(i + 1, t, active = state.current?.id == t.id) { player.playQueue(queue, i, source = source) }
                 }
-                if (tracks.size > 5) {
+                if (showAll && full == null) {
+                    items(3) { TrackRowSkeleton() }
+                } else if (tracks.isNotEmpty()) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
                             Text(
-                                if (showAll) "Voir moins" else "Voir les ${minOf(tracks.size, 10)} titres",
+                                if (showAll) "Voir moins" else "Voir toutes les chansons",
                                 fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppColors.Text,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(14.dp))

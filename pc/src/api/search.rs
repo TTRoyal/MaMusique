@@ -12,6 +12,9 @@ use std::time::Duration;
 
 const MAX_ARTISTS: usize = 10;
 const MAX_ALBUMS: usize = 20;
+/// Limites de « Voir toutes les chansons ».
+const SEARCH_PAGES: usize = 4;
+const ALBUMS_READ: usize = 15;
 /// En dessous, un artiste Deezer absent des titres trouvés est ignoré (homonymes, reprises).
 const MIN_FANS: u64 = 1000;
 
@@ -132,6 +135,13 @@ pub fn albums_for(q: &str, api: &[Album], tracks: &[Track]) -> Vec<Album> {
     out
 }
 
+/// Les titres où joue l'artiste `name` (seul ou avec d'autres).
+fn songs_of(name: &str, tracks: &[Track]) -> Vec<Track> {
+    let me = fold(name);
+    let mine = |t: &&Track| fold(&t.artist) == me || split_artists(&t.artist).iter().any(|a| fold(a) == me);
+    tracks.iter().filter(|t| !t.id.is_empty()).filter(mine).cloned().collect()
+}
+
 /// Artiste à mettre en « Meilleur résultat » : nom exact, ou début du nom de l'artiste du
 /// premier titre. Il doit avoir un titre dans les résultats, sinon un homonyme obscur
 /// passerait devant le morceau cherché.
@@ -175,6 +185,66 @@ impl Api {
         get().map(|v| parse_public(&v)).unwrap_or_default()
     }
 
+    /// Toutes les chansons d'un artiste : celles de sa page d'abord (même ordre), puis la suite de
+    /// la recherche sur son nom, puis les titres de ses albums. Appelé seulement quand on déplie
+    /// la liste : jusqu'à une vingtaine de requêtes (l'API en accepte 40 par 30 s).
+    pub fn all_artist_tracks(&self, page: &ArtistPage) -> Vec<Track> {
+        let name = &page.artist.name;
+        let mut found = page.top_tracks.clone();
+        let mut seen = std::collections::HashSet::new();
+        for i in 0..SEARCH_PAGES {
+            let path = format!("/search?q={}&type=track&limit=50&offset={}", enc(name), i * 50);
+            let Ok(v) = self.get(&path) else { break };
+            let tracks = n::search_results(&v).tracks;
+            // `offset` n'est pas documenté : s'il est ignoré, la même page revient et on s'arrête.
+            let fresh = tracks.iter().filter(|t| seen.insert(t.id.clone())).count();
+            found.extend(tracks);
+            if fresh == 0 {
+                break;
+            }
+        }
+        let mut albums = page.albums.clone();
+        if !page.artist.id.starts_with("name:") {
+            if let Ok(all) = self.all_pages(&format!("/artists/{}/albums", enc(&page.artist.id)), &["albums"], None) {
+                albums.extend(all.iter().map(n::album));
+            }
+        }
+        albums.extend(albums_for("", &[], &songs_of(name, &found)));
+        albums.retain(|a| !a.id.is_empty());
+        dedup_by(&mut albums, |a| a.id.clone());
+        dedup_by(&mut albums, |a| fold(&a.title));
+        albums.truncate(ALBUMS_READ);
+        for group in albums.chunks(4) {
+            let pages: Vec<_> = std::thread::scope(|s| {
+                let jobs: Vec<_> = group.iter().map(|a| s.spawn(|| self.album(&a.id))).collect();
+                jobs.into_iter().filter_map(|j| j.join().ok()?.ok()).collect()
+            });
+            for p in pages {
+                found.extend(p.tracks.into_iter().map(|mut t| {
+                    // Titres d'album livrés sans artiste : ce sont ceux de l'artiste de la page.
+                    if t.artist.trim().is_empty() {
+                        t.artist = name.clone();
+                    }
+                    t
+                }));
+            }
+        }
+        let mut out = page.top_tracks.clone();
+        out.extend(songs_of(name, &self.hydrate(found)));
+        dedup_by(&mut out, |t| t.id.clone());
+        dedup_by(&mut out, |t| fold(&t.title));
+        by_popularity(out, &self.popular_titles(name))
+    }
+
+    /// Titres d'un artiste du plus au moins écouté, d'après le classement public Deezer
+    /// (SB'Music ne donne pas de popularité). Vide si l'artiste n'y est pas.
+    pub(super) fn popular_titles(&self, name: &str) -> Vec<String> {
+        let get = |url: String| -> Option<Value> { self.http.get(url).timeout(Duration::from_secs(3)).send().ok()?.json().ok() };
+        let id = get(format!("https://api.deezer.com/search/artist?q={}&limit=10", enc(name))).and_then(|v| public_id(&v, name));
+        let top = id.and_then(|id| get(format!("https://api.deezer.com/artist/{id}/top?limit=100")));
+        top.map(|v| ranked_titles(&v)).unwrap_or_default()
+    }
+
     /// Titres du même album que `t`, trouvés par la recherche (au moins `t`).
     pub(super) fn album_tracks_by_name(&self, t: &Track) -> Vec<Track> {
         let Some(album) = t.album.as_deref().filter(|s| !s.trim().is_empty()) else { return vec![t.clone()] };
@@ -190,6 +260,47 @@ impl Api {
         dedup_by(&mut out, |x| x.id.clone());
         out
     }
+}
+
+/// Id Deezer de l'artiste qui porte exactement ce nom (le plus suivi s'il y a des homonymes).
+fn public_id(v: &Value, name: &str) -> Option<u64> {
+    n::items(v, &["data"])
+        .iter()
+        .filter(|a| a.get("name").and_then(|x| x.as_str()).is_some_and(|x| fold(x) == fold(name)))
+        .max_by_key(|a| a.get("nb_fan").and_then(|x| x.as_u64()).unwrap_or(0))?
+        .get("id")?
+        .as_u64()
+}
+
+/// Titres du classement, triés par `rank` (score de popularité de Deezer).
+fn ranked_titles(v: &Value) -> Vec<String> {
+    let mut l: Vec<(u64, String)> = n::items(v, &["data"])
+        .iter()
+        .filter_map(|t| Some((t.get("rank").and_then(|x| x.as_u64()).unwrap_or(0), t.get("title")?.as_str()?.to_string())))
+        .collect();
+    l.sort_by_key(|x| std::cmp::Reverse(x.0));
+    l.into_iter().map(|x| x.1).collect()
+}
+
+/// Titre sans la mention des invités, écrite différemment selon les catalogues.
+fn song_key(title: &str) -> String {
+    let lower = title.to_lowercase();
+    let cut = ["(feat", "[feat", "(ft", "[ft", "(avec ", "(with ", " feat. ", " feat ", " ft. ", " ft "].iter().filter_map(|m| lower.find(m).map(|i| (i, *m))).min_by_key(|x| x.0);
+    let Some((start, mark)) = cut else { return fold(title) };
+    // Ce qui suit la parenthèse compte (« Titre (feat. X) [Remix] »).
+    let close = if mark.starts_with('(') { Some(')') } else if mark.starts_with('[') { Some(']') } else { None };
+    let rest = close.and_then(|c| lower[start..].find(c).map(|i| &lower[start + i + 1..])).unwrap_or("");
+    fold(&format!("{} {rest}", &lower[..start]))
+}
+
+/// Les titres classés d'abord, du plus au moins populaire ; les autres gardent leur ordre à la suite.
+pub fn by_popularity(mut tracks: Vec<Track>, popular: &[String]) -> Vec<Track> {
+    let keys: Vec<String> = popular.iter().map(|t| song_key(t)).collect();
+    tracks.sort_by_cached_key(|t| {
+        let k = song_key(&t.title);
+        keys.iter().position(|x| *x == k).unwrap_or(usize::MAX)
+    });
+    tracks
 }
 
 fn parse_public(v: &Value) -> Vec<PublicArtist> {
@@ -264,6 +375,25 @@ mod tests {
         assert_eq!(with("hello", "Adele"), None);
         assert_eq!(with("adele", "Adele").as_deref(), Some("Adele"));
         assert_eq!(with("ade", "Adele").as_deref(), Some("Adele"));
+    }
+
+    #[test]
+    fn songs_of_an_artist() {
+        let t = [track("1", "A", "Vald & Vladimir Cauchemar", ""), track("2", "B", "Vald", ""), track("3", "C", "VLADIMIR CAUCHEMAR", "")];
+        assert_eq!(songs_of("Vladimir Cauchemar", &t).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["1", "3"]);
+    }
+
+    #[test]
+    fn popularity_order() {
+        let v = serde_json::json!({ "data": [
+            { "title": "Aulos", "rank": 500 }, { "title": "Élévation (feat. 6ix9ine)", "rank": 900 }, { "title": "Blah [Remix]", "rank": 100 }
+        ] });
+        let l = ["Inconnu", "Blah (feat. X) [Remix]", "Aulos", "Elevation", "Autre"];
+        let tracks = l.iter().enumerate().map(|(i, t)| track(&i.to_string(), t, "V", "")).collect();
+        let out = by_popularity(tracks, &ranked_titles(&v));
+        assert_eq!(out.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Elevation", "Aulos", "Blah (feat. X) [Remix]", "Inconnu", "Autre"]);
+        let a = serde_json::json!({ "data": [{ "id": 1, "name": "Vald", "nb_fan": 3 }, { "id": 2, "name": "VALD", "nb_fan": 9 }, { "id": 3, "name": "Valdo", "nb_fan": 99 }] });
+        assert_eq!((public_id(&a, "vald"), public_id(&a, "x")), (Some(2), None));
     }
 
     #[test]

@@ -180,7 +180,14 @@ impl Api {
         }
     }
 
+    /// Page d'un artiste, titres du plus au moins populaire.
     pub fn artist(&self, id: &str) -> R<ArtistPage> {
+        let mut page = self.artist_unsorted(id)?;
+        page.top_tracks = search::by_popularity(page.top_tracks, &self.popular_titles(&page.artist.name));
+        Ok(page)
+    }
+
+    fn artist_unsorted(&self, id: &str) -> R<ArtistPage> {
         if let Some(name) = id.strip_prefix("name:") {
             return self.artist_by_name(&clean_artist_name(name));
         }
@@ -217,7 +224,7 @@ impl Api {
     /// Suit `next` quand il est donné, sinon avance l'offset du nombre reçu (l'API peut plafonner
     /// `limit`) ; s'arrête sur `total`, une page vide ou une page sans rien de nouveau.
     /// `first` : première page déjà reçue (ex. titres inclus dans /playlists/:id).
-    fn all_pages(&self, path: &str, keys: &[&str], first: Option<Value>) -> R<Vec<Value>> {
+    pub(super) fn all_pages(&self, path: &str, keys: &[&str], first: Option<Value>) -> R<Vec<Value>> {
         let sep = if path.contains('?') { '&' } else { '?' };
         let mut with_limit = true;
         let first = match first {
@@ -454,7 +461,7 @@ impl Api {
         let r = self.search(name, 50)?;
         // Un vrai artiste du même nom : on prend sa page.
         if let Some(a) = r.artists.iter().find(|a| norm(&a.name) == me && !a.id.is_empty()) {
-            if let Ok(p) = self.artist(&a.id) {
+            if let Ok(p) = self.artist_unsorted(&a.id) {
                 return Ok(p);
             }
         }

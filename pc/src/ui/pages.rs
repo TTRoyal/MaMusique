@@ -712,16 +712,32 @@ impl App {
                     center_message(ui, "Rien à afficher pour cet artiste pour l'instant.", None);
                 }
                 if !p.top_tracks.is_empty() {
-                    section_title(ui, "Titres phares", None);
                     let expanded = self.artist_expanded.contains(id);
-                    let n = if expanded { 10 } else { 5 };
-                    let shown: Vec<Track> = p.top_tracks.iter().take(n).cloned().collect();
+                    // Dépliée, la liste montre d'abord les titres déjà là, puis tous dès qu'ils arrivent.
+                    let all = if expanded {
+                        if !self.artist_all.contains_key(id) {
+                            let (api, page) = (self.api.clone(), p.clone());
+                            self.artist_all.insert(id.to_string(), Load::spawn(&self.ctx, move || Ok(api.all_artist_tracks(&page))));
+                        }
+                        self.artist_all.get(id).map(|l| l.get().and_then(|r| r.as_ref().as_ref().ok().cloned()))
+                    } else {
+                        None
+                    };
+                    let loading = matches!(all, Some(None));
+                    let shown: Vec<Track> = match all {
+                        Some(Some(list)) => list,
+                        Some(None) => p.top_tracks.clone(),
+                        None => p.top_tracks.iter().take(5).cloned().collect(),
+                    };
+                    let title = if expanded && !loading { format!("Toutes les chansons ({})", shown.len()) } else { "Titres phares".into() };
+                    section_title(ui, &title, None);
                     self.track_list(ui, &shown, &artist.name, true, None, true);
-                    if p.top_tracks.len() > 5 {
+                    if loading {
+                        spinner(ui);
+                    } else {
                         ui.add_space(6.0);
-                        let more = p.top_tracks.len().min(10);
-                        let txt = if expanded { "Afficher moins".to_string() } else { format!("Voir les {more} titres") };
-                        let g = galley(ui, &txt, bold(13.0), TEXT, 300.0);
+                        let txt = if expanded { "Afficher moins" } else { "Voir toutes les chansons" };
+                        let g = galley(ui, txt, bold(13.0), TEXT, 300.0);
                         let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 32.0, 40.0), Sense::click());
                         ui.painter().rect_filled(rect, CornerRadius::same(14), if resp.hovered() { SURFACE2 } else { SURFACE });
                         ui.painter().galley(rect.center() - g.size() / 2.0, g, TEXT);
