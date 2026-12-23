@@ -78,23 +78,37 @@ export class ServerError extends Error {
 }
 
 async function request(path, token, options = {}) {
-  const res = await fetch(path, { ...options, headers: { ...options.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, signal: AbortSignal.timeout(20_000) });
+  const res = await fetch(path, { ...options, headers: { ...options.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, signal: options.signal || AbortSignal.timeout(20_000) });
   if (!res.ok) throw new ServerError(res.status);
   return res;
 }
 const post = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+/** Nom montré dans la liste « Appareils » des autres apps. */
+function deviceName() {
+  const ua = navigator.userAgent;
+  const os = [['Android', /Android/], ['iPhone', /iPhone/], ['iPad', /iPad/], ['Windows', /Windows/], ['Mac', /Mac/], ['Linux', /Linux/]].find(([, re]) => re.test(ua));
+  return `Site web${os ? ` (${os[0]})` : ''}`;
+}
+
 let session = null;
+/** Jeton en mémoire : à la fermeture de la page, il est trop tard pour le lire. */
+let known = null;
 function renew() {
   return session ??= (async () => {
     const sb = await auth.token();
     if (!sb) throw new ServerError(401);
-    const device = { id: deviceId(), name: /Android|iPhone|iPad/.test(navigator.userAgent) ? 'Web (téléphone)' : 'Web (ordinateur)' };
-    const open = (kind) => request('/v1/session', null, post({ sb_access_token: sb, device: { ...device, kind } }));
+    const device = { id: deviceId(), name: deviceName() };
+    const open = async (kind) => {
+      const res = await request('/v1/session', null, post({ sb_access_token: sb, device: { ...device, kind } }));
+      settings.set('introduced', `${kind}:${device.name}`);
+      return res;
+    };
     // Un serveur pas encore à jour ne connaît que « pc » et « android ».
     const res = await open('web').catch((e) => { if (e.status !== 400) throw e; return open('pc'); });
     const { token } = await res.json();
     await kv.set('server', token);
+    known = token;
     return token;
   })().finally(() => { session = null; });
 }
@@ -103,10 +117,21 @@ function renew() {
 export async function server(path, options) {
   if (!auth.loggedIn()) throw new ServerError(401);
   const token = (await kv.get('server')) || (await renew());
+  known = token;
   try { return await request(path, token, options); } catch (e) {
     if (e.status !== 401) throw e;
     return request(path, await renew(), options);
   }
+}
+
+/** Le serveur garde le type et le nom donnés à la connexion : on se reconnecte s'ils ont changé. */
+export async function introduce() {
+  if (auth.loggedIn() && settings.get('introduced') !== `web:${deviceName()}`) await renew();
+}
+
+/** Dernier envoi, pendant que la page se ferme. */
+export function farewell(path, body) {
+  if (known) fetch(path, { ...post(body), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${known}` }, keepalive: true }).catch(() => {});
 }
 
 async function exchange() {
@@ -115,8 +140,8 @@ async function exchange() {
     const events = await tx('outbox', 'readonly', (s) => s.getAll(null, BATCH));
     const cursor = settings.get('sync_cursor', 0);
     const v = await (await server('/v1/sync', post({ cursor, events }))).json();
-    const known = new Set(await tx('events', 'readonly', (s) => s.getAllKeys()));
-    const fresh = (v.events || []).filter((e) => e?.uid && !known.has(e.uid));
+    const stored = new Set(await tx('events', 'readonly', (s) => s.getAllKeys()));
+    const fresh = (v.events || []).filter((e) => e?.uid && !stored.has(e.uid));
     await tx(['events', 'outbox'], 'readwrite', (s, out) => {
       fresh.forEach((e) => s.put(e));
       keys.forEach((k) => out.delete(k));
@@ -151,6 +176,8 @@ export async function forget() {
   await tx(['events', 'outbox', 'kv'], 'readwrite', (a, b, c) => { a.clear(); b.clear(); c.clear(); });
   settings.set('sync_cursor', null);
   settings.set('device_id', null);
+  settings.set('introduced', null);
+  known = null;
   listens = [];
   choices.clear();
   refused = false;

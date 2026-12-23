@@ -18,6 +18,7 @@ const ICONS = {
   star: 'round/auto_awesome', edit: 'round/edit', trash: 'round/delete_outline', up: 'round/keyboard_arrow_up',
   route: 'round/directions_car', eclair: 'round/bolt', lune: 'round/nightlight_round', soleil: 'round/wb_sunny',
   sport: 'round/fitness_center', casque: 'round/headphones',
+  devices: 'round/devices', phone: 'round/smartphone', computer: 'round/computer', web: 'round/public',
 };
 
 const svg = (name) => fs.readFileSync(new URL(`@material-design-icons/svg/${name}.svg`, mod), 'utf8')

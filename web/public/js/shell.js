@@ -1,10 +1,12 @@
 // Cadre de l'app : navigation, page affichée, mini-lecteur, panneau « En cours », lecteur plein écran.
 import * as api from './api.js';
 import * as auth from './auth.js';
+import * as devices from './devices.js';
+import { devicesButton, devicesSheet, markDevices, nothing } from './devices-ui.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
 import * as pages from './pages.js';
-import * as player from './player.js';
+import * as player from './deck.js';
 import { settings } from './store.js';
 import { $, HEADER, art, artColor, artistLinks, empty, fail, headerColor, html, icon, onPhoto, sheet, sheetItem, skeleton, time, titles, toast } from './ui.js';
 import { waveBar } from './wave.js';
@@ -36,16 +38,17 @@ export function mount(root) {
       <aside class="now panel" id="now" aria-label="En cours"></aside>
       <footer class="bar" id="bar" hidden>
         <div class="cur"><button class="hit" data-p="open" aria-label="Ouvrir le lecteur"></button><span data-f="art"></span><span class="txt"><b data-f="title"></b><small data-f="artist"></small></span></div>
+        ${devicesButton}
         <button class="go mini" data-p="toggle" aria-label="Lecture">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>
         <div class="mid"><div class="ctl">${controls}</div><div class="line"><span data-f="pos"></span><input type="range" min="0" max="1000" value="0" data-f="range" aria-label="Position dans le titre"><span data-f="dur"></span></div></div>
-        <div class="end">${thumbs}<button class="ib" data-p="mute" aria-label="Couper le son">${icon('volume', 'off')}${icon('mute', 'onn')}</button><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"></div>
+        <div class="end">${thumbs}${devicesButton}<button class="ib" data-p="mute" aria-label="Couper le son">${icon('volume', 'off')}${icon('mute', 'onn')}</button><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"></div>
         <i class="thin" data-f="thin"></i>
       </footer>
       ${nav('tabs')}
     </div>
     <div class="full" id="full" role="dialog" aria-modal="true" aria-label="Lecteur" hidden></div>`;
   $('#full').innerHTML = html`
-    <header><button class="ib" data-p="close" aria-label="Réduire">${icon('collapse')}</button><p><small data-f="from"></small><b data-f="source"></b></p><button class="ib" data-p="queue" aria-label="File d’attente">${icon('queue')}</button></header>
+    <header><button class="ib" data-p="close" aria-label="Réduire">${icon('collapse')}</button><p><small data-f="from"></small><b data-f="source"></b></p>${devicesButton}<button class="ib" data-p="queue" aria-label="File d’attente">${icon('queue')}</button></header>
     <div class="cover" data-f="cover"></div>
     <div class="side2">
       <div class="name"><span class="txt"><b data-f="title"></b><small data-f="artist"></small></span>${thumbs}</div>
@@ -233,6 +236,7 @@ function playerAction(name, el) {
     case 'open': if (!t || !$('#full').hidden) return; history.pushState({ full: true }, ''); return fullscreen(true);
     case 'close': return history.state?.full ? history.back() : fullscreen(false);
     case 'queue': return queueSheet();
+    case 'devices': return devicesSheet();
     case 'add': return pages.pickPlaylist(t, ctx).catch((e) => fail(e, 'Impossible de charger tes playlists'));
     case 'like': return like(t, !liked.on);
     case 'dislike': {
@@ -272,14 +276,21 @@ const fields = (name) => document.querySelectorAll(`[data-f="${name}"]`);
 const fill = (name, value) => fields(name).forEach((el) => { el.innerHTML = value === '' ? '' : html`${value}`; });
 
 function render() {
-  const s = player.state, t = player.current();
-  $('#bar').hidden = !t;
-  document.body.classList.toggle('has-track', !!t);
-  if (t?.key !== drawnTrack) {
-    drawnTrack = t?.key;
-    fill('title', t?.title || '');
-    fill('artist', t ? html`${artistLinks(t)}` : '');
-    fill('art', t ? art(t.thumbnail, t.id, { cls: 's56' }) : '');
+  const s = player.state, t = player.current(), away = devices.shown()?.name;
+  // Rien ne joue sur le lecteur montré : le bouton « Appareils » reste là tant qu'il y en a d'autres.
+  const bar = !!t || devices.others().length > 0;
+  const [none, hint] = t ? [] : nothing();
+  $('#bar').hidden = !bar;
+  $('#bar').classList.toggle('none', !t);
+  document.body.classList.toggle('has-track', bar);
+  markDevices();
+  if (!t && !$('#full').hidden) playerAction('close');
+  const what = t ? t.key : none + hint;
+  if (what !== drawnTrack) {
+    drawnTrack = what;
+    fill('title', t?.title || none);
+    fill('artist', t ? html`${artistLinks(t)}` : hint);
+    fill('art', art(t?.thumbnail, t?.id || '', { cls: 's56' }));
     fill('cover', t ? art(t.thumbnail, t.id, { big: true }) : '');
     document.title = t ? `${t.title} · ${t.artist}` : 'MaMusique';
     tint(t);
@@ -288,18 +299,18 @@ function render() {
       api.areLiked([t.id]).then(([on]) => { if (liked.id === t.id) { liked.on = on; render(); } }).catch(() => {});
     }
   }
-  fill('from', s.source ? 'LECTURE DEPUIS' : 'EN LECTURE');
+  fill('from', away ? `Sur ${away}` : s.source ? 'LECTURE DEPUIS' : 'EN LECTURE');
   fill('source', s.source || '');
   fill('error', s.error || '');
   const next = player.upNext()[0];
   fill('nextup', next ? `À suivre : ${next.title}` : 'Fin de la file');
-  const sig = `${t?.key}|${player.upNext().map((x) => x.key).join()}`;
+  const sig = `${what}|${away}|${player.upNext().map((x) => x.key).join()}`;
   if (sig !== drawnQueue) {
     drawnQueue = sig;
     fill('queue', html`<h2>À suivre</h2>${queueList(50)}`);
     $('#now').innerHTML = t
-      ? html`<h2>En cours</h2>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}<div class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></div><h3>À suivre</h3>${queueList(30)}`
-      : html`<h2>En cours</h2>${empty('Lance un titre, il s’affichera ici.')}`;
+      ? html`<h2>En cours${away && ` sur ${away}`}</h2>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}<div class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></div><h3>À suivre</h3>${queueList(30)}`
+      : html`<h2>En cours</h2>${empty(away ? `${none}. ${hint}` : 'Lance un titre, il s’affichera ici.')}`;
   }
   const flag = (name, on, pressed = true) => document.querySelectorAll(`[data-p="${name}"]`).forEach((b) => { b.classList.toggle('on', on); if (pressed) b.setAttribute('aria-pressed', String(on)); });
   flag('shuffle', s.shuffle);
@@ -423,6 +434,7 @@ function account() {
 }
 
 export async function leave() {
+  devices.stop();
   player.clear();
   await log.forget().catch(() => {});
   mix.forget();
