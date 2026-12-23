@@ -3,6 +3,7 @@ import * as auth from './auth.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
 import { hiRes, mainArtist } from './normalize.js';
+import * as onair from './onair.js';
 import { earlySkip, weight } from './reco.js';
 import { settings } from './store.js';
 import { shift } from './party-queue.js';
@@ -38,8 +39,9 @@ let deck = decks[0];
 let fading = null;
 
 const setVolume = (d) => { d.audio.volume = Math.min(1, Math.max(0, d.gain * state.volume)); };
-export const position = () => (deck.track ? deck.audio.currentTime || pendingSeek || 0 : pendingSeek || 0);
+export const position = () => (onair.isRadio(current()) ? 0 : deck.track ? deck.audio.currentTime || pendingSeek || 0 : pendingSeek || 0);
 export function duration() {
+  if (onair.isRadio(current())) return 0;
   const d = deck.track?.key === current()?.key ? deck.audio.duration : NaN;
   return Number.isFinite(d) && d > 0 ? d : current()?.duration || 0;
 }
@@ -66,6 +68,12 @@ async function load(d, track) {
   release(d);
   d.track = track;
   d.retried = false;
+  if (onair.isOnAir(track)) {
+    if (onair.isRadio(track) || !track.url.startsWith('https:')) await auth.token(); // passe par notre serveur
+    if (d.track !== track) return false;
+    d.audio.src = onair.source(track);
+    return true;
+  }
   const blob = await cached(track.id);
   if (d.track !== track) return false;
   if (blob) d.url = URL.createObjectURL(blob);
@@ -77,6 +85,8 @@ async function load(d, track) {
 
 async function start(track, at = 0) {
   stopFade();
+  leaveRadio();
+  if (!at && onair.isPodcast(track)) at = onair.resumeAt(track.id);
   state.error = null;
   state.loading = true;
   state.playing = true;
@@ -98,23 +108,37 @@ function play(d) {
 
 for (const d of decks) {
   const on = (name, fn) => d.audio.addEventListener(name, () => { if (d === deck && d.track) fn(); });
-  on('playing', () => { state.loading = false; state.playing = true; pendingSeek = 0; emit(); prefetch(); });
+  on('playing', () => { state.loading = false; state.playing = true; pendingSeek = 0; Object.assign(radio, { since: performance.now(), pausedAt: 0 }); emit(); prefetch(); });
   on('waiting', () => { state.loading = true; emit(); });
   on('canplay', () => { if (state.loading && !d.audio.paused) { state.loading = false; emit(); } });
   on('loadedmetadata', () => { if (pendingSeek && Math.abs(d.audio.currentTime - pendingSeek) > 1) d.audio.currentTime = pendingSeek; emit(); });
   // Coupé par le téléphone (appel, casque débranché) : l'affichage doit suivre.
-  on('pause', () => { if (!d.audio.ended && state.playing && !state.loading) { state.playing = false; emit(); } });
+  on('pause', () => {
+    noteEpisode();
+    if (onair.isRadio(d.track) && !d.audio.ended) radio.pausedAt = performance.now();
+    if (!d.audio.ended && state.playing && !state.loading) { state.playing = false; emit(); }
+  });
   on('timeupdate', tick);
-  on('ended', () => ended());
+  on('ended', () => (onair.isRadio(d.track) ? reconnect() : ended()));
   on('error', () => failed(d));
 }
 
 async function failed(d) {
   if (!d.audio.src || !d.audio.error) return;
   const track = d.track;
+  if (onair.isRadio(track)) return d === deck && reconnect();
   if (!d.retried) {
     d.retried = true;
     const at = d.audio.currentTime || pendingSeek;
+    if (onair.isPodcast(track)) {
+      // L'hébergeur refuse la lecture directe : on passe par notre serveur.
+      await auth.token();
+      if (d.track !== track || d !== deck) return;
+      pendingSeek = at;
+      d.audio.src = onair.source(track, true);
+      if (state.playing) play(d);
+      return;
+    }
     // Fichier gardé illisible, ou jeton refusé : on reprend depuis SB'Music.
     if (d.url) await caches.open(AUDIO_CACHE).then((c) => c.delete(`/audio/${encodeURIComponent(track.id)}`)).catch(() => {});
     else await auth.token().then((t) => t && navigator.onLine && auth.refresh(t));
@@ -126,8 +150,57 @@ async function failed(d) {
   }
   state.playing = false;
   state.loading = false;
-  state.error = navigator.onLine ? 'Impossible de lire ce titre.' : 'Tu es hors ligne et ce titre n’est pas sur cet appareil.';
+  state.error = onair.isOnAir(track) ? (navigator.onLine ? 'Impossible de lire cet épisode.' : 'Tu es hors ligne.')
+    : navigator.onLine ? 'Impossible de lire ce titre.' : 'Tu es hors ligne et ce titre n’est pas sur cet appareil.';
   emit();
+}
+
+/* ---------- Radios et podcasts ---------- */
+
+/** `pausedAt` : radio en pause depuis ce moment. `since` : le son est revenu à ce moment. */
+const radio = { tries: 0, pausedAt: 0, since: 0, timer: 0, asked: 0 };
+
+/** Une radio qui coupe ne passe pas à la suivante : on s'y reconnecte, de moins en moins souvent, environ 3 minutes. */
+function reconnect() {
+  clearTimeout(radio.timer);
+  if (!state.playing) { radio.pausedAt ||= 1; return; }
+  if (radio.since && performance.now() - radio.since > 20_000) radio.tries = 0;
+  radio.since = 0;
+  if (radio.tries >= 10) {
+    Object.assign(state, { playing: false, loading: false, error: navigator.onLine ? 'Cette radio ne répond pas.' : 'Tu es hors ligne.' });
+    return emit();
+  }
+  state.loading = true;
+  emit();
+  const track = current();
+  const wait = radio.tries++ ? Math.min(30_000, 1000 * 2 ** (radio.tries - 1)) : 0;
+  radio.timer = setTimeout(async () => {
+    if (state.playing && current() === track && (await load(deck, track)) && state.playing) play(deck);
+  }, wait);
+}
+
+/** On quitte la radio en cours, ou on y revient : son titre à l'antenne n'est plus le bon. */
+function leaveRadio() {
+  clearTimeout(radio.timer);
+  Object.assign(radio, { tries: 0, pausedAt: 0, since: 0, asked: 0 });
+  for (const t of state.queue) if (onair.isRadio(t)) t.artist = t.album || '';
+}
+
+async function askTitle(t) {
+  if (performance.now() - radio.asked < 8000) return;
+  radio.asked = performance.now();
+  const title = await onair.titleOf(t).catch(() => null);
+  if (title === null || current() !== t) return;
+  const shown = title && title.toLowerCase() !== t.title.toLowerCase() ? title : t.album || '';
+  if (shown !== t.artist) { t.artist = shown; emit(); }
+}
+
+/** Note où tu en es dans l'épisode en cours. */
+let notedAt = 0;
+function noteEpisode() {
+  notedAt = performance.now();
+  const t = deck.track;
+  if (onair.isPodcast(t) && !pendingSeek) onair.note(t, deck.audio.currentTime, Number.isFinite(deck.audio.duration) ? deck.audio.duration : t.duration || 0);
 }
 
 /* ---------- Écoute notée, suite automatique ---------- */
@@ -144,6 +217,13 @@ function tick() {
   lastTick = now;
   const t = current();
   if (!t || deck.audio.paused) return;
+  if (onair.isOnAir(t)) {
+    if (listening) endListen('stop');
+    if (onair.isRadio(t)) return void askTitle(t);
+    if (now - notedAt > 10_000) noteEpisode();
+    if (now - savedAt > 5000) save();
+    return;
+  }
   if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0 }; }
   listening.played += step;
   listening.duration = duration();
@@ -179,7 +259,7 @@ async function continueQueue() {
   tried = { key: t.key, at: performance.now() };
   const avoid = new Set(turn ? skipped.splice(0) : []);
   try {
-    const tracks = await mix.next(state.queue.slice(0, state.pos + 1), new Set(state.queue.map((x) => x.id)), avoid);
+    const tracks = await mix.next(state.queue.slice(0, state.pos + 1).filter((x) => !onair.isOnAir(x)), new Set(state.queue.map((x) => x.id)), avoid);
     // Entre-temps tu as pu lancer autre chose.
     if (!tracks.length || (turn ? !current()?.auto : current()?.key !== t.key || state.pos + 1 < state.queue.length)) return;
     if (turn) state.queue = state.queue.filter((x, i) => i <= state.pos || !x.auto);
@@ -194,7 +274,7 @@ async function continueQueue() {
 let prefetching = null;
 async function prefetch() {
   const t = upNext()[0];
-  if (!t || prefetching === t.id || !('caches' in window)) return;
+  if (!t || onair.isOnAir(t) || prefetching === t.id || !('caches' in window)) return;
   const key = `/audio/${encodeURIComponent(t.id)}`;
   prefetching = t.id;
   try {
@@ -231,7 +311,7 @@ function stopFade() {
 function maybeFade() {
   const t = current();
   const next = upNext()[0];
-  if (fading || !next || state.repeat === 'one') return;
+  if (fading || !next || onair.isOnAir(next) || state.repeat === 'one') return;
   const { mode, secs } = transitionFor(t);
   const total = deck.audio.duration;
   if (mode === 'off' || !Number.isFinite(total) || total < secs * 3) return;
@@ -273,6 +353,7 @@ async function crossfade(next, secs) {
 
 function ended() {
   if (fading) return;
+  noteEpisode();
   endListen('done');
   if (state.repeat === 'one') return start(current());
   if (!hasNext()) { state.playing = false; pendingSeek = 0; return emit(); }
@@ -282,6 +363,7 @@ function ended() {
 /* ---------- Commandes ---------- */
 
 function go(pos, at = 0) {
+  noteEpisode();
   state.pos = pos;
   save();
   return start(current(), at);
@@ -321,6 +403,7 @@ export function toggle() {
   if (!current()) return;
   if (state.playing) {
     state.playing = false;
+    clearTimeout(radio.timer);
     stopFade();
     deck.gain = 1;
     setVolume(deck);
@@ -330,7 +413,7 @@ export function toggle() {
     return emit();
   }
   // Après un redémarrage ou une erreur, le titre n'est pas encore chargé.
-  if (deck.track?.key !== current().key || state.error || !deck.audio.src) return start(current(), pendingSeek);
+  if (deck.track?.key !== current().key || state.error || !deck.audio.src || (radio.pausedAt && performance.now() - radio.pausedAt > 3000)) return start(current(), pendingSeek);
   state.playing = true;
   emit();
   play(deck);
@@ -345,7 +428,7 @@ export function next() {
   return go(state.pos + 1 < state.queue.length ? state.pos + 1 : 0);
 }
 export function previous() {
-  if (position() > 4 || state.pos === 0) return seek(0);
+  if (state.pos === 0 || position() > 4) return seek(0);
   endListen('stop');
   return go(state.pos - 1);
 }
@@ -356,7 +439,7 @@ export function jump(key) {
   return go(i);
 }
 export function seek(secs) {
-  if (!current()) return;
+  if (!current() || onair.isRadio(current())) return;
   const at = Math.max(0, Math.min(secs, (duration() || secs) - 0.2));
   stopFade();
   deck.gain = 1;
@@ -386,6 +469,7 @@ export function setRepeat(mode) {
 }
 /** Joue ici la file envoyée par un autre appareil, déjà dans l'ordre de lecture. */
 export function take({ queue, index, position: at, playing: on, shuffle, repeat, source, playlist }) {
+  noteEpisode();
   endListen('stop');
   stopFade();
   skipped = [];
@@ -449,6 +533,7 @@ export function moveInQueue(key, by) {
 export function silence() {
   endListen('stop');
   stopFade();
+  leaveRadio();
   decks.forEach(release);
   Object.assign(state, { queue: [], pos: -1, playing: false, loading: false, error: null, source: null, playlist: null });
   pendingSeek = 0;
@@ -460,6 +545,7 @@ export function open(pos, at = 0, playing = true) {
   endListen('stop');
   if (playing) return go(pos, at);
   stopFade();
+  leaveRadio();
   decks.forEach(release);
   Object.assign(state, { pos, playing: false, loading: false, error: null });
   pendingSeek = at;
@@ -496,7 +582,7 @@ let savedAt = 0;
 export function saved(max = MAX_SAVED) {
   const from = Math.max(0, state.pos - 20);
   return {
-    queue: state.queue.slice(from, from + max).map((t) => ({ ...log.trackJson(t), auto: t.auto, placed: t.placed, order: t.order })),
+    queue: state.queue.slice(from, from + max).map((t) => ({ ...log.trackJson(t), ...(onair.isRadio(t) ? { artist: t.album } : {}), auto: t.auto, placed: t.placed, order: t.order })),
     pos: state.pos - from, at: position(), shuffle: state.shuffle, repeat: state.repeat, source: state.source, playlist: state.playlist,
   };
 }
@@ -522,8 +608,9 @@ function media() {
   const ms = navigator.mediaSession;
   if (!ms) return;
   const t = current();
-  if (t?.key !== shown) {
-    shown = t?.key;
+  const now = `${t?.key}|${t?.artist}`;
+  if (now !== shown) {
+    shown = now;
     ms.metadata = t ? new MediaMetadata({
       title: t.title, artist: t.artist, album: t.album || '',
       artwork: t.thumbnail ? [{ src: t.thumbnail, sizes: '120x120' }, { src: hiRes(t.thumbnail), sizes: '512x512' }] : [{ src: '/icons/512.png', sizes: '512x512' }],
@@ -531,6 +618,7 @@ function media() {
   }
   ms.playbackState = !t ? 'none' : state.playing ? 'playing' : 'paused';
   const d = duration();
+  if (onair.isRadio(t)) try { ms.setPositionState(); } catch { /* pas de durée à montrer */ }
   if (d > 0) try { ms.setPositionState({ duration: d, position: Math.min(d, position()), playbackRate: 1 }); } catch { /* durée pas encore sûre */ }
 }
 if (navigator.mediaSession) {

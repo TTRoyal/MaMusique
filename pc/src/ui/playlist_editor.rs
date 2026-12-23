@@ -374,7 +374,7 @@ fn play_tab(ui: &mut Ui, s: &mut Style) {
     }
     note(ui, match s.transition {
         Fade::App => "Suit le réglage général de MaMusique.",
-        Fade::Dj => "Cale les titres sur le même tempo pour les enchaîner.",
+        Fade::Dj => "Scratch, rembobinage, montée, écho : les titres s'enchaînent comme avec un DJ.",
         Fade::Fade => "Le titre baisse pendant que le suivant monte.",
         Fade::Off => "Un titre finit, le suivant commence.",
     });

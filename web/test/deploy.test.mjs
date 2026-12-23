@@ -26,7 +26,7 @@ function token(change = {}, key = privateKey) {
 }
 const code = (name) => fs.readFileSync(path.join(src, name), 'utf8');
 const bundle = (page, change = {}) => Object.fromEntries(Object.entries({
-  'server.mjs': code('server.mjs'), 'deploy.mjs': code('deploy.mjs'), 'public/index.html': page, 'public/version.txt': page, ...change,
+  'server.mjs': code('server.mjs'), 'deploy.mjs': code('deploy.mjs'), 'onair.mjs': code('onair.mjs'), 'public/index.html': page, 'public/version.txt': page, ...change,
 }).map(([k, v]) => [k, Buffer.from(v).toString('base64')]));
 const send = (files, jwt = token()) => fetch(`${site}/deploy`, { method: 'POST', headers: { Authorization: `Bearer ${jwt}` }, body: JSON.stringify(files) });
 const served = (channel) => fetch(site, { headers: { Cookie: `mm_channel=${channel}` } }).then((r) => r.text());
@@ -35,7 +35,7 @@ before(async () => {
   await new Promise((r) => jwks.listen(0, '127.0.0.1', r));
   issuer = `http://127.0.0.1:${jwks.address().port}`;
   fs.mkdirSync(path.join(dir, 'web/public'), { recursive: true });
-  for (const f of ['server.mjs', 'deploy.mjs']) fs.copyFileSync(path.join(src, f), path.join(dir, 'web', f));
+  for (const f of ['server.mjs', 'deploy.mjs', 'onair.mjs']) fs.copyFileSync(path.join(src, f), path.join(dir, 'web', f));
   fs.writeFileSync(path.join(dir, 'web/public/index.html'), 'v0');
   const port = 20_000 + crypto.randomInt(20_000);
   site = `http://127.0.0.1:${port}`;

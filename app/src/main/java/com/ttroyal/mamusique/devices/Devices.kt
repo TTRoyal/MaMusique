@@ -361,9 +361,12 @@ class Devices(private val context: Context, private val server: MaServer, privat
         refresh()
     }
 
+    /** Change de titre avec un fondu léger (voir DjMixer). */
+    fun leave(go: () -> Unit) = mixer?.leave(go) ?: go()
+
     private fun running(): Boolean {
         val p = player ?: return false
-        return mixer?.handingOff == true || (p.playWhenReady && (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING))
+        return p.playWhenReady && (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING)
     }
 
     private fun refresh() {
@@ -627,8 +630,8 @@ class Devices(private val context: Context, private val server: MaServer, privat
                 p.play()
             }
             "pause" -> p.pause()
-            "next" -> if (p.hasNextMediaItem()) p.seekToNextMediaItem()
-            "previous" -> if ((p.currentPosition > 3_000 && !isRadioId(p.currentMediaItem?.mediaId)) || !p.hasPreviousMediaItem()) p.seekTo(0) else p.seekToPreviousMediaItem()
+            "next" -> leave { if (p.hasNextMediaItem()) p.seekToNextMediaItem() }
+            "previous" -> if ((p.currentPosition > 3_000 && !isRadioId(p.currentMediaItem?.mediaId)) || !p.hasPreviousMediaItem()) p.seekTo(0) else leave { p.seekToPreviousMediaItem() }
             "seek" -> if (!isRadioId(p.currentMediaItem?.mediaId)) p.seekTo((c.optDouble("position", 0.0).coerceAtLeast(0.0) * 1000).toLong())
             // Refusé par Android en mode Ne pas déranger : sans effet, tant pis.
             "volume" -> runCatching {

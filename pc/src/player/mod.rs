@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod beats;
 pub mod cache;
+pub mod dj;
 pub mod mixer;
 mod party_queue;
 mod smart;
@@ -561,10 +562,7 @@ impl Player {
     }
 
     fn prefetch_next(self: &Arc<Self>) {
-        let next = {
-            let q = self.queue.lock().unwrap();
-            q.order.get(q.pos + 1).and_then(|i| q.tracks.get(*i)).cloned()
-        };
+        let next = self.upcoming().map(|(_, t)| t);
         if let Some(t) = next.filter(|t| !t.is_on_air()) {
             if self.cache.cached(&t.id).is_none() {
                 let me = self.clone();

@@ -5,6 +5,7 @@ import * as devices from './devices.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
 import { insertGuest, playOver, resumeAfterCurrent, shift } from './party-queue.js';
+import { isOnAir } from './onair.js';
 import * as player from './player.js';
 import { settings } from './store.js';
 
@@ -293,7 +294,7 @@ async function suggestions() {
   const seen = new Set(player.state.queue.map((t) => t.id));
   const fresh = (t) => !seen.has(t.id) && seen.add(t.id);
   const out = (await mix.mix()).tracks.filter(fresh);
-  if (out.length < FILL) out.push(...(await mix.next([...player.state.queue, ...out], new Set(seen), new Set())).filter(fresh));
+  if (out.length < FILL) out.push(...(await mix.next([...player.state.queue, ...out].filter((t) => !isOnAir(t)), new Set(seen), new Set())).filter(fresh));
   // Un invité a pu ajouter un de ces titres entre-temps.
   const now = new Set(player.state.queue.map((t) => t.id));
   return out.filter((t) => !now.has(t.id)).slice(0, FILL);

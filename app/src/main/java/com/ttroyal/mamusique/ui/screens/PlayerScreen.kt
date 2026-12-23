@@ -260,6 +260,8 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 label = "cover",
                 modifier = Modifier.graphicsLayer { alpha = coverAlpha },
             ) { (id, thumb) -> Artwork(thumb, side, seed = id) }
+            // Pendant un mix DJ, les platines prennent la place de la pochette.
+            Box(Modifier.graphicsLayer { alpha = coverAlpha }) { com.ttroyal.mamusique.ui.components.DjScene(side, accent) }
             androidx.compose.animation.AnimatedVisibility(
                 showLyrics && lyrics.available,
                 enter = androidx.compose.animation.fadeIn(tween(250)),

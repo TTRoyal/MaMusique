@@ -5,6 +5,7 @@ mod lyrics;
 mod onair;
 pub mod pages;
 pub mod playlist_editor;
+pub mod decks;
 pub mod devices;
 mod party;
 mod queue;

@@ -11,6 +11,7 @@ dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépend
 | `public/js/reco.js`, `mix.js` | recommandations. **Même algorithme que `pc/src/reco/algo.rs` et `Reco.kt`** : les modifier ensemble |
 | `public/js/log.js` | journal d'écoutes et synchro, format de `pc/src/reco/log.rs` |
 | `public/js/lyrics.js`, `lyricsview.js` | paroles (LRCLIB) et leur affichage. **Mêmes règles que `pc/src/api/lyrics.rs` et `Lyrics.kt`** : les modifier ensemble |
+| `onair.mjs`, `public/js/onair.js`, `onair-pages.js` | radios et podcasts, comme `pc/src/onair.rs` et `OnAir.kt` |
 | `public/js/player.js` | file, fondu, suite automatique, écran verrouillé |
 | `public/js/devices.js`, `playback.js` | lecture partagée : publie le lecteur d'ici, suit et commande les autres. **Mêmes règles que `pc/src/devices.rs` et `Devices.kt`** |
 | `public/js/deck.js` | le lecteur que montre l'interface : `player.js`, ou celui de l'appareil choisi. L'interface importe `deck.js`, jamais `player.js` |
@@ -25,6 +26,17 @@ Le relais existe parce que l'API n'annonce pas d'accès depuis un autre site. Il
 
 Plusieurs onglets ouverts font un seul appareil : celui où on lance la musique la joue, les autres se taisent.
 
+## Radios et podcasts
+
+`onair.mjs` lit les annuaires publics (Radio Browser, Apple) et relaie le son des radios : beaucoup sont
+en http, que le navigateur refuse, et lui seul peut lire le titre à l'antenne. Un épisode est lu
+directement chez son hébergeur, et par le relais seulement si ça échoue. Le relais (`/stream/onair/`) ne
+sert qu'à un compte SB'Music, n'ouvre jamais une adresse interne et n'envoie jamais le jeton.
+
+Une station ou un épisode circule comme un titre, avec un id `radio:…` ou `podcast:…` et un champ `url`.
+Toute fonction qui touche aux titres SB'Music doit les laisser de côté : `isOnAir()` de `onair.js`.
+Favoris partagés par le journal (`station`, `show`) ; la position dans un épisode reste sur l'appareil.
+
 Pas encore ici : transitions DJ (un fondu à la place).
 
 ## Connexion
@@ -37,6 +49,7 @@ sinon l'app le demande à la première connexion.
 
 ```sh
 npm start        # http://localhost:3000 ; SB_BASE, MA_BASE, DEEZER_BASE et LRCLIB_BASE changent les serveurs appelés
+                 # RADIO_BASE et APPLE_BASE aussi, avec ONAIR_ALLOW_LOCAL=1 pour un faux serveur local
 npm test
 npm i && npm run assets   # seulement pour changer la police ou les icônes
 ```

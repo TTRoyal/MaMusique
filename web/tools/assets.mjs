@@ -21,6 +21,7 @@ const ICONS = {
   sport: 'round/fitness_center', casque: 'round/headphones',
   party: 'round/groups', qr: 'round/qr_code_2', link: 'round/link', share: 'round/share', grip: 'round/drag_indicator', tv: 'round/fullscreen', tvOff: 'round/fullscreen_exit',
   devices: 'round/devices', phone: 'round/smartphone', computer: 'round/computer', web: 'round/public',
+  radio: 'round/radio', podcast: 'round/podcasts',
 };
 
 const svg = (name) => fs.readFileSync(new URL(`@material-design-icons/svg/${name}.svg`, mod), 'utf8')

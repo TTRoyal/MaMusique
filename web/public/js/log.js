@@ -23,6 +23,8 @@ function choiceKey(e) {
     case 'dislike': return e.track?.id && `dislike:${e.track.id}`;
     case 'hide': return e.playlist?.id && `hide:${e.playlist.id}`;
     case 'playlist': return e.playlist?.id && `playlist:${e.playlist.id}`;
+    case 'station': return e.station?.id && `station:${e.station.id}`;
+    case 'show': return e.show?.id && `show:${e.show.id}`;
     case 'follow': return e.artist?.name && `follow:${cleanName(e.artist.name).toLowerCase()}`;
   }
 }
@@ -47,7 +49,7 @@ export async function init() {
 
 /** Un titre tel que le journal, le mix et le lecteur partagé l'écrivent : sans champ vide. */
 export const trackJson = (t) => Object.fromEntries(
-  ['id', 'title', 'artist', 'artistId', 'album', 'albumId', 'thumbnail', 'duration'].map((k) => [k, t[k]]).filter(([, v]) => v !== null && v !== undefined && v !== ''));
+  ['id', 'title', 'artist', 'artistId', 'album', 'albumId', 'thumbnail', 'duration', 'url'].map((k) => [k, t[k]]).filter(([, v]) => v !== null && v !== undefined && v !== ''));
 
 /** `hold` : gardé ici sans partir, jusqu'à `release`. */
 export async function add(type, data, { hold = false } = {}) {
@@ -74,6 +76,11 @@ export const isDisliked = (id) => choices.get(`dislike:${id}`)?.on === true;
 export const isHidden = (id) => choices.get(`hide:${id}`)?.on === true;
 export const follows = () => active('follow').sort((a, b) => b.at - a.at).map((e) => { const name = cleanName(e.artist.name); return { id: `name:${name}`, name, image: e.artist.image || null }; });
 export const isFollowed = (name) => choices.get(`follow:${cleanName(name).toLowerCase()}`)?.on === true;
+/** Radios gardées et podcasts suivis, le dernier ajouté d'abord. */
+export const stations = () => active('station').sort((a, b) => b.at - a.at).map((e) => e.station);
+export const shows = () => active('show').sort((a, b) => b.at - a.at).map((e) => e.show);
+export const isKept = (id) => choices.get(`station:${id}`)?.on === true;
+export const isSubscribed = (id) => choices.get(`show:${id}`)?.on === true;
 export const playlistSettings = (id) => choices.get(`playlist:${id}`)?.settings || null;
 export const history = () => uniqBy(listens.slice(-300).reverse().map((e) => ({ title: '', artist: '', ...e.track })), (t) => t.id).slice(0, 50);
 

@@ -170,14 +170,17 @@ class PlayerConnection(context: Context) {
             return
         }
         devices.usedHere()
-        tracks = list
-        _state.value = _state.value.copy(queue = list, index = start, error = null, source = source, playlist = playlist)
-        memory.source = source
-        withController {
-            shuffleModeEnabled = shuffle
-            setMediaItems(list.map { it.toMediaItem(playlist = playlist) }, start, 0L)
-            prepare()
-            play()
+        // Le titre en cours s'efface en douceur avant de laisser la place.
+        devices.leave {
+            tracks = list
+            _state.value = _state.value.copy(queue = list, index = start, error = null, source = source, playlist = playlist)
+            memory.source = source
+            withController {
+                shuffleModeEnabled = shuffle
+                setMediaItems(list.map { it.toMediaItem(playlist = playlist) }, start, 0L)
+                prepare()
+                play()
+            }
         }
     }
 
@@ -205,12 +208,12 @@ class PlayerConnection(context: Context) {
     }
 
     fun next() {
-        if (!devices.act("next")) withController { if (hasNextMediaItem()) seekToNextMediaItem() }
+        if (!devices.act("next")) devices.leave { withController { if (hasNextMediaItem()) seekToNextMediaItem() } }
     }
 
     fun previous() {
         if (!devices.act("previous")) withController {
-            if ((currentPosition > 3000 && !isRadioId(currentMediaItem?.mediaId)) || !hasPreviousMediaItem()) seekTo(0) else seekToPreviousMediaItem()
+            if ((currentPosition > 3000 && !isRadioId(currentMediaItem?.mediaId)) || !hasPreviousMediaItem()) seekTo(0) else devices.leave { seekToPreviousMediaItem() }
         }
     }
 
@@ -225,7 +228,7 @@ class PlayerConnection(context: Context) {
             return
         }
         if (devices.act("take") { devices.shown.value?.state?.let { put("state", it.at(i).toJson()) } }) return
-        withController { seekTo(i, 0L); play() }
+        devices.leave { withController { seekTo(i, 0L); play() } }
     }
 
     /** Déplace un titre de la file (places dans l'ordre de lecture) ; faux s'il ne peut plus bouger. */

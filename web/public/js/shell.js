@@ -6,6 +6,7 @@ import { devicesButton, devicesSheet, markDevices, nothing } from './devices-ui.
 import * as log from './log.js';
 import * as lyrics from './lyricsview.js';
 import * as mix from './mix.js';
+import * as onair from './onair.js';
 import * as pages from './pages.js';
 import * as party from './party-ui.js';
 import * as player from './deck.js';
@@ -14,7 +15,7 @@ import { settings } from './store.js';
 import { $, HEADER, art, artColor, artistLinks, empty, fail, html, icon, linkRow, sheet, sheetItem, skeleton, time, titles, toast } from './ui.js';
 import { waveBar } from './wave.js';
 
-const TABS = [['', 'home', 'Accueil'], ['search', 'search', 'Recherche'], ['library', 'library', 'Bibliothèque']];
+const TABS = [['', 'home', 'Accueil'], ['search', 'search', 'Recherche'], ['radios', 'radio', 'Radios'], ['podcasts', 'podcast', 'Podcasts'], ['library', 'library', 'Bibliothèque']];
 const FRESH = 60_000;
 const cache = new Map();
 const scrolls = new Map();
@@ -77,6 +78,7 @@ export function mount(root) {
   setInterval(clock, 500);
   log.onChange((type) => {
     if (type === 'hide' || type === 'follow') { stale('library', 'home'); sideLibrary(true); }
+    if (type === 'station' || type === 'show') redraw();
     if (type === 'playlist') looks.changed();
     render();
   });
@@ -197,7 +199,7 @@ function onInput(e) {
   if (t.dataset.f === 'range') { scrub = (t.value / 1000) * player.duration(); return clock(); }
   if (t.dataset.f === 'volume') return player.volume(t.value / 100);
   if (t.id !== 'q') return;
-  const c = ctx, q = t.value.trim();
+  const c = ctx, from = page, q = t.value.trim();
   Object.assign(c, { query: t.value, found: null, error: null });
   redraw();
   clearTimeout(typing);
@@ -205,7 +207,7 @@ function onInput(e) {
   // On attend la fin de la frappe : SB'Music limite à 40 requêtes toutes les 30 s.
   typing = setTimeout(async () => {
     let found = null, error = null;
-    try { found = await pages.route('#/search').run(q); } catch (x) { error = x.message; }
+    try { found = await from.run(q); } catch (x) { error = x.message; }
     if ((c.query || '').trim() !== q) return;
     Object.assign(c, { found, error });
     if (page.live) redraw();
@@ -244,9 +246,10 @@ function playerAction(name, el) {
     case 'openlyrics': lyrics.show(true); return playerAction('open');
     case 'queue': return queueSheet();
     case 'devices': return devicesSheet();
-    case 'add': return pages.pickPlaylist(t, ctx).catch((e) => fail(e, 'Impossible de charger tes playlists'));
+    case 'add': if (onair.isOnAir(t)) return; return pages.pickPlaylist(t, ctx).catch((e) => fail(e, 'Impossible de charger tes playlists'));
     case 'like': return like(t, !liked.on);
     case 'dislike': {
+      if (onair.isOnAir(t)) return;
       const on = !log.isDisliked(t.id);
       log.add('dislike', { track: log.trackJson(t), on });
       if (!on) return;
@@ -258,6 +261,12 @@ function playerAction(name, el) {
 }
 
 async function like(t, on) {
+  if (onair.isOnAir(t)) {
+    return onair.like(t, on).then(
+      () => toast(onair.isRadio(t) ? (on ? 'Ajoutée à tes radios' : 'Retirée de tes radios') : on ? 'Podcast suivi' : 'Podcast retiré'),
+      (e) => fail(e, 'Action impossible'),
+    );
+  }
   liked = { id: t.id, on };
   render();
   try { await api.setLiked([t.id], on); stale('liked'); } catch (e) {
@@ -284,21 +293,27 @@ const fill = (name, value) => fields(name).forEach((el) => { el.innerHTML = valu
 
 function render() {
   const s = player.state, t = player.current(), away = devices.shown()?.name;
+  const live = onair.isRadio(t), air = onair.isOnAir(t);
   // Rien ne joue sur le lecteur montré : le bouton « Appareils » reste là tant qu'il y en a d'autres.
   const bar = !!t || devices.others().length > 0;
   const [none, hint] = t ? [] : nothing();
   $('#bar').hidden = !bar;
   $('#bar').classList.toggle('none', !t);
   document.body.classList.toggle('has-track', bar);
+  document.body.classList.toggle('live', live);
+  document.body.classList.toggle('air', air);
+  if (live) liked = { id: t.id, on: log.isKept(onair.stationOf(t).id) };
+  else if (air) liked = { id: t.id, on: log.isSubscribed(onair.showOf(t).id) };
   markDevices();
   if (!t && !$('#full').hidden) playerAction('close');
-  const what = t ? t.key : none + hint;
+  // Le titre qui passe à l'antenne change sans que la radio change.
+  const what = t ? `${t.key}|${live ? t.artist : ''}` : none + hint;
   if (what !== drawnTrack) {
     drawnTrack = what;
     fill('title', t?.title || none);
     fill('artist', t ? html`${artistLinks(t)}` : hint);
-    fill('art', art(t?.thumbnail, t?.id || '', { cls: 's56' }));
-    fill('cover', t ? art(t.thumbnail, t.id, { big: true }) : '');
+    fill('art', art(t?.thumbnail, t?.id || '', { cls: 's56', glyph: onair.glyph(t) }));
+    fill('cover', t ? art(t.thumbnail, t.id, { big: true, glyph: onair.glyph(t) }) : '');
     document.title = t ? `${t.title} · ${t.artist}` : 'MaMusique';
     tint(t);
     if (t && liked.id !== t.id) {
@@ -316,7 +331,7 @@ function render() {
     drawnQueue = sig;
     fill('queue', html`<h2>À suivre</h2>${queueList(50)}`);
     $('#now').innerHTML = t
-      ? html`<h2>En cours${away && ` sur ${away}`}</h2>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}<div class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></div><h3>À suivre</h3>${queueList(30)}`
+      ? html`<h2>En cours${away && ` sur ${away}`}</h2>${art(t.thumbnail, t.id, { cls: 'fill', big: true, glyph: onair.glyph(t) })}<div class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></div><h3>À suivre</h3>${queueList(30)}`
       : html`<h2>En cours</h2>${empty(away ? `${none}. ${hint}` : 'Lance un titre, il s’affichera ici.')}`;
   }
   const flag = (name, on, pressed = true) => document.querySelectorAll(`[data-p="${name}"]`).forEach((b) => { b.classList.toggle('on', on); if (pressed) b.setAttribute('aria-pressed', String(on)); });
@@ -340,6 +355,7 @@ let lastError = null;
 function marks() {
   const s = player.state, id = player.current()?.id;
   document.querySelectorAll('#page [data-track]').forEach((el) => el.classList.toggle('on', el.dataset.track === id));
+  document.querySelectorAll('#page .on-air').forEach((el) => el.classList.toggle('playing', s.playing && el.dataset.track === id));
   document.querySelectorAll('#page [data-source]').forEach((b) => b.classList.toggle('on', s.playing && s.source === b.dataset.source));
 }
 
@@ -347,7 +363,7 @@ function clock() {
   const d = player.duration(), p = scrub ?? player.position();
   const text = (name, v) => fields(name).forEach((el) => { if (el.textContent !== v) el.textContent = v; });
   text('pos', time(p));
-  text('dur', time(d));
+  text('dur', onair.isRadio(player.current()) ? 'En direct' : time(d));
   const share = d ? Math.min(1, p / d) : 0;
   fields('thin').forEach((el) => { el.style.transform = `scaleX(${share})`; });
   fields('range').forEach((el) => { if (scrub === null) el.value = share * 1000; el.style.setProperty('--v', `${share * 100}%`); el.setAttribute('aria-valuetext', `${time(p)} sur ${time(d)}`); });
@@ -449,6 +465,7 @@ export async function leave() {
   await party.leave();
   devices.stop();
   player.clear();
+  onair.forget();
   await log.forget().catch(() => {});
   mix.forget();
   await auth.logout();

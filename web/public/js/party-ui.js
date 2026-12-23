@@ -1,6 +1,7 @@
 // Soirée : page, bandeau et affichage télé. Mêmes textes et mêmes règles que pc/src/ui/party.rs et PartyScreen.kt.
 import * as devices from './devices.js';
 import * as party from './party.js';
+import { isRadio } from './onair.js';
 import * as player from './player.js';
 import { qrSvg } from './qr.js';
 import { settings } from './store.js';
@@ -339,7 +340,7 @@ function paintTv() {
     const wave = $('.wave', el);
     tv.stopWave = wave && waveBar(wave, {
       knob: false, scale: () => wave.clientHeight / 48,
-      get: () => { const now = lecteur(party.view()); return { position: now.position(), duration: now.duration(), playing: now.playing, background: HEADER }; },
+      get: () => { const now = lecteur(party.view()), live = isRadio(now.cur); return { position: live ? 1 : now.position(), duration: live ? 1 : now.duration(), playing: now.playing, background: HEADER }; },
       onPreview() {}, onSeek() {},
     });
   }

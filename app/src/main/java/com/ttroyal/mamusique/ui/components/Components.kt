@@ -356,7 +356,10 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, devices: Devices,
             .clickable(onClick = onOpen),
     ) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Artwork(track.thumbnail, 40.dp, radius = 14.dp, seed = track.id)
+            Box {
+                Artwork(track.thumbnail, 40.dp, radius = 14.dp, seed = track.id)
+                DjMini(40.dp, 14.dp, look.accent ?: AppColors.Accent)
+            }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(track.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
