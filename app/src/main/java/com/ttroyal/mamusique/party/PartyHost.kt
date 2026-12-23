@@ -110,10 +110,13 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
     /** La soirée d'ici seulement. */
     val here: StateFlow<PartyState> = _state.asStateFlow()
 
-    /** L'appareil qui joue la soirée, quand ce n'est pas celui-ci ; tenu à jour par Devices, comme [send] et [othersOnline]. */
+    /** L'appareil qui joue la soirée, quand ce n'est pas celui-ci ; tenu à jour par Devices, comme [send], [shown] et [othersOnline]. */
     val remote = MutableStateFlow<Device?>(null)
     var send: (Device, JSONObject) -> Unit = { _, _ -> }
     var othersOnline: () -> Boolean = { false }
+
+    /** Le lecteur montre-t-il la soirée de [remote] ? Sinon, ce qu'on y fait ne la concerne pas. */
+    var shown: () -> Boolean = { false }
 
     /** La soirée à montrer : celle d'ici, ou celle d'un autre de tes appareils. */
     val state: StateFlow<PartyState> = combine(_state, remote) { s, d -> if (s.phase == PartyState.Phase.OFF && d != null) shared(d) else s }
@@ -309,14 +312,14 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         }
     }
 
-    /** Lecture lancée depuis une page : va dans la soirée, ici ou sur l'autre appareil. Faux : pas de soirée. */
+    /** Lecture lancée depuis une page : va dans la soirée, d'ici ou de l'autre appareil contrôlé. Faux : pas de soirée. */
     fun play(tracks: List<Track>, index: Int): Boolean {
         val p = player
         if (active && p != null) {
             p.playInParty(tracks, index)
             return true
         }
-        if (!elsewhere || tracks.isEmpty()) return false
+        if (!shown() || tracks.isEmpty()) return false
         // Une commande est limitée en taille : les titres autour de celui choisi.
         val from = (index - 10).coerceAtLeast(0)
         return command("party_play") {
@@ -324,7 +327,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         }
     }
 
-    fun playNext(track: Track) = elsewhere && command("party_next") { put("tracks", JSONArray(listOf(track.toJson()))) }
+    fun playNext(track: Track) = shown() && command("party_next") { put("tracks", JSONArray(listOf(track.toJson()))) }
 
     /** Une soirée joue sur un autre de tes appareils, et il répond. */
     val elsewhere get() = remote.value?.online == true

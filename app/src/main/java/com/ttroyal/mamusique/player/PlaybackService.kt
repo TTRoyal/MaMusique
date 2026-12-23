@@ -208,6 +208,7 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) {
                 if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) refreshLiked(p)
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED)) shareQueueArtwork(p)
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
                     session?.setMediaButtonPreferences(buttons(p))
                 }
@@ -228,6 +229,16 @@ class PlaybackService : MediaLibraryService() {
             .setSessionCommand(CMD_LIKE)
             .build(),
     )
+
+    /** Android Auto affiche aussi les pochettes de la file : on lui ouvre celles des prochains titres. */
+    private fun shareQueueArtwork(p: Player) {
+        val pkg = library.caller ?: return
+        val from = p.currentMediaItemIndex.coerceAtLeast(0)
+        for (i in from until minOf(p.mediaItemCount, from + 30)) {
+            val uri = p.getMediaItemAt(i).mediaMetadata.artworkUri ?: continue
+            if (uri.scheme == "content") runCatching { grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+    }
 
     private fun refreshLiked(p: Player) {
         val id = p.currentMediaItem?.mediaId ?: return
