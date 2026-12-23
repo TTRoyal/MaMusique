@@ -146,7 +146,7 @@ async function handle(req, res) {
   // Pas de `new URL` : il réécrirait « .. » et permettrait de sortir du préfixe autorisé.
   const [pathname, query = ''] = req.url.split(/\?(.*)/s);
   const search = query ? '?' + query : '';
-  const api = /^\/(sb|v1|stream|artist-photo|lyrics)(\/|$)/.test(pathname);
+  const api = /^\/(sb|v1|stream|artist-photo|artist-top|lyrics)(\/|$)/.test(pathname);
   if (api) {
     if (/(^|\/|%2f)(\.|%2e){1,2}(\/|%2f|$)|\\|%5c/i.test(pathname)) return json(res, 400, { error: 'Adresse invalide' });
     const site = req.headers['sec-fetch-site'];
@@ -160,7 +160,12 @@ async function handle(req, res) {
     }
     if (pathname === '/artist-photo' && req.method === 'GET') {
       const q = new URLSearchParams(query).get('q') || '';
-      return relay(req, res, `${DEEZER}/search/artist?q=${encodeURIComponent(q)}&limit=5`, { auth: null });
+      return relay(req, res, `${DEEZER}/search/artist?q=${encodeURIComponent(q)}&limit=10`, { auth: null });
+    }
+    if (pathname === '/artist-top' && req.method === 'GET') {
+      const id = new URLSearchParams(query).get('id') || '';
+      if (!/^\d+$/.test(id)) return json(res, 400, { error: 'Artiste invalide' });
+      return relay(req, res, `${DEEZER}/artist/${id}/top?limit=100`, { auth: null });
     }
     if (pathname === '/lyrics' && req.method === 'GET') {
       const asked = [...new URLSearchParams(query)].filter(([k]) => ['track_name', 'artist_name', 'q'].includes(k));

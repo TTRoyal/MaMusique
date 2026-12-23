@@ -49,12 +49,18 @@ export async function init() {
 export const trackJson = (t) => Object.fromEntries(
   ['id', 'title', 'artist', 'artistId', 'album', 'albumId', 'thumbnail', 'duration'].map((k) => [k, t[k]]).filter(([, v]) => v !== null && v !== undefined && v !== ''));
 
-export async function add(type, data) {
+/** `hold` : gardé ici sans partir, jusqu'à `release`. */
+export async function add(type, data, { hold = false } = {}) {
   const e = { v: 1, uid: crypto.randomUUID(), device: 'web', deviceId: deviceId(), type, at: Date.now(), ...data };
   const isChoice = take(e);
-  await tx(['events', 'outbox'], 'readwrite', (s, out) => { s.put(e); out.add(e); });
+  await tx(['events', 'outbox'], 'readwrite', (s, out) => { s.put(e); if (!hold) out.add(e); });
   if (isChoice) changed.forEach((fn) => fn(type));
   wake();
+  return e;
+}
+export async function release(uid) {
+  const e = await tx('events', 'readonly', (s) => s.get(uid));
+  if (e) await tx('outbox', 'readwrite', (s) => s.add(e));
 }
 
 export const tastes = () => ({
@@ -109,7 +115,12 @@ export async function server(path, options) {
   }
 }
 
+let before = async () => {};
+/** À faire avant chaque synchro (photos dont dépendent des événements). */
+export const beforeSync = (fn) => { before = fn; };
+
 async function exchange() {
+  await before();
   for (;;) {
     const keys = await tx('outbox', 'readonly', (s) => s.getAllKeys(null, BATCH));
     const events = await tx('outbox', 'readonly', (s) => s.getAll(null, BATCH));

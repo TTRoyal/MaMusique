@@ -1,13 +1,18 @@
 // Les pages. Chacune donne `key`, `load()` et `view(données, contexte)`.
 // `ctx.lists` relie les boutons « lire » d'une page aux titres qu'ils lancent.
 import * as api from './api.js';
+import * as find from './find.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
 import * as player from './player.js';
 import {
-  HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, playlistLook, prompt,
+  HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, prompt,
   section, sheet, sheetItem, shelf, skeleton, tile, titles, toast, trackRow,
 } from './ui.js';
+import { editPlaylist } from './playlist-editor.js';
+import * as looks from './playlists.js';
+
+const { playlistLook } = looks;
 
 const none = (p, v = []) => p.catch(() => v);
 const enc = encodeURIComponent;
@@ -78,7 +83,7 @@ const home = {
 
 function best(q, r) {
   const same = (s) => s.toLowerCase() === q.toLowerCase();
-  const a = r.artists.find((x) => same(x.name));
+  const a = find.bestArtist(q, r);
   if (a) return { href: artistRoute(a.id), pic: avatar(a, 's84'), title: a.name, sub: 'Artiste' };
   const al = r.albums.find((x) => same(x.title)) || (!r.tracks.length && r.albums[0]);
   if (al) return { href: `#/album/${enc(al.id)}`, pic: art(al.image, al.id, { cls: 's84' }), title: al.title, sub: ['Album', al.artist].filter(Boolean).join(' · ') };
@@ -100,18 +105,19 @@ const search = {
     const all = f === null;
     ctx.lists = { main: { tracks: r.tracks, source: `Recherche « ${q} »` } };
     const lists = { 0: r.tracks, 1: r.albums, 2: r.artists, 3: r.playlists };
-    if (all ? !Object.values(lists).some((l) => l.length) : !lists[f].length) return empty('Aucun résultat.');
+    if (all ? !Object.values(lists).some((l) => l.length) : !lists[f].length) return empty(f === 3 ? 'Aucune de tes playlists ne porte ce nom.' : 'Aucun résultat.');
     const b = all && best(q, r);
-    const block = (i, title, rows) => (all || f === i) && lists[i].length > 0 && html`${all && html`<header class="sec"><h2>${title}</h2></header>`}<ul class="rows">${lists[i].map(rows)}</ul>`;
+    // « Tout » montre un aperçu de chaque type ; les filtres donnent la liste complète.
+    const block = (i, title, rows, max = 6) => (all || f === i) && lists[i].length > 0 && html`${all && html`<header class="sec"><h2>${title}</h2></header>`}<ul class="rows">${(all ? lists[i].slice(0, max) : lists[i]).map(rows)}</ul>`;
     return html`${b && html`<div class="best">${b.href ? html`<a class="hit" href="${b.href}" aria-label="${b.title}"></a>` : html`<button class="hit" data-act="play" data-i="0" aria-label="Lire ${b.title}"></button>`}${b.pic}<span class="txt"><small>MEILLEUR RÉSULTAT</small><b>${b.title}</b><small>${b.sub}</small></span></div>`}
+      ${block(2, 'Artistes', (a) => { know('artist', a); return linkRow(artistRoute(a.id), avatar(a, 's48'), a.name, 'Artiste'); }, 3)}
       ${block(0, 'Titres', (t, i) => trackRow(t, i))}
       ${block(1, 'Albums', (a) => { know('album', a); return linkRow(`#/album/${enc(a.id)}`, art(a.image, a.id, { cls: 's48' }), a.title, ['Album', a.artist].filter(Boolean).join(' · ')); })}
-      ${block(3, 'Playlists', playlistRow)}
-      ${block(2, 'Artistes', (a) => { know('artist', a); return linkRow(artistRoute(a.id), avatar(a, 's48'), a.name, 'Artiste'); })}`;
+      ${block(3, 'Playlists', playlistRow)}`;
   },
   async run(q) {
-    const [r, mine, more] = await Promise.all([api.search(q), none(playlists()), none(api.searchPlaylists(q))]);
-    const local = mine.filter((p) => p.name.toLowerCase().includes(q.toLowerCase()));
+    const [r, mine, more] = await Promise.all([api.searchAll(q), none(playlists()), none(api.searchPlaylists(q))]);
+    const local = mine.filter((p) => find.matches(p.name, q));
     return { ...r, playlists: api.uniq([...local, ...more]) };
   },
 };
@@ -197,18 +203,25 @@ const album = (id) => ({
 
 const playlist = (id) => ({
   key: `playlist:${id}`,
-  async load() { const [p, own] = await Promise.all([api.playlist(id), none(playlists())]); return { ...p, own: own.some((x) => x.id === id) }; },
-  color: (d) => { const l = playlistLook(d.playlist, d.tracks); return l.color ? { fixed: headerColor(l.color, 0.25) } : l.image; },
+  async load() { const [p, own] = await Promise.all([api.playlist(id), none(playlists())]); looks.learn(id, p.tracks); return { ...p, own: own.some((x) => x.id === id) }; },
+  color: async (d) => { const l = playlistLook(d.playlist, d.tracks), c = await l.tone(); return c ? { fixed: looks.header(c) } : l.image; },
   skeleton: () => { const p = previews.get(`playlist:${id}`) || { id, name: ' ' }; return waiting({ pic: playlistLook(p).art('xl'), kind: 'Playlist', title: p.name }); },
   view({ playlist: p, tracks, own }, ctx) {
-    const look = playlistLook(p, tracks);
-    return trackPage(ctx, {
-      tracks, source: `la playlist ${p.name}`, playlist: id, kind: 'Playlist', title: p.name, color: ctx.color, pic: look.art('xl', true), sub: titles(tracks.length), description: look.settings?.description,
-      before: own && html`<button class="ib" data-act="playlistmenu" aria-label="Options de la playlist">${icon('more')}</button>`,
+    const look = playlistLook(p, tracks), c = look.color;
+    const page = trackPage(ctx, {
+      tracks, source: `la playlist ${p.name}`, playlist: id, kind: 'Playlist', title: looks.nameOf(p), color: c ? looks.header(c) : ctx.color, pic: look.art('xl', true),
+      sub: `${titles(tracks.length)}${looks.transitionText(look.settings)}`, description: look.settings?.description,
+      before: own && html`<button class="custom" data-act="customize">${icon('edit')}Personnaliser</button><button class="ib" data-act="playlistmenu" aria-label="Options de la playlist">${icon('more')}</button>`,
       none: empty('Playlist vide. Ajoute des titres avec le bouton ⋮ de n’importe quel titre.'),
     });
+    return c ? html`<div class="tinted" style="--accent:${looks.vivid(c)};--accent-text:${looks.vivid(c)};--on-header:rgb(255 255 255 / .76)">${page}</div>` : page;
   },
   acts: {
+    customize(ctx) {
+      editPlaylist(ctx.data.playlist, ctx.data.tracks, {
+        renamed(n) { player.renamePlaylist(id, `la playlist ${n}`); ctx.data.playlist.name = n; ctx.redraw(); ctx.stale('library', 'home'); },
+      });
+    },
     playlistmenu(ctx) {
       const name = ctx.data.playlist.name;
       sheet(html`<h2>${name}</h2>${sheetItem('rename', 'edit', 'Renommer')}${sheetItem('delete', 'trash', 'Supprimer la playlist', 'danger')}`, {
@@ -219,11 +232,13 @@ const playlist = (id) => ({
               const n = await prompt('Renommer la playlist', 'Renommer', name);
               if (!n || n === name) return;
               await api.renamePlaylist(id, n);
+              player.renamePlaylist(id, `la playlist ${n}`);
               ctx.data.playlist.name = n;
               ctx.redraw();
             } else {
               if (!(await confirm(`Supprimer « ${name} » ?`, 'La playlist sera supprimée de ta bibliothèque.', 'Supprimer'))) return;
               const gone = await api.deletePlaylist(id);
+              looks.forget(id);
               toast(gone ? 'Playlist supprimée' : 'Playlist retirée de l’app (SB’Music ne permet pas encore de la supprimer)');
               history.back();
             }
@@ -247,19 +262,27 @@ const artist = (id) => ({
   color: (d) => d.artist.image || { fixed: headerColor(tile(d.artist.id), 0.5) },
   skeleton: () => { const a = previews.get(`artist:${id}`) || { id, name: id.startsWith('name:') ? id.slice(5) : ' ' }; return waiting({ pic: avatar(a, 'xl'), kind: 'Artiste', title: a.name }); },
   view({ artist: a, tracks, albums, related, on }, ctx) {
-    ctx.lists = { main: { tracks, source: a.name } };
-    const shown = tracks.slice(0, ctx.all ? 10 : 5);
+    const full = ctx.all && ctx.songs;
+    const songs = full || tracks;
+    ctx.lists = { main: { tracks: songs, source: a.name } };
+    const shown = ctx.all ? songs : songs.slice(0, 5);
     return html`${head({
       pic: avatar(a, 'xl'), kind: 'Artiste', title: a.name, color: ctx.color, sub: albums.length > 0 && `${albums.length} album${albums.length > 1 ? 's' : ''}`,
       buttons: html`<button class="follow" data-act="follow" aria-pressed="${String(on)}">${icon(on ? 'check' : 'add')}${on ? 'Abonné' : 'Suivre'}</button><span class="grow"></span>${tracks.length > 0 && html`${shuffleButton}${playButton(a.name)}`}`,
     })}
-    ${section('Titres phares', tracks.length ? html`<ul class="rows">${shown.map((t, i) => trackRow(t, i, { numbered: true, sub: t.album || '' }))}</ul>` : empty('Aucun titre phare.'))}
-    ${tracks.length > 5 && html`<p class="center"><button class="line" data-act="all">${ctx.all ? 'Voir moins' : `Voir les ${Math.min(10, tracks.length)} titres`}</button></p>`}
+    ${section(full ? `Toutes les chansons (${full.length})` : 'Titres phares', tracks.length ? html`<ul class="rows">${shown.map((t, i) => trackRow(t, i, { numbered: true, sub: t.album || '' }))}</ul>` : empty('Aucun titre phare.'))}
+    ${ctx.all && !full ? skeleton(3) : tracks.length > 0 && html`<p class="center"><button class="line" data-act="all">${ctx.all ? 'Voir moins' : 'Voir toutes les chansons'}</button></p>`}
     ${albums.length > 0 && section('Albums', shelf(albums.map((x) => albumCard({ ...x, artist: x.year || 'Album' }))))}
     ${related.length > 0 && section('Artistes similaires', shelf(related.map(artistCard)))}`;
   },
   acts: {
-    all(ctx) { ctx.all = !ctx.all; ctx.redraw(); },
+    async all(ctx) {
+      ctx.all = !ctx.all;
+      ctx.redraw();
+      if (!ctx.all || ctx.songs) return;
+      ctx.songs = await api.allArtistTracks(ctx.data).catch(() => ctx.data.tracks);
+      ctx.redraw();
+    },
     async follow(ctx) {
       const on = (ctx.data.on = !ctx.data.on);
       ctx.redraw();

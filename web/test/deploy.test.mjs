@@ -56,7 +56,7 @@ test('refuse tout ce qui ne vient pas du bon workflow', async () => {
 });
 
 test('refuse un fichier hors de public', async () => {
-  for (const name of ['../x', 'public/../../x', '/etc/x', 'start.sh', 'public/.x']) assert.equal((await send(bundle('x', { [name]: '' }))).status, 403, name);
+  for (const name of ['../x', 'public/../../x', '/etc/x', 'start.sh', 'public/.x', 'test/x.mjs', '.x.mjs']) assert.equal((await send(bundle('x', { [name]: '' }))).status, 403, name);
   assert.equal(await served('dev'), 'v0');
 });
 
@@ -75,8 +75,8 @@ test('un serveur cassé ne remplace pas celui qui marche', async () => {
 
 test('un nouveau serveur est essayé, puis le processus s\'arrête pour être relancé', async () => {
   const exit = new Promise((r) => child.on('exit', r));
-  assert.deepEqual(await (await send(bundle('v3', { 'server.mjs': `${code('server.mjs')}\n// suite\n` }))).json(), { channel: 'dev', restart: true });
+  assert.deepEqual(await (await send(bundle('v3', { 'server.mjs': `import './suite.mjs';\n${code('server.mjs')}`, 'suite.mjs': '// suite' }))).json(), { channel: 'dev', restart: true });
   assert.equal(await exit, 0);
-  assert.match(fs.readFileSync(path.join(dir, 'web/server.mjs'), 'utf8'), /\/\/ suite/);
+  assert.match(fs.readFileSync(path.join(dir, 'web/suite.mjs'), 'utf8'), /\/\/ suite/);
   assert.equal(fs.readFileSync(path.join(dir, 'web/public/index.html'), 'utf8'), 'v3');
 });
