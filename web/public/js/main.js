@@ -1,4 +1,5 @@
 import * as auth from './auth.js';
+import * as devices from './devices.js';
 import * as log from './log.js';
 import * as player from './player.js';
 import { init as initPlaylists } from './playlists.js';
@@ -69,7 +70,8 @@ async function start() {
   await initPlaylists();
   player.restore();
   mount(root);
-  auth.onExpired(() => { player.state.playing && player.toggle(); login('Ta session a expiré, reconnecte-toi.'); });
+  devices.start();
+  auth.onExpired(() => { devices.stop(); player.state.playing && player.toggle(); login('Ta session a expiré, reconnecte-toi.'); });
   log.sync();
   setInterval(log.sync, 5 * 60_000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) log.sync(); });

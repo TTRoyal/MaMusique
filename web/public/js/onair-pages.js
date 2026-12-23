@@ -2,7 +2,7 @@
 import * as log from './log.js';
 import * as onair from './onair.js';
 import { head, previews, waiting } from './pages.js';
-import * as player from './player.js';
+import * as player from './deck.js';
 import { art, card, empty, fail, html, icon, section, sheet, sheetItem, shelf, skeleton, toast } from './ui.js';
 
 const FRESH = 10 * 60_000;
