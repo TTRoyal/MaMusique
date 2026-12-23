@@ -5,7 +5,7 @@ import * as player from './player.js';
 import { init as initPlaylists } from './playlists.js';
 import { mount } from './shell.js';
 import { settings } from './store.js';
-import { $, html } from './ui.js';
+import { $, html, wide } from './ui.js';
 
 const root = $('#app');
 
@@ -17,7 +17,7 @@ const PROVIDERS = {
 
 function login(error = '', change = false) {
   const ask = !auth.hasBuiltClientId() && (change || !auth.clientId());
-  root.innerHTML = html`<main class="login"><img src="/icons/512.png" alt=""><h1>MaMusique</h1><p>Connecte ton compte SB'Music pour commencer.</p>
+  root.innerHTML = html`<main class="login"><img src="/icons/logo.svg" alt=""><h1>MaMusique</h1><p>${wide() ? "Connecte ton compte SB'Music pour retrouver ta musique sur ton PC." : "Connecte ton compte SB'Music pour commencer."}</p>
     <form>${ask && html`<label>Client ID SB'Music<input name="client" value="${auth.clientId()}" required autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <small>Il est sur dev.sb-music.com, dans ton application. Ajoutes-y aussi cette adresse de retour : <code>${auth.REDIRECT_URI}</code></small>`}
     ${Object.entries(PROVIDERS).map(([id, [name, logo]]) => html`<button class="${id}" value="${id}">${logo}Continuer avec ${name}</button>`)}
@@ -42,7 +42,7 @@ function authorize() {
 
 /** Le fournisseur ramène sur le site de SB'Music, pas ici : on reprend la main dès le retour sur cette page. */
 function waitFor(name, win) {
-  root.innerHTML = html`<main class="login"><img src="/icons/512.png" alt=""><h1>Connexion avec ${name}</h1>
+  root.innerHTML = html`<main class="login"><img src="/icons/logo.svg" alt=""><h1>Connexion avec ${name}</h1>
     <p>Connecte-toi dans la page qui vient de s'ouvrir. Quand le site de SB'Music s'affiche, reviens ici : la suite est automatique.</p>
     <form><button class="main">Continuer</button><button type="button" class="link">Choisir une autre méthode</button></form></main>`;
   // L'autre page doit d'abord avoir pris la place de celle-ci, sinon on repartirait aussitôt.
@@ -62,7 +62,7 @@ async function start() {
   if (location.pathname === '/callback') {
     const query = location.search;
     history.replaceState(null, '', '/#/');
-    root.innerHTML = html`<main class="login"><img src="/icons/512.png" alt=""><p>Connexion…</p></main>`;
+    root.innerHTML = html`<main class="login"><img src="/icons/logo.svg" alt=""><p>Connexion…</p></main>`;
     try { await auth.finish(query); } catch (e) { error = e.message; }
   }
   if (!auth.loggedIn()) return login(error);

@@ -10,7 +10,7 @@ const BG = '#0B1018', SURFACE2 = '#22304A', TEXT = '#F2F6FF', SOFT = '#C3D3EE';
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 /** Où dessiner : la pochette du lecteur, celle du panneau « En cours », celle de la barre. */
-const places = [['#full .pic .art', scene], ['#now > .art', scene], ['.bar .art', mini]]
+const places = [['#full .pic .art', scene], ['#now .art.fill', scene], ['.bar .art', mini]]
   .map(([where, draw]) => ({ where, draw, canvas: Object.assign(document.createElement('canvas'), { className: 'decks' }) }));
 let frame = 0;
 

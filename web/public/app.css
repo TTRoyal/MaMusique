@@ -44,7 +44,8 @@ main:focus { outline: none; }
 .shell { height: 100dvh; display: flex; flex-direction: column; }
 #page { flex: 1; min-height: 0; overflow: hidden auto; padding-bottom: 24px; padding-top: env(safe-area-inset-top); overscroll-behavior: contain; }
 #page:has(.head) { padding-top: 0; }
-.side, .now, .mid, .end { display: none; }
+.mainbox { display: contents; }
+.side, .now, .mid, .end, .topbar, .likes, .wipe, .sound, .quality { display: none; }
 .tabs { display: flex; justify-content: space-around; padding: 6px 12px calc(10px + env(safe-area-inset-bottom)); }
 .tabs a { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border-radius: 99px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .tabs a:not([aria-current]) span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
@@ -258,58 +259,6 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bo
 .live .wave, .live .line [type="range"], .live [data-f="pos"], .live .thin { display: none; }
 .live .times, .live .line { justify-content: center; } .live [data-f="dur"] { color: var(--accent-text); font-weight: 700; }
 
-/* PC : trois panneaux et la barre du bas */
-@media (min-width: 900px) {
-  :root { --pad: 28px; }
-  html, body { background: var(--window); }
-  .shell { display: grid; grid-template: minmax(0, 1fr) 88px / 272px minmax(0, 1fr); gap: 8px; padding: 8px; }
-  body:not(.has-track) .shell { grid-template-rows: minmax(0, 1fr); }
-  .panel, #page { background: var(--bg); border-radius: 24px; }
-  .tabs, .thin, .go.mini { display: none !important; }
-  .side { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-  .logo { display: flex; align-items: center; gap: 10px; padding: 20px 24px 14px; font-size: 18px; font-weight: 800; } .logo img { width: 32px; }
-  .menu { display: grid; gap: 4px; padding: 0 16px 16px; }
-  .menu a { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 12px; border-radius: 14px; font-weight: 700; color: var(--muted); }
-  .menu a:last-child { display: none; }
-  .menu a:hover { color: var(--text); } .menu [aria-current] { background: var(--surface2); color: var(--text); }
-  .lib { flex: 1; min-height: 0; overflow: hidden auto; }
-  .lib header { position: sticky; top: 0; z-index: 3; background: var(--bg); display: flex; align-items: center; justify-content: space-between; padding: 14px 12px 6px 22px; font-weight: 700; color: var(--muted); } .lib header a { display: flex; gap: 10px; align-items: center; }
-  .lib .row, .now .row { padding-inline: 22px; }
-  .now .tools { display: none; }
-  .row:hover { background: color-mix(in srgb, var(--surface) 70%, transparent); }
-  #page .row { border-radius: 14px; margin-inline: 14px; padding-inline: 14px; }
-  .stations { gap: 4px 0; } .cards { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 22px; } .on-air:hover .over { display: grid; }
-  .track .ib { opacity: 0; } .track:hover .ib, .track:focus-within .ib { opacity: 1; }
-  h1 { font-size: 32px; } h2 { font-size: 22px; } .now h2, .sheet h2, .queue h2 { font-size: 16px; }
-  .shelf { grid-auto-columns: 170px; gap: 22px; }
-  .shelf:has(.person) { grid-auto-columns: 140px; }
-  .quick { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
-  .mix { padding: 24px 28px; flex-wrap: nowrap; } .mix .txt b { font-size: 34px; } .mix .txt small { font-size: 14px; }
-  .fan { width: 156px; height: 148px; } .fan .art { width: 120px; height: 120px; left: 36px; } .fan .art:nth-child(2) { left: 18px; top: 14px; } .fan .art:nth-child(3) { top: 28px; }
-  .head { grid-template-columns: auto minmax(0, 1fr); justify-items: start; align-items: end; text-align: left; gap: 20px 28px; padding: 64px var(--pad) 20px; border-radius: 24px 24px 0 0; }
-  .head h1 { font-size: 44px; } .acts { grid-column: 1 / -1; } .acts .grow { order: 3; } .acts .play { order: -1; }
-  .bar { grid-column: 1 / -1; margin: 0; padding: 0 20px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 1.4fr) minmax(0, 1fr); }
-  .bar .art { width: 56px; height: 56px; } .cur { position: relative; } .cur .txt { flex: 0 1 auto; }
-  .mid { display: grid; gap: 2px; } .mid .ctl { justify-content: center; gap: 6px; } .mid .ib, .mid .big { width: 40px; height: 40px; } .mid .big .i { width: 28px; height: 28px; } .mid .ib .i { width: 20px; height: 20px; } .mid .go { width: 44px; height: 44px; border-radius: 14px; background: var(--accent); color: var(--on-accent); }
-  .line:has([type="range"]) { box-shadow: none; padding: 0; min-height: 0; display: flex; gap: 12px; color: var(--mini-muted); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; } .line input { flex: 1; }
-  .end { display: flex; align-items: center; justify-content: end; } .end input { width: 88px; } .end .ib { width: 38px; } .end .ib .i { width: 20px; height: 20px; }
-  .sheet { margin: auto; width: 420px; border-radius: 24px; } .sheet.tall { width: 520px; } .item:hover { background: var(--surface2); }
-  #toast { bottom: 116px; }
-  .full { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px 48px; padding: 24px clamp(40px, 7vw, 120px) 48px; }
-  .full header { grid-column: 1 / -1; margin: 0; }
-  .full header [data-p="queue"] { visibility: hidden; }
-  .cover { align-self: center; width: 100%; height: min(100%, 38vw); } .cover .art { box-shadow: 0 24px 60px rgb(0 0 0 / .35); border-radius: 24px; }
-  .side2 { align-self: center; height: min(100%, max(38vw, 460px)); } .name b { font-size: clamp(30px, 4vw, 56px); } .name .txt small { font-size: 18px; }
-  .full .ctl { justify-content: center; gap: 20px; } .full .go { background: var(--accent); color: var(--on-accent); width: 76px; height: 76px; border-radius: 24px; }
-  .nextup { display: none; } .foot { display: contents; } .words-on { position: absolute; top: 24px; right: clamp(40px, 7vw, 120px); } .lyrics button:not(.line):hover { opacity: .8; }
-  .full .queue { display: block; flex: 1; min-height: 0; overflow: auto; padding: 16px 0; touch-action: auto; } .queue h2 { padding: 0 24px 6px; } .queue .row { padding-inline: 18px; } .queue .tools { opacity: 0; } .queue .row:hover .tools, .queue .row:focus-within .tools { opacity: 1; }
-  ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: var(--surface2); border-radius: 4px; } ::-webkit-scrollbar-track { background: none; margin: 16px 0; }
-}
-@media (min-width: 1240px) {
-  .shell { grid-template-columns: 272px minmax(0, 1fr) 300px; }
-  .now { display: block; overflow: hidden auto; min-height: 0; padding: 20px 0; }
-  .now > h2, .now > h3, .now > .txt { padding: 0 20px; } .now > h2 { margin-bottom: 14px; } .now > h3 { padding-top: 20px; } .now > .art { width: calc(100% - 40px); margin: 0 20px 14px; } .now > .txt b { font-size: 18px; font-weight: 800; }
-}
 /* Téléphone couché ou fenêtre basse */
 @media (max-height: 560px) and (max-width: 899px) { .full { flex-direction: row; flex-wrap: wrap; overflow: auto; } .full header { width: 100%; } .cover { flex: 0 0 38%; height: calc(100dvh - 90px); } .side2 { flex: 1; gap: 6px; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01s !important; animation-iteration-count: 1 !important; transition-duration: .01s !important; } .busy .spin { animation: turn .8s linear infinite !important; } }
@@ -335,11 +284,6 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bo
 .bars { flex: none; display: flex; align-items: end; gap: 2px; height: 12px; margin-right: 4px; }
 .bars i { width: 3px; height: 12px; border-radius: 1px; background: currentColor; transform-origin: bottom; animation: bar .9s ease-in-out infinite alternate; } .bars i:nth-child(2) { animation-duration: .6s; } .bars i:nth-child(3) { animation-duration: .75s; }
 @keyframes bar { to { transform: scaleY(.35); } }
-@media (min-width: 900px) {
-  .bar > [data-p="devices"] { display: none; }
-  .devices { width: 400px; margin: auto 8px 104px auto; border-radius: 24px; max-height: calc(100dvh - 160px); } .devices::backdrop { background: none; }
-  .devices h2 { font-size: 20px; }
-}
 .bar.none .txt small { white-space: normal; }
 /* Platines du mode DJ, par-dessus la pochette. */
 .decks { position: absolute; inset: 0; width: 100%; height: 100%; }
