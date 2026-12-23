@@ -4,6 +4,8 @@ package com.ttroyal.mamusique
 object Config {
     const val API_BASE = "https://sb-music.com/api/v1"
     const val AUTHORIZE_URL = "https://sb-music.com/oauth/authorize"
+    /** Ouvre la session SB'Music ; `?idp=google|discord` va droit au fournisseur. */
+    const val PROVIDER_LOGIN_URL = "https://sb-music.com/auth/oidc/login"
     const val TOKEN_URL = "https://sb-music.com/oauth/token"
 
     /** Schéma natif en domaine inversé, exigé par le dashboard SB'Music. */

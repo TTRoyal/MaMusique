@@ -2,7 +2,7 @@
 // de nouveaux. La musique et l'API ne passent jamais par ici.
 const CACHE = 'app-v1';
 const FILES = ['/', '/app.css', '/playlists.css', '/app.webmanifest', '/manrope.woff2', '/manrope-ext.woff2', '/icons/192.png',
-  ...['api', 'auth', 'deck', 'devices', 'devices-ui', 'find', 'icons', 'log', 'main', 'mix', 'normalize', 'pages', 'playback', 'player', 'playlist-editor', 'playlists', 'reco', 'shell', 'store', 'ui', 'wave'].map((n) => `/js/${n}.js`)];
+  ...['api', 'auth', 'deck', 'devices', 'devices-ui', 'find', 'icons', 'log', 'lyrics', 'lyricsview', 'main', 'mix', 'normalize', 'pages', 'playback', 'player', 'playlist-editor', 'playlists', 'reco', 'shell', 'store', 'ui', 'wave'].map((n) => `/js/${n}.js`)];
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();

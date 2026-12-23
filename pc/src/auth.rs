@@ -49,6 +49,25 @@ pub fn authorize_url(verifier: &str, state: &str) -> String {
     format!("{}?{q}", config::AUTHORIZE_URL)
 }
 
+/// Façons d'ouvrir la session SB'Music proposées sur l'écran de connexion.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LoginProvider {
+    Google,
+    Discord,
+    Email,
+}
+
+impl LoginProvider {
+    pub fn url(self) -> String {
+        let idp = match self {
+            LoginProvider::Google => "?idp=google",
+            LoginProvider::Discord => "?idp=discord",
+            LoginProvider::Email => "",
+        };
+        format!("{}{idp}", config::PROVIDER_LOGIN_URL)
+    }
+}
+
 pub fn query_params(url: &str) -> Vec<(String, String)> {
     let q = url.split_once('?').map(|(_, q)| q).unwrap_or("");
     let q = q.split('#').next().unwrap_or("");
@@ -178,6 +197,7 @@ impl Auth {
         ) {
             TokenResult::Ok(t) => {
                 self.save(Some(t));
+                crate::store::settings().set("sb_session", true);
                 crate::store::settings().set("granted_scopes", config::SCOPES.join(" "));
                 Ok(())
             }
