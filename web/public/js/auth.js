@@ -2,6 +2,7 @@
 import { kv, settings } from './store.js';
 
 const AUTHORIZE = 'https://sb-music.com/oauth/authorize';
+const PROVIDER = 'https://sb-music.com/auth/oidc/login';
 const SCOPES = [
   'user-read-profile', 'user-library-read', 'user-library-modify', 'playlist-read-private', 'playlist-read-collaborative',
   'playlist-modify', 'playlist-modify-public', 'user-read-recently-played', 'user-top-read', 'user-follow-read',
@@ -60,6 +61,18 @@ export async function login() {
     response_type: 'code', client_id: clientId(), redirect_uri: REDIRECT_URI, scope: SCOPES, state,
     code_challenge: b64(new Uint8Array(digest)), code_challenge_method: 'S256',
   });
+}
+
+/**
+ * Ouvre la session SB'Music avec Google ou Discord dans une autre fenêtre. SB'Music ne sait pas revenir
+ * ensuite vers une app : l'autorisation (`login`) se demande après, la session étant ouverte.
+ */
+export function openProvider(id) {
+  const width = 520;
+  const height = 720;
+  const place = matchMedia('(pointer: fine)').matches
+    ? `popup,width=${width},height=${height},left=${screenX + (outerWidth - width) / 2},top=${screenY + (outerHeight - height) / 2}` : '';
+  return window.open(`${PROVIDER}?idp=${id}`, 'sb-login', place);
 }
 
 class Rejected extends Error {}

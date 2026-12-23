@@ -213,6 +213,9 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bo
 .login label { display: grid; gap: 6px; text-align: left; font-weight: 600; } .login small { color: var(--muted); text-align: left; }
 .login code { color: var(--accent-text); overflow-wrap: anywhere; user-select: all; }
 .login button { height: 52px; border-radius: 26px; font-weight: 700; } .login .err { color: var(--danger); }
+.login button { display: flex; align-items: center; justify-content: center; gap: 10px; } .login button svg { width: 20px; height: 20px; }
+.login .google { background: #fff; color: #1f1f1f; } .login .discord { background: #5865f2; color: #fff; }
+.login .other { background: var(--surface2); } .login .link { height: 40px; color: var(--muted); font-size: 13px; font-weight: 600; }
 
 /* PC : trois panneaux et la barre du bas */
 @media (min-width: 900px) {
