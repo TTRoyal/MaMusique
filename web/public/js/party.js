@@ -7,6 +7,7 @@ import * as mix from './mix.js';
 import { insertGuest, playOver, resumeAfterCurrent, shift } from './party-queue.js';
 import { isOnAir } from './onair.js';
 import * as player from './player.js';
+import * as shared from './shared.js';
 import { settings } from './store.js';
 
 /** Titres en attente par invité, pour que chacun ait sa place. */
@@ -251,12 +252,17 @@ export function move(key, before) {
   });
 }
 
+/** Droit de piloter des prochains invités : le même réglage sur tous tes appareils. */
 export function setControl(on) {
+  shared.set('party_control', on).catch((e) => console.warn('réglage', e));
+  applyControl(on);
+}
+function applyControl(on) {
   s.control = on;
-  settings.set('party_control', on);
   changed();
   wakePublish();
 }
+shared.onReceive((key, value) => { if (key === 'party_control') applyControl(value); });
 
 /** Change les droits d'un invité, le retire (avec ses titres en attente) ou le reprend. */
 export async function setGuest(id, rights) {

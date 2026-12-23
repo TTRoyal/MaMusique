@@ -242,6 +242,11 @@ class Devices(private val context: Context, private val server: MaServer, privat
     /** La feuille « Appareils » est ouverte. */
     val sheet = MutableStateFlow(false)
 
+    /** Le journal partagé (Sync) : où ce téléphone en est de ses envois, et de quoi rattraper les autres. */
+    var sentTo: () -> Long = { 0 }
+    var catchUp: (Long) -> Unit = {}
+    fun republish() { changed.trySend(Unit) }
+
     private var player: ExoPlayer? = null
     private var mixer: DjMixer? = null
     private val memory = PlaybackMemory(context)
@@ -339,7 +344,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
         player?.let { p ->
             p.removeListener(listener)
             // Tes autres appareils doivent savoir où la lecture s'est arrêtée.
-            val last = here(p).copy(playing = false).toJson().put("gone", true)
+            val last = here(p).copy(playing = false).toJson().put("gone", true).put("journal", sentTo())
             if (loggedIn()) scope.launch { runCatching { server.call("POST", "/v1/player", last) } }
         }
         player = null
@@ -348,6 +353,8 @@ class Devices(private val context: Context, private val server: MaServer, privat
     }
 
     fun setForeground(on: Boolean) {
+        // De retour dans l'app : ce que les autres appareils ont changé entre-temps.
+        if (on && !foreground) catchUp(Long.MAX_VALUE)
         foreground = on
         refresh()
     }
@@ -537,7 +544,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             val p = player ?: continue
             if (!loggedIn()) continue
             try {
-                server.call("POST", "/v1/player", here(p).toJson(party.share()))
+                server.call("POST", "/v1/player", here(p).toJson(party.share()).put("journal", sentTo()))
             } catch (e: ServerException) {
                 delay(if (e.status == 403) REFUSED_MS else 5_000)
                 changed.trySend(Unit)
@@ -559,6 +566,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
                 wait = 3_000
                 rev = r.optLong("rev")
                 _error.value = null
+                catchUp(r.optJSONArray("devices").objects().maxOfOrNull { it.optJSONObject("state")?.optLong("journal") ?: 0 } ?: 0)
                 val fresh = r.optJSONArray("devices").objects().map { d ->
                     val state = d.optJSONObject("state")
                     val online = d.optBoolean("online") && state?.optBoolean("gone") != true

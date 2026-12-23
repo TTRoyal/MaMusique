@@ -4,7 +4,7 @@
 use super::log;
 use crate::auth::Auth;
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 const SERVER: &str = "https://mamusique.dev.tweastly.com";
@@ -13,6 +13,17 @@ const BATCH: usize = 200;
 static DIRTY: AtomicBool = AtomicBool::new(true);
 /// Des playlists masquées ou des artistes suivis sont arrivés de l'autre appareil.
 pub static LISTS_CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Dernière position du journal où cet appareil a envoyé quelque chose. Publiée avec le lecteur
+/// (`journal`) : un appareil moins avancé se synchronise tout de suite, sans attendre 5 min.
+pub static SENT: AtomicI64 = AtomicI64::new(0);
+
+/// Un autre appareil a envoyé des événements jusqu'à `journal`.
+pub fn catch_up(journal: i64) {
+    if journal > crate::store::settings().get("sync_cursor").and_then(Value::as_i64).unwrap_or(0) {
+        wake();
+    }
+}
 
 pub fn wake() {
     DIRTY.store(true, Ordering::Relaxed);
@@ -61,6 +72,9 @@ fn exchange(http: &reqwest::blocking::Client, base: &str, token: &str) -> Result
         log::apply(&log::commit(lines.len(), &received).map_err(|_| Fail::Later)?);
         // Seulement une fois les événements écrits.
         crate::store::settings().set("sync_cursor", next);
+        if !lines.is_empty() {
+            SENT.store(next, Ordering::Relaxed);
+        }
         if v.get("more").and_then(Value::as_bool) != Some(true) && lines.len() < BATCH {
             return Ok(());
         }
@@ -79,7 +93,8 @@ fn sync(http: &reqwest::blocking::Client, base: &str, sb_token: impl Fn() -> Opt
     exchange(http, base, &t)
 }
 
-/// Synchronise au lancement, après chaque écoute, et toutes les 5 min pour recevoir celles du téléphone.
+/// Synchronise au lancement, après chaque écoute, dès qu'un autre appareil a du
+/// nouveau (`catch_up`), et toutes les 5 min par sécurité.
 pub fn start(http: reqwest::blocking::Client, api: std::sync::Arc<crate::api::Api>) {
     let auth: Auth = api.auth.clone();
     std::thread::spawn(move || {
@@ -120,10 +135,12 @@ mod tests {
     fn round_trip() {
         let base = std::env::var("SYNC_URL").unwrap();
         crate::onair::init();
-        // Choix à faire avant, par exemple SYNC_DO="follow:Ninho unfollow:Jul hide:p1".
+        // Choix à faire avant, par exemple SYNC_DO="follow:Ninho unfollow:Jul hide:p1 transition:fade".
         for c in std::env::var("SYNC_DO").unwrap_or_default().split_whitespace() {
             let (what, target) = c.split_once(':').unwrap();
-            if what == "hide" {
+            if what == "transition" {
+                crate::shared::set(what, target);
+            } else if what == "hide" {
                 crate::api::hide_playlist(target, true);
                 super::log::hide(target);
             } else {
@@ -139,6 +156,7 @@ mod tests {
         follows.sort();
         let mut hidden = crate::api::hidden_playlists();
         hidden.sort();
-        println!("ÉTAT listens={} disliked={no:?} follows={follows:?} hidden={hidden:?} pending={}", s.listens.len(), super::log::pending(9999).len());
+        let transition = crate::store::settings().get_str("transition");
+        println!("ÉTAT listens={} disliked={no:?} follows={follows:?} hidden={hidden:?} transition={:?} pending={}", s.listens.len(), transition, super::log::pending(9999).len());
     }
 }

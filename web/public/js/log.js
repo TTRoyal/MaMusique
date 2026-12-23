@@ -25,6 +25,7 @@ function choiceKey(e) {
     case 'playlist': return e.playlist?.id && `playlist:${e.playlist.id}`;
     case 'station': return e.station?.id && `station:${e.station.id}`;
     case 'show': return e.show?.id && `show:${e.show.id}`;
+    case 'setting': return e.setting?.id && `setting:${e.setting.id}`;
     case 'episode': return e.track?.id && `episode:${e.track.id}`;
     case 'follow': return e.artist?.name && `follow:${cleanName(e.artist.name).toLowerCase()}`;
   }
@@ -36,7 +37,8 @@ function take(e) {
   const key = choiceKey(e);
   if (!key) return false;
   const old = choices.get(key);
-  if (old && (old.at || 0) > (e.at || 0)) return false;
+  // À la même date, le plus grand `uid` gagne : tous les appareils gardent le même.
+  if (old && ((old.at || 0) - (e.at || 0) || (old.uid > e.uid ? 1 : -1)) > 0) return false;
   choices.set(key, e);
   return true;
 }
@@ -89,6 +91,8 @@ export const shows = () => active('show').sort((a, b) => b.at - a.at).map((e) =>
 export const episodes = () => [...choices.values()].filter((e) => e.type === 'episode');
 export const isKept = (id) => choices.get(`station:${id}`)?.on === true;
 export const isSubscribed = (id) => choices.get(`show:${id}`)?.on === true;
+/** Réglages communs à tous les appareils : [nom, valeur]. */
+export const sharedSettings = () => [...choices.values()].filter((e) => e.type === 'setting').map((e) => [e.setting.id, e.value]);
 export const playlistSettings = (id) => choices.get(`playlist:${id}`)?.settings || null;
 export const history = () => uniqBy(listens.slice(-300).reverse().map((e) => ({ title: '', artist: '', ...e.track })), (t) => t.id).slice(0, 50);
 
@@ -159,6 +163,14 @@ let before = async () => {};
 /** À faire avant chaque synchro (photos dont dépendent des événements). */
 export const beforeSync = (fn) => { before = fn; };
 
+/** Dernière position du journal où cet appareil a envoyé quelque chose, publiée avec le lecteur. */
+let sent = 0;
+let onSent = () => {};
+export const journal = () => sent;
+export const whenSent = (fn) => { onSent = fn; };
+/** Un autre appareil a envoyé des événements jusqu'à `position` : on les prend sans attendre 5 min. */
+export function catchUp(position) { if (position > settings.get('sync_cursor', 0)) wake(300); }
+
 async function exchange() {
   await before();
   for (;;) {
@@ -174,6 +186,7 @@ async function exchange() {
     });
     // Seulement une fois les événements écrits.
     settings.set('sync_cursor', v.cursor);
+    if (keys.length) { sent = v.cursor; onSent(); }
     const types = new Set(fresh.filter(take).map((e) => e.type));
     listens.sort((a, b) => a.at - b.at);
     types.forEach((t) => changed.forEach((fn) => fn(t)));
@@ -191,9 +204,9 @@ export function sync() {
     .finally(() => { running = null; });
 }
 /** Envoie bientôt ce qui vient d'être noté. */
-export function wake() {
+export function wake(ms = 2000) {
   clearTimeout(timer);
-  timer = setTimeout(sync, 2000);
+  timer = setTimeout(sync, ms);
 }
 
 /** À la déconnexion : rien ne doit rester pour le compte suivant. */
@@ -204,6 +217,7 @@ export async function forget() {
   settings.set('device_id', null);
   settings.set('introduced', null);
   known = null;
+  sent = 0;
   listens = [];
   choices.clear();
   refused = false;

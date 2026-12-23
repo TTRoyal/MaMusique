@@ -45,6 +45,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         com.ttroyal.mamusique.api.HiddenPlaylists.init(this)
         com.ttroyal.mamusique.api.LocalFollows.init(this)
         com.ttroyal.mamusique.api.Dislikes.init(this)
+        com.ttroyal.mamusique.reco.SharedSettings.init(this)
         com.ttroyal.mamusique.reco.EventLog.init(this)
         com.ttroyal.mamusique.onair.OnAir.init(this)
         com.ttroyal.mamusique.playlists.PlaylistStyles.init(this)
@@ -72,6 +73,9 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
             server.deviceName,
         ) { tokenStore.validAccessToken() }
         sync.before = { com.ttroyal.mamusique.playlists.PlaylistStyles.pushPhotos(server) }
+        devices.sentTo = { sync.sent }
+        devices.catchUp = sync::catchUp
+        sync.onSent = devices::republish
         sync.start { tokenStore.tokens.value != null }
         updater = Updater(this, http)
         updater.startAutoCheck()

@@ -54,6 +54,7 @@ internal fun trackFrom(o: JSONObject) = Track(
  *     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
  *     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}  (tous les réglages, voir PlaylistStyle)
  *     {…,"type":"station","at":<ms>,"station":{"id","name","url","image","about"},"on":true}
+ *     {…,"type":"setting","at":<ms>,"setting":{"id":"transition"},"value":"dj"}  (réglages communs, voir SharedSettings)
  *     {…,"type":"show","at":<ms>,"show":{"id","name","author","image"},"on":true}
  *     {…,"type":"episode","at":<ms>,"track":{…},"position":<s>,"duration":<s>}  (où tu en es dans un épisode de podcast)
  */
@@ -99,6 +100,9 @@ object EventLog {
         put("playlist", JSONObject().put("id", id)); put("settings", settings)
     })
 
+    /** Réglage commun à tous les appareils (voir SharedSettings). */
+    fun setting(id: String, value: Any) = append(settingJson(id, value, System.currentTimeMillis()))
+
     /** Radio gardée ou podcast suivi, ou plus : [type] « station » ou « show ». */
     fun onAir(type: String, what: JSONObject, on: Boolean) = append(json(type, System.currentTimeMillis()) { put(type, what); put("on", on) })
 
@@ -121,6 +125,7 @@ object EventLog {
     fun playlists(): List<JSONObject> = io.submit<List<JSONObject>> { choices(lines(file)).filterKeys { it.type == "playlist" }.values.toList() }.get()
 
     private fun dislikeJson(t: Track, on: Boolean, at: Long) = json("dislike", at) { put("track", t.toJson()); put("on", on) }
+    private fun settingJson(id: String, value: Any, at: Long) = json("setting", at) { put("setting", JSONObject().put("id", id)); put("value", value) }
     private fun hideJson(id: String, at: Long) = json("hide", at) { put("playlist", JSONObject().put("id", id)); put("on", true) }
     private fun followJson(a: Artist, on: Boolean, at: Long) = json("follow", at) {
         put("artist", JSONObject().put("name", a.name).apply { a.image?.let { put("image", it) } })
@@ -165,6 +170,7 @@ object EventLog {
      * quand cette app ne les comprenait pas encore sont repris du journal.
      */
     private fun shareLists() {
+        shareSettings()
         if (prefs.getBoolean("listsShared", false)) return
         val known = choices(lines(file)).filterKeys { it.type == "hide" || it.type == "follow" }
         val old = (HiddenPlaylists.ids().map { hideJson(it, 1) } + LocalFollows.all().map { followJson(it, true, 1) })
@@ -174,6 +180,17 @@ object EventLog {
         add(outbox, old)
         add(file, old)
         prefs.edit().putBoolean("listsShared", true).apply()
+    }
+
+    /** Une seule fois, comme [shareLists] : réunit les réglages d'avant leur partage. */
+    private fun shareSettings() {
+        if (prefs.getBoolean("settingsShared", false)) return
+        val known = choices(lines(file)).filterKeys { it.type == "setting" }
+        val old = SharedSettings.chosen().filterKeys { Choice("setting", it) !in known }.map { (id, v) -> settingJson(id, v, 1).toString() }
+        apply(known.values)
+        add(outbox, old)
+        add(file, old)
+        prefs.edit().putBoolean("settingsShared", true).apply()
     }
 
     /** Ajoute au journal et à ce qui reste à envoyer au serveur. */
@@ -214,18 +231,22 @@ object EventLog {
             "dislike", "episode" -> o.optJSONObject("track")?.optString("id")
             "hide", "playlist" -> o.optJSONObject("playlist")?.optString("id")
             "follow" -> o.optJSONObject("artist")?.optString("name")?.let { ArtistNames.clean(it).lowercase() }
-            "station", "show" -> o.optJSONObject(type)?.optString("id")
+            "station", "show", "setting" -> o.optJSONObject(type)?.optString("id")
             else -> null
         }
         return if (target.isNullOrEmpty()) null else Choice(type, target)
     }
 
-    /** Pour chaque choix, son événement le plus récent. */
+    /**
+     * Pour chaque choix, son événement le plus récent. À la même date (`at` à 1 : date inconnue), le
+     * plus grand `uid` gagne, pour que tous les appareils gardent le même.
+     */
     private fun choices(lines: List<String>): Map<Choice, JSONObject> {
         val m = LinkedHashMap<Choice, JSONObject>()
         for (o in lines.mapNotNull(::parse)) {
             val c = choice(o) ?: continue
-            if ((m[c]?.optLong("at") ?: Long.MIN_VALUE) <= o.optLong("at")) m[c] = o
+            val old = m[c]
+            if (old == null || compareValuesBy(old, o, { it.optLong("at") }, { it.optString("uid") }) <= 0) m[c] = o
         }
         return m
     }
@@ -236,6 +257,7 @@ object EventLog {
         Dislikes.receive(dislikes.associate { it.getJSONObject("track").getString("id") to it.optBoolean("on") })
         for (o in lists) when (o.optString("type")) {
             "playlist" -> PlaylistStyles.receive(o)
+            "setting" -> SharedSettings.receive(o.getJSONObject("setting").getString("id"), o.opt("value"))
             "station" -> Station.from(o.getJSONObject("station"))?.let { OnAir.receive(it, o.optBoolean("on")) }
             "show" -> Show.from(o.getJSONObject("show"))?.let { OnAir.receive(it, o.optBoolean("on")) }
             "episode" -> runCatching { Progress(trackFrom(o.getJSONObject("track")), o.getDouble("position"), o.optDouble("duration", 0.0), o.getLong("at")) }.onSuccess { OnAir.receive(it) }
