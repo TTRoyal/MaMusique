@@ -1,0 +1,459 @@
+// Lecteur : file, transitions en fondu, suite automatique, écran verrouillé.
+import * as auth from './auth.js';
+import * as log from './log.js';
+import * as mix from './mix.js';
+import { hiRes, mainArtist } from './normalize.js';
+import { earlySkip, weight } from './reco.js';
+import { settings } from './store.js';
+
+const AUDIO_CACHE = 'audio-v1';
+/** Titres gardés sur l'appareil (environ 4 Mo chacun). */
+const MAX_CACHED = 80;
+const MAX_SAVED = 200;
+
+/** `queue` : dans l'ordre de lecture. `key` distingue deux fois le même titre, `order` rend l'ordre d'origine. */
+export const state = {
+  queue: [], pos: -1, playing: false, loading: false, error: null,
+  shuffle: false, repeat: 'off', source: null, playlist: null, volume: settings.get('volume', 1),
+};
+const listeners = new Set();
+export const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+const emit = () => { listeners.forEach((fn) => fn(state)); media(); };
+
+let counter = 0;
+const entry = (t, extra = {}) => ({ ...t, key: ++counter, order: counter, ...extra });
+export const current = () => state.queue[state.pos] || null;
+export const upNext = () => state.queue.slice(state.pos + 1);
+export const hasNext = () => state.pos + 1 < state.queue.length || (state.repeat === 'all' && state.queue.length > 0);
+
+/* ---------- Platines ---------- */
+
+const make = () => { const a = new Audio(); a.preload = 'auto'; return a; };
+const decks = [make(), make()].map((audio) => ({ audio, track: null, url: null, gain: 1, retried: false }));
+let deck = decks[0];
+let fading = null;
+
+const setVolume = (d) => { d.audio.volume = Math.min(1, Math.max(0, d.gain * state.volume)); };
+export const position = () => (deck.track ? deck.audio.currentTime || pendingSeek || 0 : pendingSeek || 0);
+export function duration() {
+  const d = deck.track?.key === current()?.key ? deck.audio.duration : NaN;
+  return Number.isFinite(d) && d > 0 ? d : current()?.duration || 0;
+}
+let pendingSeek = 0;
+
+function release(d) {
+  d.audio.pause();
+  d.track = null;
+  if (d.url) URL.revokeObjectURL(d.url);
+  d.url = null;
+  d.audio.removeAttribute('src');
+  d.audio.load();
+}
+
+async function cached(id) {
+  try {
+    const res = await (await caches.open(AUDIO_CACHE)).match(`/audio/${encodeURIComponent(id)}`);
+    return res ? await res.blob() : null;
+  } catch { return null; }
+}
+
+/** Charge un titre sur une platine. Rend faux si un autre l'a remplacé entre-temps. */
+async function load(d, track) {
+  release(d);
+  d.track = track;
+  d.retried = false;
+  const blob = await cached(track.id);
+  if (d.track !== track) return false;
+  if (blob) d.url = URL.createObjectURL(blob);
+  else await auth.token(); // jeton frais avant de demander le flux
+  if (d.track !== track) return false;
+  d.audio.src = d.url || `/stream/${encodeURIComponent(track.id)}`;
+  return true;
+}
+
+async function start(track, at = 0) {
+  stopFade();
+  state.error = null;
+  state.loading = true;
+  state.playing = true;
+  pendingSeek = at;
+  deck.gain = 1;
+  setVolume(deck);
+  emit();
+  if (!(await load(deck, track))) return;
+  if (state.playing) play(deck);
+  else { state.loading = false; emit(); }
+}
+
+function play(d) {
+  d.audio.play().catch((e) => {
+    // Remplacé par un autre titre, ou erreur déjà signalée par la balise.
+    if (e.name === 'NotAllowedError' && d === deck) { state.playing = false; state.loading = false; emit(); }
+  });
+}
+
+for (const d of decks) {
+  const on = (name, fn) => d.audio.addEventListener(name, () => { if (d === deck && d.track) fn(); });
+  on('playing', () => { state.loading = false; state.playing = true; pendingSeek = 0; emit(); prefetch(); });
+  on('waiting', () => { state.loading = true; emit(); });
+  on('canplay', () => { if (state.loading && !d.audio.paused) { state.loading = false; emit(); } });
+  on('loadedmetadata', () => { if (pendingSeek && Math.abs(d.audio.currentTime - pendingSeek) > 1) d.audio.currentTime = pendingSeek; emit(); });
+  // Coupé par le téléphone (appel, casque débranché) : l'affichage doit suivre.
+  on('pause', () => { if (!d.audio.ended && state.playing && !state.loading) { state.playing = false; emit(); } });
+  on('timeupdate', tick);
+  on('ended', () => ended());
+  on('error', () => failed(d));
+}
+
+async function failed(d) {
+  if (!d.audio.src || !d.audio.error) return;
+  const track = d.track;
+  if (!d.retried) {
+    d.retried = true;
+    const at = d.audio.currentTime || pendingSeek;
+    // Fichier gardé illisible, ou jeton refusé : on reprend depuis SB'Music.
+    if (d.url) await caches.open(AUDIO_CACHE).then((c) => c.delete(`/audio/${encodeURIComponent(track.id)}`)).catch(() => {});
+    else await auth.token().then((t) => t && navigator.onLine && auth.refresh(t));
+    if (d.track !== track || d !== deck) return;
+    pendingSeek = at;
+    d.audio.src = `/stream/${encodeURIComponent(track.id)}`;
+    if (state.playing) play(d);
+    return;
+  }
+  state.playing = false;
+  state.loading = false;
+  state.error = navigator.onLine ? 'Impossible de lire ce titre.' : 'Tu es hors ligne et ce titre n’est pas sur cet appareil.';
+  emit();
+}
+
+/* ---------- Écoute notée, suite automatique ---------- */
+
+let listening = null;
+let lastTick = 0;
+let skipped = [];
+let filling = false;
+let tried = { key: 0, at: 0 };
+
+function tick() {
+  const now = performance.now();
+  const step = Math.min(1, (now - lastTick) / 1000);
+  lastTick = now;
+  const t = current();
+  if (!t || deck.audio.paused) return;
+  if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0 }; }
+  listening.played += step;
+  listening.duration = duration();
+  if (now - savedAt > 5000) save();
+  maybeFade();
+  continueQueue();
+}
+
+/** L'écoute en cours est terminée : à appeler avant de changer de titre. */
+function endListen(end) {
+  const l = listening;
+  listening = null;
+  if (!l || l.played < 0.5) return;
+  // « Suivant » tout à la fin, ou un fondu : c'est une écoute complète.
+  if (end === 'skip' && l.duration > 0 && l.played >= l.duration * 0.8) end = 'done';
+  const round = (x) => Math.round(x * 10) / 10;
+  const e = { track: log.trackJson(l.track), played: round(l.played), duration: round(l.duration), end };
+  if (earlySkip(e) && l.track.auto) skipped.push(mainArtist(l.track));
+  else if (weight(e) > 0) skipped = [];
+  log.add('listen', e).catch((x) => console.warn('écoute non notée', x));
+}
+
+/** Dernier titre de la file : on ajoute des titres proches. Deux ajouts passés d'affilée : autre direction. */
+async function continueQueue() {
+  const t = current();
+  const style = state.playlist && !t.auto ? log.playlistSettings(state.playlist) : null;
+  if (filling || !navigator.onLine || state.repeat !== 'off' || style?.continue === false) return;
+  const last = state.pos + 1 >= state.queue.length;
+  const turn = !!t.auto && skipped.length >= 2;
+  if (!last && !turn) return;
+  if (tried.key === t.key && performance.now() - tried.at < 60_000 && !turn) return;
+  filling = true;
+  tried = { key: t.key, at: performance.now() };
+  const avoid = new Set(turn ? skipped.splice(0) : []);
+  try {
+    const tracks = await mix.next(state.queue.slice(0, state.pos + 1), new Set(state.queue.map((x) => x.id)), avoid);
+    // Entre-temps tu as pu lancer autre chose.
+    if (!tracks.length || (turn ? !current()?.auto : current()?.key !== t.key || state.pos + 1 < state.queue.length)) return;
+    if (turn) state.queue = state.queue.filter((x, i) => i <= state.pos || !x.auto);
+    state.queue.push(...tracks.map((x) => entry(x, { auto: true })));
+    save();
+    emit();
+    prefetch();
+  } catch (e) { console.warn('suite automatique', e); } finally { filling = false; }
+}
+
+/** Télécharge le titre suivant : il démarre sans attente, même écran éteint. */
+let prefetching = null;
+async function prefetch() {
+  const t = upNext()[0];
+  if (!t || prefetching === t.id || !('caches' in window)) return;
+  const key = `/audio/${encodeURIComponent(t.id)}`;
+  prefetching = t.id;
+  try {
+    const cache = await caches.open(AUDIO_CACHE);
+    if (await cache.match(key)) return;
+    await auth.token();
+    const res = await fetch(`/stream/${encodeURIComponent(t.id)}`);
+    if (!res.ok) return;
+    const body = await res.blob();
+    if (body.size < 1024) return;
+    await cache.put(key, new Response(body, { headers: { 'Content-Type': res.headers.get('Content-Type') || 'audio/ogg' } }));
+    const keys = await cache.keys(); // du plus ancien au plus récent
+    for (const k of keys.slice(0, Math.max(0, keys.length - MAX_CACHED))) await cache.delete(k);
+  } catch (e) { console.warn('préchargement', e.message); } finally { if (prefetching === t.id) prefetching = null; }
+}
+
+/* ---------- Transitions ---------- */
+
+export const transition = () => ({ mode: settings.get('transition', 'fade'), secs: settings.get('transition_secs', 8) });
+function transitionFor(track) {
+  const s = state.playlist && !track.auto ? log.playlistSettings(state.playlist) : null;
+  // Le mode DJ (calage des tempos) n'existe pas ici : il devient un fondu de même durée.
+  if (s?.transition && s.transition !== 'app') return { mode: s.transition === 'off' ? 'off' : 'fade', secs: s.transition_secs || 8 };
+  return transition();
+}
+
+function stopFade() {
+  if (!fading) return;
+  clearInterval(fading.timer);
+  release(fading.out);
+  fading = null;
+}
+
+function maybeFade() {
+  const t = current();
+  const next = upNext()[0];
+  if (fading || !next || state.repeat === 'one') return;
+  const { mode, secs } = transitionFor(t);
+  const total = deck.audio.duration;
+  if (mode === 'off' || !Number.isFinite(total) || total < secs * 3) return;
+  const left = total - deck.audio.currentTime;
+  if (left > secs || left < 0.5) return;
+  crossfade(next, left);
+}
+
+async function crossfade(next, secs) {
+  const out = deck;
+  const into = decks.find((d) => d !== deck);
+  fading = { out, timer: 0 };
+  const mine = fading;
+  into.gain = 0;
+  setVolume(into);
+  if (!(await load(into, next)) || fading !== mine) return;
+  try { await into.audio.play(); } catch { if (fading === mine) { fading = null; release(into); } return; }
+  if (fading !== mine) return;
+  endListen('done');
+  deck = into;
+  state.pos++;
+  state.loading = false;
+  pendingSeek = 0;
+  save();
+  emit();
+  prefetch();
+  const from = performance.now();
+  mine.timer = setInterval(() => {
+    const x = Math.min(1, (performance.now() - from) / (secs * 1000));
+    into.gain = Math.sin(x * Math.PI / 2); // puissance constante
+    out.gain = Math.cos(x * Math.PI / 2);
+    setVolume(into);
+    setVolume(out);
+    if (x >= 1) stopFade();
+  }, 50);
+}
+
+function ended() {
+  if (fading) return;
+  endListen('done');
+  if (state.repeat === 'one') return start(current());
+  if (!hasNext()) { state.playing = false; pendingSeek = 0; return emit(); }
+  go(state.pos + 1 < state.queue.length ? state.pos + 1 : 0);
+}
+
+/* ---------- Commandes ---------- */
+
+function go(pos, at = 0) {
+  state.pos = pos;
+  save();
+  return start(current(), at);
+}
+
+const shuffled = (list) => {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+};
+
+export function playQueue(tracks, index = 0, { source = null, shuffle, playlist = null } = {}) {
+  if (!tracks.length) return;
+  endListen('stop');
+  skipped = [];
+  if (shuffle !== undefined) state.shuffle = shuffle;
+  const list = tracks.map((t) => entry(t));
+  if (state.shuffle) {
+    const firstOne = shuffle ? Math.floor(Math.random() * list.length) : index;
+    const [head] = list.splice(firstOne, 1);
+    state.queue = [head, ...shuffled(list)];
+    index = 0;
+  } else state.queue = list;
+  Object.assign(state, { source, playlist });
+  return go(index);
+}
+
+export function toggle() {
+  if (!current()) return;
+  if (state.playing) {
+    state.playing = false;
+    stopFade();
+    deck.gain = 1;
+    setVolume(deck);
+    deck.audio.pause();
+    state.loading = false;
+    save();
+    return emit();
+  }
+  // Après un redémarrage ou une erreur, le titre n'est pas encore chargé.
+  if (deck.track?.key !== current().key || state.error || !deck.audio.src) return start(current(), pendingSeek);
+  state.playing = true;
+  emit();
+  play(deck);
+}
+/** Bouton « Lire » d'une page : lance la liste, ou met en pause si c'est déjà elle qui joue. */
+export const playing = (source) => state.source === source && state.playing;
+export const playOrToggle = (source, fn) => (state.source === source && current() ? toggle() : fn());
+
+export function next() {
+  if (!hasNext()) return;
+  endListen('skip');
+  return go(state.pos + 1 < state.queue.length ? state.pos + 1 : 0);
+}
+export function previous() {
+  if (position() > 4 || state.pos === 0) return seek(0);
+  endListen('stop');
+  return go(state.pos - 1);
+}
+export function jump(key) {
+  const i = state.queue.findIndex((t) => t.key === key);
+  if (i < 0) return;
+  endListen('stop');
+  return go(i);
+}
+export function seek(secs) {
+  if (!current()) return;
+  const at = Math.max(0, Math.min(secs, (duration() || secs) - 0.2));
+  stopFade();
+  deck.gain = 1;
+  setVolume(deck);
+  if (deck.track?.key === current().key && deck.audio.readyState > 0) deck.audio.currentTime = at;
+  else pendingSeek = at;
+  save();
+  emit();
+}
+export function setShuffle(on) {
+  state.shuffle = on;
+  const rest = upNext();
+  const manual = rest.filter((t) => !t.auto);
+  const order = on ? shuffled(manual) : manual.sort((a, b) => a.order - b.order);
+  state.queue = [...state.queue.slice(0, state.pos + 1), ...order, ...rest.filter((t) => t.auto)];
+  save();
+  emit();
+  prefetch();
+}
+export function cycleRepeat() {
+  state.repeat = { off: 'all', all: 'one', one: 'off' }[state.repeat];
+  save();
+  emit();
+}
+export function volume(v) {
+  state.volume = v;
+  settings.set('volume', v);
+  decks.forEach(setVolume);
+  emit();
+}
+export function playNext(track) {
+  if (!current()) return playQueue([track]);
+  state.queue.splice(state.pos + 1, 0, entry(track));
+  save();
+  emit();
+  prefetch();
+}
+export function removeFromQueue(key) {
+  state.queue = state.queue.filter((t, i) => i <= state.pos || t.key !== key);
+  save();
+  emit();
+  prefetch();
+}
+/** Déplace un titre à venir de `by` places. */
+export function moveInQueue(key, by) {
+  const i = state.queue.findIndex((t) => t.key === key);
+  const j = i + by;
+  if (i <= state.pos || j <= state.pos || j >= state.queue.length) return;
+  const [t] = state.queue.splice(i, 1);
+  state.queue.splice(j, 0, t);
+  save();
+  emit();
+  prefetch();
+}
+export function clear() {
+  stopFade();
+  decks.forEach(release);
+  listening = null;
+  Object.assign(state, { queue: [], pos: -1, playing: false, loading: false, error: null, source: null, playlist: null });
+  pendingSeek = 0;
+  settings.set('player', null);
+  caches?.delete(AUDIO_CACHE);
+  emit();
+}
+
+/* ---------- Reprise au lancement, écran verrouillé ---------- */
+
+let savedAt = 0;
+function save() {
+  savedAt = performance.now();
+  const from = Math.max(0, state.pos - 20);
+  settings.set('player', {
+    queue: state.queue.slice(from, from + MAX_SAVED).map((t) => ({ ...log.trackJson(t), auto: t.auto, order: t.order })),
+    pos: state.pos - from, at: position(), shuffle: state.shuffle, repeat: state.repeat, source: state.source, playlist: state.playlist,
+  });
+}
+addEventListener('pagehide', () => { if (current()) save(); });
+
+export function restore() {
+  const s = settings.get('player');
+  if (!s?.queue?.length) return;
+  state.queue = s.queue.map((t) => entry({ title: '', artist: '', ...t }, { auto: t.auto, order: t.order }));
+  counter = Math.max(counter, ...state.queue.map((t) => t.order || 0));
+  Object.assign(state, { pos: Math.min(s.pos, state.queue.length - 1), shuffle: !!s.shuffle, repeat: s.repeat || 'off', source: s.source, playlist: s.playlist });
+  pendingSeek = s.at || 0;
+  emit();
+}
+
+let shown = null;
+function media() {
+  const ms = navigator.mediaSession;
+  if (!ms) return;
+  const t = current();
+  if (t?.key !== shown) {
+    shown = t?.key;
+    ms.metadata = t ? new MediaMetadata({
+      title: t.title, artist: t.artist, album: t.album || '',
+      artwork: t.thumbnail ? [{ src: t.thumbnail, sizes: '120x120' }, { src: hiRes(t.thumbnail), sizes: '512x512' }] : [{ src: '/icons/512.png', sizes: '512x512' }],
+    }) : null;
+  }
+  ms.playbackState = !t ? 'none' : state.playing ? 'playing' : 'paused';
+  const d = duration();
+  if (d > 0) try { ms.setPositionState({ duration: d, position: Math.min(d, position()), playbackRate: 1 }); } catch { /* durée pas encore sûre */ }
+}
+if (navigator.mediaSession) {
+  const on = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* action inconnue du navigateur */ } };
+  on('play', () => { if (!state.playing) toggle(); });
+  on('pause', () => { if (state.playing) toggle(); });
+  on('nexttrack', next);
+  on('previoustrack', previous);
+  on('seekto', (e) => seek(e.seekTime));
+  on('seekforward', (e) => seek(position() + (e.seekOffset || 10)));
+  on('seekbackward', (e) => seek(position() - (e.seekOffset || 10)));
+}

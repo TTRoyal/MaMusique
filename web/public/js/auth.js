@@ -1,0 +1,126 @@
+// Connexion SB'Music : OAuth 2.0 avec PKCE, comme les apps PC et Android.
+import { kv, settings } from './store.js';
+
+const AUTHORIZE = 'https://sb-music.com/oauth/authorize';
+const SCOPES = [
+  'user-read-profile', 'user-library-read', 'user-library-modify', 'playlist-read-private', 'playlist-read-collaborative',
+  'playlist-modify', 'playlist-modify-public', 'user-read-recently-played', 'user-top-read', 'user-follow-read',
+  'user-follow-modify', 'streaming',
+].join(' ');
+
+export const REDIRECT_URI = location.origin + '/callback';
+
+let tokens = null;
+let builtId = '';
+const now = () => Date.now();
+
+export const loggedIn = () => !!tokens;
+export const clientId = () => builtId || settings.get('client_id', '');
+export const hasBuiltClientId = () => !!builtId;
+
+async function save(t) {
+  tokens = t;
+  await kv.set('tokens', t);
+  streamCookie();
+}
+
+/** Le lecteur lit /stream/… avec une balise audio, qui ne peut envoyer le jeton que par cookie. */
+function streamCookie() {
+  const secure = location.protocol === 'https:' ? '; Secure' : '';
+  const value = tokens ? encodeURIComponent(tokens.access) : '';
+  document.cookie = `sb_stream=${value}; Path=/stream; SameSite=Strict${secure}; Max-Age=${tokens ? 86400 : 0}`;
+}
+
+export async function init() {
+  // Le client_id sert aussi à rafraîchir le jeton : on garde le dernier connu.
+  builtId = settings.get('built_client_id', '');
+  const config = fetch('/config.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  tokens = (await kv.get('tokens')) || null;
+  // Hors ligne, on n'attend pas la configuration : elle ne sert qu'à se connecter.
+  const known = config.then((c) => {
+    if (c.clientId === undefined) return;
+    builtId = c.clientId;
+    settings.set('built_client_id', builtId || null);
+  });
+  if (!tokens) await known;
+  if (tokens && tokens.scopes !== SCOPES) await save(null);
+  streamCookie();
+}
+
+const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const random = () => b64(crypto.getRandomValues(new Uint8Array(32)));
+
+export async function login() {
+  const verifier = random();
+  const state = random();
+  // localStorage : selon le téléphone, le retour peut arriver dans un autre onglet.
+  settings.set('login', { verifier, state, clientId: clientId(), at: now() });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  location.href = AUTHORIZE + '?' + new URLSearchParams({
+    response_type: 'code', client_id: clientId(), redirect_uri: REDIRECT_URI, scope: SCOPES, state,
+    code_challenge: b64(new Uint8Array(digest)), code_challenge_method: 'S256',
+  });
+}
+
+class Rejected extends Error {}
+
+async function request(form, previousRefresh) {
+  const res = await fetch('/sb/token', { method: 'POST', body: new URLSearchParams(form), headers: { Accept: 'application/json' } });
+  if (res.status >= 400 && res.status < 500 && res.status !== 429) throw new Rejected("SB'Music a refusé la connexion.");
+  if (!res.ok) throw new Error(`SB'Music ne répond pas (erreur ${res.status}), réessaie.`);
+  const v = await res.json();
+  if (!v.access_token) throw new Error("SB'Music n'a pas renvoyé de jeton.");
+  await save({
+    access: v.access_token, refresh: v.refresh_token || previousRefresh || null,
+    expires: now() + (Number(v.expires_in) || 3600) * 1000, scopes: SCOPES,
+  });
+}
+
+/** Retour de la page SB'Music (/callback?code=…). */
+export async function finish(query) {
+  const p = new URLSearchParams(query);
+  const saved = settings.get('login');
+  settings.set('login', null);
+  if (p.get('error')) throw new Error(p.get('error_description') || `Connexion refusée (${p.get('error')})`);
+  if (!p.get('code') || !saved || p.get('state') !== saved.state) throw new Error('Réponse de connexion invalide, réessaie.');
+  await request({
+    grant_type: 'authorization_code', code: p.get('code'), redirect_uri: REDIRECT_URI,
+    client_id: saved.clientId, code_verifier: saved.verifier,
+  });
+}
+
+const listeners = new Set();
+/** Appelé quand SB'Music met fin à la session. */
+export const onExpired = (fn) => listeners.add(fn);
+
+let refreshing = null;
+async function doRefresh(stale) {
+  const run = async () => {
+    // Un autre onglet a pu le faire entre-temps, et un jeton de rafraîchissement ne sert qu'une fois.
+    tokens = (await kv.get('tokens')) || null;
+    if (!tokens) return null;
+    if (tokens.access !== stale && tokens.expires > now() + 60_000) { streamCookie(); return tokens.access; }
+    if (!tokens.refresh) return null;
+    try {
+      await request({ grant_type: 'refresh_token', refresh_token: tokens.refresh, client_id: clientId() }, tokens.refresh);
+      return tokens.access;
+    } catch (e) {
+      if (e instanceof Rejected) { await save(null); listeners.forEach((fn) => fn()); }
+      return null;
+    }
+  };
+  return navigator.locks ? navigator.locks.request('sb-refresh', run) : run();
+}
+
+export function refresh(stale) {
+  return refreshing ??= doRefresh(stale).finally(() => { refreshing = null; });
+}
+
+/** Jeton valide, rafraîchi s'il expire dans moins d'une minute. */
+export async function token() {
+  if (!tokens) return null;
+  if (tokens.expires > now() + 60_000) return tokens.access;
+  return (await refresh(tokens.access)) || tokens?.access || null;
+}
+
+export const logout = () => save(null);
