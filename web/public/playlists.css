@@ -1,0 +1,57 @@
+/* Apparence des playlists et écran « Personnaliser » (js/playlists.js, js/playlist-editor.js). */
+.art .drawn { position: absolute; inset: 0; width: 100%; height: 100%; }
+.custom { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 10px; border-radius: 14px; font-size: 13px; font-weight: 700; color: var(--on-header); }
+.custom .i { width: 20px; height: 20px; }
+@media (max-width: 349px) { .custom { padding: 0 10px; font-size: 0; gap: 0; } }
+
+/* Téléphone : plein écran, en-tête à la couleur de la playlist. */
+#editor { position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column; background: var(--bg); animation: rise .32s var(--ease); }
+#editor > header, #editor > .top { background: var(--head, var(--header)); transition: background-color .3s; }
+#editor > header { display: flex; align-items: center; gap: 4px; padding: calc(8px + env(safe-area-inset-top)) var(--pad) 8px 6px; }
+#editor > header h2 { flex: 1; }
+#editor .main { min-height: 40px; padding: 0 16px; border-radius: 14px; font-size: 13px; font-weight: 700; }
+#editor > .top { display: flex; align-items: start; gap: 16px; padding: 8px var(--pad) 18px; }
+#ed-cover { width: 128px; flex: none; }
+#editor .top > div { flex: 1; min-width: 0; display: grid; gap: 8px; }
+#editor .top label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--on-header); }
+#editor .top :is(input, textarea) { width: 100%; padding: 9px 12px; border: 0; border-radius: 12px; background: rgb(0 0 0 / .28); color: var(--text); font: 600 16px/1.3 Manrope, system-ui, sans-serif; resize: none; }
+#editor .top textarea { font-weight: 500; font-size: 16px; }
+.tabs3 { display: flex; padding: 0 var(--pad); border-bottom: 1px solid var(--surface2); }
+.tabs3 button { flex: 1; min-height: 48px; font-weight: 700; color: var(--muted); border-bottom: 2px solid transparent; }
+.tabs3 [aria-selected="true"] { color: var(--text); border-color: var(--accent); }
+#editor .body { flex: 1; min-height: 0; overflow: hidden auto; padding: 16px var(--pad) 24px; overscroll-behavior: contain; }
+#editor .body h3 { margin: 18px 0 10px; } #editor .body h3:first-child { margin-top: 0; }
+#editor .opt { padding: 6px 0; font-size: 14px; }
+#editor .body > [type="range"] { width: 100%; }
+#editor .note { margin-top: 12px; color: var(--muted); font-size: 13px; } #editor .note.err { color: var(--danger); }
+.picks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.picks button { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; border-radius: 14px; background: var(--surface); font-size: 13px; font-weight: 700; text-align: left; }
+.picks .i { width: 20px; height: 20px; color: var(--muted); }
+#editor .body [aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); } .picks [aria-pressed="true"] .i { color: var(--accent); }
+.motifs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.motifs button { display: grid; gap: 6px; padding: 5px 5px 8px; border-radius: 14px; font-size: 12px; font-weight: 600; }
+.motifs .art { width: 100%; aspect-ratio: 1; }
+.icons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.icons button { display: grid; place-items: center; height: 48px; border-radius: 14px; background: var(--surface); }
+.colors { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 12px 0; }
+.colors button { display: grid; place-items: center; height: 48px; border-radius: 14px; }
+#editor .colors [aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); } .colors [aria-pressed="false"] .i { visibility: hidden; }
+#editor [type="color"] { appearance: none; width: 48px; height: 32px; padding: 0; border: 0; border-radius: 10px; background: none; cursor: pointer; }
+#editor ::-webkit-color-swatch-wrapper { padding: 0; } #editor ::-webkit-color-swatch { border: 1.5px solid rgb(255 255 255 / .3); border-radius: 10px; } #editor ::-moz-color-swatch { border: 1.5px solid rgb(255 255 255 / .3); border-radius: 10px; }
+#editor .wide { width: 100%; min-height: 48px; margin-top: 12px; border-radius: 14px; background: var(--surface2); font-weight: 700; }
+#editor footer { display: none; }
+
+/* Ordinateur : panneau à droite, à la place de « En cours ». */
+@media (min-width: 900px) {
+  .editing .shell { grid-template-columns: 272px minmax(0, 1fr) 320px; }
+  .editing .now { display: none; }
+  #editor { --pad: 20px; position: static; min-height: 0; overflow: hidden; border-radius: 24px; animation: none; grid-area: 1 / 3; }
+  #editor > header, #editor > .top { background: none; }
+  #editor > header { padding: 14px 10px 6px 20px; } #editor > header .ib { order: 2; } #editor > header .main { display: none; }
+  #editor > header h2 { font-size: 18px; }
+  #editor > .top { gap: 14px; } #ed-cover { width: 96px; }
+  #editor .top :is(input, textarea) { background: var(--surface); font-size: 14px; }
+  #editor footer { display: flex; gap: 8px; padding: 12px var(--pad) 16px; border-top: 1px solid var(--surface2); }
+  #editor footer button { flex: 1; min-height: 44px; border-radius: 14px; font-weight: 700; font-size: 14px; background: var(--surface2); }
+}
+@media (max-height: 560px) and (max-width: 899px) { #editor { overflow: auto; } #editor .body { flex: none; overflow: visible; } }

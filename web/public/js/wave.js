@@ -2,14 +2,14 @@
 import { time } from './ui.js';
 
 const LAYERS = [
-  { l: 64, a: 7, color: '#5AB8FF', alpha: 0.75, period: 2200 },
-  { l: 96, a: 10, color: '#9BE7FF', alpha: 0.45, period: 3400 },
+  { l: 64, a: 7, alpha: 0.75, period: 2200 },
+  { l: 96, a: 10, alpha: 0.45, period: 3400 },
   { l: 140, a: 8, color: '#F2F6FF', alpha: 0.30, period: 4800 },
 ];
 const smooth = (t) => { const c = Math.min(1, Math.max(0, t)); return c * c * (3 - 2 * c); };
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
-/** `get()` rend {position, duration, playing, background}. Rend une fonction qui arrête la barre. */
+/** `get()` rend {position, duration, playing, background, colors}. `colors` : [vague, vague claire, piste]. Rend une fonction qui arrête la barre. */
 export function waveBar(el, { get, onPreview, onSeek }) {
   const canvas = el.querySelector('canvas');
   const layer = document.createElement('canvas');
@@ -18,7 +18,7 @@ export function waveBar(el, { get, onPreview, onSeek }) {
   function draw(now) {
     if (stopped) return;
     frame = requestAnimationFrame(draw);
-    const { position, duration, playing, background } = get();
+    const { position, duration, playing, background, colors = ['#5AB8FF', '#9BE7FF', '#2B4A7A'] } = get();
     if (playing && !still.matches) clock += Math.min(100, now - last);
     last = now;
     const w = el.clientWidth, h = el.clientHeight, dpr = devicePixelRatio || 1;
@@ -29,10 +29,10 @@ export function waveBar(el, { get, onPreview, onSeek }) {
     const g = canvas.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    if (x > 2) { waves(layer.getContext('2d'), x, base, w, h, dpr); g.drawImage(layer, 0, 0, w, h); }
+    if (x > 2) { waves(layer.getContext('2d'), x, base, w, h, dpr, colors); g.drawImage(layer, 0, 0, w, h); }
     g.lineCap = 'round';
     g.lineWidth = 6;
-    for (const [color, to] of [['#2B4A7A', w - 3], ['#5AB8FF', Math.min(x, w - 3)]]) {
+    for (const [color, to] of [[colors[2], w - 3], [colors[0], Math.min(x, w - 3)]]) {
       if (to < 3) continue;
       g.strokeStyle = color;
       g.beginPath(); g.moveTo(3, base); g.lineTo(to, base); g.stroke();
@@ -51,10 +51,10 @@ export function waveBar(el, { get, onPreview, onSeek }) {
     }
   }
 
-  function waves(g, end, base, w, h, dpr) {
+  function waves(g, end, base, w, h, dpr, colors) {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    for (const { l, a, color, alpha, period } of LAYERS) {
+    for (const [i, { l, a, color, alpha, period }] of LAYERS.entries()) {
       const shift = ((clock % period) / period) * l;
       g.beginPath();
       g.moveTo(0, base);
@@ -66,7 +66,7 @@ export function waveBar(el, { get, onPreview, onSeek }) {
       }
       g.lineTo(end, base);
       g.globalAlpha = alpha;
-      g.fillStyle = color;
+      g.fillStyle = color || colors[i];
       g.fill();
     }
     g.globalAlpha = 1;
