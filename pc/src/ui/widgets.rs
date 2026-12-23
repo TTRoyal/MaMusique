@@ -80,7 +80,11 @@ pub fn pill_button(ui: &mut Ui, text: &str, width: f32, primary: bool, enabled: 
 /// Pochette arrondie ; à défaut d'image, couleur de la palette + icône.
 pub fn artwork_at(ui: &Ui, images: &Images, rect: Rect, url: Option<&str>, key: &str, radius: f32, round: bool, fallback_icon: &str) {
     let r = if round { rect.width() / 2.0 } else { radius };
-    let cr = CornerRadius::same(r.min(255.0) as u8);
+    artwork_in(ui, images, rect, url, key, CornerRadius::same(r.min(255.0) as u8), fallback_icon);
+}
+
+/// Comme `artwork_at`, avec un arrondi par coin (cover collée au bord d'une tuile).
+pub fn artwork_in(ui: &Ui, images: &Images, rect: Rect, url: Option<&str>, key: &str, cr: CornerRadius, fallback_icon: &str) {
     let max = if rect.width() > 260.0 { 1024 } else if rect.width() > 120.0 { 512 } else { 256 };
     let tex = url.filter(|u| !u.is_empty()).and_then(|u| images.get(ui.ctx(), u, max));
     match tex {
