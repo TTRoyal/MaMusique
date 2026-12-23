@@ -70,7 +70,7 @@ async fn piloter_et_reprendre() {
     // Réponse perdue : redonnée avec l'ancien rev, plus avec le nouveau.
     assert_eq!(pc.poll(&rev).await["commands"].as_array().unwrap().len(), 1);
 
-    // « Écouter ici » : le PC reçoit une pause, le téléphone non.
+    // Apps d'avant : quand le téléphone démarre, le PC reçoit une pause, le téléphone non.
     assert_eq!(tel.post("/v1/player", playing.clone()).await, 204);
     let got = pc.poll(&got["rev"]).await;
     assert_eq!(got["commands"].as_array().unwrap().len(), 1);
@@ -79,6 +79,16 @@ async fn piloter_et_reprendre() {
     // Republier pendant la lecture ne remet pas les autres en pause.
     tel.post("/v1/player", playing).await;
     assert_eq!(pc.poll(&got["rev"]).await["commands"], json!([]));
+
+    // Une app à jour (`multi`) joue sans couper les autres, et n'est pas coupée non plus.
+    let rev = tel.poll(&json!(0)).await["rev"].clone();
+    let multi = json!({ "playing": true, "multi": true, "track": { "id": "t2" } });
+    assert_eq!(pc.post("/v1/player", multi).await, 204);
+    assert_eq!(tel.poll(&rev).await["commands"], json!([]));
+    let rev = pc.poll(&json!(0)).await["rev"].clone();
+    tel.post("/v1/player", json!({ "playing": false })).await;
+    tel.post("/v1/player", json!({ "playing": true })).await;
+    assert_eq!(pc.poll(&rev).await["commands"], json!([]));
 
     assert_eq!(tel.post("/v1/player/cmd", json!({ "to": Uuid::new_v4(), "cmd": {} })).await, 404);
     assert_eq!(tel.post("/v1/player", json!(3)).await, 400);

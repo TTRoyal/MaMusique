@@ -1,5 +1,5 @@
 //! Lecture partagée : chaque appareil d'un compte publie son lecteur, voit ceux des autres et leur
-//! envoie des commandes. Un seul joue à la fois. Tout est en mémoire : après un redémarrage du
+//! envoie des commandes. Plusieurs peuvent jouer en même temps. Tout est en mémoire : après un redémarrage du
 //! serveur, les apps republient leur état.
 
 use crate::{auth::User, error::Error, Shared};
@@ -45,8 +45,9 @@ impl Device {
     fn online(&self) -> bool {
         self.seen.elapsed() < ONLINE
     }
-    fn playing(&self) -> bool {
-        self.state["playing"] == json!(true)
+    /// Il joue avec une app d'avant la lecture à plusieurs, faite pour qu'un seul appareil joue.
+    fn plays_alone(&self) -> bool {
+        self.state["playing"] == json!(true) && self.state["multi"] != json!(true)
     }
 }
 
@@ -134,15 +135,15 @@ pub async fn publish(State(app): State<Shared>, user: User, Json(state): Json<Va
     let account = all.entry(user.id).or_insert_with(Account::new);
     account.seen(&user);
     let Some(me) = account.devices.get_mut(&user.device_id) else { return Ok(StatusCode::NO_CONTENT) };
-    let was_playing = me.playing();
+    let was_playing = me.plays_alone();
     me.state = state;
     me.state_at = Instant::now();
-    let starts = me.playing() && !was_playing;
+    let starts = me.plays_alone() && !was_playing;
     account.bump();
     if starts {
-        // Le dernier lancé gagne : les autres se mettent en pause.
+        // Entre ces anciennes apps, le dernier lancé gagne : les autres se mettent en pause.
         let others: Vec<Uuid> =
-            account.devices.iter().filter(|(id, d)| **id != user.device_id && d.playing()).map(|(id, _)| *id).collect();
+            account.devices.iter().filter(|(id, d)| **id != user.device_id && d.plays_alone()).map(|(id, _)| *id).collect();
         for id in others {
             account.send(id, json!({ "action": "pause", "from": user.device_id }));
         }

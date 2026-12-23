@@ -108,22 +108,25 @@ Une image JPEG par playlist, réduite par l'app (100 Ko au plus).
 
 ## Lecture partagée : `/v1/player`
 
-Les apps montrent le même lecteur sur tous les appareils d'un compte : un changement fait sur l'un vaut
-pour tous, et le son sort d'un seul. Tout est en mémoire. Un seul appareil joue : quand l'un démarre, le serveur envoie `pause` aux autres.
+Chaque appareil d'un compte a son lecteur, et plusieurs peuvent jouer en même temps. Chaque app montre et
+contrôle le lecteur choisi derrière son bouton « Appareils » : le sien, ou celui d'un autre. Tout est en
+mémoire.
 
 **Publier** son lecteur, `POST /v1/player` (`204`), à chaque changement (titre, lecture ou pause, saut,
 volume, file) et après chaque reconnexion, mais pas à intervalle régulier :
 
 ```json
 { "playing": true, "position": 83.5, "volume": 0.8, "shuffle": false, "repeat": "off", "source": "ton mix du jour",
-  "used": 1797948000000,
+  "used": 1797948000000, "multi": true,
   "track": { "id": "…", "title": "…", "artist": "…", "duration": 215.0, "thumbnail": "https://…" },
   "queue": [ { "id": "…", "title": "…", "artist": "…" } ], "index": 3 }
 ```
 
-Le serveur ne lit que `playing`. `track` a la forme du journal, les temps sont en secondes, `queue` a
+Le serveur ne lit que `playing` et `multi`. Sans `multi: true` (apps d'avant le 23/12/2026), un seul appareil
+joue : quand l'un démarre, le serveur envoie `pause` aux autres qui ne l'ont pas non plus. `track` a la forme du journal, les temps sont en secondes, `queue` a
 200 titres au plus autour de `index`, le tout fait 64 Ko au plus. `used` (ms depuis 1970) : dernière fois que
-ce lecteur a joué ou changé. Les apps montrent celui qui joue, sinon celui au plus grand `used`. `gone: true` :
+ce lecteur a joué ou changé. Tant qu'on n'a rien choisi, une app
+montre celui qui joue, sinon celui qui s'est arrêté il y a moins de 10 min. `gone: true` :
 l'app se ferme, à traiter comme hors ligne.
 
 **Écouter** en continu, `GET /v1/player?rev=N` : répond dès qu'il y a du nouveau, sinon après 25 s
@@ -145,7 +148,7 @@ si l'appareil est hors ligne) :
 
 - `play`, `pause`, `next`, `previous` ; `seek` avec `position` ; `volume` avec `value` (0 à 1) ;
   `shuffle` et `repeat` avec `value`.
-- `take` avec `state` : jouer cet état (titre lancé depuis un autre appareil, ou son déplacé vers celui-ci).
+- `take` avec `state` : jouer cet état (titre lancé depuis un autre appareil).
 - `queue` avec `state` : remplacer la file sans couper le titre en cours.
 - Soirée : `state.party` = `{code, token, path, hop, host, since, control, guests, people, by, filling, offline,
   error}`, avec `by` = `{idTitre: [invité, prénom]}` et `since` en ms depuis 1970. Commandes, avec `code` :
@@ -154,8 +157,6 @@ si l'appareil est hors ligne) :
   (`guest`, `control`, `blocked`), `party_control` (`value`), `party_fill`, `party_end`.
 - Reprendre une soirée : charger `state`, publier avec le même `code` et `hop` + 1. L'appareil qui voit un
   `hop` plus grand que le sien la lâche sans la terminer. `party_take` demande à l'autre de le faire.
-- « Écouter ici » ne demande aucune commande : charger le `state` de l'autre, se placer à la position
-  actuelle, démarrer et publier. Le serveur met l'autre en pause.
 
 `GET /health` répond `ok` si la base répond.
 
