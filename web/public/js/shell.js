@@ -1,6 +1,7 @@
 // Cadre de l'app : navigation, page affichée, mini-lecteur, panneau « En cours », lecteur plein écran.
 import * as api from './api.js';
 import * as auth from './auth.js';
+import * as decks from './decks.js';
 import * as devices from './devices.js';
 import { devicesButton, devicesSheet, markDevices, nothing } from './devices-ui.js';
 import * as log from './log.js';
@@ -72,6 +73,7 @@ export function mount(root) {
   swipeDown($('#full'));
   player.subscribe(render);
   lyrics.mount();
+  decks.mount();
   setInterval(clock, 500);
   log.onChange((type) => {
     if (type === 'hide' || type === 'follow') { stale('library', 'home'); sideLibrary(true); }
@@ -417,6 +419,11 @@ function swipeDown(el) {
 let install = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); install = e; });
 
+const FADES = {
+  dj: ['DJ', 'Scratch, rembobinage, montée, écho… calés sur la musique.'],
+  fade: ['Fondu', 'Le titre baisse pendant que le suivant monte.'],
+  off: ['Aucune', 'Un titre finit, le suivant commence.'],
+};
 const CHANNELS = { prod: 'Prod', dev: 'Bêta' };
 
 /** Passe à l'autre version de l'app, servie à la même adresse : ni reconnexion, ni réglage perdu. */
@@ -433,8 +440,8 @@ function account() {
     const { mode, secs } = player.transition();
     return html`<h2>Réglages</h2>
       ${install && sheetItem('install', 'add', 'Installer l’app sur cet appareil')}
-      <label class="opt"><span>Enchaîner les titres en fondu</span><input type="checkbox" class="sw" data-do="fade" ${mode !== 'off' ? html`checked` : ''}></label>
-      ${mode !== 'off' && html`<label class="opt"><span>Durée du fondu <b id="secs">${secs} s</b></span><input type="range" min="2" max="20" value="${secs}" id="fadesecs" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée du fondu en secondes"></label>`}
+      <div class="opt"><span>Transitions<small>${FADES[mode][1]}</small></span><div class="seg">${Object.entries(FADES).map(([id, [name]]) => html`<button data-do="fade" data-id="${id}" aria-pressed="${String(mode === id)}">${name}</button>`)}</div></div>
+      ${mode !== 'off' && html`<label class="opt"><span>${mode === 'dj' ? 'Durée des mix superposés' : 'Durée du fondu'} <b id="secs">${secs} s</b></span><input type="range" min="2" max="20" value="${secs}" id="fadesecs" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée en secondes"></label>`}
       ${version && html`<div class="opt"><span>Version ${version.version}<small>${version.channels.includes('prod') ? 'Prod : version stable. Bêta : dernières nouveautés, parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small></span>
         <div class="seg">${Object.entries(CHANNELS).map(([id, name]) => html`<button data-do="channel" data-id="${id}" aria-pressed="${String(version.channel === id)}" ${version.channels.includes(id) ? '' : html`disabled`}>${name}</button>`)}</div></div>`}
       ${sheetItem('logout', 'person', 'Se déconnecter', 'danger')}`;
@@ -442,7 +449,7 @@ function account() {
   const d = sheet(draw(), {
     async onClick(what, b) {
       if (what === 'channel' && b.dataset.id !== version.channel) { b.disabled = true; await switchChannel(b.dataset.id); }
-      if (what === 'fade') { settings.set('transition', player.transition().mode === 'off' ? 'fade' : 'off'); $('.in', d).innerHTML = draw(); }
+      if (what === 'fade') { settings.set('transition', b.dataset.id); $('.in', d).innerHTML = draw(); }
       if (what === 'install') { d.close(); install.prompt(); install = null; }
       if (what === 'logout') { d.close(); await leave(); }
     },

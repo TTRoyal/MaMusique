@@ -8,7 +8,7 @@ const TABS = ['Cover', 'Couleur', 'Lecture'];
 const KINDS = [['drawn', 'star', 'Dessinée'], ['photo', 'image', 'Ma photo'], ['mosaic', 'grid', 'Mosaïque'], ['first', 'album', '1er titre']];
 const FADES = [
   ['app', 'tune', 'Comme l’appli', 'Suit le réglage général de MaMusique.'],
-  ['dj', 'album', 'DJ', 'Cale les titres sur le même tempo pour les enchaîner.'],
+  ['dj', 'album', 'DJ', 'Scratch, rembobinage, montée, écho… calés sur la musique.'],
   ['fade', 'wave', 'Fondu', 'Le titre baisse pendant que le suivant monte.'],
   ['off', 'next', 'Aucune', 'Un titre finit, le suivant commence.'],
 ];

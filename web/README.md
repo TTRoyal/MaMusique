@@ -35,7 +35,12 @@ Une station ou un épisode circule comme un titre, avec un id `radio:…` ou `po
 Toute fonction qui touche aux titres SB'Music doit les laisser de côté : `isOnAir()` de `onair.js`.
 Favoris partagés par le journal (`station`, `show`) ; la position dans un épisode reste sur l'appareil.
 
-Pas encore ici : soirée et transitions DJ (un fondu à la place).
+Pas encore ici : soirée.
+
+## Mode DJ
+
+`dj.js` est la troisième copie du moteur (`pc/src/player/beats.rs` et `dj.rs`, `DjAnalysis.kt` et
+`DjMix.kt`), à garder identique. `dj-worker.js` calcule, `dj-mix.js` joue, `decks.js` dessine les platines.
 
 ## Connexion
 
