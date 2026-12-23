@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Beaucoup de radios n'émettent qu'en http. SB'Music et notre serveur restent en https. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">sb-music.com</domain>
+        <domain includeSubdomains="true">tweastly.com</domain>
+    </domain-config>
+</network-security-config>

@@ -9,6 +9,7 @@ mod fullscreen;
 mod images;
 mod installer;
 mod login_window;
+mod onair;
 mod party;
 mod player;
 mod playlists;
@@ -182,6 +183,7 @@ fn main() {
         eprintln!("autorisations changées : reconnexion");
     }
     playlists::init();
+    onair::init();
     reco::sync::start(client.clone(), api.clone());
     let player = player::Player::new(api.clone(), resume);
     let images = Arc::new(images::Images::new(api.clone()));

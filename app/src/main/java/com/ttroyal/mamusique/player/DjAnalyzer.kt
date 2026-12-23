@@ -97,7 +97,7 @@ class DjAnalyzer(private val context: Context, private val fetch: (id: String, t
     }
 
     private fun <T> withFile(id: String, use: (File) -> T): T {
-        val file = File.createTempFile("dj", ".ogg", context.cacheDir)
+        val file = File.createTempFile("dj-", ".ogg", context.cacheDir)
         try {
             fetch(id, file)
             return use(file)

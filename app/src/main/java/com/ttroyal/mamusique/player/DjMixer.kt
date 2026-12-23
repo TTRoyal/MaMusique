@@ -13,6 +13,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.onair.isOnAirId
 import com.ttroyal.mamusique.playlists.PlaylistStyles
 import com.ttroyal.mamusique.playlists.Transition
 import kotlinx.coroutines.CoroutineScope
@@ -137,8 +138,7 @@ class DjMixer(
 
     private fun requestAnalysis() {
         if (transition().first == PlaybackSettings.OFF) return
-        mediaId(main.currentMediaItemIndex)?.let(analyzer::request)
-        mediaId(main.nextMediaItemIndex)?.let(analyzer::request)
+        for (i in listOf(main.currentMediaItemIndex, main.nextMediaItemIndex)) mediaId(i)?.takeIf { !isOnAirId(it) }?.let(analyzer::request)
     }
 
     private fun step() {
@@ -157,6 +157,8 @@ class DjMixer(
         if (duration == C.TIME_UNSET || duration < 30_000) return
         val from = mediaId(main.currentMediaItemIndex) ?: return
         val to = mediaId(main.nextMediaItemIndex) ?: return
+        // Pas de mix avec une radio ou un podcast.
+        if (isOnAirId(from) || isOnAirId(to)) return
         analyzer.request(from)
         analyzer.request(to)
         val pos = main.currentPosition / 1000.0
@@ -224,8 +226,8 @@ class DjMixer(
         // Appuis répétés : le précédent passe tout de suite.
         pending?.let { pending = null; it() }
         leaving?.cancel()
-        // En pause, ou son déjà baissé : rien à adoucir.
-        if (!main.isPlaying || main.volume < 0.05f) {
+        // En pause, son déjà baissé, radio ou podcast : rien à adoucir.
+        if (!main.isPlaying || main.volume < 0.05f || isOnAirId(mediaId(main.currentMediaItemIndex)) || isOnAirId(mediaId(main.nextMediaItemIndex))) {
             go()
             leaving = scope.launch { comeBack() }
             return

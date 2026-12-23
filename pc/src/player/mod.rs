@@ -7,6 +7,7 @@ pub mod dj;
 pub mod mixer;
 mod party_queue;
 mod smart;
+mod stream;
 
 use crate::api::Api;
 use crate::api::models::Track;
@@ -196,7 +197,14 @@ impl Player {
     }
 
     pub fn current(&self) -> Option<Track> {
-        self.queue.lock().unwrap().current().cloned()
+        let mut t = self.queue.lock().unwrap().current().cloned()?;
+        // À la radio, le titre qui passe à l'antenne s'affiche à la place de l'artiste.
+        if t.is_radio() {
+            if let Some(now) = self.engine.on_air() {
+                t.artist = now;
+            }
+        }
+        Some(t)
     }
 
     pub fn is_playing(&self) -> bool {
@@ -220,8 +228,11 @@ impl Player {
         self.engine.position()
     }
 
-    /// Durée : celle de l'API, sinon celle du décodage terminé.
+    /// Durée : celle de l'API, sinon celle du décodage terminé ; 0 pour une radio.
     pub fn duration(&self) -> f64 {
+        if self.current().is_some_and(|t| t.is_radio()) {
+            return 0.0;
+        }
         let (dec, done) = self.engine.decoded();
         if done && dec > 1.0 && self.engine.source_error().is_none() {
             return dec;
@@ -371,7 +382,14 @@ impl Player {
     }
 
     pub fn toggle(self: &Arc<Self>) {
-        if self.current().is_none() {
+        let Some(cur) = self.current() else { return };
+        if cur.is_radio() {
+            // Pas de pause en direct : on coupe, puis on rejoint ce qui passe.
+            if self.wants_play() {
+                self.load_current(0.0, false);
+            } else {
+                self.load_current(0.0, true);
+            }
             return;
         }
         if matches!(*self.status.lock().unwrap(), Status::Error(_)) {
@@ -389,7 +407,27 @@ impl Player {
 
     pub fn seek(&self, secs: f64) {
         self.mix_reset();
+        if let Some(t) = self.current().filter(|t| t.is_on_air()) {
+            if t.is_radio() {
+                return;
+            }
+            if !self.engine.in_memory(secs) {
+                self.open_stream(&t, secs, self.wants_play());
+                return;
+            }
+        }
         self.engine.seek(secs);
+    }
+
+    /// Lit une radio ou un épisode directement sur internet.
+    fn open_stream(&self, t: &Track, start: f64, autoplay: bool) {
+        let Some(url) = t.url.clone().filter(|u| u.starts_with("http")) else {
+            *self.status.lock().unwrap() = Status::Error("Adresse du son inconnue.".into());
+            return;
+        };
+        self.autoplay.store(autoplay, Ordering::Relaxed);
+        *self.status.lock().unwrap() = Status::Loading;
+        self.engine.load_stream(url, start, autoplay, t.is_radio());
     }
 
     pub fn next(self: &Arc<Self>) {
@@ -397,7 +435,8 @@ impl Player {
     }
 
     pub fn previous(self: &Arc<Self>) {
-        if self.position() > 3.0 {
+        // À la radio, on change toujours de station.
+        if self.position() > 3.0 && !self.current().is_some_and(|t| t.is_radio()) {
             self.seek(0.0);
             return;
         }
@@ -423,7 +462,7 @@ impl Player {
             }
             if !manual && q.repeat == Repeat::One {
                 drop(q);
-                self.engine.seek(0.0);
+                self.seek(0.0);
                 self.engine.set_playing(true);
                 return;
             }
@@ -431,9 +470,13 @@ impl Player {
                 q.pos += 1;
             } else if q.repeat == Repeat::All || manual {
                 if q.repeat != Repeat::All && manual {
-                    // Fin de la file : on s'arrête sur le dernier titre.
+                    // Fin de la file : on s'arrête sur le dernier titre. La dernière radio, elle, continue.
+                    let radio = q.current().is_some_and(Track::is_radio);
                     drop(q);
-                    self.engine.seek(0.0);
+                    if radio {
+                        return;
+                    }
+                    self.seek(0.0);
                     self.engine.set_playing(false);
                     return;
                 }
@@ -488,6 +531,18 @@ impl Player {
         if autoplay {
             self.push_history(&track);
         }
+        if track.is_on_air() {
+            if track.is_radio() && !autoplay {
+                // En pause : inutile d'écouter le direct pour rien.
+                *self.status.lock().unwrap() = Status::Ready;
+            } else {
+                let start = if track.is_podcast() && start < 1.0 { crate::onair::resume_at(&track.id) } else { start };
+                self.open_stream(&track, start, autoplay);
+            }
+            self.save(true);
+            self.prefetch_next();
+            return;
+        }
         let me = self.clone();
         std::thread::spawn(move || {
             let res = me.cache.get(&me.api, &track.id);
@@ -511,7 +566,7 @@ impl Player {
             let q = self.queue.lock().unwrap();
             q.order.get(q.pos + 1).and_then(|i| q.tracks.get(*i)).cloned()
         };
-        if let Some(t) = next {
+        if let Some(t) = next.filter(|t| !t.is_on_air()) {
             if self.cache.cached(&t.id).is_none() {
                 let me = self.clone();
                 std::thread::spawn(move || {
@@ -523,7 +578,7 @@ impl Player {
 
     fn push_history(&self, t: &Track) {
         // L'historique nourrit les recommandations : on n'y met pas les titres d'une soirée.
-        if crate::party::active() {
+        if crate::party::active() || t.is_on_air() {
             return;
         }
         let mut h = self.history.lock().unwrap();
@@ -536,10 +591,11 @@ impl Player {
     /// À appeler à chaque image : enchaîne les titres, signale les erreurs, sauvegarde.
     pub fn tick(self: &Arc<Self>) {
         self.mix_step();
-        if self.engine.take_ended() {
+        if self.current().is_some_and(|t| t.is_on_air()) {
+            self.stream_step();
+        } else if self.engine.take_ended() {
             self.advance(false);
-        }
-        if let Some(e) = self.engine.source_error() {
+        } else if let Some(e) = self.engine.source_error() {
             let mut s = self.status.lock().unwrap();
             if *s == Status::Ready {
                 *s = Status::Error(format!("Fichier audio illisible : {e}"));
@@ -556,6 +612,24 @@ impl Player {
         self.save(false);
     }
 
+    /// Radio ou épisode : prêt dès qu'il a un peu d'avance. Coupé avant la fin, on le dit, une fois
+    /// joué ce qui était déjà reçu, au lieu de passer au suivant.
+    fn stream_step(self: &Arc<Self>) {
+        if self.engine.stream_ready() {
+            let mut s = self.status.lock().unwrap();
+            if *s == Status::Loading {
+                *s = Status::Ready;
+            }
+        }
+        if !self.engine.take_ended() {
+            return;
+        }
+        match self.engine.source_error() {
+            Some(e) => *self.status.lock().unwrap() = Status::Error(e),
+            None => self.advance(false),
+        }
+    }
+
     pub fn save(&self, force: bool) {
         {
             let mut last = self.last_save.lock().unwrap();
@@ -564,8 +638,16 @@ impl Player {
             }
             *last = Instant::now();
         }
+        self.note_episode();
         let s = Saved { queue: self.queue.lock().unwrap().clone(), position: self.position(), volume: self.volume(), used: self.used() };
         crate::store::write_json("playback.json", &s);
+    }
+
+    /// Retient où tu en es dans l'épisode en cours.
+    fn note_episode(&self) {
+        if let Some(t) = self.current().filter(|t| t.is_podcast()) {
+            crate::onair::note(&t, self.position(), self.duration());
+        }
     }
 
     pub fn shutdown(&self) {

@@ -52,7 +52,7 @@ pub fn track_json(t: &Track) -> Value {
     m.insert("id".into(), json!(t.id));
     m.insert("title".into(), json!(t.title));
     m.insert("artist".into(), json!(t.artist));
-    for (k, v) in [("artistId", &t.artist_id), ("album", &t.album), ("albumId", &t.album_id), ("thumbnail", &t.thumbnail)] {
+    for (k, v) in [("artistId", &t.artist_id), ("album", &t.album), ("albumId", &t.album_id), ("thumbnail", &t.thumbnail), ("url", &t.url)] {
         if let Some(v) = v {
             m.insert(k.into(), json!(v));
         }
@@ -74,6 +74,7 @@ pub fn track_from(v: &Value) -> Option<Track> {
         album_id: s("albumId"),
         duration: v.get("duration").and_then(Value::as_f64),
         thumbnail: s("thumbnail"),
+        url: s("url"),
     })
 }
 
@@ -176,6 +177,8 @@ fn choice(o: &Value) -> Option<Choice> {
         "hide" => Some(("hide", s("playlist", "id")?)),
         "follow" => Some(("follow", artist_key(&s("artist", "name")?))),
         "playlist" => Some(("playlist", s("playlist", "id")?)),
+        "station" => Some(("station", s("station", "id")?)),
+        "show" => Some(("show", s("show", "id")?)),
         _ => None,
     }
 }
@@ -209,6 +212,18 @@ pub fn apply(list: &[Value]) {
             Some(("hide", id)) => crate::api::hide_playlist(&id, is_on(o)),
             Some(("playlist", _)) => {
                 crate::playlists::receive(o);
+                continue;
+            }
+            Some(("station", _)) => {
+                if let Ok(s) = serde_json::from_value(o["station"].clone()) {
+                    crate::onair::receive_station(s, is_on(o));
+                }
+                continue;
+            }
+            Some(("show", _)) => {
+                if let Ok(s) = serde_json::from_value(o["show"].clone()) {
+                    crate::onair::receive_show(s, is_on(o));
+                }
                 continue;
             }
             Some(("follow", _)) => {
@@ -287,6 +302,22 @@ pub fn follow(name: &str, on: bool) {
 pub fn playlist(id: &str, settings: &crate::playlists::Style, at: i64) {
     append(json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "playlist", "at": at, "playlist": { "id": id }, "settings": settings }));
     super::sync::wake();
+}
+
+/// Radio gardée (`station`) ou podcast suivi (`show`), ou plus.
+pub fn on_air(kind: &str, what: Value, on: bool) {
+    let mut o = json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": kind, "at": now_ms(), "on": on });
+    o[kind] = what;
+    append(o);
+    super::sync::wake();
+}
+
+/// Les radios et podcasts du journal, du plus ancien au plus récent.
+pub fn on_air_events() -> Vec<Value> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut l: Vec<Value> = choices(lines(&file()).iter().map(String::as_str)).into_iter().filter(|(c, _)| matches!(c.0, "station" | "show")).map(|(_, o)| o).collect();
+    l.sort_by_key(|o| o["at"].as_i64());
+    l
 }
 
 /// Les réglages de playlists déjà dans le journal, les plus récents seulement.

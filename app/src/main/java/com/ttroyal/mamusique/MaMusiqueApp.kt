@@ -46,6 +46,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         com.ttroyal.mamusique.api.LocalFollows.init(this)
         com.ttroyal.mamusique.api.Dislikes.init(this)
         com.ttroyal.mamusique.reco.EventLog.init(this)
+        com.ttroyal.mamusique.onair.OnAir.init(this)
         com.ttroyal.mamusique.playlists.PlaylistStyles.init(this)
         com.ttroyal.mamusique.playlists.PlaylistImages.init(this)
         tokenStore = TokenStore(this, http)

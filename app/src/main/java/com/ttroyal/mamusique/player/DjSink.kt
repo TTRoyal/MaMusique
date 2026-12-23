@@ -4,7 +4,6 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
-import androidx.media3.common.Format
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
@@ -30,7 +29,6 @@ class DjSink(private val out: AudioSink) : ForwardingAudioSink(out) {
 
     /** Le son est-il dans le format du montage ? (48 kHz stéréo 16 bits : tous les titres en Opus) */
     @Volatile private var plain = false
-    private var format: Format? = null
 
     fun arm(job: DjJob?): Boolean {
         tape.arm(job?.takeIf { plain })
@@ -39,13 +37,13 @@ class DjSink(private val out: AudioSink) : ForwardingAudioSink(out) {
 
     fun holds(job: DjJob) = tape.holds(job)
 
-    override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
-        val before = format
-        format = inputFormat
-        plain = inputFormat.sampleRate == DJ_RATE && inputFormat.channelCount == 2 && inputFormat.pcmEncoding == C.ENCODING_PCM_16BIT
+    override fun configure(config: AudioSink.AudioSinkConfig) {
+        val before = plain
+        val f = config.format
+        plain = f.sampleRate == DJ_RATE && f.channelCount == 2 && f.pcmEncoding == C.ENCODING_PCM_16BIT
         // Le titre suivant arrive pendant le mix, dans le même format : la sortie ne change pas.
-        if (tape.busy && plain && before != null && before.sampleRate == DJ_RATE && before.channelCount == 2) return
-        super.configure(inputFormat, specifiedBufferSize, outputChannels)
+        if (tape.busy && plain && before) return
+        super.configure(config)
     }
 
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {

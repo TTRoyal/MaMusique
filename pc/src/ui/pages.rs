@@ -13,12 +13,12 @@ use egui_phosphor::regular as ph;
 use std::time::Duration;
 
 /// Élément de carte (pochette + 2 lignes).
-struct CardItem {
-    key: String,
-    image: Option<String>,
-    title: String,
-    sub: String,
-    round: bool,
+pub(super) struct CardItem {
+    pub key: String,
+    pub image: Option<String>,
+    pub title: String,
+    pub sub: String,
+    pub round: bool,
 }
 
 enum RowAction {
@@ -45,6 +45,9 @@ impl App {
             Screen::Recent => self.recent_page(ui),
             Screen::Mix => self.mix_page(ui),
             Screen::Party => self.party_page(ui),
+            Screen::Radios => self.radios_page(ui),
+            Screen::Podcasts => self.podcasts_page(ui),
+            Screen::Show(id, s) => self.show_page(ui, &id, s),
         }
     }
 
@@ -270,7 +273,7 @@ impl App {
     }
 
     /// Rangée horizontale de cartes ; renvoie l'indice cliqué.
-    fn card_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], card_w: f32) -> Option<usize> {
+    pub(super) fn card_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], card_w: f32) -> Option<usize> {
         let mut clicked = None;
         egui::ScrollArea::horizontal().id_salt(("row", id)).auto_shrink([false, true]).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -463,7 +466,7 @@ impl App {
     /* ---------- Album / artiste / playlist ---------- */
 
     #[allow(clippy::too_many_arguments)]
-    fn collection_header(&mut self, ui: &mut Ui, key: &str, image: Option<&str>, kind: &str, title: &str, sub: &str, desc: &str, color: Option<Color32>, round: bool) -> Rect {
+    pub(super) fn collection_header(&mut self, ui: &mut Ui, key: &str, image: Option<&str>, kind: &str, title: &str, sub: &str, desc: &str, color: Option<Color32>, round: bool) -> Rect {
         let w = ui.available_width();
         let (r, _) = ui.allocate_exact_size(vec2(w, 260.0), Sense::hover());
         let tint = color.unwrap_or_else(|| self.tint_for(image, key));
@@ -772,7 +775,7 @@ impl App {
     }
 
     /// Grille de cartes qui remplit la largeur (colonnes d'au moins `min_w`).
-    fn card_grid(&mut self, ui: &mut Ui, items: &[CardItem], min_w: f32) -> Option<usize> {
+    pub(super) fn card_grid(&mut self, ui: &mut Ui, items: &[CardItem], min_w: f32) -> Option<usize> {
         let gap = 16.0;
         let w = ui.available_width();
         let cols = (((w + gap) / (min_w + gap)).floor() as usize).max(1);
@@ -1004,7 +1007,7 @@ impl App {
                 }
             }
             // Cœur + durée + menu
-            let liked = self.is_liked(&t.id);
+            let liked = self.is_liked(t);
             let heart = Rect::from_center_size(pos2(r.right() - 120.0, r.center().y), Vec2s::sq(32.0));
             let hr = ui.interact(heart, ui.id().with(("heart", label_src, i)), Sense::click());
             if liked || hovered || hr.hovered() {
@@ -1173,6 +1176,6 @@ fn album_kind_year(a: &Album) -> String {
 }
 
 /// Icône du gros bouton lecture : pause quand cette liste est en cours de lecture.
-fn play_icon(playing: bool) -> &'static str {
+pub(super) fn play_icon(playing: bool) -> &'static str {
     if playing { egui_phosphor::fill::PAUSE } else { egui_phosphor::fill::PLAY }
 }

@@ -5,6 +5,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.ttroyal.mamusique.MaMusiqueApp
+import com.ttroyal.mamusique.onair.isOnAir
+import com.ttroyal.mamusique.onair.isOnAirId
 import com.ttroyal.mamusique.playlists.PlaylistStyles
 import com.ttroyal.mamusique.reco.End
 import com.ttroyal.mamusique.reco.EventLog
@@ -58,7 +60,8 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         val t = item?.toTrack()
         val secs = played / 1000.0
         played = 0
-        if (t == null || t.id.isEmpty() || secs < 0.5) return
+        // Radios et podcasts ne disent rien de tes goûts musicaux.
+        if (t == null || t.id.isEmpty() || t.isOnAir || secs < 0.5) return
         val duration = if (durationMs > 0) durationMs / 1000.0 else t.duration ?: 0.0
         // La fin d'une transition DJ passe au titre suivant un peu avant la fin : c'est une écoute complète.
         val l = Listen(t, System.currentTimeMillis(), secs, duration, if (end == End.SKIP && duration > 0 && secs >= duration * 0.8) End.DONE else end)
@@ -83,6 +86,7 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         if (PlaylistStyles.get(player.currentMediaItem?.playlistId)?.goOn == false) return
         if (job?.isActive == true || !player.playWhenReady || player.repeatMode != Player.REPEAT_MODE_OFF) return
         val current = player.currentMediaItem?.mediaId ?: return
+        if (isOnAirId(current)) return
         val turn = skipped.size >= 2 && player.currentMediaItem?.isAuto == true
         if (!turn) {
             if (player.nextMediaItemIndex != C.INDEX_UNSET) return
@@ -94,7 +98,7 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         val avoid = if (turn) skipped.toSet() else emptySet()
         if (turn) skipped.clear()
         val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it) }
-        val heard = items.take(player.currentMediaItemIndex + 1).map { it.toTrack() }
+        val heard = items.take(player.currentMediaItemIndex + 1).map { it.toTrack() }.filter { !it.isOnAir }
         val inQueue = items.map { it.mediaId }.toSet()
         job = scope.launch {
             val tracks = runCatching { reco.next(heard, inQueue, avoid) }.getOrDefault(emptyList())
