@@ -506,11 +506,11 @@ impl App {
         });
 
         // Droite : file, plein écran, volume
-        let rw = 270.0;
+        let rw = 310.0;
         let right = Rect::from_min_max(pos2(rect.right() - rw - 20.0, rect.top()), pos2(rect.right() - 20.0, rect.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
             let mut vol = pl.volume();
-            if let Some(v) = slider_bar(ui, "vol", vol, 100.0, true, self.bar_colors()) {
+            if let Some(v) = slider_bar(ui, "vol", vol, if rect.width() < 1240.0 { 64.0 } else { 100.0 }, true, self.bar_colors()) {
                 vol = v;
                 pl.set_volume(v);
             }
@@ -529,6 +529,10 @@ impl App {
             if icon_button(ui, ph::QUEUE, 32.0, 18.0, None, qc, false).on_hover_text("File d'attente").clicked() {
                 self.show_queue = !self.show_queue;
                 crate::store::settings().set("show_queue", self.show_queue);
+            }
+            if icon_button(ui, ph::MICROPHONE_STAGE, 32.0, 18.0, None, TEXT, false).on_hover_text("Paroles").clicked() {
+                self.set_show_lyrics(true);
+                self.full_player = true;
             }
             self.devices_button(ui);
         });
@@ -661,9 +665,11 @@ impl App {
             let g = galley(ui, &label_src, extrabold(14.0), TEXT, panel.width() * 0.5);
             ui.painter().galley(pos2(cx - g.size().x / 2.0, top + 22.0), g, TEXT);
         }
+        let lb = Rect::from_min_size(pos2(panel.right() - 40.0 - 112.0, top), vec2(112.0, 44.0));
+        self.lyrics_button(ui, lb, accent);
         // Volume : seulement l'icône ; la barre glisse à sa gauche au survol (molette, flèches, clic sur l'icône = couper).
         {
-            let ib = Rect::from_min_size(pos2(panel.right() - 84.0, top), Vec2s::sq(44.0));
+            let ib = Rect::from_min_size(pos2(lb.left() - 52.0, top), Vec2s::sq(44.0));
             let full = Rect::from_min_size(pos2(ib.left() - 140.0, top), vec2(140.0, 44.0));
             let id_show = ui.id().with("fp_vol_show");
             let shown_before = ui.data(|d| d.get_temp::<bool>(id_show).unwrap_or(false));
@@ -726,9 +732,21 @@ impl App {
         let total_w = art_size + gap + col_w;
         let left = area.center().x - total_w / 2.0;
         let art = Rect::from_min_size(pos2(left, area.center().y - art_size / 2.0), Vec2s::sq(art_size));
-        ui.painter().add(egui::epaint::Shadow { offset: [0, 24], blur: 64, spread: 0, color: Color32::from_black_alpha(100) }.as_shape(art, CornerRadius::same(24)));
-        let hi = cur.thumbnail.as_deref().map(|u| self.images.hi(u));
-        crossfade_art(ui, &self.images, "fp_art", art, hi.as_deref().or(cur.thumbnail.as_deref()), &key, 24.0, false);
+        // La pochette laisse sa place aux paroles (et revient) en fondu.
+        let words = ease(ui.ctx().animate_bool_with_time(ui.id().with("fp_words"), self.show_lyrics, 0.25));
+        if words < 1.0 {
+            let mut ui = ui.new_child(UiBuilder::new().max_rect(art));
+            ui.multiply_opacity(1.0 - words);
+            let ui = &mut ui;
+            ui.painter().add(egui::epaint::Shadow { offset: [0, 24], blur: 64, spread: 0, color: Color32::from_black_alpha(100) }.as_shape(art, CornerRadius::same(24)));
+            let hi = cur.thumbnail.as_deref().map(|u| self.images.hi(u));
+            crossfade_art(ui, &self.images, "fp_art", art, hi.as_deref().or(cur.thumbnail.as_deref()), &key, 24.0, false);
+        }
+        if words > 0.0 {
+            let mut ui = ui.new_child(UiBuilder::new().max_rect(art));
+            ui.multiply_opacity(words);
+            self.lyrics_view(&mut ui, art, &cur);
+        }
 
         // Colonne de droite : on mesure d'abord pour la centrer verticalement.
         let x = art.right() + gap;
