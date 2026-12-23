@@ -247,6 +247,10 @@ impl App {
             self.scroll_to_top = true;
             return;
         }
+        if s == Screen::Podcasts {
+            // « Reprendre » doit connaître ce qui vient d'être écouté ailleurs.
+            crate::reco::sync::wake();
+        }
         let old = std::mem::replace(&mut self.screen, s);
         self.back.push(old);
         if self.back.len() > 50 {

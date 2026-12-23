@@ -138,8 +138,9 @@ fun HomeScreen(
     var creating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var transition by remember { mutableStateOf(PlaybackSettings.transition(context)) }
-    var transitionSec by remember { mutableStateOf(PlaybackSettings.durationSec(context)) }
+    val received by com.ttroyal.mamusique.reco.SharedSettings.received.collectAsState()
+    var transition by remember(received) { mutableStateOf(PlaybackSettings.transition(context)) }
+    var transitionSec by remember(received) { mutableStateOf(PlaybackSettings.durationSec(context)) }
     var durationDialog by remember { mutableStateOf(false) }
     if (durationDialog) {
         var v by remember { mutableStateOf(transitionSec.toFloat()) }
@@ -167,7 +168,7 @@ fun HomeScreen(
             },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
-                    PlaybackSettings.setDurationSec(context, v.toInt())
+                    PlaybackSettings.setDurationSec(v.toInt())
                     transitionSec = v.toInt()
                     durationDialog = false
                 }) { Text("OK", color = AppColors.Accent) }
@@ -183,7 +184,7 @@ fun HomeScreen(
         data.releases.take(4).forEach { a -> PageCache.prefetch("album:${a.id}") { api.album(a.id) } }
     }
 
-    val recentShown = data.recent.distinctBy { it.id }.take(12)
+    val recentShown = withHistory(data.recent).take(12)
     val music = filter != 2
     val lists = filter != 1
 

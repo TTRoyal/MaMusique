@@ -26,6 +26,7 @@ import com.ttroyal.mamusique.player.removeUpcoming
 import com.ttroyal.mamusique.player.toMediaItem
 import com.ttroyal.mamusique.player.toTrack
 import com.ttroyal.mamusique.reco.Recommender
+import com.ttroyal.mamusique.reco.SharedSettings
 import com.ttroyal.mamusique.reco.toJson
 import com.ttroyal.mamusique.reco.trackFrom
 import com.ttroyal.mamusique.server.MaServer
@@ -99,13 +100,12 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
     private class Session(val code: String, val token: String, val path: String, val hop: Long, val since: Long)
     private class Guest(val id: String, val name: String)
 
-    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val aside = PlaybackMemory(context, PlaybackMemory.PARTY)
     private val scope = MainScope()
     private val wakeLock = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mamusique:party").apply { setReferenceCounted(false) }
 
-    private val _state = MutableStateFlow(PartyState(control = prefs.getBoolean("partyControl", true)))
+    private val _state = MutableStateFlow(PartyState(control = SharedSettings.partyControl))
 
     /** La soirée d'ici seulement. */
     val here: StateFlow<PartyState> = _state.asStateFlow()
@@ -140,6 +140,11 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
     /** Titres ajoutés, encore à jouer ou en cours. */
     private val added = HashMap<String, Guest>()
 
+    init {
+        // Changé sur un autre appareil.
+        scope.launch { SharedSettings.received.collect { _state.update { it.copy(control = SharedSettings.partyControl) } } }
+    }
+
     /** Le service de lecture prête son lecteur ; sans lui, la soirée s'arrête. */
     fun attach(player: ExoPlayer, mixer: DjMixer?) {
         this.player = player
@@ -157,7 +162,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
 
     fun setControl(on: Boolean) {
         if (command("party_control") { put("value", on) }) return
-        prefs.edit().putBoolean("partyControl", on).apply()
+        SharedSettings.setPartyControl(on)
         _state.update { it.copy(control = on) }
     }
 

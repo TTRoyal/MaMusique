@@ -13,7 +13,6 @@ use normalize as n;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub struct ApiError {

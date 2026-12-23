@@ -224,6 +224,8 @@ class PlaybackService : MediaLibraryService() {
         })
         // Radio ou podcast gardé depuis l'appli ou un autre appareil.
         scope.launch { combine(OnAir.stations, OnAir.shows) { _, _ -> }.collect { refreshLiked(player) } }
+        // Épisode avancé sur un autre appareil.
+        scope.launch { OnAir.moved.collect { onAir?.follow() } }
     }
 
     /* ---------- Boutons en plus : j'aime et aléatoire ---------- */

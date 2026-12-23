@@ -93,14 +93,14 @@ let timer = 0;
 
 function snapshot() {
   const { queue, pos, playing, volume, shuffle, repeat, source, playlist } = player.state;
-  return pack({ queue, index: Math.max(0, pos), playing, position: player.position(), volume, shuffle, repeat, source: source || '', playlist, used, party: host?.share() || null }, log.trackJson);
+  return pack({ queue, index: Math.max(0, pos), playing, position: player.position(), volume, shuffle, repeat, source: source || '', playlist, used, journal: log.journal(), party: host?.share() || null }, log.trackJson);
 }
 
 /** Ce dont un changement se publie, sauf la position, qui avance toute seule. */
 function signature() {
   const { queue, pos, playing, volume, shuffle, repeat } = player.state;
   // Ce qui passe à la radio change sans changer de titre.
-  return JSON.stringify([playing, Math.round(volume * 100), shuffle, repeat, pos, queue.map((t) => t.id), queue[pos]?.artist, host?.share() || null]);
+  return JSON.stringify([playing, Math.round(volume * 100), shuffle, repeat, pos, queue.map((t) => t.id), queue[pos]?.artist, log.journal(), host?.share() || null]);
 }
 
 /** À publier même sans changement : le serveur a pu perdre notre état, ou une commande vient de s'exécuter. */
@@ -201,6 +201,7 @@ async function listen() {
 }
 
 function receive(r) {
+  log.catchUp(Math.max(0, ...(r.devices || []).map((d) => Number(d.state?.journal) || 0)));
   const now = Date.now();
   list = (r.devices || []).map((d) => {
     const online = d.online === true && d.state?.gone !== true;
@@ -252,6 +253,7 @@ export function start() {
   lead();
   // La session d'avant ne disait pas que cet appareil est un site web.
   log.introduce().catch(() => {}).finally(listen);
+  log.whenSent(() => soon());
   soon();
   setInterval(publish, 5000);
   addEventListener('pagehide', leave);

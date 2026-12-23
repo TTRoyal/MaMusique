@@ -1,7 +1,7 @@
 // Journal des écoutes et des choix (« Je n'aime pas », artistes suivis, playlists), au format commun
 // décrit dans pc/src/reco/log.rs, partagé avec les autres appareils par le serveur MaMusique.
 import * as auth from './auth.js';
-import { cleanName, uniqBy } from './normalize.js';
+import { cleanName, recentTracks } from './normalize.js';
 import { kv, settings, tx } from './store.js';
 
 const KEEP = 3000;
@@ -25,6 +25,8 @@ function choiceKey(e) {
     case 'playlist': return e.playlist?.id && `playlist:${e.playlist.id}`;
     case 'station': return e.station?.id && `station:${e.station.id}`;
     case 'show': return e.show?.id && `show:${e.show.id}`;
+    case 'setting': return e.setting?.id && `setting:${e.setting.id}`;
+    case 'episode': return e.track?.id && `episode:${e.track.id}`;
     case 'follow': return e.artist?.name && `follow:${cleanName(e.artist.name).toLowerCase()}`;
   }
 }
@@ -35,15 +37,19 @@ function take(e) {
   const key = choiceKey(e);
   if (!key) return false;
   const old = choices.get(key);
-  if (old && (old.at || 0) > (e.at || 0)) return false;
+  // À la même date, le plus grand `uid` gagne : tous les appareils gardent le même.
+  if (old && ((old.at || 0) - (e.at || 0) || (old.uid > e.uid ? 1 : -1)) > 0) return false;
   choices.set(key, e);
   return true;
 }
 
 export async function init() {
-  for (const e of await tx('events', 'readonly', (s) => s.getAll())) take(e);
+  const all = await tx('events', 'readonly', (s) => s.getAll());
+  all.forEach(take);
   listens.sort((a, b) => a.at - b.at);
   const old = listens.splice(0, Math.max(0, listens.length - KEEP));
+  // Les positions d'épisode remplacées par une plus récente ne servent plus.
+  old.push(...all.filter((e) => e.type === 'episode' && choices.get(choiceKey(e)) !== e));
   if (old.length) await tx('events', 'readwrite', (s) => { old.forEach((e) => s.delete(e.uid)); });
 }
 
@@ -51,10 +57,12 @@ export async function init() {
 export const trackJson = (t) => Object.fromEntries(
   ['id', 'title', 'artist', 'artistId', 'album', 'albumId', 'thumbnail', 'duration', 'url'].map((k) => [k, t[k]]).filter(([, v]) => v !== null && v !== undefined && v !== ''));
 
-/** `hold` : gardé ici sans partir, jusqu'à `release`. */
-export async function add(type, data, { hold = false } = {}) {
+/** `hold` : gardé ici sans partir, jusqu'à `release`. `closing` : la page se ferme, l'envoi part tout de suite. */
+export async function add(type, data, { hold = false, closing = false } = {}) {
   const e = { v: 1, uid: crypto.randomUUID(), device: 'web', deviceId: deviceId(), type, at: Date.now(), ...data };
   const isChoice = take(e);
+  // Renvoyé à la prochaine ouverture : le serveur ignore ce qu'il a déjà.
+  if (closing) farewell('/v1/sync', { cursor: settings.get('sync_cursor', 0), events: [e] });
   await tx(['events', 'outbox'], 'readwrite', (s, out) => { s.put(e); if (!hold) out.add(e); });
   if (isChoice) changed.forEach((fn) => fn(type));
   wake();
@@ -79,10 +87,21 @@ export const isFollowed = (name) => choices.get(`follow:${cleanName(name).toLowe
 /** Radios gardées et podcasts suivis, le dernier ajouté d'abord. */
 export const stations = () => active('station').sort((a, b) => b.at - a.at).map((e) => e.station);
 export const shows = () => active('show').sort((a, b) => b.at - a.at).map((e) => e.show);
+/** Dernière position connue de chaque épisode de podcast, tous appareils confondus. */
+export const episodes = () => [...choices.values()].filter((e) => e.type === 'episode');
 export const isKept = (id) => choices.get(`station:${id}`)?.on === true;
 export const isSubscribed = (id) => choices.get(`show:${id}`)?.on === true;
+/** Réglages communs à tous les appareils : [nom, valeur]. */
+export const sharedSettings = () => [...choices.values()].filter((e) => e.type === 'setting').map((e) => [e.setting.id, e.value]);
 export const playlistSettings = (id) => choices.get(`playlist:${id}`)?.settings || null;
-export const history = () => uniqBy(listens.slice(-300).reverse().map((e) => ({ title: '', artist: '', ...e.track })), (t) => t.id).slice(0, 50);
+/** Titres écoutés récemment, ici et sur les autres appareils. */
+export const history = () => recentTracks(settings.get('started', []), listens);
+/** Un titre démarre ici : l'écoute n'entre au journal qu'à sa fin, et la page peut être fermée avant. */
+export function started(track) {
+  const others = settings.get('started', []).filter((s) => s.track.id !== track.id);
+  settings.set('started', [{ track: trackJson(track), at: Date.now() }, ...others].slice(0, 50));
+  changed.forEach((fn) => fn('listen'));
+}
 
 /* ---------- Serveur MaMusique ---------- */
 
@@ -151,6 +170,14 @@ let before = async () => {};
 /** À faire avant chaque synchro (photos dont dépendent des événements). */
 export const beforeSync = (fn) => { before = fn; };
 
+/** Dernière position du journal où cet appareil a envoyé quelque chose, publiée avec le lecteur. */
+let sent = 0;
+let onSent = () => {};
+export const journal = () => sent;
+export const whenSent = (fn) => { onSent = fn; };
+/** Un autre appareil a envoyé des événements jusqu'à `position` : on les prend sans attendre 5 min. */
+export function catchUp(position) { if (position > settings.get('sync_cursor', 0)) wake(300); }
+
 async function exchange() {
   await before();
   for (;;) {
@@ -166,7 +193,8 @@ async function exchange() {
     });
     // Seulement une fois les événements écrits.
     settings.set('sync_cursor', v.cursor);
-    const types = new Set(fresh.filter(take).map((e) => e.type));
+    if (keys.length) { sent = v.cursor; onSent(); }
+    const types = new Set(fresh.filter((e) => take(e) || e.type === 'listen').map((e) => e.type));
     listens.sort((a, b) => a.at - b.at);
     types.forEach((t) => changed.forEach((fn) => fn(t)));
     if (!v.more && keys.length < BATCH) return;
@@ -183,9 +211,9 @@ export function sync() {
     .finally(() => { running = null; });
 }
 /** Envoie bientôt ce qui vient d'être noté. */
-export function wake() {
+export function wake(ms = 2000) {
   clearTimeout(timer);
-  timer = setTimeout(sync, 2000);
+  timer = setTimeout(sync, ms);
 }
 
 /** À la déconnexion : rien ne doit rester pour le compte suivant. */
@@ -195,7 +223,9 @@ export async function forget() {
   settings.set('sync_cursor', null);
   settings.set('device_id', null);
   settings.set('introduced', null);
+  settings.set('started', null);
   known = null;
+  sent = 0;
   listens = [];
   choices.clear();
   refused = false;

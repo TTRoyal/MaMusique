@@ -489,9 +489,9 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         return list.map { t -> found[t.id]?.let { f -> f.copy(id = t.id) } ?: t }
     }
 
-    /** Écoutes récentes : historique local (le plus fiable) complété par l'API. */
+    /** Écoutes récentes : celles de tous tes appareils, complétées par l'API. */
     suspend fun recentlyPlayed(): List<Track> {
-        val local = com.ttroyal.mamusique.player.PlayHistory.load().map { it.first }
+        val local = com.ttroyal.mamusique.player.PlayHistory.recent()
         val remote = runCatching {
             hydrate(N.items(call("/me/player/recently-played?limit=50"), "tracks").map(N::track).filter { it.id.isNotEmpty() })
         }.getOrDefault(emptyList())

@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const RADIO: &str = "radio:";
 const PODCAST: &str = "podcast:";
@@ -341,6 +341,15 @@ pub fn init() {
         crate::reco::log::apply(&crate::reco::log::on_air_events());
         crate::store::write_json(FILE, &*mine());
     }
+    // Une fois : les épisodes envoyés par les autres appareils quand cette app ne les comprenait pas.
+    const SHARED: &str = "episodes_shared";
+    if crate::store::settings().get_bool(SHARED) != Some(true) {
+        crate::reco::log::apply(&crate::reco::log::episode_events());
+        crate::store::settings().set(SHARED, true);
+    }
+    // Ce qui n'est pas parti : épisodes d'avant le partage, ou app fermée brutalement.
+    let ids: Vec<String> = progress().keys().cloned().collect();
+    ids.iter().for_each(|id| share(id));
 }
 
 pub fn my_stations() -> Vec<Station> {
@@ -388,7 +397,7 @@ pub fn receive_show(s: Show, on: bool) {
     crate::store::write_json(FILE, &*m);
 }
 
-/* ---------- Où tu en es dans chaque épisode ---------- */
+/* ---------- Où tu en es dans chaque épisode, partagé entre tes appareils ---------- */
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Progress {
@@ -396,6 +405,9 @@ pub struct Progress {
     pub position: f64,
     pub duration: f64,
     at: u64,
+    /// Dernière position connue des autres appareils.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sent: Option<f64>,
 }
 
 impl Progress {
@@ -407,27 +419,83 @@ impl Progress {
 
 const PROGRESS: &str = "episodes.json";
 const MAX_PROGRESS: usize = 300;
+/// Pendant la lecture, les autres appareils sont prévenus à ce rythme (et à chaque pause).
+const SHARE_EVERY: Duration = Duration::from_secs(120);
+/// Épisodes avancés par un autre appareil, à rattraper par le lecteur s'il y est en pause.
+static MOVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn progress() -> MutexGuard<'static, HashMap<String, Progress>> {
     static P: OnceLock<Mutex<HashMap<String, Progress>>> = OnceLock::new();
     P.get_or_init(|| Mutex::new(crate::store::read_json(PROGRESS).unwrap_or_default())).lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn note(t: &Track, position: f64, duration: f64) {
-    if !t.is_podcast() || position < 5.0 {
-        return;
-    }
-    let mut p = progress();
-    if p.get(&t.id).is_some_and(|o| (o.position - position).abs() < 1.0) {
-        return;
-    }
-    p.insert(t.id.clone(), Progress { track: t.clone(), position, duration, at: crate::player::now_ms() });
+fn moved() -> MutexGuard<'static, Vec<String>> {
+    MOVED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn store(p: &mut HashMap<String, Progress>, new: Progress) {
+    p.insert(new.track.id.clone(), new);
     if p.len() > MAX_PROGRESS {
         if let Some(oldest) = p.values().min_by_key(|x| x.at).map(|x| x.track.id.clone()) {
             p.remove(&oldest);
         }
     }
     crate::store::write_json(PROGRESS, &*p);
+}
+
+/// L'épisode `t` en est à `position`. `settled` : pause ou changement, à partager tout de suite.
+pub fn note(t: &Track, position: f64, duration: f64, settled: bool) {
+    static LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+    if !t.is_podcast() || position < 5.0 || moved().contains(&t.id) {
+        return;
+    }
+    {
+        let mut p = progress();
+        let old = p.get(&t.id);
+        if old.is_none_or(|o| (o.position - position).abs() >= 3.0) {
+            let sent = old.and_then(|o| o.sent);
+            store(&mut p, Progress { track: t.clone(), position, duration, at: crate::player::now_ms(), sent });
+        }
+    }
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if settled || last.as_ref().is_none_or(|(id, at)| *id != t.id || at.elapsed() >= SHARE_EVERY) {
+        *last = Some((t.id.clone(), Instant::now()));
+        share(&t.id);
+    }
+}
+
+/// Envoie aux autres appareils où tu en es, s'ils ne le savent pas déjà.
+fn share(id: &str) {
+    let p = {
+        let mut all = progress();
+        let Some(p) = all.get_mut(id).filter(|p| p.sent.is_none_or(|s| (s - p.position).abs() >= 5.0)) else { return };
+        p.sent = Some(p.position);
+        let p = p.clone();
+        crate::store::write_json(PROGRESS, &*all);
+        p
+    };
+    crate::reco::log::episode(&p.track, p.position, p.duration, p.at as i64);
+}
+
+/// Position venue d'un autre appareil : la plus récente gagne.
+pub fn receive_progress(track: Track, position: f64, duration: f64, at: u64) {
+    if !track.is_podcast() {
+        return;
+    }
+    let mut p = progress();
+    if p.get(&track.id).is_some_and(|o| o.at >= at) {
+        return;
+    }
+    moved().push(track.id.clone());
+    store(&mut p, Progress { track, position, duration, at, sent: Some(position) });
+}
+
+/// Un autre appareil a avancé dans cet épisode depuis le dernier appel.
+pub fn take_moved(id: &str) -> bool {
+    let mut m = moved();
+    let n = m.len();
+    m.retain(|x| x != id);
+    m.len() < n
 }
 
 pub fn progress_of(id: &str) -> Option<Progress> {
@@ -477,6 +545,25 @@ mod tests {
         assert_eq!((t.show_id(), t.duration, p.episodes[1].about.as_str()), (Some("42"), Some(60.0), "a b"));
         assert_eq!(nice_date(&p.episodes[1].date), "1 déc. 2026");
         assert!(page_from(&json!({ "results": [] })).is_none());
+    }
+
+    #[test]
+    fn follows_the_latest_position() {
+        let t = |id: &str| Track { id: format!("podcast:{id}"), ..Default::default() };
+        let old = Progress { track: t("a"), position: 10.0, duration: 100.0, at: 50, sent: None };
+        progress().insert("podcast:a".into(), old);
+        receive_progress(t("a"), 5.0, 100.0, 49);
+        assert_eq!(progress_of("podcast:a").unwrap().position, 10.0);
+        assert!(!take_moved("podcast:a"));
+        receive_progress(t("a"), 60.0, 100.0, 51);
+        assert_eq!(resume_at("podcast:a"), 58.0);
+        // Le lecteur, resté à 10 s, ne doit pas effacer ce qu'il n'a pas encore rattrapé.
+        note(&t("a"), 10.0, 100.0, false);
+        assert_eq!(progress_of("podcast:a").unwrap().position, 60.0);
+        assert!(take_moved("podcast:a") && !take_moved("podcast:a"));
+        receive_progress(t("a"), 80.0, 100.0, 52);
+        assert!(started().is_empty() && resume_at("podcast:a") == 0.0);
+        take_moved("podcast:a");
     }
 
     #[test]

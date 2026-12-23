@@ -1,0 +1,69 @@
+package com.ttroyal.mamusique.reco
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.ttroyal.mamusique.player.PlaybackSettings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+/**
+ * Réglages communs à tous les appareils, partagés par le journal (événement « setting », le plus
+ * récent gagne). Mêmes noms et mêmes règles que pc/src/shared.rs et web/public/js/shared.js.
+ */
+object SharedSettings {
+    const val TRANSITION = "transition"
+    const val TRANSITION_SECS = "transition_secs"
+    const val PARTY_CONTROL = "party_control"
+
+    private val MODES = mapOf("dj" to PlaybackSettings.DJ, "fade" to PlaybackSettings.FADE, "off" to PlaybackSettings.OFF)
+    private lateinit var prefs: SharedPreferences
+
+    private val _received = MutableStateFlow(0)
+
+    /** Change quand un réglage arrive d'un autre appareil. */
+    val received: StateFlow<Int> = _received.asStateFlow()
+
+    fun init(context: Context) {
+        prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    }
+
+    val partyControl: Boolean get() = prefs.getBoolean("partyControl", true)
+
+    /** Réglage changé ici : gardé, puis envoyé aux autres appareils. */
+    fun setTransition(v: Int) {
+        prefs.edit().putInt("transition", v).apply()
+        EventLog.setting(TRANSITION, MODES.entries.first { it.value == v }.key)
+    }
+
+    fun setTransitionSecs(v: Int) {
+        prefs.edit().putInt("transitionSec", v).apply()
+        EventLog.setting(TRANSITION_SECS, v)
+    }
+
+    fun setPartyControl(on: Boolean) {
+        prefs.edit().putBoolean("partyControl", on).apply()
+        EventLog.setting(PARTY_CONTROL, on)
+    }
+
+    /** Ceux qui ont été choisis sur ce téléphone. */
+    fun chosen(): Map<String, Any> = buildMap {
+        if (prefs.contains("transition")) MODES.entries.find { it.value == prefs.getInt("transition", 0) }?.let { put(TRANSITION, it.key) }
+        if (prefs.contains("transitionSec")) put(TRANSITION_SECS, prefs.getInt("transitionSec", 0))
+        if (prefs.contains("partyControl")) put(PARTY_CONTROL, partyControl)
+    }
+
+    /** Réglage changé sur un autre appareil. */
+    fun receive(id: String, value: Any?) {
+        val e = prefs.edit()
+        when (id) {
+            TRANSITION -> e.putInt("transition", MODES[value] ?: return)
+            TRANSITION_SECS -> e.putInt("transitionSec", Math.round((value as? Number ?: return).toFloat()).coerceIn(PlaybackSettings.DURATION_RANGE))
+            PARTY_CONTROL -> e.putBoolean("partyControl", value as? Boolean ?: return)
+            else -> return
+        }
+        e.apply()
+        _received.update { it + 1 }
+    }
+}

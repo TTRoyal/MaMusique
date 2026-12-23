@@ -16,6 +16,7 @@ import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.onair.isOnAirId
 import com.ttroyal.mamusique.playlists.PlaylistStyles
 import com.ttroyal.mamusique.playlists.Transition
+import com.ttroyal.mamusique.reco.SharedSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,14 +35,14 @@ object PlaybackSettings {
 
     private fun prefs(c: Context) = c.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
     fun transition(c: Context): Int = prefs(c).getInt("transition", DJ)
-    fun setTransition(c: Context, v: Int) = prefs(c).edit().putInt("transition", v).apply()
+    private fun setTransition(v: Int) = SharedSettings.setTransition(v)
     /** DJ → Fondu → Aucune → DJ */
-    fun cycle(c: Context): Int = when (transition(c)) { DJ -> FADE; FADE -> OFF; else -> DJ }.also { setTransition(c, it) }
+    fun cycle(c: Context): Int = when (transition(c)) { DJ -> FADE; FADE -> OFF; else -> DJ }.also { setTransition(it) }
 
     /** Durée de la transition, en secondes : 2 à 20 s ; par défaut 16 en DJ, 8 en Fondu (comme sur PC). */
     val DURATION_RANGE = 2..20
     fun durationSec(c: Context): Int = prefs(c).getInt("transitionSec", if (transition(c) == DJ) 16 else 8).coerceIn(DURATION_RANGE)
-    fun setDurationSec(c: Context, v: Int) = prefs(c).edit().putInt("transitionSec", v.coerceIn(DURATION_RANGE)).apply()
+    fun setDurationSec(v: Int) = SharedSettings.setTransitionSecs(v.coerceIn(DURATION_RANGE))
 
     /** Numéro de la prochaine transition DJ : fait tourner les gestes, même après un redémarrage. */
     fun djTurn(c: Context): Int = prefs(c).getInt("djTurn", 0)

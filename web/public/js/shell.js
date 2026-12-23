@@ -11,6 +11,7 @@ import * as onair from './onair.js';
 import * as pages from './pages.js';
 import * as player from './deck.js';
 import * as looks from './playlists.js';
+import * as shared from './shared.js';
 import { settings } from './store.js';
 import { $, HEADER, art, artColor, artistLinks, empty, fail, html, icon, linkRow, sheet, sheetItem, skeleton, time, titles, toast } from './ui.js';
 import { waveBar } from './wave.js';
@@ -77,7 +78,8 @@ export function mount(root) {
   setInterval(clock, 500);
   log.onChange((type) => {
     if (type === 'hide' || type === 'follow') { stale('library', 'home'); sideLibrary(true); }
-    if (type === 'station' || type === 'show') redraw();
+    if (type === 'station' || type === 'show' || (type === 'listen' && ['home', 'recent'].includes(page?.key))) redraw();
+    if (type === 'episode' && location.hash.startsWith('#/podcast')) redraw();
     if (type === 'playlist') looks.changed();
     render();
   });
@@ -449,7 +451,7 @@ function account() {
   const d = sheet(draw(), {
     async onClick(what, b) {
       if (what === 'channel' && b.dataset.id !== version.channel) { b.disabled = true; await switchChannel(b.dataset.id); }
-      if (what === 'fade') { settings.set('transition', b.dataset.id); $('.in', d).innerHTML = draw(); }
+      if (what === 'fade') { shared.set('transition', b.dataset.id); $('.in', d).innerHTML = draw(); }
       if (what === 'install') { d.close(); install.prompt(); install = null; }
       if (what === 'logout') { d.close(); await leave(); }
     },
@@ -462,6 +464,10 @@ function account() {
     $('#secs', d).textContent = `${e.target.value} s`;
     e.target.style.setProperty('--v', `${((e.target.value - 2) / 18) * 100}%`);
   });
+  // Curseur lâché : la durée part vers les autres appareils.
+  d.addEventListener('change', (e) => { if (e.target.id === 'fadesecs') shared.set('transition_secs', Number(e.target.value)); });
+  const off = shared.onReceive(() => { $('.in', d).innerHTML = draw(); });
+  d.addEventListener('close', off);
 }
 
 export async function leave() {
