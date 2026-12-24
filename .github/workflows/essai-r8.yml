@@ -35,6 +35,13 @@ jobs:
       - name: Préparer
         run: |
           bash .github/essai-r8/auto/build.sh
+          # Même changement de clé que les vraies versions, avec une clé jetable : aucun secret ici.
+          export APKSIGNER=$(ls -d $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1) ANDROID_KEYSTORE_PASSWORD=essai123456
+          keytool -genkeypair -storetype PKCS12 -keystore new.p12 -storepass essai123456 -alias n -keyalg RSA -keysize 4096 -validity 100 -dname CN=Essai
+          export ANDROID_KEYSTORE=$(base64 -w0 new.p12) LINEAGE=/tmp/lin.bin
+          P=$(sed -nE 's/.*storePassword = "([^"]*)".*/\1/p' app/build.gradle.kts)
+          $APKSIGNER rotate --out /tmp/lin.bin --old-signer --ks app/mamusique.keystore --ks-key-alias mamusique --ks-pass "pass:$P" --new-signer --ks new.p12 --ks-pass pass:essai123456
+          for f in full min min2; do bash app/sign-release.sh $f.apk s.apk && mv s.apk $f.apk; done; ls -l *.apk
           sudo apt-get install -y -q ffmpeg >/dev/null
           for i in 1 2 3 4; do ffmpeg -loglevel error -f lavfi -i "sine=frequency=$((180*i)):duration=60" -af "tremolo=f=2:d=0.9" -c:a libopus -b:a 96k t$i.ogg; done
           ffmpeg -loglevel error -f lavfi -i testsrc=size=600x600 -frames:v 1 cover.jpg

@@ -10,8 +10,18 @@ sh("settings put global package_verifier_enable 0; settings put global verifier_
 adb("install", "auto.apk")
 d = u2.connect(); d.settings["wait_timeout"] = 12
 RES = {}; label = ""
+SHOTS = ("Accueil rempli", "Lecteur plein écran", "Page playlist", "Soirée avec QR code", "Radios (vraies)", "Podcasts (vrais)")
+def shot(name):
+    if name not in SHOTS: return
+    import io, base64
+    i = d.screenshot().convert("RGB"); i.thumbnail((400, 800)); b = io.BytesIO(); i.save(b, "JPEG", quality=70)
+    print(f"IMG|{label}|{name}|" + base64.b64encode(b.getvalue()).decode(), flush=True)
 def check(name, ok, info=""):
     RES.setdefault(name, {})[label] = bool(ok); print(("OK  " if ok else "NON ") + f"[{label}] {name} {info}", flush=True)
+    if not ok:
+        try: print("   À L'ÉCRAN :", re.findall(r'(?:text|content-desc)="([^"]{2,60})"', d.dump_hierarchy())[:40])
+        except Exception as e: print("   dump", e)
+    else: shot(name)
     try: d.screenshot(f"out/{label}-{len(RES[name]) and list(RES).index(name):02d}-{re.sub('[^a-z0-9]+','-',name.lower())}.png")
     except Exception as e: print("capture", e)
 def step(name, f):
@@ -21,6 +31,9 @@ def step(name, f):
         check(name, False, repr(e)[:300])
 def has(t, s=12): return d(textContains=t).wait(timeout=s)
 def tap(t, s=12): d(textContains=t).click(timeout=s)
+def tab(t):
+    e = d(description=t) if d(description=t).exists else d(text=t)
+    e.click(timeout=10)
 def desc(t, s=12): d(descriptionContains=t).click(timeout=s)
 def session():
     s = sh("dumpsys media_session"); i = s.find(PKG); s = s[i:i + 5000]
@@ -49,7 +62,7 @@ def back(n=1):
 def scenario():
     step("Accueil rempli", lambda: (has("Testeur") and has("Playlist Essai"), ""))
     def search():
-        tap("Recherche"); time.sleep(1); d(className="android.widget.EditText").click(); d.send_keys("essai", clear=True); time.sleep(4)
+        tab("Recherche"); time.sleep(1); d(className="android.widget.EditText").click(); d.send_keys("essai", clear=True); time.sleep(4)
         return has("Titre 1")
     step("Recherche", search)
     def play():
@@ -60,7 +73,7 @@ def scenario():
         n = sh("dumpsys notification --noredact"); return PKG in n and "MediaStyle" in n
     step("Notification de lecture", notif)
     def full():
-        W, Hh = d.window_size(); d(text="Titre 2")[-1].click() if d(text="Titre 2").count > 1 else d(text="Titre 2").click()
+        els = [e for e in d(text="Titre 2")]; max(els, key=lambda e: e.info["bounds"]["top"]).click()
         ok = d(description="Réduire").wait(timeout=8); return ok and d(description="Suivant").exists
     step("Lecteur plein écran", full)
     def nxt():
@@ -70,19 +83,19 @@ def scenario():
         desc("File d"); time.sleep(2); return has("File d")
     step("File d'attente", queue); back(2)
     def lib():
-        tap("Bibliothèque"); time.sleep(3); return has("Playlist Essai")
+        tab("Bibliothèque"); time.sleep(3); return has("Playlist Essai")
     step("Bibliothèque", lib)
     def pl():
         tap("Playlist Essai"); time.sleep(3); return has("Titre 1") and has("Titre 4")
     step("Page playlist", pl); back()
     def radio():
-        tap("Radios"); time.sleep(8); n = len(re.findall(r'text="[^"]{3,}"', d.dump_hierarchy())); return n > 8, f"{n} textes"
+        tab("Radios"); time.sleep(8); n = len(re.findall(r'text="[^"]{3,}"', d.dump_hierarchy())); return n > 8, f"{n} textes"
     step("Radios (vraies)", radio)
     def pod():
-        tap("Podcasts"); time.sleep(8); n = len(re.findall(r'text="[^"]{3,}"', d.dump_hierarchy())); return n > 8, f"{n} textes"
+        tab("Podcasts"); time.sleep(8); n = len(re.findall(r'text="[^"]{3,}"', d.dump_hierarchy())); return n > 8, f"{n} textes"
     step("Podcasts (vrais)", pod)
     def party():
-        tap("Accueil"); time.sleep(2); d(text="T").click(); tap("Soirée"); time.sleep(2); tap("Lancer", 8) if d(text="Lancer la soirée").exists is False else tap("Lancer la soirée")
+        tab("Accueil"); time.sleep(2); d(text="T").click(); d(text="Soirée").click(); time.sleep(2); tap("Lancer la soirée")
         time.sleep(1)
         ok = has("Soirée chez", 6)
         if not ok:
@@ -140,6 +153,7 @@ def main():
     global label, N0
     for f in ("full", "min", "min2"): print(f, os.path.getsize(f + ".apk"))
     label = "actuelle"; N0 = len(serveur.LOG); LOGS.begin(label); adb("install", "full.apk"); step("Connexion", login); scenario(); cold(); crashes()
+    launch(); print("ÉTAT avant mise à jour", session())
     label = "allégée"; N0 = len(serveur.LOG); LOGS.begin(label); r = adb("install", "-r", "min.apk"); launch()
     check("Mise à jour par-dessus l'app actuelle", "Success" in r.stdout and vers() == "2000"); check("Session gardée", has("Testeur", 20))
     x = session(); check("File gardée", d(textContains="Titre").exists, x)
