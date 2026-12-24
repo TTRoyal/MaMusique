@@ -92,7 +92,16 @@ partager tes données entre appareils, et il n'accepte par défaut qu'un seul co
 Chaque modification se fait sur Android, PC **et** web. Un push sur `dev` sort une bêta (`beta-N`), un push sur
 `main` sort une version stable (`build-N`). [`release.yml`](.github/workflows/release.yml) publie l'APK, l'exe et
 le site sous le même numéro. Commence le titre du commit par `Android :`, `PC :` ou `Web :` si une seule app est
-touchée : il devient une ligne des nouveautés.
+touchée.
+
+Chaque modification visible s'annonce par une phrase courte dans le corps du commit, une ligne chacune. Les apps les
+listent dans « Nouveautés » ([`notes.mjs`](.github/notes.mjs)). Sans ligne `Note`, c'est le titre qui est affiché.
+
+```
+Note : minuteur de sommeil dans le lecteur
+Note Android : la fenêtre de mise à jour disparaît
+Note PC et Web : barre de volume plus large
+```
 
 Secrets du dépôt : `SB_CLIENT_ID`, `ANDROID_KEYSTORE` (fichier .p12 en base64) et `ANDROID_KEYSTORE_PASSWORD`.
 

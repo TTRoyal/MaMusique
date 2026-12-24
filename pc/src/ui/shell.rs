@@ -118,22 +118,40 @@ impl App {
             ui.add_space(8.0);
             // Sur l'accueil, la mise à jour a son propre bandeau en haut de page.
             let side_banner = if self.screen == Screen::Home { None } else { self.updater.banner() };
-            let banner_h = if side_banner.is_some() { 76.0 } else { 0.0 };
-            let list_h = (ui.available_height() - banner_h).max(40.0);
-            egui::ScrollArea::vertical().id_salt("lib").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
-                self.library_list(ui);
-            });
+            let notes = if side_banner.is_some() { self.updater.notes() } else { vec![] };
+            let side_w = ui.available_width();
+            let news = (self.news_open && !notes.is_empty()).then(|| super::pages::news_lines(ui, &notes, 12.5, side_w - 32.0));
+            let toggle_h = if notes.is_empty() { 0.0 } else { 34.0 };
+            // Petite fenêtre : la liste dépliée prend la place de la bibliothèque, sans déborder.
+            let room = (ui.available_height() - 76.0 - toggle_h - 12.0).clamp(24.0, 180.0);
+            let news_h = news.as_ref().map_or(0.0, |n| n.1.min(room) + 12.0);
+            let banner_h = if side_banner.is_some() { 76.0 + toggle_h + news_h } else { 0.0 };
+            let list_h = (ui.available_height() - banner_h).max(if news.is_some() { 0.0 } else { 40.0 });
+            // egui ne descend pas une zone défilante sous 64 px.
+            if news.is_none() || list_h >= 64.0 {
+                egui::ScrollArea::vertical().id_salt("lib").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
+                    self.library_list(ui);
+                });
+            }
             if let Some((text, ready)) = side_banner {
                 ui.add_space(8.0);
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
-                ui.painter().rect_filled(r, CornerRadius::same(16), if resp.hovered() && ready { TRACK } else { SURFACE2 });
+                let (full, _) = ui.allocate_exact_size(vec2(side_w, 64.0 + toggle_h + news_h), Sense::hover());
+                let r = Rect::from_min_size(full.min, vec2(side_w, 64.0));
+                let resp = ui.interact(r, ui.id().with("upd_side"), Sense::click());
+                ui.painter().rect_filled(full, CornerRadius::same(16), SURFACE2);
+                if resp.hovered() && ready {
+                    ui.painter().rect_filled(r, CornerRadius::same(16), TRACK);
+                }
                 icon_char(ui, pos2(r.left() + 24.0, r.center().y), ph::ARROW_CLOCKWISE, 20.0, ACCENT, false);
                 let g = wrapped(ui, &text, semibold(12.5), TEXT, r.width() - 56.0, 3);
                 ui.painter().galley(pos2(r.left() + 46.0, r.center().y - g.size().y / 2.0), g, TEXT);
-                let resp = match self.updater.notes() {
-                    Some(n) => resp.on_hover_text(format!("Nouveautés\n\n{n}")),
-                    None => resp,
-                };
+                if !notes.is_empty() {
+                    self.news_toggle(ui, Rect::from_min_size(r.left_bottom(), vec2(side_w, toggle_h - 4.0)), 12.5);
+                }
+                if let Some((lines, h)) = news {
+                    let top = r.bottom() + toggle_h;
+                    super::pages::show_news(ui, Rect::from_min_max(pos2(full.left() + 16.0, top), pos2(full.right() - 8.0, full.bottom() - 12.0)), lines, h);
+                }
                 if ready && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.player.shutdown();
                     self.updater.apply_and_restart();

@@ -33,7 +33,8 @@ import java.io.IOException
 
 data class UpdateInfo(
     val build: Int,
-    val notes: String,
+    /** Nouveautés, une phrase par modification. */
+    val notes: List<String>,
     val assetId: Long,
     val size: Long,
 )
@@ -96,12 +97,8 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
     /** Résultat de la dernière vérification, affiché dans le menu de l'avatar. */
     val status = MutableStateFlow("Pas encore vérifié")
 
-    /** Incrémenté à chaque recherche manuelle : la fenêtre « Plus tard » se réaffiche. */
-    val manualChecks = MutableStateFlow(0)
-
     /** Recherche demandée depuis le menu. */
     fun checkNow() {
-        manualChecks.value++
         scope.launch { checkAndDownload() }
     }
     private val checking = Mutex()
@@ -201,7 +198,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
                     } as? JsonObject ?: return@mapNotNull null
                     UpdateInfo(
                         build = build,
-                        notes = platformNotes(o["body"]?.jsonPrimitive?.content.orEmpty(), "Android"),
+                        notes = releaseNotes(o["body"]?.jsonPrimitive?.content.orEmpty(), "Android", currentBuild),
                         assetId = asset["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null,
                         size = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L,
                     )
@@ -282,12 +279,15 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
     }
 }
 
-/** Notes d'une release commune PC + Android : seulement la section « ## <titre> » si elle existe. */
-internal fun platformNotes(body: String, title: String): String {
-    val lines = body.lines()
-    val start = lines.indexOfFirst { it.trim() == "## $title" }
-    if (start < 0) return body.trim()
-    return lines.drop(start + 1).takeWhile { !it.trimStart().startsWith("## ") }.joinToString("\n").trim()
+/**
+ * Nouveautés d'une release commune : la section « ## <titre> », une phrase par modification,
+ * jusqu'à la version installée (« ### Version N », voir .github/notes.mjs).
+ */
+internal fun releaseNotes(body: String, title: String, installed: Int): List<String> {
+    val section = body.lines().map { it.trim() }.dropWhile { it != "## $title" }.drop(1).takeWhile { !it.startsWith("## ") }
+        .takeWhile { line -> !line.startsWith("### ") || (line.takeLastWhile { it.isDigit() }.toIntOrNull() ?: Int.MAX_VALUE) > installed }
+    return section.filter { it.startsWith("•") }.map { it.drop(1).trim() }.distinct()
+        .ifEmpty { section.filter { it.isNotEmpty() && !it.startsWith("### ") }.take(1) }
 }
 
 /** Reçoit le résultat de l'installation : affiche la confirmation d'Android si besoin. */

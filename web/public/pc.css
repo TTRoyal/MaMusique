@@ -267,6 +267,7 @@
   .canal { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; } .canal b { font-size: 13px; margin-top: -12px; }
   .canal button { height: 35px; padding: 0 14px; border-radius: 10px; font-size: 14px; font-weight: 700; } .canal button:hover { background: var(--track); } .canal [aria-pressed="true"] { background: rgb(90 184 255 / .45) !important; color: var(--text); } .canal :disabled { opacity: .5; }
   .soft { display: inline-flex; align-items: center; gap: 6px; height: 35px; margin-top: 14px; padding: 0 14px; border-radius: 10px; background: var(--surface2); font-size: 14px; font-weight: 700; } .soft .i { width: 14px; height: 14px; }
+  .settings .news { margin-top: 12px; padding: 0; } .settings .news summary { min-height: 36px; font-size: 14px; font-weight: 700; } .settings .news div { font-size: 13px; }
   .settings .build { margin-top: 20px; } .settings .pill { width: 140px; margin-top: 20px; }
   #toast { bottom: 130px; padding: 11px 18px; border-radius: 20px; max-width: 556px; font-size: 13.5px; font-weight: 700; transform: translate(-50%, calc(50% + 12px)); } #toast.show { transform: translate(-50%, 50%); }
 

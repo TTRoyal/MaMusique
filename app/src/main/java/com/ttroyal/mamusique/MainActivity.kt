@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
@@ -40,7 +41,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.MiniPlayer
-import com.ttroyal.mamusique.update.UpdatePrompt
+import com.ttroyal.mamusique.update.UpdateBanner
 import com.ttroyal.mamusique.ui.components.NavTab
 import com.ttroyal.mamusique.ui.components.PillNavBar
 import com.ttroyal.mamusique.ui.screens.LikedScreen
@@ -93,8 +94,12 @@ class MainActivity : ComponentActivity() {
             MaMusiqueTheme {
                 val tokens by app.tokenStore.tokens.collectAsState()
                 Box(Modifier.fillMaxSize().background(AppColors.Bg)) {
-                    if (tokens == null) LoginScreen(app.auth) else MainApp(app)
-                    UpdatePrompt(app.updater)
+                    if (tokens == null) {
+                        LoginScreen(app.auth)
+                        UpdateBanner(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(10.dp))
+                    } else {
+                        MainApp(app)
+                    }
                 }
             }
         }
@@ -103,6 +108,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.devices.setForeground(true)
+        app.updater.setForeground(true)
         app.sync.wake() // les écoutes faites ailleurs depuis la dernière fois
         app.auth.resumeLogin(this)
         app.sync.wake() // ce qui a été écouté ailleurs entre-temps
@@ -110,6 +116,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         app.devices.setForeground(false)
+        app.updater.setForeground(false)
         super.onStop()
     }
 
@@ -216,7 +223,7 @@ private fun MainApp(app: MaMusiqueApp) {
         bottomBar = {
             Column(Modifier.background(AppColors.Bg).navigationBarsPadding()) {
                 // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
-                com.ttroyal.mamusique.update.UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
+                UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
                 com.ttroyal.mamusique.party.PartyBanner(app.party, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
                 MiniPlayer(playerState, player) { playerOpen = true }
                 PillNavBar(tabs, current = route, onSelect = { pages.clear(); nav.switchTab(it.route) })
