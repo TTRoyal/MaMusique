@@ -11,6 +11,7 @@ on:
     paths-ignore:
       - "desktop/**"
       - "server/**"
+      - "docs/**"
       # Modifier un workflow ou un test du site ne change aucune des trois apps : pas de nouvelle
       # version (bouton « Run workflow » pour essayer un changement de ce fichier).
       - ".github/**"
