@@ -20,11 +20,16 @@ dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépend
 | `public/js/party-ui.js`, `party.css`, `qr.js` | page Soirée, bandeau, affichage télé et QR code. Agit sur le lecteur d'ici, ou par commandes `party_*` si la soirée est sur un autre appareil |
 | `public/js/playlists.js`, `playlist-editor.js`, `playlists.css` | cover, couleur et transition par playlist. **Mêmes calculs et même format que `pc/src/playlists.rs` et `PlaylistStyles.kt`** |
 | `public/js/pages.js`, `shell.js`, `ui.js`, `wave.js`, `app.css` | interface |
+| `public/js/desk.js`, `icons-pc.js`, `pc.css` | affichage ordinateur (dès 900 px) : copie de l'app PC |
 | `public/sw.js` | ouverture hors ligne ; tout nouveau fichier JS doit être ajouté à sa liste |
 
 Le relais existe parce que l'API n'annonce pas d'accès depuis un autre site. Il n'enregistre rien.
 
 Plusieurs onglets ouverts font un seul appareil : celui où on lance la musique la joue, les autres se taisent.
+
+## Affichage ordinateur
+
+Dès 900 px de large, le site reprend l'app PC à l'identique : mesures, couleurs et pictogrammes viennent de `pc/src/ui`. Une retouche d'un côté se fait aussi de l'autre. `wide()` (`ui.js`) choisit l'affichage, `desk.js` écrit les pages, `pc.css` contient tout le style. `icons-pc.js` (Phosphor) est fabriqué par `npm run assets`. En dessous de 900 px, le site suit l'app Android et n'utilise rien de tout cela.
 
 ## Radios et podcasts
 
@@ -32,6 +37,9 @@ Plusieurs onglets ouverts font un seul appareil : celui où on lance la musique 
 en http, que le navigateur refuse, et lui seul peut lire le titre à l'antenne. Un épisode est lu
 directement chez son hébergeur, et par le relais seulement si ça échoue. Le relais (`/stream/onair/`) ne
 sert qu'à un compte SB'Music, n'ouvre jamais une adresse interne et n'envoie jamais le jeton.
+
+Logos des radios : l'annuaire n'a souvent qu'une petite icône. `public/radios/logos.txt`, lu aussi par le PC et
+Android, donne un grand logo selon le nom ; un logo trop petit reste au centre, ou laisse place à une icône.
 
 Une station ou un épisode circule comme un titre, avec un id `radio:…` ou `podcast:…` et un champ `url`.
 Toute fonction qui touche aux titres SB'Music doit les laisser de côté : `isOnAir()` de `onair.js`.

@@ -4,6 +4,7 @@ import * as auth from './auth.js';
 import * as decks from './decks.js';
 import * as devices from './devices.js';
 import { devicesButton, devicesSheet, markDevices, nothing } from './devices-ui.js';
+import * as likes from './likes.js';
 import * as log from './log.js';
 import * as lyrics from './lyricsview.js';
 import * as mix from './mix.js';
@@ -14,7 +15,10 @@ import * as player from './deck.js';
 import * as looks from './playlists.js';
 import * as shared from './shared.js';
 import { settings } from './store.js';
-import { $, HEADER, art, artColor, artistLinks, empty, fail, html, icon, linkRow, sheet, sheetItem, skeleton, time, titles, toast } from './ui.js';
+import {
+  $, HEADER, art, artColor, artistLinks, artistRoute, avatar, empty, fail, fitText, html, icon, linkRow, menu, menuItem, onWide, pcTint, seedOf,
+  sheet, sheetItem, skeleton, time, titles, toast, wide,
+} from './ui.js';
 import { waveBar } from './wave.js';
 
 const TABS = [['', 'home', 'Accueil'], ['search', 'search', 'Recherche'], ['radios', 'radio', 'Radios'], ['podcasts', 'podcast', 'Podcasts'], ['library', 'library', 'Bibliothèque']];
@@ -31,6 +35,9 @@ const controls = html`
   <button class="go" data-p="toggle" aria-label="Lecture">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>
   <button class="ib big" data-p="next" aria-label="Suivant">${icon('next')}</button>
   <button class="ib" data-p="repeat" aria-label="Répéter">${icon('repeat', 'r')}${icon('repeatOne', 'r1')}</button>`;
+// Comme l'app PC : « Je n'aime pas » puis le cœur, à côté du titre.
+const likesButtons = html`<span class="likes"><button class="ib" data-p="dislike" title="Je n’aime pas" aria-label="Je n’aime pas">${icon('downO', 'off')}${icon('down', 'onn')}</button><button class="ib" data-p="like" aria-label="Aimer">${icon('heartO', 'off')}${icon('heart', 'onn')}</button></span>`;
+const volumeIcons = html`${icon('volume', 'loud')}${icon('volumeLow', 'low')}${icon('mute', 'none')}`;
 const thumbs = html`
   <button class="ib" data-p="add" aria-label="Ajouter à une playlist">${icon('playlistAdd')}</button>
   <button class="ib" data-p="dislike" aria-label="Je n’aime pas">${icon('downO', 'off')}${icon('down', 'onn')}</button>
@@ -39,26 +46,33 @@ const thumbs = html`
 export function mount(root) {
   root.innerHTML = html`
     <div class="shell">
-      <aside class="side"><div class="panel"><a class="logo" href="#/"><img src="/icons/192.png" alt="">MaMusique</a>${nav('menu', [...TABS, party.TAB])}</div><div class="panel lib" id="lib">${skeleton(4)}</div></aside>
-      <main id="page" tabindex="-1"></main>
+      <aside class="side"><div class="panel"><a class="logo" href="#/"><img src="/icons/logo.svg" alt=""><span>MaMusique</span></a>${nav('menu', [...TABS.slice(0, -1), party.TAB, TABS.at(-1)])}</div><div class="panel lib" id="lib">${skeleton(4)}</div></aside>
+      <div class="mainbox panel">
+        <header class="topbar"><button class="disc" data-act="goback" aria-label="Page précédente">${icon('back')}</button><button class="disc" data-act="goforward" aria-label="Page suivante">${icon('forward')}</button>
+          <label class="find">${icon('search')}<input type="search" id="topq" placeholder="Artistes, titres, albums…" aria-label="Rechercher" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="wipe" type="button" data-act="wipesearch" aria-label="Effacer">${icon('close')}</button></label>
+          <button class="me" data-act="account" aria-label="Ton compte et réglages"></button></header>
+        <main id="page" tabindex="-1"></main>
+      </div>
       <aside class="now panel" id="now" aria-label="En cours"></aside>
       ${party.banner}
       <footer class="bar" id="bar" hidden>
-        <div class="cur"><button class="hit" data-p="open" aria-label="Ouvrir le lecteur"></button><span data-f="art"></span><span class="txt"><b data-f="title"></b><small data-f="artist"></small></span></div>
+        <div class="cur"><button class="hit" data-p="open" aria-label="Ouvrir le lecteur"></button><span data-f="art"></span><span class="txt"><b data-f="title"></b><small data-f="artist"></small></span>${likesButtons}</div>
         ${devicesButton}
         <button class="go mini" data-p="toggle" aria-label="Lecture">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>
         <div class="mid"><div class="ctl">${controls}</div><div class="line"><span data-f="pos"></span><input type="range" min="0" max="1000" value="0" data-f="range" aria-label="Position dans le titre"><span data-f="dur"></span></div></div>
-        <div class="end"><button class="ib gone" data-p="openlyrics" aria-label="Paroles" title="Paroles">${icon('lyrics')}</button>${thumbs}${devicesButton}<button class="ib" data-p="mute" aria-label="Couper le son">${icon('volume', 'off')}${icon('mute', 'onn')}</button><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"></div>
+        <div class="end"><button class="ib gone" data-p="openlyrics" aria-label="Paroles" title="Paroles">${icon('lyrics')}</button>${devicesButton}<button class="ib" data-p="panel" title="File d’attente" aria-label="File d’attente">${icon('queue')}</button><button class="ib" data-p="expand" title="Lecteur plein écran" aria-label="Lecteur plein écran">${icon('expand')}</button>
+          <button class="ib" data-p="mute" title="Couper le son" aria-label="Couper le son">${volumeIcons}</button><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"></div>
         <i class="thin" data-f="thin"></i>
       </footer>
       ${nav('tabs')}
     </div>
     <div class="full" id="full" role="dialog" aria-modal="true" aria-label="Lecteur" hidden></div>`;
   $('#full').innerHTML = html`
-    <header><button class="ib" data-p="close" aria-label="Réduire">${icon('collapse')}</button><p><small data-f="from"></small><b data-f="source"></b></p>${devicesButton}<button class="ib" data-p="queue" aria-label="File d’attente">${icon('queue')}</button></header>
+    <header><button class="ib" data-p="close" aria-label="Réduire">${icon('collapse')}</button><p><small data-f="from"></small><b data-f="source"></b></p>${devicesButton}<button class="ib" data-p="queue" aria-label="File d’attente">${icon('queue')}</button>
+      <div class="sound"><span class="slide"><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"><output data-f="loudness"></output></span><button class="ib" data-p="mute" aria-label="Couper le son">${volumeIcons}</button></div></header>
     <div class="cover"><div class="pic" data-f="cover"></div><div class="lyrics" id="lyrics" role="region" aria-label="Paroles" tabindex="0"></div></div>
     <div class="side2">
-      <div class="name"><span class="txt"><b data-f="title"></b><small data-f="artist"></small></span>${thumbs}</div>
+      <div class="name"><span class="txt"><b data-f="title"></b><small data-f="artist"></small><small class="quality" data-f="quality" title="Qualité du flux"></small></span>${thumbs}</div>
       <div class="wave" role="slider" tabindex="0" aria-label="Position dans le titre" aria-valuemin="0"><canvas></canvas></div>
       <div class="times"><span data-f="pos"></span><span data-f="dur"></span></div>
       <div class="ctl">${controls}</div>
@@ -70,7 +84,13 @@ export function mount(root) {
   addEventListener('hashchange', show);
   addEventListener('popstate', () => { fullscreen(!!history.state?.full); if (location.hash !== shownHash) show(); });
   root.addEventListener('click', onClick);
+  root.addEventListener('contextmenu', onRightClick);
+  root.addEventListener('wheel', onWheel, { passive: true });
+  root.addEventListener('pointerdown', dragQueue);
   root.addEventListener('input', onInput);
+  $('#topq').addEventListener('focus', () => { if (page?.key !== 'search') location.hash = '#/search'; });
+  addEventListener('resize', fit);
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && filled) { filled = false; if (!$('#full').hidden) playerAction('close'); } });
   document.addEventListener('keydown', onKey);
   $('#page').addEventListener('scroll', (e) => { if (shownHash !== null) scrolls.set(shownHash, e.target.scrollTop); }, { passive: true });
   swipeDown($('#full'));
@@ -81,12 +101,15 @@ export function mount(root) {
   setInterval(clock, 500);
   log.onChange((type) => {
     if (type === 'hide' || type === 'follow') { stale('library', 'home'); sideLibrary(true); }
-    if (type === 'station' || type === 'show') redraw();
+    if (type === 'station' || type === 'show' || (type === 'listen' && ['home', 'recent'].includes(page?.key))) redraw();
     if (type === 'episode' && location.hash.startsWith('#/podcast')) redraw();
     if (type === 'playlist') looks.changed();
     render();
   });
   looks.onLook(() => { redraw(); sideLibrary(); tint(player.current()); });
+  likes.onLikes(() => { marks(); sideLibrary(); });
+  onWide(() => { drawnTrack = drawnQueue = undefined; cache.clear(); $('#page').innerHTML = ''; show(); sideLibrary(); render(); });
+  document.fonts?.ready.then(fit);
   show();
   sideLibrary(true);
   render();
@@ -108,23 +131,61 @@ function redraw() {
   else el.innerHTML = page.view(ctx.data, ctx);
   el.scrollTop = top;
   marks();
+  fit();
+}
+
+/** Titres dont la taille dépend de la place, comme dans l'app PC : `data-fit="grande,petite"`. */
+function fit() {
+  if (!wide()) return;
+  document.querySelectorAll('[data-fit]').forEach((el) => {
+    const [max, min] = el.dataset.fit.split(',').map(Number);
+    el.style.fontSize = `${fitText(el.textContent, el.clientWidth, max, min)}px`;
+  });
+  const side = $('#full .side2'), name = $('#full [data-f="title"]');
+  if (!side.clientWidth) return;
+  const size = fitText(name.textContent, (side.clientWidth - 68) * 1.6, 56, 28);
+  name.style.fontSize = `${size}px`;
+  // Assez de place sous les commandes pour « À suivre » : le titre se cale sur le haut de la pochette.
+  const pad = size * 0.2, cover = $('#full .cover').clientHeight;
+  const fixed = $('#full .side2 > .ctl').offsetTop + 84 + 28 - side.firstElementChild.offsetTop;
+  const room = cover + pad - fixed;
+  const roomy = room >= 114;
+  side.classList.toggle('roomy', roomy);
+  side.style.setProperty('--lift', `${-pad}px`);
+  side.style.setProperty('--room', `${room}px`);
+}
+
+/** Place dans l'historique : les flèches de la barre du haut s'éteignent au bout. */
+let at = 0, last = 0;
+function place() {
+  if (history.state?.n === undefined) { last = ++at; history.replaceState({ ...history.state, n: at }, ''); } else { at = history.state.n; last = Math.max(last, at); }
+  $('[data-act="goback"]').disabled = at <= 1;
+  $('[data-act="goforward"]').disabled = at >= last;
 }
 
 async function show() {
   shownHash = location.hash;
+  place();
   const next = pages.route(shownHash);
   document.querySelectorAll('[data-tab]').forEach((a) => {
     if (a.dataset.tab === (shownHash.replace(/^#?\/?/, '') || '')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   if (!history.state?.full) fullscreen(false);
   page = next;
+  document.querySelectorAll('#lib a').forEach(here);
   const known = cache.get(page.key);
   ctx = known?.ctx || { stale, redraw, reload: () => load(true) };
   const el = $('#page');
   if (ctx.data !== undefined) el.innerHTML = page.view(ctx.data, ctx);
   else el.innerHTML = page.skeleton?.() || skeleton();
   el.scrollTop = scrolls.get(shownHash) || 0;
+  const top = $('#topq');
+  top.value = page.key === 'search' ? ctx.query || '' : '';
+  $('.topbar').classList.toggle('searching', page.key === 'search');
+  if (page.key === 'search') { if (wide()) top.focus(); } else if (document.activeElement === top) top.blur();
   marks();
+  fit();
+  pages.openEditor(ctx);
   await load(false);
 }
 
@@ -139,8 +200,11 @@ async function load(force) {
     cache.set(key, { ctx: c, at: Date.now() });
     if (page.key !== key) return;
     page = mine;
-    if (mine.live && first) { $('#page').innerHTML = mine.view(data, c); if (matchMedia('(hover: hover)').matches) $('#q').focus(); } else if (!mine.live) redraw();
+    if (mine.live && first) { $('#page').innerHTML = mine.view(data, c); if (matchMedia('(hover: hover)').matches && !wide()) $('#q')?.focus(); } else if (!mine.live) redraw();
     if (first) $('#page').scrollTop = scrolls.get(shownHash) || 0;
+    if (data?.me) me = data.me;
+    pages.openEditor(c);
+    if (wide()) return; // les teintes viennent de la palette, comme dans l'app PC
     const wanted = await mine.color?.(data);
     const color = typeof wanted === 'object' && wanted ? wanted.fixed : await artColor(wanted);
     if (color !== c.color) { c.color = color; if (page.key === key) $('.head')?.style.setProperty('--head', color); }
@@ -151,19 +215,42 @@ async function load(force) {
   }
 }
 
-/** Bibliothèque de la colonne de gauche (PC). */
-async function sideLibrary(fresh) {
-  if (!matchMedia('(min-width: 900px)').matches) return;
-  const el = $('#lib');
-  try {
-    const list = await pages.playlists(fresh);
-    const tileOf = (name, color) => html`<span class="art s48" style="background:${color}">${icon(name)}</span>`;
-    el.innerHTML = html`<header><a href="#/library">${icon('library')}Bibliothèque</a><button class="ib" data-act="newplaylist" aria-label="Nouvelle playlist">${icon('add')}</button></header>
-      <ul class="rows">${linkRow('#/liked', tileOf('heart', '#3D78C2'), 'Titres likés', 'Playlist')}${linkRow('#/recent', tileOf('history', '#22304A'), 'Récemment écoutés', 'Historique')}
-      ${list.map((p) => linkRow(`#/playlist/${encodeURIComponent(p.id)}`, looks.playlistLook(p).art('s48'), looks.nameOf(p), p.count ? titles(p.count) : 'Playlist'))}</ul>`;
-  } catch (e) { el.innerHTML = empty(e.message); }
+/** Bibliothèque de la colonne de gauche (grand écran). */
+const SHELVES = ['Playlists', 'Albums', 'Artistes'];
+let shelf = 0;
+const lists = {};
+const kept = (name, fresh, read) => (lists[name] = (!fresh && lists[name]) || read().catch((e) => { lists[name] = null; throw e; }));
+const here = (a) => { if (a.getAttribute('href') === location.hash) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); };
+async function sideRows(fresh) {
+  if (shelf === 1) {
+    const albums = await kept('albums', fresh, api.savedAlbums);
+    return albums.length ? albums.map((a) => { pages.know('album', a); return linkRow(`#/album/${encodeURIComponent(a.id)}`, art(a.image, a.id, { cls: 's48' }), a.title, a.artist || 'Album'); }) : 'Aucun album enregistré';
+  }
+  if (shelf === 2) {
+    const artists = await kept('artists', fresh, api.followedArtists);
+    return artists.length ? artists.map((a) => { pages.know('artist', a); return html`<li class="row who"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 's48')}<span class="txt"><b>${a.name}</b><small>Artiste</small></span></li>`; }) : 'Aucun artiste suivi';
+  }
+  likes.learn();
+  const tileOf = (name, color) => html`<span class="art s48 sign" style="background:${color}">${icon(name)}</span>`;
+  const n = likes.count();
+  return [linkRow('#/liked', tileOf('heart', '#3D78C2'), 'Titres likés', n === null ? 'Playlist' : titles(n)), linkRow('#/recent', tileOf('history', '#22304A'), 'Récemment écoutés', 'Historique'),
+    ...(await pages.playlists(fresh)).map((p) => { pages.know('playlist', p); return linkRow(`#/playlist/${encodeURIComponent(p.id)}`, looks.playlistLook(p).art('s48'), looks.nameOf(p), p.count ? `Playlist · ${titles(p.count)}` : 'Playlist'); })];
 }
-matchMedia('(min-width: 900px)').addEventListener('change', () => sideLibrary());
+async function sideLibrary(fresh) {
+  if (fresh) lists.albums = lists.artists = null;
+  if (!wide()) return;
+  const el = $('#lib'), mine = shelf;
+  if (!$('.chips', el)) {
+    el.innerHTML = html`<header>${icon('library')}<span>Bibliothèque</span><button class="disc" data-act="newplaylist" title="Nouvelle playlist" aria-label="Nouvelle playlist">${icon('add')}</button></header>
+      <div class="chips">${SHELVES.map((l, i) => html`<button data-act="shelf" data-i="${i}">${l}</button>`)}</div><ul class="rows">${skeleton()}</ul>`;
+  }
+  el.querySelectorAll('.chips button').forEach((b, i) => b.setAttribute('aria-pressed', String(i === shelf)));
+  let rows;
+  try { rows = await sideRows(fresh); } catch (e) { rows = e.message; }
+  if (mine !== shelf) return;
+  $('.rows', el).innerHTML = Array.isArray(rows) ? html`${rows}` : html`<li class="nothing">${rows}</li>`;
+  el.querySelectorAll('.rows a').forEach(here);
+}
 
 /* ---------- Clics ---------- */
 
@@ -179,14 +266,23 @@ async function onClick(e) {
     case 'play': return player.playQueue(list.tracks, i, options);
     case 'playall': return player.playOrToggle(list.source, () => player.playQueue(list.tracks, 0, { ...options, shuffle: list.playlist ? looks.styleOf(list.playlist)?.shuffle : undefined }));
     case 'shuffle': return player.playQueue(list.tracks, 0, { ...options, shuffle: true });
-    case 'menu': return pages.trackMenu(list.tracks[i], ctx, list.playlist);
+    case 'menu': return pages.trackMenu(list.tracks[i], ctx, list.playlist, b);
+    case 'love': {
+      const t = list.tracks[i], on = !likes.has(t.id);
+      if (t.id === player.current()?.id) return like(t, on);
+      return likes.set(t.id, on).then(() => stale('liked'), (x) => fail(x, 'Impossible d’aimer ce titre'));
+    }
+    case 'shelf': shelf = i; $('#lib .rows').innerHTML = html`${skeleton()}`; return sideLibrary();
+    case 'goback': return history.back();
+    case 'goforward': return history.forward();
+    case 'wipesearch': $('#topq').value = ''; Object.assign(ctx, { query: '', found: null, error: null }); redraw(); return $('#topq').focus();
     case 'filter':
       ctx.filter = ctx.filter === i && page.key !== 'home' ? null : i;
       if (page.live) b.parentNode.querySelectorAll('button').forEach((x, n) => x.setAttribute('aria-pressed', String(n === ctx.filter)));
       return redraw();
     case 'back': return history.length > 1 ? history.back() : (location.hash = '#/');
     case 'retry': $('#page').innerHTML = skeleton(); return load(true);
-    case 'account': return account();
+    case 'account': return wide() ? accountMenu(b) : account();
     case 'newplaylist':
       try {
         const n = await pages.newPlaylist();
@@ -197,12 +293,83 @@ async function onClick(e) {
   }
 }
 
+/** Clic droit : les mêmes menus que dans l'app PC. */
+async function onRightClick(e) {
+  if (!wide()) return;
+  const row = e.target.closest('.row');
+  if (!row) return;
+  const at = { x: e.clientX, y: e.clientY };
+  const more = row.querySelector('[data-act="menu"], [data-act="episode"]'), jump = row.querySelector('[data-p="jump"]');
+  const list = row.closest('#lib') && row.querySelector('a[href^="#/playlist/"]');
+  if (!more && !jump && !list) return;
+  e.preventDefault();
+  if (list) {
+    const id = decodeURIComponent(list.getAttribute('href').slice(11));
+    return pages.playlistMenu(at, (await pages.playlists()).find((p) => p.id === id), ctx);
+  }
+  if (more?.dataset.act === 'episode') return page.acts.episode(ctx, more, at);
+  if (more) { const l = ctx.lists[more.dataset.l || 'main']; return pages.trackMenu(l.tracks[more.dataset.i], ctx, l.playlist, at); }
+  const key = Number(jump.dataset.key), n = player.upNext().findIndex((t) => t.key === key);
+  menu(at, html`${menuItem('jump', '', 'Lire maintenant')}${n > 0 && menuItem('first', '', 'Lire juste après')}${menuItem('drop', '', 'Retirer de la file')}`, {
+    onClick(what, _, d) { d.close(); if (what === 'first') player.moveInQueue(key, -n); else playerAction(what, jump); },
+  });
+}
+
+/** Molette au-dessus du volume : 5 % par cran. */
+function onWheel(e) {
+  if (!e.target.closest('[data-p="mute"], [data-f="volume"], .sound')) return;
+  player.volume(Math.min(1, Math.max(0, player.state.volume - Math.sign(e.deltaY) * 0.05)));
+}
+
+/** File d'attente du panneau « En cours » : glisser un titre le change de place. */
+function dragQueue(e) {
+  const row = e.button === 0 && wide() && e.target.closest('#now .rows .row');
+  if (!row || e.target.closest('.tools')) return;
+  const list = row.parentNode, all = [...list.children], from = all.indexOf(row), key = Number(row.querySelector('[data-key]').dataset.key);
+  let gap = null, line = null, y = e.clientY;
+  const draw = () => {
+    if (gap === null) return;
+    const box = list.getBoundingClientRect();
+    if (y < box.top + 30) list.scrollTop -= 6; else if (y > box.bottom - 30) list.scrollTop += 6;
+    gap = all.filter((r) => { const b = r.getBoundingClientRect(); return b.top + b.height / 2 < y; }).length;
+    line.style.top = `${gap ? all[gap - 1].offsetTop + all[gap - 1].offsetHeight : all[0].offsetTop}px`;
+    requestAnimationFrame(draw);
+  };
+  const move = (m) => {
+    y = m.clientY;
+    if (gap !== null || Math.abs(y - e.clientY) < 6) return;
+    row.classList.add('moving');
+    list.append(line = Object.assign(document.createElement('li'), { className: 'drop' }));
+    gap = from;
+    draw();
+  };
+  const stop = (m) => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', stop);
+    removeEventListener('pointercancel', stop);
+    if (gap === null) return;
+    // Le clic qui suit ne doit pas lancer le titre.
+    const mute = (c) => { c.stopPropagation(); c.preventDefault(); };
+    addEventListener('click', mute, { capture: true, once: true });
+    setTimeout(() => removeEventListener('click', mute, { capture: true }));
+    line.remove();
+    row.classList.remove('moving');
+    const to = gap - (gap > from ? 1 : 0);
+    gap = null;
+    if (m.type === 'pointerup' && to !== from) player.moveInQueue(key, to - from);
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', stop);
+  addEventListener('pointercancel', stop);
+}
+
 let typing;
 function onInput(e) {
   const t = e.target;
   if (t.dataset.f === 'range') { scrub = (t.value / 1000) * player.duration(); return clock(); }
   if (t.dataset.f === 'volume') return player.volume(t.value / 100);
-  if (t.id !== 'q') return;
+  if (t.id !== 'q' && t.id !== 'topq') return;
+  if (t.id === 'topq' && page.key !== 'search') return;
   const c = ctx, from = page, q = t.value.trim();
   Object.assign(c, { query: t.value, found: null, error: null });
   redraw();
@@ -244,7 +411,13 @@ function playerAction(name, el) {
     case 'down': return player.moveInQueue(Number(el.dataset.key), 1);
     case 'drop': return player.removeFromQueue(Number(el.dataset.key));
     case 'mute': if (player.state.volume) { quietVolume = player.state.volume; player.volume(0); } else player.volume(quietVolume); return;
-    case 'open': if (!t || !$('#full').hidden) return; history.pushState({ full: true }, ''); return fullscreen(true);
+    // Sur grand écran, le lecteur n'est pas une page : les flèches de la barre du haut l'ignorent.
+    case 'open': if (!t || !$('#full').hidden) return; if (!wide()) history.pushState({ ...history.state, full: true }, ''); return fullscreen(true);
+    case 'expand':
+      if (!t) return;
+      playerAction('open');
+      return document.documentElement.requestFullscreen?.().then(() => { filled = true; }, () => {});
+    case 'panel': settings.set('show_queue', !panel()); return render();
     case 'close': return history.state?.full ? history.back() : fullscreen(false);
     case 'lyrics': return lyrics.show(!lyrics.isOn());
     case 'openlyrics': lyrics.show(true); return playerAction('open');
@@ -273,11 +446,28 @@ async function like(t, on) {
   }
   liked = { id: t.id, on };
   render();
-  try { await api.setLiked([t.id], on); stale('liked'); } catch (e) {
+  try { await likes.set(t.id, on); stale('liked'); } catch (e) {
     if (liked.id === t.id) liked.on = !on;
     render();
     fail(e, 'Impossible d’aimer ce titre');
   }
+}
+
+/** Panneau « En cours » affiché ou non, gardé d'une fois sur l'autre. */
+const panel = () => settings.get('show_queue', true);
+/** Ce que l'app PC écrit pour l'origine de la file. */
+const PLAIN = { 'les radios': 'Radios', 'tes radios': 'Tes radios' };
+const from = (source) => (!source || !wide() ? source || '' : PLAIN[source] || (source.startsWith('Recherche « ') ? 'ta recherche' : source.replace(/^(la playlist |l’album )/, '')));
+const pcRows = () => player.upNext().slice(0, 200).map((t) => html`<li class="row"><button class="hit" data-p="jump" data-key="${t.key}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, seedOf(t), { cls: 's40', glyph: onair.glyph(t) })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span>
+  <span class="dur">${t.duration ? time(t.duration) : ''}</span><span class="tools"><button class="ib" data-p="drop" data-key="${t.key}" title="Retirer de la file" aria-label="Retirer ${t.title} de la file">${icon('close')}</button></span></li>`);
+/** Panneau « En cours » de l'app PC. */
+function nowPanel(t, away, none, hint) {
+  const top = html`<header><h2>En cours${away && ` sur ${away}`}</h2><button class="disc" data-p="panel" aria-label="Fermer">${icon('close')}</button></header>`;
+  if (!t) return html`${top}<div class="idle"><b>${none}</b><p>${hint}</p></div>`;
+  const n = player.upNext().length, source = from(player.state.source);
+  return html`${top}<div class="playing" style="--head:${pcTint(seedOf(t))}"><button class="cov" data-p="open" aria-label="Ouvrir le lecteur">${art(t.thumbnail, seedOf(t), { cls: 'fill', big: true, glyph: onair.glyph(t) })}</button>
+    <span class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></span><button class="disc" data-p="like" aria-label="Aimer">${icon('heartO', 'off')}${icon('heart', 'onn')}</button></div>
+    <div class="qh"><b>File d'attente</b><small>${titles(n)}</small></div>${source && html`<p class="src">Depuis ${source}</p>`}<ul class="rows">${pcRows()}</ul>`;
 }
 
 const queueRows = () => player.upNext().map((t, i, all) => html`<li class="row"><button class="hit" data-p="jump" data-do="jump" data-key="${t.key}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 's40' })}<span class="txt"><b>${t.title}</b><small>${t.artist}${t.auto ? ' · ajouté pour toi' : ''}</small></span>
@@ -299,13 +489,14 @@ function render() {
   const s = player.state, t = player.current(), away = devices.shown()?.name;
   const live = onair.isRadio(t), air = onair.isOnAir(t);
   // Rien ne joue sur le lecteur montré : le bouton « Appareils » reste là tant qu'il y en a d'autres.
-  const bar = !!t || devices.others().length > 0;
+  const bar = wide() || !!t || devices.others().length > 0;
   const [none, hint] = t ? [] : nothing();
   $('#bar').hidden = !bar;
   $('#bar').classList.toggle('none', !t);
   document.body.classList.toggle('has-track', bar);
   document.body.classList.toggle('live', live);
   document.body.classList.toggle('air', air);
+  document.body.classList.toggle('nopanel', !panel());
   if (live) liked = { id: t.id, on: log.isKept(onair.stationOf(t).id) };
   else if (air) liked = { id: t.id, on: log.isSubscribed(onair.showOf(t).id) };
   markDevices();
@@ -316,25 +507,27 @@ function render() {
     drawnTrack = what;
     fill('title', t?.title || none);
     fill('artist', t ? html`${artistLinks(t)}` : hint);
-    fill('art', art(t?.thumbnail, t?.id || '', { cls: 's56', glyph: onair.glyph(t) }));
-    fill('cover', t ? art(t.thumbnail, t.id, { big: true, glyph: onair.glyph(t) }) : '');
+    fill('art', art(t?.thumbnail, seedOf(t), { cls: 's56', glyph: onair.glyph(t) }));
+    fill('cover', t ? art(t.thumbnail, seedOf(t), { big: true, glyph: onair.glyph(t) }) : '');
     document.title = t ? `${t.title} · ${t.artist}` : 'MaMusique';
     tint(t);
+    quality(t);
     if (t && liked.id !== t.id) {
       liked = { id: t.id, on: false };
-      api.areLiked([t.id]).then(([on]) => { if (liked.id === t.id) { liked.on = on; render(); } }).catch(() => {});
+      api.areLiked([t.id]).then(([on]) => { if (liked.id === t.id) { Object.assign(liked, { on, known: t.id }); render(); } }).catch(() => {});
     }
   }
-  fill('from', away ? `Sur ${away}` : s.source ? 'LECTURE DEPUIS' : 'EN LECTURE');
-  fill('source', s.source || '');
+  fill('from', wide() ? (s.source && !away ? 'Lecture depuis' : '') : away ? `Sur ${away}` : s.source ? 'LECTURE DEPUIS' : 'EN LECTURE');
+  fill('source', wide() && away ? `Sur ${away}` : from(s.source));
   fill('error', s.error || '');
   const next = player.upNext()[0];
   fill('nextup', next ? `À suivre : ${next.title}` : 'Fin de la file');
   const sig = `${what}|${away}|${player.upNext().map((x) => x.key).join()}`;
   if (sig !== drawnQueue) {
     drawnQueue = sig;
-    fill('queue', html`<h2>À suivre</h2>${queueList(50)}`);
-    $('#now').innerHTML = t
+    fill('queue', wide() ? html`<header><h2>À suivre</h2><small>${titles(player.upNext().length)}</small></header><ul class="rows">${pcRows()}</ul>` : html`<h2>À suivre</h2>${queueList(50)}`);
+    $('#full .queue').hidden = wide() && !player.upNext().length;
+    $('#now').innerHTML = wide() ? nowPanel(t, away, none, hint) : t
       ? html`<h2>En cours${away && ` sur ${away}`}</h2>${art(t.thumbnail, t.id, { cls: 'fill', big: true, glyph: onair.glyph(t) })}<div class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></div><h3>À suivre</h3>${queueList(30)}`
       : html`<h2>En cours</h2>${empty(away ? `${none}. ${hint}` : 'Lance un titre, il s’affichera ici.')}`;
   }
@@ -344,23 +537,46 @@ function render() {
   flag('like', liked.on);
   flag('dislike', !!t && log.isDisliked(t.id));
   flag('mute', !s.volume);
+  flag('panel', panel());
+  document.body.dataset.volume = s.volume <= 0.001 ? 'none' : s.volume < 0.5 ? 'low' : 'loud';
+  fill('loudness', `${Math.round(s.volume * 100)} %`);
+  fields('loudness').forEach((el) => el.style.setProperty('--v', s.volume));
   document.body.classList.toggle('one', s.repeat === 'one');
   document.querySelectorAll('[data-p="toggle"]').forEach((b) => { b.classList.toggle('on', s.playing); b.classList.toggle('busy', s.loading && s.playing); b.setAttribute('aria-label', s.playing ? 'Pause' : 'Lecture'); });
   document.querySelectorAll('[data-p="next"]').forEach((b) => { b.disabled = !player.hasNext(); });
   fields('volume').forEach((el) => { el.value = s.volume * 100; el.style.setProperty('--v', `${s.volume * 100}%`); });
   if (s.error && $('#full').hidden && s.error !== lastError) toast(s.error);
   lastError = s.error;
+  if (t && likes.has(t.id) !== liked.on && liked.known === t.id) likes.mark(t.id, liked.on);
   marks();
   clock();
+  fit();
 }
 let lastError = null;
 
 /** Titre en cours et bouton « Pause » dans la page affichée. */
 function marks() {
   const s = player.state, id = player.current()?.id;
-  document.querySelectorAll('#page [data-track]').forEach((el) => el.classList.toggle('on', el.dataset.track === id));
+  document.querySelectorAll('#page [data-track]').forEach((el) => {
+    el.classList.toggle('on', el.dataset.track === id);
+    const love = el.querySelector('.love'), on = likes.has(el.dataset.track);
+    if (love) { love.classList.toggle('on', on); love.setAttribute('aria-pressed', String(on)); }
+  });
+  const name = (me?.name || '').trim();
+  $('.topbar .me').textContent = (name[0] || 'M').toUpperCase();
   document.querySelectorAll('#page .on-air').forEach((el) => el.classList.toggle('playing', s.playing && el.dataset.track === id));
   document.querySelectorAll('#page [data-source]').forEach((b) => b.classList.toggle('on', s.playing && s.source === b.dataset.source));
+}
+
+/** Compte connecté, pour la pastille et le menu. */
+let me = null;
+
+/** Format et débit du titre, sous l'artiste du lecteur plein écran (grand écran, réglage de l'app PC). */
+async function quality(t) {
+  fill('quality', '');
+  if (!t || !wide() || devices.shown() || onair.isOnAir(t) || !settings.get('show_audio_quality', true)) return;
+  const text = await player.quality(t).catch(() => null);
+  if (text && player.current()?.id === t.id && !devices.shown()) { fill('quality', text); fit(); }
 }
 
 function clock() {
@@ -368,7 +584,8 @@ function clock() {
   const text = (name, v) => fields(name).forEach((el) => { if (el.textContent !== v) el.textContent = v; });
   text('pos', time(p));
   text('dur', onair.isRadio(player.current()) ? 'En direct' : time(d));
-  const share = d ? Math.min(1, p / d) : 0;
+  if (wide() && onair.isRadio(player.current())) $('#bar [data-f="dur"]').textContent = 'Direct';
+  const share = wide() && onair.isRadio(player.current()) ? 1 : d ? Math.min(1, p / d) : 0;
   fields('thin').forEach((el) => { el.style.transform = `scaleX(${share})`; });
   fields('range').forEach((el) => { if (scrub === null) el.value = share * 1000; el.style.setProperty('--v', `${share * 100}%`); el.setAttribute('aria-valuetext', `${time(p)} sur ${time(d)}`); });
 }
@@ -377,15 +594,17 @@ function clock() {
 async function tint(t) {
   const mine = ++tinting;
   const own = await looks.playerColor(player.state.playlist, t, pages.playlists);
-  const color = own ? looks.header(own) : await artColor(t?.thumbnail);
+  const color = own ? looks.header(own) : wide() ? pcTint(seedOf(t)) : await artColor(t?.thumbnail);
   if (mine !== tinting) return;
   looks.paint($('#bar'), own);
   looks.paint($('#full'), own);
-  waveColors = own ? [looks.vivid(own), looks.lighter(looks.vivid(own)), 'rgb(255 255 255 / .22)'] : undefined;
+  waveColors = own ? [looks.vivid(own), looks.lighter(looks.vivid(own)), 'rgb(255 255 255 / .22)'] : wide() ? ['#5AB8FF', '#9BE7FF', 'rgb(255 255 255 / .22)'] : undefined;
   fullColor = color;
   $('#full').style.setProperty('--head', color);
 }
 
+/** Le bouton « plein écran » a agrandi toute la fenêtre. */
+let filled = false;
 function fullscreen(on) {
   const el = $('#full');
   if (on === !el.hidden) return;
@@ -394,7 +613,9 @@ function fullscreen(on) {
   el.style.transform = '';
   $('.shell').inert = on;
   lyrics.opened(on);
+  if (!on && filled) { filled = false; if (document.fullscreenElement) document.exitFullscreen(); }
   if (on) {
+    fit();
     stopWave = waveBar($('.wave'), {
       get: () => ({ position: player.position(), duration: player.duration(), playing: player.state.playing && !player.state.loading, background: fullColor, colors: waveColors }),
       onPreview: (v) => { scrub = v; clock(); },
@@ -437,6 +658,57 @@ async function switchChannel(to) {
   // Les fichiers gardés pour le hors ligne sont ceux de l'autre version.
   for (const k of await caches.keys()) if (k.startsWith('app-')) await caches.delete(k);
   location.reload();
+}
+
+/** Menu de la pastille, comme dans l'app PC. */
+function accountMenu(button) {
+  const next = { dj: 'fade', fade: 'off', off: 'dj' };
+  const draw = () => {
+    const { mode, secs } = player.transition();
+    return html`${me?.name && html`<b>${me.name}</b><hr>`}${menuItem('fade', 'album', `Transitions : ${FADES[mode][0]}`, html`title="${FADES[mode][1]}"`)}
+      ${mode !== 'off' && html`<label class="secs"><span>Durée</span><input type="range" min="2" max="20" value="${secs}" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée en secondes"><output>${secs}.0 s</output></label>`}
+      ${menuItem('settings', 'gear', 'Réglages')}${menuItem('logout', 'logout', 'Se déconnecter')}`;
+  };
+  const d = menu(button, draw(), {
+    cls: 'w290',
+    async onClick(what) {
+      if (what === 'fade') { shared.set('transition', next[player.transition().mode]); d.redraw(draw()); return toast(`Transitions : ${FADES[player.transition().mode][0]}`); }
+      d.close();
+      if (what === 'settings') pcSettings(); else await leave();
+    },
+  });
+  d.addEventListener('input', ({ target: t }) => {
+    settings.set('transition_secs', Number(t.value));
+    t.style.setProperty('--v', `${((t.value - 2) / 18) * 100}%`);
+    t.nextElementSibling.textContent = `${t.value}.0 s`;
+  });
+  // Curseur lâché : la durée part vers les autres appareils.
+  d.addEventListener('change', ({ target: t }) => shared.set('transition_secs', Number(t.value)));
+  const off = shared.onReceive(() => d.redraw(draw()));
+  d.addEventListener('close', off);
+}
+
+/** « Réglages » de l'app PC. Le site se met à jour tout seul : pas de jeton GitHub ni de recherche à lancer. */
+function pcSettings() {
+  let version = null;
+  const draw = () => html`<h2>Réglages</h2><h3>Lecteur</h3>
+    <label class="tick"><input type="checkbox" ${settings.get('show_audio_quality', true) ? html`checked` : ''}>Afficher la qualité audio (ex. Opus · 48 kHz · 140 kb/s)</label>
+    <h3>Mises à jour automatiques</h3><p>Le site charge la dernière version à chaque ouverture.</p>
+    ${version && html`<div class="canal"><b>Canal</b>${Object.entries(CHANNELS).map(([id, name]) => html`<button data-do="channel" data-id="${id}" aria-pressed="${String(version.channel === id)}" ${version.channels.includes(id) ? '' : html`disabled`}>${name}</button>`)}</div>
+    <small>${version.channels.includes('prod') ? 'Prod : versions stables (main). Bêta : dernières nouveautés (dev), parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small>`}
+    ${install && html`<button class="soft" data-do="install">${icon('add')}Installer l’app sur cet ordinateur</button>`}
+    ${version && html`<small class="build">MaMusique · build ${version.version} · ${CHANNELS[version.channel]}</small>`}
+    <button class="pill" data-do="close">Fermer</button>`;
+  const d = sheet(draw(), {
+    cls: 'settings',
+    async onClick(what, b) {
+      if (what === 'close') d.close();
+      if (what === 'install') { d.close(); install.prompt(); install = null; }
+      if (what === 'channel' && b.dataset.id !== version.channel) { b.disabled = true; await switchChannel(b.dataset.id); }
+    },
+  });
+  d.addEventListener('change', (e) => { settings.set('show_audio_quality', e.target.checked); quality(player.current()); });
+  fetch('/config.json').then((r) => r.json()).then((c) => { if (c.channels) { version = c; $('.in', d).innerHTML = draw(); } }).catch(() => {});
 }
 
 function account() {

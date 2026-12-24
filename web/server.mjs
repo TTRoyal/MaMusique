@@ -8,6 +8,7 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import * as deploy from './deploy.mjs';
 import * as onair from './onair.mjs';
@@ -25,8 +26,9 @@ const CLIENT_ID = process.env.SB_CLIENT_ID || '';
 const MAX_BODY = 512 * 1024;
 
 const TYPES = {
+  '.txt': 'text/plain; charset=utf-8',
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json',
 };
 const SECURITY = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data: blob:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
@@ -95,7 +97,7 @@ function cookie(req, name) {
 }
 
 /** Transmet la requête et rend la réponse telle quelle, sans la garder en mémoire. */
-async function relay(req, res, url, { auth = req.headers.authorization, stream = false } = {}) {
+async function relay(req, res, url, { auth = req.headers.authorization, stream = false, patient = false } = {}) {
   const headers = { 'Accept-Encoding': 'identity' };
   for (const h of ['accept', 'content-type', 'range']) if (req.headers[h]) headers[h] = req.headers[h];
   if (auth) headers.authorization = auth;
@@ -107,7 +109,17 @@ async function relay(req, res, url, { auth = req.headers.authorization, stream =
   try {
     const body = ['GET', 'HEAD'].includes(req.method) ? undefined : await readBody(req);
     // fetch retire Authorization si une redirection mène à un autre site.
-    up = await fetch(url, { method: req.method, headers, body, signal: abort.signal });
+    const ask = () => fetch(url, { method: req.method, headers, body, signal: abort.signal });
+    up = await ask();
+    // Limite de SB'Music ou panne passagère : une balise audio abandonnerait, on patiente pour elle.
+    for (let n = 0; patient && n < 3 && [429, 500, 502, 503, 504].includes(up.status); n++) {
+      const secs = up.status === 429 ? Math.min(30, Math.max(1, Number(up.headers.get('retry-after')) || 5)) : 2 ** n;
+      await up.body?.cancel();
+      timer.refresh();
+      await sleep(secs * 1000, undefined, { signal: abort.signal });
+      timer.refresh();
+      up = await ask();
+    }
   } finally {
     clearTimeout(timer);
   }
@@ -165,7 +177,7 @@ async function handle(req, res) {
     if (/^\/(v1|party)(\/|$)/.test(pathname)) return relay(req, res, MA + pathname + search);
     // Une balise audio ne peut pas envoyer d'en-tête : le jeton vient d'un cookie limité à /stream.
     if (/^\/stream\/[^/]+$/.test(pathname) && req.method === 'GET') {
-      return relay(req, res, `${SB}/api/v1/streams/${pathname.slice(8)}`, { auth: `Bearer ${cookie(req, 'sb_stream')}`, stream: true });
+      return relay(req, res, `${SB}/api/v1/streams/${pathname.slice(8)}`, { auth: `Bearer ${cookie(req, 'sb_stream')}`, stream: true, patient: query !== 'once' });
     }
     if (pathname === '/artist-photo' && req.method === 'GET') {
       const q = new URLSearchParams(query).get('q') || '';

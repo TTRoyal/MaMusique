@@ -86,7 +86,10 @@ pub fn artwork_at(ui: &Ui, images: &Images, rect: Rect, url: Option<&str>, key: 
 /// Comme `artwork_at`, avec un arrondi par coin (cover collée au bord d'une tuile).
 pub fn artwork_in(ui: &Ui, images: &Images, rect: Rect, url: Option<&str>, key: &str, cr: CornerRadius, fallback_icon: &str) {
     let max = if rect.width() > 260.0 { 1024 } else if rect.width() > 120.0 { 512 } else { 256 };
-    let tex = url.filter(|u| !u.is_empty()).and_then(|u| images.get(ui.ctx(), u, max));
+    let radio = key.starts_with("radio:");
+    let logo = url.filter(|u| radio && u.starts_with("http")).map(|u| format!("logo:{u}"));
+    let fallback_icon = if radio { ph::RADIO } else { fallback_icon };
+    let tex = logo.as_deref().or(url).filter(|u| !u.is_empty()).and_then(|u| images.get(ui.ctx(), u, max));
     match tex {
         Some(t) => {
             egui::Image::new((t.id(), rect.size())).corner_radius(cr).paint_at(ui, rect);

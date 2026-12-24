@@ -5,7 +5,7 @@ import { isRadio } from './onair.js';
 import * as player from './player.js';
 import { qrSvg } from './qr.js';
 import { settings } from './store.js';
-import { $, HEADER, art, artColor, avatar, confirm, html, icon, sheet, sheetItem, time, toast } from './ui.js';
+import { $, HEADER, art, artColor, avatar, confirm, html, icon, menu, menuItem, sheet, sheetItem, time, toast, wide } from './ui.js';
 import { waveBar } from './wave.js';
 
 export const TAB = ['party', 'party', 'Soirée'];
@@ -92,7 +92,7 @@ const row = (v) => (t) => {
 const SECTIONS = {
   head: (v) => html`<div class="txt"><h1>${nameOf(v)}</h1>${v.device && !v.device.online ? html`<p class="err">${v.device.name} ne répond plus. Continue la soirée avec « Écouter ici ».</p>`
     : v.offline ? html`<p class="err">Connexion au serveur perdue, nouvel essai…</p>` : html`<p>${v.device ? `Sur ${v.device.name} · ` : ''}${sinceText(v.since)}</p>`}</div>
-    ${v.device && html`<button class="pbtn main" data-act="here">Écouter ici</button>`}<button class="pbtn alt ptvbtn" data-act="tv">${icon('tv')}Afficher sur la télé</button><button class="pbtn" data-act="end">Terminer</button>
+    ${v.device && html`<button class="pbtn main" data-act="here">Écouter ici</button>`}<button class="pbtn alt ptvbtn" data-act="tv">${icon('expand')}<b><span>Afficher sur la </span><i>télé</i></b></button><button class="pbtn" data-act="end">Terminer</button>
     ${v.error && html`<p class="err" role="alert">${v.error}</p>`}`,
   tabs: (v) => [['queue', 'File'], ['people', v.guests ? `Invités · ${v.guests}` : 'Invités'], ['code', 'Inviter']].map(([id, name]) => html`<button role="tab" data-act="tab" data-id="${id}" aria-selected="${String(tab === id)}">${name}</button>`),
   cur: (v, l) => (l.cur ? html`<div class="pcur" style="background:${tint}">${art(l.cur.thumbnail, l.cur.id, { cls: 's92' })}<span class="txt">${chosenBy(v, l.cur)}<b>${l.cur.title}</b><small>${l.cur.artist}</small></span></div>`
@@ -108,7 +108,7 @@ const SECTIONS = {
   code: (v) => html`<div class="pcode">${v.url && html`<span data-qr="${v.url}"></span>`}<b>Scanne pour choisir la musique</b>
     <button class="pbtn" data-act="link">${canShare() ? html`${icon('share')}Partager le lien` : html`${icon('link')}Copier le lien`}</button></div>`,
   people: (v) => html`<header class="psec"><h2>Invités</h2><small>${v.guests} en ligne</small></header>
-    ${!v.people.length && html`<p class="pnote">Tes invités apparaîtront ici. Touche l’un d’eux pour le limiter ou le retirer.</p>`}
+    ${!v.people.length && html`<p class="pnote">Tes invités apparaîtront ici. ${wide() ? 'Clique sur' : 'Touche'} l’un d’eux pour le limiter ou le retirer.</p>`}
     <ul>${v.people.map((p) => { const on = openGuest === p.id; return html`<li class="pguest ${on && 'open'}"><button class="pface" data-act="guest" data-id="${p.id}" aria-expanded="${String(on)}">${face(v, p.id, p.name, 's36')}<span class="txt"><b>${p.name}</b><small>${guestLine(p)}</small></span>${icon(on ? 'up' : 'collapse')}</button>
       ${on && (p.blocked ? html`<div><button class="pbtn alt wide" data-act="back2" data-id="${p.id}">Reprendre dans la soirée</button></div>`
     : html`<div>${switchRow('pilot', 'Peut piloter la lecture', p.control, p.id)}<button class="pbtn red wide" data-act="kick" data-id="${p.id}">Retirer de la soirée</button><small>Ses titres en attente partent avec lui. Tu pourras le reprendre.</small></div>`)}</li>`; })}</ul>
@@ -154,19 +154,21 @@ async function end(v) {
   toast('Soirée terminée');
 }
 
-function titleMenu(v, key) {
+/** Options d'un titre à venir. `at` : où ouvrir le menu sur grand écran. */
+function titleMenu(v, key, at) {
   const { next } = lecteur(v);
   const t = next.find((x) => String(x.key) === key);
   if (!t) return;
+  const first = next[0].key === t.key;
+  const onClick = (what, _, d) => {
+    d.close();
+    if (what === 'now') jump(v, t.key);
+    if (what === 'next') move(v, t.key, lecteur(party.view()).next[0]?.key);
+    if (what === 'drop') drop(v, t.key);
+  };
+  if (wide()) return menu(at, html`${menuItem('now', '', 'Lire maintenant')}${!first && menuItem('next', '', 'Lire juste après')}${menuItem('drop', '', 'Retirer de la file')}`, { onClick });
   sheet(html`<div class="row">${art(t.thumbnail, t.id, { cls: 's48' })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span></div>
-    ${sheetItem('now', 'play', 'Lire maintenant')}${next[0].key !== t.key && sheetItem('next', 'queue', 'Lire juste après')}${sheetItem('drop', 'close', 'Retirer de la file')}`, {
-    onClick(what, _, d) {
-      d.close();
-      if (what === 'now') jump(v, t.key);
-      if (what === 'next') move(v, t.key, lecteur(party.view()).next[0]?.key);
-      if (what === 'drop') drop(v, t.key);
-    },
-  });
+    ${sheetItem('now', 'play', 'Lire maintenant')}${!first && sheetItem('next', 'queue', 'Lire juste après')}${sheetItem('drop', 'close', 'Retirer de la file')}`, { onClick });
 }
 
 async function link(v) {
@@ -187,7 +189,8 @@ export const page = {
     end: () => end(party.view()),
     fill: () => { const v = party.view(); to(v, { action: 'party_fill' }, party.fill); },
     link: () => link(party.view()),
-    title: (_, b) => titleMenu(party.view(), b.dataset.key),
+    // Comme l'app PC : un clic de travers ne fait rien sur grand écran (double clic pour lire, clic droit ou Entrée pour le menu).
+    title: (_, b) => { if (!wide() || b.matches(':focus-visible')) titleMenu(party.view(), b.dataset.key, b); },
     drop: (_, b) => { const v = party.view(); drop(v, keyOf(v, b)); },
     tab: (_, b) => { tab = b.dataset.id; paint(); },
     guest: (_, b) => { openGuest = openGuest === b.dataset.id ? null : b.dataset.id; paint(); },
@@ -207,6 +210,14 @@ function dragRows(root) {
     const v = party.view(), { next } = lecteur(v), key = keyOf(v, g), i = next.findIndex((t) => t.key === key);
     if (i + by < 0 || i + by >= next.length) return;
     move(v, key, next[by < 0 ? i - 1 : i + 2]?.key);
+  });
+  const title = (e) => wide() && e.target.closest?.('.prow .hit');
+  root.addEventListener('dblclick', (e) => { const b = title(e); if (b) { const v = party.view(); jump(v, keyOf(v, b)); } });
+  root.addEventListener('contextmenu', (e) => {
+    const b = title(e);
+    if (!b) return;
+    e.preventDefault();
+    titleMenu(party.view(), b.dataset.key, { x: e.clientX, y: e.clientY });
   });
   root.addEventListener('pointerdown', (e) => {
     const g = e.target.closest?.('.pgrip');
@@ -283,7 +294,7 @@ function openTv() {
   const el = document.createElement('div');
   el.id = 'tv';
   el.innerHTML = html`<main><header><img src="/icons/192.png" alt=""><b data-t="name"></b><button class="ib" aria-label="Options d’affichage" aria-haspopup="menu" aria-expanded="false">${icon('collapse')}</button>
-      <div class="tvmenu" role="menu" hidden><button role="menuitem" data-tv="qr">${icon('qr')}<span></span></button><button role="menuitem" data-tv="quit">${icon('tvOff')}<span>Quitter</span></button></div></header>
+      <div class="tvmenu" role="menu" hidden><button role="menuitem" data-tv="qr">${icon('qr')}<span></span></button><button role="menuitem" data-tv="quit">${icon('shrink')}<span>Quitter</span></button></div></header>
     <section data-t="cur"></section><footer data-t="next"></footer></main><aside data-t="side"></aside>`;
   document.body.append(el);
   $('.shell').inert = true;

@@ -19,9 +19,26 @@ const ICONS = {
   star: 'round/auto_awesome', edit: 'round/edit', trash: 'round/delete_outline', up: 'round/keyboard_arrow_up',
   route: 'round/directions_car', eclair: 'round/bolt', lune: 'round/nightlight_round', soleil: 'round/wb_sunny',
   sport: 'round/fitness_center', casque: 'round/headphones',
-  party: 'round/groups', qr: 'round/qr_code_2', link: 'round/link', share: 'round/share', grip: 'round/drag_indicator', tv: 'round/fullscreen', tvOff: 'round/fullscreen_exit',
+  party: 'round/groups', qr: 'round/qr_code_2', link: 'round/link', share: 'round/share', grip: 'round/drag_indicator',
   devices: 'round/devices', phone: 'round/smartphone', computer: 'round/computer', web: 'round/public',
   radio: 'round/radio', podcast: 'round/podcasts',
+};
+
+/** Icônes de l'affichage ordinateur : les mêmes que l'app PC (Phosphor, licence MIT). */
+const PC_ICONS = {
+  home: 'house', search: 'magnifying-glass', library: 'books', note: 'music-notes',
+  play: 'play-fill', playO: 'play', pause: 'pause-fill', next: 'skip-forward-fill', prev: 'skip-back-fill',
+  shuffle: 'shuffle', repeat: 'repeat', repeatOne: 'repeat-once',
+  heart: 'heart-fill', heartO: 'heart', down: 'thumbs-down-fill', downO: 'thumbs-down',
+  more: 'dots-three', add: 'plus', check: 'check', close: 'x',
+  back: 'caret-left', forward: 'caret-right', collapse: 'caret-down', up: 'caret-up',
+  queue: 'queue', enqueue: 'list-plus', playlistAdd: 'playlist', history: 'clock-counter-clockwise', album: 'vinyl-record',
+  person: 'user', remove: 'trash', volume: 'speaker-high', volumeLow: 'speaker-low', mute: 'speaker-x',
+  lyrics: 'microphone-stage', star: 'sparkle', edit: 'pencil-simple', trash: 'trash',
+  devices: 'devices', phone: 'device-mobile', computer: 'desktop', web: 'globe',
+  radio: 'radio', podcast: 'microphone', party: 'users-three', gear: 'gear', logout: 'sign-out',
+  image: 'image', grid: 'squares-four', tune: 'sliders-horizontal', wave: 'wave-sine', none: 'arrow-line-right',
+  expand: 'corners-out', shrink: 'corners-in', qr: 'qr-code', link: 'link', grip: 'dots-six-vertical', warning: 'warning-circle',
 };
 
 const svg = (name) => fs.readFileSync(new URL(`@material-design-icons/svg/${name}.svg`, mod), 'utf8')
@@ -31,6 +48,12 @@ let js = '// Icônes Material (Apache 2.0). Fichier fabriqué par tools/assets.m
 for (const [key, name] of Object.entries(ICONS)) js += `  ${key}: '${svg(name)}',\n`;
 fs.mkdirSync(new URL('js/', pub), { recursive: true });
 fs.writeFileSync(new URL('js/icons.js', pub), js + '};\n');
+
+const phosphor = (name) => fs.readFileSync(new URL(`@phosphor-icons/core/assets/${name.endsWith('-fill') ? 'fill' : 'regular'}/${name}.svg`, mod), 'utf8')
+  .replace(/^[\s\S]*?<svg[^>]*>/, '').replace('</svg>', '').trim();
+js = "// Icônes de l'affichage ordinateur, les mêmes que l'app PC : Phosphor (MIT). Fichier fabriqué par tools/assets.mjs.\nexport const PC_ICONS = {\n";
+for (const [key, name] of Object.entries(PC_ICONS)) js += `  ${key}: '${phosphor(name)}',\n`;
+fs.writeFileSync(new URL('js/icons-pc.js', pub), js + '};\n');
 
 fs.copyFileSync(new URL('@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2', mod), new URL('manrope.woff2', pub));
 fs.copyFileSync(new URL('@fontsource-variable/manrope/files/manrope-latin-ext-wght-normal.woff2', mod), new URL('manrope-ext.woff2', pub));

@@ -5,6 +5,7 @@ import * as log from './log.js';
 import * as mix from './mix.js';
 import { hiRes, mainArtist } from './normalize.js';
 import * as onair from './onair.js';
+import { shared as quota } from './quota.js';
 import { earlySkip, weight } from './reco.js';
 import { settings } from './store.js';
 import { shift } from './party-queue.js';
@@ -80,11 +81,13 @@ async function load(d, track) {
   if (blob) d.url = URL.createObjectURL(blob);
   else await auth.token(); // jeton frais avant de demander le flux
   if (d.track !== track) return false;
+  if (!d.url) quota.note();
   d.audio.src = d.url || `/stream/${encodeURIComponent(track.id)}`;
   return true;
 }
 
 async function start(track, at = 0, soft = false) {
+  clearTimeout(back.timer);
   clearInterval(ramping);
   stopFade();
   leaveRadio();
@@ -112,7 +115,7 @@ function play(d) {
 
 for (const d of decks) {
   const on = (name, fn) => d.audio.addEventListener(name, () => { if (d === deck && d.track) fn(); });
-  on('playing', () => { if (rising) { rising = false; ramp(1, 200); } state.loading = false; state.playing = true; pendingSeek = 0; Object.assign(radio, { since: performance.now(), pausedAt: 0 }); emit(); prefetch(); });
+  on('playing', () => { back.tries = 0; if (rising) { rising = false; ramp(1, RISE); } state.loading = false; state.playing = true; pendingSeek = 0; Object.assign(radio, { since: performance.now(), pausedAt: 0 }); emit(); prefetch(); });
   on('waiting', () => { state.loading = true; emit(); });
   on('canplay', () => { if (state.loading && !d.audio.paused) { state.loading = false; emit(); } });
   on('loadedmetadata', () => { if (pendingSeek && Math.abs(d.audio.currentTime - pendingSeek) > 1) d.audio.currentTime = pendingSeek; emit(); });
@@ -149,15 +152,50 @@ async function failed(d) {
     else await auth.token().then((t) => t && navigator.onLine && auth.refresh(t));
     if (d.track !== track || d !== deck) return;
     pendingSeek = at;
+    quota.note();
     d.audio.src = `/stream/${encodeURIComponent(track.id)}`;
     if (state.playing) play(d);
     return;
   }
+  if (d !== deck) return;
+  if (!onair.isOnAir(track)) return comeBack(track, d.audio.currentTime || pendingSeek);
   state.playing = false;
   state.loading = false;
-  state.error = onair.isOnAir(track) ? (navigator.onLine ? 'Impossible de lire cet épisode.' : 'Tu es hors ligne.')
-    : navigator.onLine ? 'Impossible de lire ce titre.' : 'Tu es hors ligne et ce titre n’est pas sur cet appareil.';
+  state.error = navigator.onLine ? 'Impossible de lire cet épisode.' : 'Tu es hors ligne.';
   emit();
+}
+
+/** Le titre ne vient toujours pas : on dit pourquoi et, si c'est passager, on réessaie environ 4 minutes. */
+const back = { tries: 0, timer: 0 };
+async function comeBack(track, at) {
+  const wanted = state.playing;
+  Object.assign(state, { playing: false, loading: false });
+  pendingSeek = at;
+  // La balise audio ne dit pas pourquoi elle échoue : on redemande juste le début du titre.
+  let code = 0;
+  if (navigator.onLine) {
+    try {
+      quota.note();
+      const res = await fetch(`/stream/${encodeURIComponent(track.id)}?once`, { headers: { Range: 'bytes=0-1' }, signal: AbortSignal.timeout(8000) });
+      code = res.status;
+      await res.body?.cancel();
+    } catch { /* coupé */ }
+  }
+  if (current() !== track || state.playing) return;
+  // Le titre répond de nouveau : deux essais, au cas où ce serait le fichier qui ne se lit pas.
+  const passing = !code || code === 408 || code === 429 || code >= 500 || (code < 300 && back.tries < 2);
+  const again = passing && wanted && back.tries < 10;
+  const why = !navigator.onLine ? 'Tu es hors ligne et ce titre n’est pas sur cet appareil'
+    : !code ? 'La connexion est coupée'
+      : code === 429 ? 'SB’Music demande de patienter'
+        : code === 401 ? 'SB’Music refuse la connexion'
+          : code === 404 ? 'Ce titre n’est plus chez SB’Music'
+            : code >= 500 ? 'SB’Music est en panne' : 'Impossible de lire ce titre';
+  state.error = `${why}.${again ? ' La musique reprend toute seule.' : ''}${code >= 400 ? ` (${code})` : ''}`;
+  emit();
+  if (!again) { back.tries = 0; return; }
+  clearTimeout(back.timer);
+  back.timer = setTimeout(() => { if (current() === track && !state.playing && state.error) start(track, pendingSeek); }, Math.min(30_000, 2000 * 2 ** back.tries++));
 }
 
 /* ---------- Radios et podcasts ---------- */
@@ -231,7 +269,7 @@ function tick() {
     if (now - savedAt > 5000) save();
     return;
   }
-  if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0 }; }
+  if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0 }; log.started(t); }
   listening.played += step;
   listening.duration = duration();
   if (now - savedAt > 5000) save();
@@ -293,6 +331,7 @@ async function keep(t) {
   const known = await cache.match(key);
   if (known) return known.blob();
   await auth.token();
+  await quota.wait(true);
   const res = await fetch(`/stream/${encodeURIComponent(t.id)}`);
   if (!res.ok) return null;
   const body = await res.blob();
@@ -301,6 +340,32 @@ async function keep(t) {
   const keys = await cache.keys(); // du plus ancien au plus récent
   for (const k of keys.slice(0, Math.max(0, keys.length - MAX_CACHED))) await cache.delete(k);
   return body;
+}
+
+/** « Opus · 48 kHz · 140 kb/s », comme l'app PC ; null si on ne sait pas le lire. */
+export async function quality(t) {
+  const blob = await cached(t.id);
+  let head, size;
+  if (blob) [head, size] = [await blob.slice(0, 64).arrayBuffer(), blob.size];
+  else {
+    await auth.token();
+    const res = await fetch(`/stream/${encodeURIComponent(t.id)}`, { headers: { Range: 'bytes=0-63' } });
+    size = Number(res.headers.get('content-range')?.split('/')[1]);
+    if (res.status !== 206) { await res.body?.cancel(); return null; }
+    head = await res.arrayBuffer();
+  }
+  const kbps = Math.round((size * 8) / (t.duration || duration()) / 1000);
+  const base = format(new Uint8Array(head));
+  return base && Number.isFinite(kbps) ? `${base} · ${kbps} kb/s` : base;
+}
+function format(b) {
+  const text = String.fromCharCode(...b), hz = (at) => `${(b[at] | (b[at + 1] << 8) | (b[at + 2] << 16)) / 1000} kHz`;
+  if (text.includes('OpusHead')) return 'Opus · 48 kHz';
+  const v = text.indexOf('\x01vorbis');
+  if (v >= 0) return `Vorbis · ${hz(v + 12)}`;
+  if (text.startsWith('fLaC')) return `FLAC · ${((b[18] << 12) | (b[19] << 4) | (b[20] >> 4)) / 1000} kHz`;
+  if (text.startsWith('ID3') || (b[0] === 0xFF && (b[1] & 0xE0) === 0xE0)) return 'MP3';
+  return text.slice(4, 8) === 'ftyp' ? 'AAC' : null;
 }
 
 /* ---------- Transitions ---------- */
@@ -403,6 +468,8 @@ export const mixing = dj.showing;
 
 /* ---------- Fondu léger quand on passe un titre ---------- */
 
+/** Durées (ms). Plus court, on n'entend qu'une coupure. Pareil dans DjMixer.kt. */
+const LEAVE = 450, RISE = 600;
 let ramping = 0;
 /** Le prochain titre arrive en douceur. */
 let rising = false;
@@ -431,18 +498,26 @@ function ended() {
 
 /* ---------- Commandes ---------- */
 
+/** Un titre s'entend-il en ce moment ? Radios et podcasts : rien à adoucir. */
+const heard = () => state.playing && !!deck.track && !onair.isOnAir(deck.track) && !fading
+  && (dj.on() || (!deck.audio.paused && !deck.audio.ended && deck.gain > 0.05));
+/** Efface ce qu'on entend ; déjà en train de baisser, il ne reste que la fin. */
+function fadeAway() {
+  dj.leave();
+  return ramp(0, LEAVE * (dj.on() ? dj.level() : deck.gain));
+}
+
 function go(pos, at = 0) {
   noteEpisode({ settled: true });
-  const left = deck.track, heard = left && !onair.isOnAir(left) && !fading && (dj.on() || (!deck.audio.paused && !deck.audio.ended && deck.gain > 0.05));
+  const soft = heard();
   state.pos = pos;
   pendingSeek = at;
   save();
-  if (!heard || !state.playing || onair.isOnAir(current())) return start(current(), at);
-  dj.leave();
-  // Le titre qu'on quitte s'efface en 160 ms ; un autre appui entre-temps prend la suite.
+  if (!soft || onair.isOnAir(current())) return start(current(), at);
+  // Le titre qu'on quitte s'efface d'abord ; un autre appui entre-temps prend la suite.
   emit();
   const track = current();
-  return ramp(0, 160).then(() => { if (current() === track && state.playing) return start(track, pendingSeek, true); });
+  return fadeAway().then(() => { if (current() === track && state.playing) return start(track, pendingSeek, true); });
 }
 
 const shuffled = (list) => {
@@ -507,9 +582,24 @@ export function next() {
   return go(state.pos + 1 < state.queue.length ? state.pos + 1 : 0);
 }
 export function previous() {
-  if (state.pos === 0 || position() > 4) return seek(0);
+  // Deux appuis de suite : le second va au titre d'avant.
+  if (state.pos === 0 || (position() > 4 && restarting !== current()?.key)) return restart();
   endListen('stop');
   return go(state.pos - 1);
+}
+/** Reprend le titre au début, avec le même fondu. */
+let restarting = null;
+async function restart() {
+  const track = current();
+  if (!heard() || deck.track.key !== track.key) return seek(0);
+  restarting = track.key;
+  setTimeout(() => { restarting = null; }, LEAVE);
+  await fadeAway();
+  if (current() !== track || !state.playing) return;
+  seek(0);
+  deck.gain = 0;
+  setVolume(deck);
+  ramp(1, RISE);
 }
 export function jump(key) {
   const i = state.queue.findIndex((t) => t.key === key);
@@ -613,6 +703,7 @@ export function moveInQueue(key, by) {
 }
 /** Arrête le son et vide la file. */
 export function silence() {
+  clearTimeout(back.timer);
   endListen('stop');
   stopFade();
   leaveRadio();
@@ -626,6 +717,7 @@ export function silence() {
 export function open(pos, at = 0, playing = true) {
   endListen('stop');
   if (playing) return go(pos, at);
+  clearTimeout(back.timer);
   stopFade();
   leaveRadio();
   decks.forEach(release);

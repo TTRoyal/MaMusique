@@ -184,7 +184,7 @@ fun HomeScreen(
         data.releases.take(4).forEach { a -> PageCache.prefetch("album:${a.id}") { api.album(a.id) } }
     }
 
-    val recentShown = data.recent.distinctBy { it.id }.take(12)
+    val recentShown = withHistory(data.recent).take(12)
     val music = filter != 2
     val lists = filter != 1
 

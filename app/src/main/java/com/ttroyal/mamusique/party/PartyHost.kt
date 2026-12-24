@@ -574,7 +574,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
                     }
                     "pause" -> p.pause()
                     "next" -> if (p.hasNextMediaItem()) leave { p.seekToNextMediaItem() } else throw Refused("Il n'y a pas de titre après celui-ci.")
-                    "previous" -> if (p.currentPosition > 3_000 || !p.hasPreviousMediaItem()) p.seekTo(0) else leave { p.seekToPreviousMediaItem() }
+                    "previous" -> leave { if (p.currentPosition > 3_000 || !p.hasPreviousMediaItem()) p.seekTo(0) else p.seekToPreviousMediaItem() }
                     else -> throw Refused("Commande inconnue.")
                 }
             }

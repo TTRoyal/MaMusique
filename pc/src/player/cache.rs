@@ -8,6 +8,33 @@ use std::sync::{Arc, Mutex};
 
 const MAX_BYTES: u64 = 500 * 1024 * 1024;
 
+/// Pourquoi un titre n'arrive pas. `passing` : réessayer plus tard a un sens.
+pub struct Failed {
+    pub message: String,
+    pub passing: bool,
+}
+
+impl<T: Into<String>> From<T> for Failed {
+    fn from(m: T) -> Self {
+        Failed { message: m.into(), passing: false }
+    }
+}
+
+fn cut<E>(_: E) -> Failed {
+    Failed { message: "La connexion est coupée".into(), passing: true }
+}
+
+fn refused(code: u16) -> Failed {
+    let why = match code {
+        429 => "SB'Music demande de patienter",
+        401 => "SB'Music refuse la connexion",
+        404 => "Ce titre n'est plus chez SB'Music",
+        500.. => "SB'Music est en panne",
+        _ => "SB'Music refuse ce titre",
+    };
+    Failed { message: format!("{why} ({code})"), passing: matches!(code, 408 | 429 | 500..) }
+}
+
 pub struct StreamCache {
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
@@ -40,8 +67,8 @@ impl StreamCache {
         f.exists().then_some(f)
     }
 
-    /// Chemin du fichier en cache, téléchargé si besoin (bloquant).
-    pub fn get(&self, api: &Api, id: &str) -> Result<PathBuf, String> {
+    /// Chemin du fichier en cache, téléchargé si besoin (bloquant). `wanted` : le titre sert encore.
+    pub fn get(&self, api: &Api, id: &str, wanted: &dyn Fn() -> bool) -> Result<PathBuf, Failed> {
         let lock = self.locks.lock().unwrap().entry(id.to_string()).or_default().clone();
         let _g = lock.lock().unwrap();
         let f = file_for(id);
@@ -49,43 +76,51 @@ impl StreamCache {
             let _ = filetime_touch(&f);
             return Ok(f);
         }
-        let mut retried = false;
+        let mut renewed = false;
+        let mut tries = 0;
         loop {
+            if !api.quota.wait(true, wanted) {
+                return Err("Titre passé".into());
+            }
             let token = api.auth.access_token().ok_or("Non connecté")?;
-            let res = api.http.get(Api::stream_url(id)).bearer_auth(&token).send().map_err(|e| format!("Erreur réseau : {e}"))?;
+            let res = api.http.get(Api::stream_url(id)).bearer_auth(&token).send().map_err(cut)?;
             let code = res.status().as_u16();
-            if code == 401 && !retried {
-                retried = true;
+            if code == 401 && !renewed {
+                renewed = true;
                 api.auth.refresh(&token);
                 continue;
             }
-            if code == 429 && !retried {
-                retried = true;
-                std::thread::sleep(std::time::Duration::from_secs(3));
+            if matches!(code, 429 | 500 | 502 | 503 | 504) && tries < 3 {
+                if code == 429 {
+                    api.quota.refused(res.headers().get("Retry-After").and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse().ok()));
+                } else {
+                    std::thread::sleep(std::time::Duration::from_secs(1 << tries));
+                }
+                tries += 1;
                 continue;
             }
             if !(200..300).contains(&code) {
-                return Err(format!("Lecture impossible (HTTP {code})"));
+                return Err(refused(code));
             }
             let ctype = res.headers().get("Content-Type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
             let mut bytes = Vec::new();
-            res.take(200 * 1024 * 1024).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            res.take(200 * 1024 * 1024).read_to_end(&mut bytes).map_err(cut)?;
             let first = bytes.iter().find(|b| !b.is_ascii_whitespace()).copied();
             // Certaines API renvoient un JSON avec l'adresse du fichier audio au lieu du fichier.
             if matches!(first, Some(b'{') | Some(b'[')) {
                 let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| format!("Réponse inattendue du flux ({ctype})"))?;
                 let url = find_url(&v).ok_or_else(|| format!("Réponse du flux sans adresse audio : {}", String::from_utf8_lossy(&bytes[..bytes.len().min(200)])))?;
-                let mut r = api.http.get(&url).send().map_err(|e| format!("Erreur réseau : {e}"))?;
+                let mut r = api.http.get(&url).send().map_err(cut)?;
                 if matches!(r.status().as_u16(), 401 | 403) {
-                    r = api.http.get(&url).bearer_auth(&token).send().map_err(|e| format!("Erreur réseau : {e}"))?;
+                    r = api.http.get(&url).bearer_auth(&token).send().map_err(cut)?;
                 }
                 if !r.status().is_success() {
-                    return Err(format!("Lecture impossible (HTTP {})", r.status().as_u16()));
+                    return Err(refused(r.status().as_u16()));
                 }
                 bytes.clear();
-                r.take(200 * 1024 * 1024).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+                r.take(200 * 1024 * 1024).read_to_end(&mut bytes).map_err(cut)?;
             } else if first == Some(b'<') {
-                return Err(format!("Le flux a renvoyé une page web au lieu de l'audio ({ctype})"));
+                return Err(format!("Le flux a renvoyé une page web au lieu de l'audio ({ctype})").into());
             }
             if bytes.len() < 64 {
                 return Err("Flux audio vide".into());

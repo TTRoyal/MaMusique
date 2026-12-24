@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
@@ -49,4 +50,22 @@ test("titres à l'antenne retirés du son, quel que soit le découpage", async (
     assert.equal(Buffer.concat(out).toString(), 'abcdefghijklmn');
     assert.deepEqual(seen, ["L'été - Aujourd'hui", '']);
   }
+});
+
+test('grands logos des radios : mêmes règles que l’app PC', async () => {
+  globalThis.location ??= { origin: 'http://localhost' };
+  globalThis.document ??= { addEventListener() {} };
+  globalThis.addEventListener ??= () => {};
+  const { logo, setLogos } = await import('../public/js/onair.js');
+  setLogos(fs.readFileSync(new URL('../public/radios/logos.txt', import.meta.url), 'utf8'));
+  const l = (n) => logo(n, 'https://x/favicon.ico');
+  assert.match(l('France Inter (128k)'), /france-inter/);
+  assert.match(l('Le Mouv’'), /mouv/);
+  assert.match(l('Chérie FM'), /4cd4ae07/);
+  assert.match(l('Radio Nostalgie France'), /80875ba5/);
+  assert.notEqual(l('RTL'), l('RTL 2'));
+  assert.equal(l('RTL 102.5'), 'https://x/favicon.ico');
+  assert.equal(logo('Inconnue', ''), null);
+  const own = 'https://players.nrjaudio.fm/logos/640x640/NOSTA-WR--80-90.jpg';
+  assert.equal(logo('Nostalgie 80 90', own), own);
 });

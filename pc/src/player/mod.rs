@@ -4,6 +4,7 @@ pub mod audio;
 pub mod beats;
 pub mod cache;
 pub mod dj;
+pub mod history;
 pub mod mixer;
 mod party_queue;
 mod smart;
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Repeat {
@@ -140,7 +141,7 @@ pub struct Player {
     /// Le titre en cours de chargement démarrera tout seul.
     autoplay: AtomicBool,
     last_save: Mutex<Instant>,
-    history: Mutex<Vec<Track>>,
+    history: history::History,
     beats: Arc<beats::Beats>,
     mix: Mutex<mixer::MixState>,
     smart: Mutex<smart::Smart>,
@@ -179,7 +180,7 @@ impl Player {
             load_gen: AtomicU64::new(0),
             autoplay: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
-            history: Mutex::new(crate::store::read_json("history.json").unwrap_or_default()),
+            history: history::History::load(),
             beats: beats::Beats::new(),
             mix: Mutex::new(mixer::MixState::default()),
             smart: Mutex::new(smart::Smart::default()),
@@ -268,8 +269,9 @@ impl Player {
         self.engine.set_volume(v);
     }
 
+    /// Titres écoutés récemment, ici et sur les autres appareils.
     pub fn history(&self) -> Vec<Track> {
-        self.history.lock().unwrap().clone()
+        self.history.tracks()
     }
 
     pub fn play_queue(self: &Arc<Self>, tracks: Vec<Track>, index: usize, label: &str) {
@@ -419,6 +421,15 @@ impl Player {
         self.engine.seek(secs);
     }
 
+    /// Reprend le titre au début, en douceur.
+    fn restart(&self) {
+        if self.current().is_some_and(|t| t.is_on_air()) {
+            return self.seek(0.0);
+        }
+        self.mix_reset();
+        self.engine.restart();
+    }
+
     /// Lit une radio ou un épisode directement sur internet.
     fn open_stream(&self, t: &Track, start: f64, autoplay: bool) {
         let Some(url) = t.url.clone().filter(|u| u.starts_with("http")) else {
@@ -437,7 +448,7 @@ impl Player {
     pub fn previous(self: &Arc<Self>) {
         // À la radio, on change toujours de station.
         if self.position() > 3.0 && !self.current().is_some_and(|t| t.is_radio()) {
-            self.seek(0.0);
+            self.restart();
             return;
         }
         self.end_listen(End::Stop);
@@ -445,7 +456,7 @@ impl Player {
             let mut q = self.queue.lock().unwrap();
             if q.pos == 0 {
                 drop(q);
-                self.seek(0.0);
+                self.restart();
                 return;
             }
             q.pos -= 1;
@@ -545,10 +556,30 @@ impl Player {
         }
         let me = self.clone();
         std::thread::spawn(move || {
-            let res = me.cache.get(&me.api, &track.id);
-            if me.load_gen.load(Ordering::SeqCst) != generation {
-                return;
-            }
+            let wanted = || me.load_gen.load(Ordering::SeqCst) == generation;
+            let mut tries = 0;
+            let res = loop {
+                let res = me.cache.get(&me.api, &track.id, &wanted);
+                if !wanted() {
+                    return;
+                }
+                match res {
+                    // Erreur passagère : on réessaie tout seul, environ 4 minutes.
+                    Err(e) if e.passing && autoplay && tries < 10 => {
+                        *me.status.lock().unwrap() = Status::Error(format!("{}. La musique reprend toute seule.", e.message));
+                        let until = Instant::now() + Duration::from_secs((2 << tries).min(30));
+                        tries += 1;
+                        while Instant::now() < until {
+                            std::thread::sleep(Duration::from_millis(200));
+                            if !wanted() {
+                                return;
+                            }
+                        }
+                        *me.status.lock().unwrap() = Status::Loading;
+                    }
+                    res => break res,
+                }
+            };
             match res {
                 Ok(file) => {
                     me.engine.load(file, start, autoplay);
@@ -556,7 +587,7 @@ impl Player {
                     me.save(true);
                     me.prefetch_next();
                 }
-                Err(e) => *me.status.lock().unwrap() = Status::Error(e),
+                Err(e) => *me.status.lock().unwrap() = Status::Error(e.message),
             }
         });
     }
@@ -567,7 +598,7 @@ impl Player {
             if self.cache.cached(&t.id).is_none() {
                 let me = self.clone();
                 std::thread::spawn(move || {
-                    let _ = me.cache.get(&me.api, &t.id);
+                    let _ = me.cache.get(&me.api, &t.id, &|| true);
                 });
             }
         }
@@ -578,11 +609,7 @@ impl Player {
         if crate::party::active() || t.is_on_air() {
             return;
         }
-        let mut h = self.history.lock().unwrap();
-        h.retain(|x| x.id != t.id);
-        h.insert(0, t.clone());
-        h.truncate(100);
-        crate::store::write_json("history.json", &*h);
+        self.history.push(t);
     }
 
     /// À appeler à chaque image : enchaîne les titres, signale les erreurs, sauvegarde.
