@@ -70,7 +70,6 @@ export function home(d, ctx) {
   const names = [...new Set(picks.map((t) => t.artist).filter(Boolean))].slice(0, 3);
   const quick = [
     ['#/liked', iconTile('heart', LIKED, 's60'), 'Titres likés'], ['#/recent', iconTile('history', SURFACE2, 's60'), 'Récemment écoutés'],
-    ...(picks.length ? [['#/mix', iconTile('star', 'rgb(90 184 255 / .85)', 's60'), 'Ton mix du jour']] : []),
   ];
   quick.push(...d.playlists.slice(0, 8 - quick.length).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s60'), looks.nameOf(p)]; }));
   return html`

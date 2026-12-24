@@ -82,7 +82,6 @@ const home = {
     const covers = [...new Set(picks.map((t) => t.thumbnail).filter(Boolean))].slice(0, 3);
     const quick = [
       ['#/liked', glyphTile('heart', LIKED, 's56'), 'Titres likés'], ['#/recent', glyphTile('history', ALT, 's56'), 'Récemment écoutés'],
-      ...(picks.length ? [['#/mix', art(picks[0].thumbnail, 'mix', { cls: 's56' }), 'Ton mix du jour']] : []),
       ...d.playlists.slice(0, picks.length ? 5 : 6).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s56'), p.name]; }),
     ];
     return html`
