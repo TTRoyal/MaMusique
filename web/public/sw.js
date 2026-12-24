@@ -26,7 +26,8 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  // /p/ : la page des invités d'une soirée, qui n'est pas l'app.
+  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/p/')) return;
   const key = e.request.mode === 'navigate' ? '/' : url.pathname;
   if (!FILES.includes(key)) return;
   e.respondWith((async () => (await caches.has(CACHE) && await (await caches.open(CACHE)).match(key)) || fetch(e.request))());

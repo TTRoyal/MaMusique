@@ -18,9 +18,8 @@ const MAX_MS = 12 * 3600_000;
 /** Le serveur termine une soirée restée ce temps sans hôte. */
 const QUIET_MS = 10 * 60_000;
 
-let config = null;
-/** Adresse du serveur MaMusique, celle que les invités ouvrent. */
-const base = async () => (config ??= (await (await fetch('/config.json')).json()).party);
+/** Lien des invités : leur page est à la même adresse que le site. */
+const linkOf = (path) => (path ? location.origin + path : '');
 
 const blank = () => ({ phase: 'off', url: '', host: '', guests: 0, people: [], filling: false, since: 0, offline: false, error: null, added: {} });
 const s = { ...blank(), control: settings.get('party_control', true) };
@@ -52,10 +51,9 @@ export function view() {
     const device = devices.party();
     const v = device?.party;
     if (v) {
-      if (!config) base().then(() => listeners.forEach((fn) => fn())).catch(() => {});
       const added = v.by || {};
       return {
-        device, phase: 'on', url: config && v.path ? config + v.path : '', host: v.host || '', guests: v.guests || 0, since: v.since || Date.now(),
+        device, phase: 'on', url: linkOf(v.path), host: v.host || '', guests: v.guests || 0, since: v.since || Date.now(),
         people: withWaiting((v.people || []).map(person), added, device.state?.track?.id), added,
         control: v.control !== false, filling: !!v.filling, offline: !!v.offline, error: v.error || null,
       };
@@ -88,8 +86,8 @@ export async function start() {
   changed();
   try {
     if (!(await takeLock())) throw new Error('La soirée est déjà ouverte dans un autre onglet.');
-    const [me, , made] = await Promise.all([
-      api.me().catch(() => null), base(),
+    const [me, made] = await Promise.all([
+      api.me().catch(() => null),
       log.server('/party', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.json()),
     ]);
     setAside();
@@ -106,7 +104,7 @@ export async function start() {
 /** La soirée joue maintenant ici : la publie et écoute les invités. */
 function open(next) {
   session = next;
-  Object.assign(s, { phase: 'on', url: config + next.path });
+  Object.assign(s, { phase: 'on', url: linkOf(next.path) });
   found.clear();
   player.setParty(play);
   devices.lead();
@@ -167,7 +165,7 @@ export async function resume() {
   const old = settings.get('party');
   if (!old && !settings.get('party_aside')) return;
   if (!(await takeLock())) return; // un autre onglet la tient
-  const alive = old && Date.now() - old.seen < QUIET_MS && (await base().catch(() => null));
+  const alive = old && Date.now() - old.seen < QUIET_MS;
   if (!alive) { settings.set('party', null); giveBack(); freeLock(); return; }
   fromShare(old);
   open({ code: old.code, token: old.token, path: old.path, hop: old.hop, after: old.after || 0 });
@@ -190,7 +188,7 @@ const fromShare = (v) => Object.assign(s, blank(), {
 export async function adopt(info, state) {
   if (s.phase !== 'off' || !info?.code || !info.token || !info.path) return;
   s.phase = 'starting';
-  if (!(await takeLock()) || !(await base().catch(() => null))) { freeLock(); s.phase = 'off'; return changed(); }
+  if (!(await takeLock())) { freeLock(); s.phase = 'off'; return changed(); }
   // La préparation a pris un moment, la musique a avancé là-bas.
   const at = state ? devices.positionOf(state) : 0;
   setAside();

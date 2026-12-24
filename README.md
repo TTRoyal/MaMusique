@@ -1,77 +1,101 @@
-# MaMusique
+<p align="center">
+  <img src="docs/readme/apercu.webp" alt="MaMusique sur un ordinateur, avec une playlist ouverte, et sur un téléphone, avec le lecteur">
+</p>
 
-App Android native (Kotlin + Jetpack Compose) qui utilise l'[API SB'Music](https://dev.sb-music.com/docs).
-App perso, non publiée sur le Play Store.
+<p align="center">
+  <a href="https://github.com/TTRoyal/MaMusique/releases/latest"><b>Android (APK)</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/TTRoyal/MaMusique/releases/latest/download/MaMusique.exe"><b>Windows (exe)</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://mamusique-web.dev.tweastly.com"><b>Ouvrir le site</b></a>
+</p>
 
-## Fonctionnalités
+MaMusique est un lecteur de musique branché sur [SB'Music](https://dev.sb-music.com/docs). Tu lances un titre
+sur le PC, tu le continues sur le téléphone, et tes playlists, tes « J'aime » et tes réglages suivent.
+C'est un projet perso, absent du Play Store. Il faut un compte SB'Music.
 
-- Connexion à ton compte SB'Music (OAuth 2.0 + PKCE, aucun serveur nécessaire)
-- Accueil : nouveautés et écoutés récemment
-- Recherche de titres, artistes et albums
-- Pages album, artiste et playlist (lecture et lecture aléatoire)
-- Bibliothèque : tes playlists et tes titres likés
-- Lecteur : lecture / pause, suivant / précédent, barre de progression, like, mini-lecteur
-- Lecture en arrière-plan avec notification, contrôles sur l'écran verrouillé, casque Bluetooth,
-  pause automatique quand tu débranches le casque
+## Mode DJ
 
-## Ouvrir dans Android Studio
+<img src="docs/readme/mode-dj.webp" alt="Le lecteur en mode DJ : deux platines passent d'un titre à l'autre">
 
-1. **Crée l'app côté SB'Music** sur <https://dev.sb-music.com/dashboard>, récupère son `client_id`
-   et ajoute la Redirect URI **`com.mamusique.app://callback`**.
-2. **File > Open** et choisis le dossier racine du repo. Attends la fin de la synchro Gradle.
-3. Ouvre le fichier `local.properties` (créé par Android Studio à la racine) et ajoute :
-   ```properties
-   sb.clientId=ton_client_id
-   ```
-   Ce fichier n'est jamais commité.
-4. Branche ton téléphone en USB (débogage USB activé) ou lance un émulateur, puis ▶ **Run 'app'**.
+L'app repère le tempo et la tonalité des deux titres, puis fabrique la transition : échange des basses, montée,
+rembobinage, écho… Tu peux préférer un fondu classique, ou aucune transition, pour toute l'app ou playlist
+par playlist.
 
-## Mises à jour automatiques
+## Soirée
 
-À chaque push sur le repo, le workflow GitHub Actions **Build APK** compile l'app et publie
-une **release** GitHub (`build-<numéro>`) avec l'APK. Au démarrage (et à chaque retour dans
-l'app), MaMusique regarde la dernière release et propose de l'installer si elle est plus récente.
+<img src="docs/readme/soiree.webp" alt="Une soirée sur l'ordinateur, avec son QR code, et la page d'un invité sur son téléphone">
 
-Le dépôt est public : aucun jeton GitHub n'est nécessaire. L'app regarde toutes les 5 minutes quand
-elle est ouverte (GitHub limite à 60 requêtes par heure sans jeton).
+Affiche le QR code, sur ton écran ou sur la télé. Tes invités cherchent un titre et l'ajoutent depuis leur
+navigateur. Tu choisis qui peut mettre en pause ou passer au suivant, et tes suggestions prennent le relais
+quand la file est vide.
 
-La première fois, Android demande d'autoriser MaMusique à installer des applications.
+## Et le reste
 
-Les APK publiés sont signés par `app/sign-release.sh` avec une clé gardée hors du dépôt, dans les secrets
-`ANDROID_KEYSTORE` (fichier .p12 en base64) et `ANDROID_KEYSTORE_PASSWORD`. **Garde une copie de cette clé** :
-sans elle, plus aucune mise à jour ne peut s'installer sans désinstaller l'app. L'ancienne clé
-(`app/mamusique.keystore`) est publique et ne signe plus que les builds locaux : pour installer un build
-d'Android Studio, désinstalle d'abord la version publiée (et inversement).
+<img src="docs/readme/telephone.webp" alt="Trois écrans de téléphone : une playlist personnalisée, les paroles et le bilan du mois">
 
-L'APK de chaque build est aussi téléchargeable dans l'onglet *Releases* du repo.
-Pour que les APK compilés par GitHub contiennent ton `client_id`, ajoute-le comme secret du repo :
-*Settings > Secrets and variables > Actions > New repository secret*, nom `SB_CLIENT_ID`.
+- **Playlists à ton goût** : cover dessinée ou photo, couleur, description et transition pour chacune.
+- **Paroles** qui défilent avec la musique, quand elles existent sur [LRCLIB](https://lrclib.net).
+- **Un mix du jour** et une suite automatique, calculés à partir de ce que tu écoutes et de ce que tu passes.
+- **Une seule musique à la fois** : tous tes appareils la voient, et chacun peut la piloter.
+- **Radios en direct et podcasts**, avec reprise de l'épisode là où tu l'as laissé.
+- **Android Auto**, écran verrouillé et casque Bluetooth sur le téléphone.
+- **Bilan du mois et récap de l'année**, avec une empreinte dessinée par tes heures d'écoute *(bêta)*.
+- **Minuteur de sommeil** : le son baisse doucement, puis s'arrête *(bêta)*.
+- **Statut Discord** avec le titre en cours, sur PC *(bêta)*.
 
-## Pas de serveur ?
+## Installer
 
-Non. L'API utilise OAuth « Authorization Code + PKCE » : l'app est un client *public*,
-elle n'a pas de `client_secret` à cacher. La connexion s'ouvre dans un onglet Chrome
-(Custom Tab), puis SB'Music renvoie vers `com.mamusique.app://callback`. Les tokens sont chiffrés
-avec une clé de l'Android Keystore et rafraîchis automatiquement.
+| | Comment faire | Mises à jour |
+| --- | --- | --- |
+| **Android** 8 ou plus | Télécharge l'APK de la [dernière version](https://github.com/TTRoyal/MaMusique/releases/latest) et autorise l'installation. | L'app te propose la nouvelle version. |
+| **Windows** | Lance [`MaMusique.exe`](https://github.com/TTRoyal/MaMusique/releases/latest/download/MaMusique.exe), il s'installe tout seul. Si Windows le bloque : *Informations complémentaires*, puis *Exécuter quand même*. | L'app se met à jour toute seule. |
+| **Web** | Ouvre [le site](https://mamusique-web.dev.tweastly.com), puis choisis *Installer* dans le navigateur si tu veux une icône. | Au lancement suivant. |
 
-## ⚠️ Points à vérifier
+Les nouveautés arrivent d'abord en **bêta**. Pour les essayer, change de canal dans les réglages de l'app.
 
-- **Formats de réponse** : la doc ne décrit que la réponse de `/search`. Le fichier
-  `api/Normalize.kt` accepte plusieurs formes courantes ; si un écran reste vide, c'est
-  là qu'il faut ajuster.
-- **Limite de débit** : 40 requêtes / 30 s. La recherche attend 400 ms après la dernière
-  frappe, et l'app réessaie une fois après un `429` (en respectant `Retry-After`).
-- **Audio** : `/streams/:id` renvoie de l'Ogg/Opus, lu nativement par ExoPlayer.
+Raccourcis sur PC : <kbd>Ctrl</kbd>+<kbd>Espace</kbd> lecture ou pause, <kbd>Ctrl</kbd>+<kbd>←</kbd> / <kbd>→</kbd>
+titre précédent ou suivant, <kbd>Ctrl</kbd>+<kbd>F</kbd> recherche, <kbd>F11</kbd> plein écran.
 
-## Trois apps, une seule version
+## Pour les développeurs
 
-**Chaque modification se fait sur Android (`app/`), PC (`pc/`) et web (`web/`)**, et chaque sortie contient les trois.
-Un push sur `dev` sort la Bêta N, un push sur `main` la Prod N : `release.yml` publie l'APK et l'exe, puis met
-le site https://mamusique-web.dev.tweastly.com au même numéro. Titre des commits : `Android :`, `PC :` ou
-`Web :` si une seule app est touchée. Voir `web/README.md` pour la version web.
+| Dossier | Contenu | Technique |
+| --- | --- | --- |
+| [`app/`](app) | App Android | Kotlin, Jetpack Compose, Media3 ExoPlayer |
+| [`pc/`](pc) | App Windows | Rust, egui |
+| [`web/`](web/README.md) | Site installable | JavaScript sans compilation, petit serveur Node |
+| [`server/`](server/README.md) | Synchro, soirées et bilan | Rust, axum, PostgreSQL |
+| `desktop/` | Ancienne app PC, remplacée par `pc/` | Kotlin |
 
-**Nouveautés** : chaque modification visible s'annonce par une phrase courte, une ligne par modification dans le
-corps du commit. Les apps les listent dans le dépliant « Nouveautés » (`.github/notes.mjs`) :
+### Lancer le projet
+
+1. Crée une application sur le [tableau de bord SB'Music](https://dev.sb-music.com/dashboard) et note son `client_id`.
+2. Ajoute les adresses de retour : `com.mamusique.app://callback` pour Android et PC, `https://<ton-site>/callback` pour le web.
+3. Lance l'app de ton choix :
+
+```sh
+# Android : ajoute « sb.clientId=ton_client_id » dans local.properties, puis lance depuis Android Studio, ou :
+./gradlew installDebug
+
+# PC : sans SB_CLIENT_ID, l'app demande le client_id à la connexion
+SB_CLIENT_ID=ton_client_id cargo run --release --manifest-path pc/Cargo.toml
+
+# Web : http://localhost:3000
+cd web && SB_CLIENT_ID=ton_client_id npm start
+```
+
+La connexion utilise OAuth 2.0 avec PKCE : il n'y a aucun secret dans les apps. Le serveur MaMusique ne sert qu'à
+partager tes données entre appareils, et il n'accepte par défaut qu'un seul compte (`MAX_USERS`).
+
+### Trois apps, une seule version
+
+Chaque modification se fait sur Android, PC **et** web. Un push sur `dev` sort une bêta (`beta-N`), un push sur
+`main` sort une version stable (`build-N`). [`release.yml`](.github/workflows/release.yml) publie l'APK, l'exe et
+le site sous le même numéro. Commence le titre du commit par `Android :`, `PC :` ou `Web :` si une seule app est
+touchée.
+
+Chaque modification visible s'annonce par une phrase courte dans le corps du commit, une ligne chacune. Les apps les
+listent dans « Nouveautés » ([`notes.mjs`](.github/notes.mjs)). Sans ligne `Note`, c'est le titre qui est affiché.
 
 ```
 Note : minuteur de sommeil dans le lecteur
@@ -79,34 +103,14 @@ Note Android : la fenêtre de mise à jour disparaît
 Note PC et Web : barre de volume plus large
 ```
 
-`Note :` seul vaut pour les trois. Sans ligne `Note`, c'est le titre du commit qui est affiché.
+Secrets du dépôt : `SB_CLIENT_ID`, `ANDROID_KEYSTORE` (fichier .p12 en base64) et `ANDROID_KEYSTORE_PASSWORD`.
 
-## Structure
+> [!IMPORTANT]
+> Garde une copie de la clé de signature Android. Sans elle, aucune mise à jour ne peut s'installer sans
+> désinstaller l'app. Un build local n'a pas la même clé que les versions publiées : désinstalle l'une avant
+> d'installer l'autre.
 
-```
-app/src/main/java/com/ttroyal/mamusique/
-├── Config.kt               URLs SB'Music, scopes, client_id
-├── MaMusiqueApp.kt         objets partagés (HTTP, tokens, API, images)
-├── MainActivity.kt         navigation, onglets, retour OAuth
-├── auth/                   OAuth PKCE, stockage chiffré et refresh des tokens
-├── api/                    appels à l'API et normalisation des réponses
-├── player/                 PlaybackService (ExoPlayer + MediaSession) et connexion côté UI
-└── ui/                     thème, composants et écrans Compose
-```
+## Crédits
 
-Stack : Kotlin, Jetpack Compose (Material 3), Navigation Compose, Media3 ExoPlayer,
-OkHttp, kotlinx.serialization, Coil.
-
-## App PC (Windows)
-
-Le dossier `desktop/` contient l'app PC (Kotlin + Compose Desktop), avec la même DA et la même API.
-
-- **Installer** : télécharge `MaMusique-PC-N.msi` dans la dernière release `pc-build-N` du repo, puis lance-le
-  (Windows peut afficher « Windows a protégé votre ordinateur » : *Informations complémentaires* → *Exécuter quand même*).
-- **Mises à jour automatiques** : chaque push qui touche `desktop/` publie une release `pc-build-N` (workflow « Build PC »).
-  L'app vérifie toutes les 2 h, télécharge l'installeur en arrière-plan et l'installe à la fermeture
-  (ou tout de suite via « Mise à jour prête » en bas de la bibliothèque).
-- **Connexion** : même adresse de retour que l'app Android (`com.mamusique.app://callback`). Le `client_id` vient du secret
-  `SB_CLIENT_ID`, sinon il se saisit sur l'écran de connexion.
-- **Raccourcis** : touches multimédia, Ctrl+Espace (lecture/pause), Ctrl+←/→ (précédent/suivant), Ctrl+F (recherche).
-- **Lancer en dev** : `./gradlew -p desktop run`.
+Police [Manrope](FONT-LICENSE-Manrope.txt), sous licence SIL Open Font License 1.1. Les titres, artistes et
+pochettes des images de cette page sont inventés.

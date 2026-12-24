@@ -60,7 +60,7 @@ termine les soirées en cours. La recherche est faite par l'app de l'hôte.
 | | `POST /party/{code}/reply` | `{seq, result}` ; `result.error` est montré à l'invité |
 | | `POST /party/{code}/guest` | `{guest, control?, blocked?}` : droits d'un invité, le retirer (`blocked`) ou le reprendre |
 | | `DELETE /party/{code}` | termine la soirée |
-| Invité | `GET /p/{code}` | la page |
+| Invité | `GET /p/{code}` | la page. Le lien et le QR code passent par le site (`https://mamusique-web.dev.tweastly.com/p/{code}`), qui la relaie ; l'adresse directe marche aussi |
 | | `GET /party/{code}` | avant d'entrer : `{host, track}` |
 | | `GET /party/{code}/state?guest=…&name=…&rev=N` | attend jusqu'à 25 s un état plus récent que `N` |
 | | `POST /party/{code}/cmd` | `{guest, name, action, q, id}` → la réponse de l'hôte |
