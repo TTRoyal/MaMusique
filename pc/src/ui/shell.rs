@@ -361,7 +361,6 @@ impl App {
             }
             if ui.button(format!("{}  Réglages", ph::GEAR)).clicked() {
                 self.settings_open = true;
-                self.gh_token_input.clear();
             }
             if ui.button(format!("{}  Se déconnecter", ph::SIGN_OUT)).clicked() {
                 self.logout();
@@ -1125,16 +1124,6 @@ impl App {
                 ui.add_space(12.0);
                 ui.label(egui::RichText::new("Mises à jour automatiques").font(bold(14.0)));
                 ui.label(egui::RichText::new(self.updater.status_text()).color(MUTED).font(regular(13.0)));
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.gh_token_input).password(true).hint_text("Token GitHub (lecture seule)").desired_width(300.0).margin(egui::vec2(10.0, 8.0)));
-                    if ui.button("Enregistrer").clicked() && !self.gh_token_input.trim().is_empty() {
-                        crate::store::secret_put("gh_token", Some(self.gh_token_input.trim()));
-                        self.gh_token_input.clear();
-                        self.updater.check_now();
-                        self.toast("Token enregistré");
-                    }
-                });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Canal").font(bold(13.0)));

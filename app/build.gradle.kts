@@ -15,9 +15,6 @@ val localProps = Properties().apply {
 }
 val sbClientId: String = localProps.getProperty("sb.clientId") ?: System.getenv("SB_CLIENT_ID") ?: ""
 
-// Token GitHub en lecture seule (repo privé) pour vérifier les mises à jour. Voir README.
-// Sinon celui du secret UPDATE_TOKEN injecté par GitHub Actions (APK de la CI prêts à se mettre à jour).
-val ghToken: String = localProps.getProperty("gh.token") ?: System.getenv("UPDATE_TOKEN")?.trim().orEmpty()
 
 // Numéro de build : fourni par GitHub Actions (100 + n° de run), 1 en local.
 val buildNumber: Int = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
@@ -45,14 +42,13 @@ android {
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"
         buildConfigField("String", "SB_CLIENT_ID", "\"$sbClientId\"")
-        buildConfigField("String", "GH_TOKEN", "\"$ghToken\"")
         buildConfigField("String", "UPDATE_REPO", "\"TTRoyal/MaMusique\"")
         buildConfigField("String", "UPDATE_CHANNEL", "\"$buildChannel\"")
     }
 
-    // Une seule clé de signature, partagée par Android Studio et GitHub Actions : sans ça,
-    // Android refuserait d'installer une mise à jour par-dessus l'app (signature différente).
-    // App perso dans un repo privé : la clé est commitée exprès.
+    // Ancienne clé, publique : elle ne sert qu'aux builds locaux et d'étape intermédiaire. Les APK
+    // publiés sont ensuite signés avec la vraie clé, gardée dans les secrets GitHub (sign-release.sh).
+    // Un build local ne s'installe donc pas par-dessus une version publiée.
     signingConfigs {
         create("mamusique") {
             storeFile = file("mamusique.keystore")

@@ -118,7 +118,6 @@ pub struct App {
     /// Fenêtre passée en plein écran (comme F11) par le bouton du lecteur.
     pub os_fullscreen: bool,
     pub settings_open: bool,
-    pub gh_token_input: String,
     pub dialog: Option<NameDialog>,
     /// « Personnaliser » ouvert sur une playlist.
     pub editor: Option<super::playlist_editor::Editor>,
@@ -205,7 +204,6 @@ impl App {
             lyrics: HashMap::new(),
             os_fullscreen: false,
             settings_open: false,
-            gh_token_input: String::new(),
             dialog: None,
             editor: None,
             renamed: Default::default(),

@@ -27,9 +27,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.IOException
 
@@ -56,27 +54,19 @@ enum class UpdateChannel(val key: String, val label: String) {
 
 /**
  * Mises à jour depuis les releases GitHub du repo (publiées par le workflow « Build APK »
- * à chaque push sur main ou dev). Le repo étant privé, il faut un token GitHub en lecture seule.
+ * à chaque push sur main ou dev). Le dépôt est public : aucun jeton n'est nécessaire.
  * Les numéros de build sont communs aux deux canaux. Changer de canal installe la dernière
  * version de l'autre canal ; si elle est plus ancienne (Android refuse de revenir en arrière),
- * l'app fait recompiler la branche du canal par GitHub (requestBuild).
+ * elle arrive à la prochaine sortie de ce canal.
  */
 class Updater(private val context: Context, private val http: OkHttpClient) {
     private val prefs = SecurePrefs(context, "update")
     private val json = Json { ignoreUnknownKeys = true }
     private val api = "https://api.github.com/repos/${BuildConfig.UPDATE_REPO}"
 
-    /**
-     * Token : celui de local.properties (build Android Studio), mémorisé dans l'app pour que
-     * les versions installées ensuite depuis GitHub (compilées sans token) le gardent.
-     */
-    private fun token(): String? {
-        val built = BuildConfig.GH_TOKEN
-        if (built.isNotBlank()) {
-            if (prefs.getString(KEY_TOKEN) != built) prefs.putString(KEY_TOKEN, built)
-            return built
-        }
-        return prefs.getString(KEY_TOKEN)?.takeIf { it.isNotBlank() }
+    init {
+        // Le dépôt est public : le jeton GitHub des anciennes versions ne sert plus, on l'oublie.
+        if (prefs.getString(KEY_TOKEN) != null) prefs.putString(KEY_TOKEN, null)
     }
 
     val currentBuild: Int get() = BuildConfig.VERSION_CODE
@@ -94,36 +84,10 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
             val found = check()
             if (found != null) checkAndDownload()
             // Rien de plus récent dans ce canal : Android refuse de revenir à un build plus ancien.
-            // On demande donc à GitHub de recompiler la branche du canal : le nouveau build porte
-            // un numéro plus grand que tout ce qui existe et s'installe normalement (~5 min).
-            else if (channel.value == c && c != UpdateChannel.built) requestBuild(c)
-        }
-    }
-
-    /**
-     * Lance le workflow Release sur la branche du canal (main pour Prod, dev pour Bêta).
-     * Demande un token GitHub avec le droit « Actions : lecture et écriture ».
-     */
-    private suspend fun requestBuild(c: UpdateChannel) = withContext(Dispatchers.IO) {
-        val token = token() ?: return@withContext
-        val branch = if (c == UpdateChannel.PROD) "main" else "dev"
-        runCatching {
-            val body = """{"ref":"$branch"}""".toRequestBody("application/json".toMediaType())
-            val req = Request.Builder()
-                .url("$api/actions/workflows/release.yml/dispatches")
-                .header("Accept", "application/vnd.github+json")
-                .header("Authorization", "Bearer $token")
-                .post(body)
-                .build()
-            http.newCall(req).execute().use { res ->
-                status.value = when {
-                    res.isSuccessful -> "Version ${c.label} en préparation sur GitHub (~5 min), elle s'installera ensuite"
-                    res.code == 403 || res.code == 404 ->
-                        "Le token GitHub n'a pas le droit Actions (écriture) : la version ${c.label} viendra au prochain build"
-                    else -> "Préparation de la version ${c.label} impossible (GitHub ${res.code})"
-                }
+            else if (channel.value == c && c != UpdateChannel.built && !failed) {
+                status.value = "La version ${c.label} s'installera à sa prochaine sortie"
             }
-        }.onFailure { status.value = "Préparation de la version ${c.label} impossible : ${it.message}" }
+        }
     }
 
     /** Mise à jour téléchargée et prête à installer (null s'il n'y en a pas). */
@@ -150,11 +114,14 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
     private class EtagCache(val etag: String, val channel: UpdateChannel, val best: UpdateInfo?)
     @Volatile private var etagCache: EtagCache? = null
     @Volatile private var backoffUntil = 0L
+    /** La dernière recherche a échoué : `status` porte déjà l'explication. */
+    @Volatile private var failed = false
     private var foregroundJob: kotlinx.coroutines.Job? = null
 
     /**
-     * App au premier plan : vérification toutes les 5 s (requêtes ETag, gratuites quand rien
-     * n'a changé), pour qu'une mise à jour apparaisse sur l'accueil dès sa sortie.
+     * App au premier plan : vérification toutes les 5 minutes. Sans jeton, GitHub accepte
+     * 60 requêtes par heure et par connexion internet, partagées avec l'app PC, et compte aussi
+     * les réponses « rien de neuf » (304).
      */
     fun setForeground(foreground: Boolean) {
         foregroundJob?.cancel()
@@ -163,7 +130,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
         foregroundJob = scope.launch {
             while (isActive) {
                 if (System.currentTimeMillis() >= backoffUntil) checkAndDownload()
-                delay(5_000)
+                delay(5 * 60 * 1000L)
             }
         }
     }
@@ -199,30 +166,25 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
         }
     }
 
-    /** Renvoie la mise à jour disponible, ou null (pas plus récente, pas de token, erreur). */
+    /** Renvoie la mise à jour disponible, ou null (pas plus récente, erreur). */
     suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) {
-        val token = token() ?: run {
-            Log.i(TAG, "Pas de token GitHub (gh.token) : vérification des mises à jour désactivée")
-            status.value = "Pas de token GitHub : réinstalle depuis Android Studio une fois"
-            return@withContext null
-        }
+        failed = false
         runCatching {
             val prodOnly = channel.value == UpdateChannel.PROD
-            // Requête conditionnelle (ETag) : un 304 « rien de neuf » ne compte pas dans la limite GitHub,
-            // ce qui permet de vérifier toutes les quelques secondes quand l'app est ouverte.
+            // Requête conditionnelle (ETag) : quand rien n'a changé, GitHub répond 304 sans renvoyer la liste.
             val cached = etagCache?.takeIf { it.channel == channel.value }
             val req = Request.Builder()
                 .url("$api/releases?per_page=100")
                 .header("Accept", "application/vnd.github+json")
-                .header("Authorization", "Bearer $token")
                 .apply { cached?.let { header("If-None-Match", it.etag) } }
                 .build()
             http.newCall(req).execute().use { res ->
                 if (res.code == 304 && cached != null) return@use cached.best?.takeIf { it.build > currentBuild }
                 if (res.code == 403 || res.code == 429) {
-                    backoffUntil = System.currentTimeMillis() + 60_000
-                    throw IOException("GitHub ${res.code} (limite atteinte, nouvel essai dans 1 min)")
+                    backoffUntil = System.currentTimeMillis() + 15 * 60_000
+                    throw IOException("GitHub ${res.code} (limite atteinte, nouvel essai dans 15 min)")
                 }
+                if (res.code == 404) throw IOException("le dépôt GitHub n'est pas encore public")
                 if (!res.isSuccessful) throw IOException("GitHub ${res.code}")
                 val etag = res.header("ETag")
                 val list = json.parseToJsonElement(res.body.string()) as? JsonArray ?: return@use null
@@ -249,6 +211,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
                 }?.takeIf { it.build > currentBuild }
             }
         }.onFailure {
+            failed = true
             Log.w(TAG, "Vérification des mises à jour impossible", it)
             status.value = "Vérification impossible : ${it.message}"
         }.getOrNull()
@@ -274,14 +237,12 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
         val file = apkFile(info)
         if (file.exists() && (info.size <= 0 || file.length() == info.size)) return@withContext file
         file.parentFile?.let { dir -> dir.mkdirs(); dir.listFiles()?.forEach { it.delete() } }
-        val token = token() ?: throw IOException("Token GitHub manquant")
         val req = Request.Builder()
             .url("$api/releases/assets/${info.assetId}")
             .header("Accept", "application/octet-stream")
-            .header("Authorization", "Bearer $token")
             .build()
         val part = File(file.parentFile, file.name + ".part")
-        // OkHttp suit la redirection vers le stockage GitHub et y retire le header Authorization.
+        // OkHttp suit la redirection vers le stockage GitHub.
         http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) throw IOException("Téléchargement impossible (${res.code})")
             res.body.byteStream().use { input -> part.outputStream().use { input.copyTo(it, 64 * 1024) } }

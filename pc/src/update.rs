@@ -13,7 +13,6 @@ use std::time::Duration;
 #[derive(Clone)]
 pub enum State {
     Idle,
-    NoToken,
     Checking,
     Downloading { build: u32, done: u64, total: u64 },
     Ready { build: u32, file: PathBuf },
@@ -27,14 +26,15 @@ pub struct Updater {
     ctx: Mutex<Option<egui::Context>>,
     /// Nouveautés de la mise à jour trouvée (notes de la release).
     notes: Mutex<String>,
-    /// Dernière liste de releases et son ETag : GitHub répond 304 (gratuit) tant que rien ne change.
+    /// Dernière liste de releases et son ETag : GitHub répond 304 (sans la liste) tant que rien ne change.
     cache: Mutex<Option<(String, serde_json::Value)>>,
     /// Délai entre deux vérifications (allongé si GitHub limite).
     interval: Mutex<Duration>,
 }
 
-/// Vérification quasi continue : une requête conditionnelle toutes les 5 s.
-const FAST: Duration = Duration::from_secs(5);
+/// Sans jeton, GitHub accepte 60 requêtes par heure et par connexion internet, partagées avec
+/// l'app Android, et compte aussi les réponses 304 : une vérification toutes les 5 minutes.
+const FAST: Duration = Duration::from_secs(5 * 60);
 const SLOWEST: Duration = Duration::from_secs(15 * 60);
 
 fn dir() -> PathBuf {
@@ -50,6 +50,8 @@ impl Updater {
 
     pub fn start(self: &Arc<Self>, ctx: &egui::Context) {
         *self.ctx.lock().unwrap() = Some(ctx.clone());
+        // Le dépôt est public : le jeton GitHub des anciennes versions ne sert plus, on l'oublie.
+        crate::store::secret_put("gh_token", None);
         // Restes d'une ancienne mise à jour.
         if let Ok(rd) = std::fs::read_dir(dir()) {
             for e in rd.flatten() {
@@ -107,14 +109,10 @@ impl Updater {
             State::Ready { build, file } => Some((*build, file.clone())),
             _ => None,
         };
-        let Some(token) = config::update_token() else {
-            self.set(State::NoToken);
-            return;
-        };
         if let Some((rb, _)) = &ready {
-            if let Ok(Some((build, asset, size))) = self.latest(&token) {
+            if let Ok(Some((build, asset, size))) = self.latest() {
                 if build != *rb {
-                    if let Ok(file) = self.download(&token, build, asset, size) {
+                    if let Ok(file) = self.download(build, asset, size) {
                         let old = ready.as_ref().map(|r| r.1.clone());
                         self.set(State::Ready { build, file });
                         if let Some(o) = old {
@@ -129,8 +127,8 @@ impl Updater {
             }
             return;
         }
-        match self.latest(&token) {
-            Ok(Some((build, asset, size))) => match self.download(&token, build, asset, size) {
+        match self.latest() {
+            Ok(Some((build, asset, size))) => match self.download(build, asset, size) {
                 Ok(file) => self.set(State::Ready { build, file }),
                 Err(e) => self.set(State::Failed(e)),
             },
@@ -144,14 +142,13 @@ impl Updater {
         }
     }
 
-    fn latest(&self, token: &str) -> Result<Option<(u32, u64, u64)>, String> {
+    fn latest(&self) -> Result<Option<(u32, u64, u64)>, String> {
         let etag = self.cache.lock().unwrap().as_ref().map(|c| c.0.clone());
         let mut req = self
             .http
             .get(format!("https://api.github.com/repos/{}/releases?per_page=100", config::UPDATE_REPO))
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "MaMusique")
-            .bearer_auth(token)
             .timeout(Duration::from_secs(20));
         if let Some(e) = &etag {
             req = req.header("If-None-Match", e.as_str());
@@ -160,14 +157,14 @@ impl Updater {
         let code = res.status().as_u16();
         let limited = code == 429 || (code == 403 && res.headers().get("x-ratelimit-remaining").and_then(|v| v.to_str().ok()) == Some("0")) || (code == 403 && res.headers().contains_key("retry-after"));
         if limited {
-            // Limite GitHub : on ralentit (1 min, puis 2, 4… jusqu'à 15 min).
+            // Limite GitHub : on ralentit (10 min, puis 15).
             let mut i = self.interval.lock().unwrap();
             *i = (*i * 2).clamp(Duration::from_secs(60), SLOWEST);
             return Err(LIMITED.into());
         }
         *self.interval.lock().unwrap() = FAST;
-        if code == 401 || code == 404 {
-            return Err(format!("Token GitHub refusé ({code})"));
+        if code == 404 {
+            return Err("le dépôt GitHub n'est pas encore public".into());
         }
         let list: serde_json::Value = if code == 304 {
             match self.cache.lock().unwrap().as_ref() {
@@ -213,7 +210,7 @@ impl Updater {
         }
     }
 
-    fn download(&self, token: &str, build: u32, asset: u64, size: u64) -> Result<PathBuf, String> {
+    fn download(&self, build: u32, asset: u64, size: u64) -> Result<PathBuf, String> {
         let file = dir().join(format!("MaMusique-{build}.exe"));
         let part = file.with_extension("part");
         self.set(State::Downloading { build, done: 0, total: size });
@@ -222,7 +219,6 @@ impl Updater {
             .get(format!("https://api.github.com/repos/{}/releases/assets/{asset}", config::UPDATE_REPO))
             .header("Accept", "application/octet-stream")
             .header("User-Agent", "MaMusique")
-            .bearer_auth(token)
             .timeout(Duration::from_secs(600))
             .send()
             .map_err(|e| e.to_string())?;
@@ -287,7 +283,6 @@ impl Updater {
     pub fn status_text(&self) -> String {
         match &*self.state.lock().unwrap() {
             State::Idle => "MaMusique est à jour.".into(),
-            State::NoToken => "Colle un token GitHub en lecture seule pour activer les mises à jour.".into(),
             State::Checking => "Recherche d'une mise à jour…".into(),
             State::Downloading { build, done, total } => format!("Téléchargement du build {build}… {} %", if *total > 0 { done * 100 / total } else { 0 }),
             State::Ready { build, .. } => format!("Build {build} prêt : installé à la fermeture."),

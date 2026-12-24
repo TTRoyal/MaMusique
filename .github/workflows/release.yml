@@ -41,6 +41,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Vérifier la clé de signature Android
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: app/check-key.sh
       - run: node --test
         working-directory: web
 
@@ -61,13 +66,14 @@ jobs:
       - name: Build APK
         env:
           SB_CLIENT_ID: ${{ secrets.SB_CLIENT_ID }}
-          # Token GitHub lecture seule pour les mises à jour (même secret que l'app PC).
-          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
+          # Clé de signature : voir app/sign-release.sh.
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           UPDATE_CHANNEL: ${{ env.CHANNEL }}
         run: |
           export BUILD=$((200 + GITHUB_RUN_NUMBER)) VERSION_CODE=$((200 + GITHUB_RUN_NUMBER))
           ./gradlew assembleRelease --build-cache --parallel
-          mv app/build/outputs/apk/release/app-release.apk "MaMusique-$BUILD.apk"
+          app/sign-release.sh app/build/outputs/apk/release/app-release.apk "MaMusique-$BUILD.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: MaMusique-apk
@@ -89,7 +95,6 @@ jobs:
       - name: Compiler MaMusique.exe
         env:
           SB_CLIENT_ID: ${{ secrets.SB_CLIENT_ID }}
-          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
           PC_CHANNEL: ${{ env.CHANNEL }}
         run: |
           export PC_BUILD=$((200 + GITHUB_RUN_NUMBER))
