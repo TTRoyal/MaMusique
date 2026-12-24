@@ -65,7 +65,7 @@ internal fun Track.toMediaItem(auto: Boolean = false, playlist: String? = null):
                 // (via ArtworkProvider, qui retombe sur la miniature si besoin). L'URL d'origine
                 // reste dans les extras pour l'appli.
                 .setArtworkUri(thumbnail?.takeIf { it.startsWith("http") || PlaylistCovers.isOwn(it) }
-                    ?.let { ArtworkProvider.uriFor(MaMusiqueApp.instance, it) }
+                    ?.let { ArtworkProvider.uriFor(MaMusiqueApp.instance, PlaylistCovers.shown(id, it) ?: it) }
                     ?: thumbnail?.let(Uri::parse))
                 .setExtras(Bundle().apply {
                     thumbnail?.let { putString(EXTRA_THUMB, it) }
@@ -89,7 +89,7 @@ internal fun MediaItem.toTrack(): Track = Track(
     albumId = mediaMetadata.extras?.getString(EXTRA_ALBUM_ID),
     duration = mediaMetadata.extras?.takeIf { it.containsKey(EXTRA_DURATION) }?.getDouble(EXTRA_DURATION),
     thumbnail = mediaMetadata.extras?.getString(EXTRA_THUMB)
-        ?: mediaMetadata.artworkUri?.toString()?.let(ArtworkProvider::originalOf),
+        ?: mediaMetadata.artworkUri?.toString()?.let(ArtworkProvider::originalOf)?.removePrefix("logo:"),
     url = mediaMetadata.extras?.getString(EXTRA_URL),
 )
 

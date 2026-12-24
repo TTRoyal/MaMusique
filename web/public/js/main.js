@@ -68,7 +68,7 @@ async function start() {
     try { await auth.finish(query); } catch (e) { error = e.message; }
   }
   if (!auth.loggedIn()) return login(error);
-  await log.init();
+  await Promise.all([log.init(), onair.loadLogos()]);
   await shared.init();
   onair.init();
   await initPlaylists();

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -75,7 +76,9 @@ import kotlinx.coroutines.delay
 
 /** Pochette : coins de 18 dp en grand, 9 dp en vignette (ou ronde pour un artiste). */
 @Composable
-fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolean = false, radius: Dp? = null, seed: String? = null) {
+fun Artwork(image: String?, size: Dp, modifier: Modifier = Modifier, round: Boolean = false, radius: Dp? = null, seed: String? = null) {
+    val url = PlaylistCovers.shown(seed, image)
+    val radio = com.ttroyal.mamusique.onair.isRadioId(seed)
     val shape = when {
         round -> CircleShape
         radius != null -> RoundedCornerShape(radius)
@@ -89,7 +92,7 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolea
             .background(if (seed != null) AppColors.tile(seed) else AppColors.SurfaceAlt),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Filled.MusicNote, null, tint = if (seed != null) AppColors.Text else AppColors.TextMuted, modifier = Modifier.size(size / 3))
+        Icon(if (radio) Icons.Filled.Radio else Icons.Filled.MusicNote, null, tint = if (seed != null) AppColors.Text else AppColors.TextMuted, modifier = Modifier.size(size / 3))
         if (!url.isNullOrBlank()) {
             // Grands affichages : version haute résolution si le CDN la fournit, sinon
             // l'image d'origine, agrandie avec un filtrage lissé (pas de pixels visibles).
@@ -101,7 +104,7 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, round: Boolea
             val request = remember(src, px) {
                 coil3.request.ImageRequest.Builder(context)
                     .data(PlaylistCovers.data(src))
-                    .memoryCacheKey(src)
+                    .memoryCacheKey(if (radio) "$src#$px" else src) // un petit logo n'est pas posé pareil en grand
                     // Pendant le chargement de la grande image, on montre tout de suite la
                     // miniature déjà en mémoire (même URL d'origine) au lieu d'un carré vide.
                     .placeholderMemoryCacheKey(url)

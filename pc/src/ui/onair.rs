@@ -191,7 +191,7 @@ impl App {
                 let playing = current.as_deref() == Some(t.id.as_str());
                 ui.painter().rect_filled(r, CornerRadius::same(18), if over || playing { SURFACE2 } else { SURFACE });
                 let art = Rect::from_min_size(r.min + vec2(10.0, 10.0), Vec2s::sq(56.0));
-                artwork_at(ui, &self.images, art, s.image.as_deref(), &s.id, 12.0, false, ph::RADIO);
+                artwork_at(ui, &self.images, art, s.logo().as_deref(), &format!("radio:{}", s.id), 12.0, false, ph::RADIO);
                 if over || playing {
                     ui.painter().rect_filled(art, CornerRadius::same(12), egui::Color32::from_black_alpha(120));
                     icon_char(ui, art.center(), play_icon(playing && self.player.is_playing()), 22.0, TEXT, true);

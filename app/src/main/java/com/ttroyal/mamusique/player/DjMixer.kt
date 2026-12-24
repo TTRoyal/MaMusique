@@ -109,7 +109,6 @@ class DjMixer(
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             // Revenir sur un titre lui redonne toutes ses chances d'être mixé.
             tries = 0
-            requestAnalysis()
             val job = armed
             if (job != null && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem?.mediaId == job.toId) {
                 // Le titre suivant a pris le dessus.
@@ -145,11 +144,6 @@ class DjMixer(
         }
     }
 
-    private fun requestAnalysis() {
-        if (transition().first == PlaybackSettings.OFF) return
-        for (i in listOf(main.currentMediaItemIndex, main.nextMediaItemIndex)) mediaId(i)?.takeIf { !isOnAirId(it) }?.let(analyzer::request)
-    }
-
     private fun step() {
         show()
         val job = armed ?: return prepare()
@@ -168,9 +162,11 @@ class DjMixer(
         val to = mediaId(main.nextMediaItemIndex) ?: return
         // Pas de mix avec une radio ou un podcast.
         if (isOnAirId(from) || isOnAirId(to)) return
+        val pos = main.currentPosition / 1000.0
+        // Lecture bien lancée d'abord : passer des titres à la suite ne télécharge pas tout pour rien.
+        if (pos < 3 && duration / 1000.0 - pos > 60) return
         analyzer.request(from)
         analyzer.request(to)
-        val pos = main.currentPosition / 1000.0
         // Aucun mix ne commence plus de deux minutes avant la fin.
         if (duration / 1000.0 - pos > 120.0) return
         if (triedFor != from) { triedFor = from; tries = 0 }

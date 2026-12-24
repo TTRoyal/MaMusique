@@ -109,12 +109,27 @@ export function art(url, seed, { cls = '', big = false, glyph = 'note' } = {}) {
   // Une image en http serait bloquée sur le site : souvent, la même existe en https.
   if (url && location.protocol === 'https:') url = url.replace(/^http:/, 'https:');
   const src = url && big ? hiRes(url) : url;
+  if (isRadio({ id: seed })) { glyph = 'radio'; if (url) cls += ' station'; }
   return html`<span class="art ${cls}" style="background:${tile(seed)}">${icon(glyph)}${url && html`<img src="${src}" ${src !== url ? html`data-alt="${url}"` : ''} alt="" loading="${big ? 'eager' : 'lazy'}" decoding="async" referrerpolicy="no-referrer">`}</span>`;
 }
 document.addEventListener('error', (e) => {
   const img = e.target;
   if (img.tagName !== 'IMG') return;
   if (img.dataset.alt) { img.src = img.dataset.alt; delete img.dataset.alt; } else img.remove();
+}, true);
+
+/** Logo d'une radio : assez grand et carré, il remplit la case ; sinon il reste net, au centre. Trop petit : l'icône. */
+document.addEventListener('load', (e) => {
+  const img = e.target, box = img.parentNode;
+  if (img.tagName !== 'IMG' || !box?.classList.contains('station')) return;
+  const w = img.naturalWidth, h = img.naturalHeight, n = Math.max(w, h);
+  // Pas encore affiché : la taille habituelle.
+  const side = (box.clientWidth || (img.loading === 'eager' ? 340 : 56)) * devicePixelRatio;
+  const full = Math.max(w / h, h / w) < 1.25 && Math.min(w, h) * 2 >= side;
+  const part = full ? 1 : Math.min(0.68, (n * 2.5) / side);
+  if (!full && (n < 32 || part < 0.25)) return img.remove();
+  box.classList.add(full ? 'filled' : 'shown');
+  box.style.setProperty('--logo', `${part * 100}%`);
 }, true);
 
 export function avatar(artist, cls = '') {

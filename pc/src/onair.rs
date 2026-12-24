@@ -79,10 +79,15 @@ impl Station {
             artist: self.about.clone(),
             // `artist` laisse la place au titre qui passe à l'antenne ; celui-ci reste.
             album: Some(self.about.clone()),
-            thumbnail: self.image.clone(),
+            thumbnail: self.logo(),
             url: Some(self.url.clone()),
             ..Default::default()
         }
+    }
+
+    /// Grand logo connu de cette radio, sinon l'image de l'annuaire.
+    pub fn logo(&self) -> Option<String> {
+        logo(&self.name, self.image.as_deref())
     }
 
     pub fn of(t: &Track) -> Option<Station> {
@@ -201,6 +206,56 @@ fn stations_from(v: &Value) -> Vec<Station> {
         }
     }
     out.into_iter().map(|o| o.2).collect()
+}
+
+/// L'annuaire n'a souvent qu'une petite icône : les grands logos des radios françaises, communs aux trois apps.
+fn logo(name: &str, image: Option<&str>) -> Option<String> {
+    static LOGOS: OnceLock<Vec<(&str, bool, &str)>> = OnceLock::new();
+    // L'annuaire a parfois un logo propre à la webradio, assez grand.
+    if image.is_some_and(|u| declared_size(u) >= 300) {
+        return image.map(str::to_string);
+    }
+    let all = LOGOS.get_or_init(|| {
+        let mut l = vec![];
+        for line in include_str!("../../web/public/radios/logos.txt").lines().filter(|l| !l.starts_with('#')) {
+            let mut names: Vec<&str> = line.split_whitespace().collect();
+            let Some(url) = names.pop() else { continue };
+            l.extend(names.iter().map(|n| (n.trim_start_matches('='), n.starts_with('='), url)));
+        }
+        l.sort_by_key(|x| std::cmp::Reverse(x.0.len()));
+        l
+    });
+    let key = plain(name);
+    let short = key.strip_prefix("radio").or_else(|| key.strip_prefix("le")).unwrap_or(&key);
+    [key.as_str(), short].iter().find_map(|k| all.iter().find(|(n, exact, _)| if *exact { k == n } else { k.starts_with(n) })).map(|x| x.2.to_string()).or_else(|| image.map(str::to_string))
+}
+
+/// Sans accent, espace ni ponctuation.
+fn plain(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            c => c,
+        })
+        .filter(char::is_ascii_alphanumeric)
+        .collect()
+}
+
+/// Première taille carrée écrite dans une adresse (« …/640x640/… »), 0 sinon.
+fn declared_size(url: &str) -> u32 {
+    url.match_indices('x')
+        .find_map(|(i, _)| {
+            let before = url[..i].rsplit(|c: char| !c.is_ascii_digit()).next()?;
+            let after = url[i + 1..].split(|c: char| !c.is_ascii_digit()).next()?;
+            (before == after && (2..=4).contains(&before.len())).then(|| before.parse().ok())?
+        })
+        .unwrap_or(0)
 }
 
 fn capital(s: &str) -> String {
@@ -523,12 +578,26 @@ mod tests {
     #[test]
     fn keeps_one_playable_station_per_name() {
         let s = |id: &str, name: &str, codec: &str, hls: i64| json!({ "stationuuid": id, "name": name, "url_resolved": format!("https://x/{id}"), "codec": codec, "hls": hls, "tags": "pop,hits, dance", "favicon": "", "country": "France" });
-        let l = stations_from(&json!([s("a", " FIP ", "AAC+", 0), s("b", "NRJ", "MP3", 0), s("c", "fip", "MP3", 0), s("d", "HLS", "AAC", 1), s("e", "?", "UNKNOWN", 0)]));
+        let l = stations_from(&json!([s("a", " FIP ", "AAC+", 0), s("b", "Radio du coin", "MP3", 0), s("c", "fip", "MP3", 0), s("d", "HLS", "AAC", 1), s("e", "?", "UNKNOWN", 0)]));
         assert_eq!(l.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["c", "b"]);
         assert_eq!((l[1].about.as_str(), &l[1].image), ("Pop, Hits", &None));
         let t = l[1].track();
         assert!(t.is_radio() && t.is_on_air() && !t.is_podcast());
         assert_eq!(Station::of(&t).as_ref(), Some(&l[1]));
+    }
+
+    #[test]
+    fn finds_big_logos() {
+        let l = |n: &str| logo(n, Some("https://x/favicon.ico")).unwrap();
+        assert!(l("France Inter (128k)").contains("france-inter") && l("Le Mouv'").contains("mouv") && l("FIP Jazz").contains("fip"));
+        assert!(l("Chérie FM").contains("4cd4ae07") && l("Radio Nostalgie France").contains("80875ba5"));
+        assert_ne!(l("RTL"), l("RTL 2"));
+        assert_ne!(l("BFM Business"), l("BFM Radio"));
+        assert_eq!(l("RTL 102.5"), "https://x/favicon.ico");
+        assert_eq!(logo("Inconnue", None), None);
+        let own = "https://players.nrjaudio.fm/logos/640x640/NOSTA-WR--80-90.jpg";
+        assert_eq!(logo("Nostalgie 80 90", Some(own)).as_deref(), Some(own));
+        assert_ne!(logo("Nostalgie HQ", Some("https://img/80x80/640x640/a.png")).as_deref(), Some("https://img/80x80/640x640/a.png"));
     }
 
     #[test]
