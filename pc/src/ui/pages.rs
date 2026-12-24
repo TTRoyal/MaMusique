@@ -1145,7 +1145,7 @@ impl App {
         text_at(ui, pos2(tx, r.top() + 17.0), &title, extrabold(16.0), TEXT, tw);
         let sub = match progress {
             Some(p) => format!("Téléchargement… {p} %"),
-            None => "La musique reprend toute seule après l'installation.".into(),
+            None => "La musique reprend toute seule.".into(),
         };
         text_at(ui, pos2(tx, r.top() + 41.0), &sub, regular(13.0), ON_HEADER_MUTED, tw);
         if !notes.is_empty() {

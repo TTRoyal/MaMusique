@@ -122,9 +122,11 @@ impl App {
             let side_w = ui.available_width();
             let news = (self.news_open && !notes.is_empty()).then(|| super::pages::news_lines(ui, &notes, 12.5, side_w - 32.0));
             let toggle_h = if notes.is_empty() { 0.0 } else { 34.0 };
-            let news_h = news.as_ref().map_or(0.0, |n| n.1.min(180.0) + 12.0);
+            // Petite fenêtre : la liste dépliée prend la place de la bibliothèque, sans déborder.
+            let room = (ui.available_height() - 76.0 - toggle_h - 12.0).clamp(24.0, 180.0);
+            let news_h = news.as_ref().map_or(0.0, |n| n.1.min(room) + 12.0);
             let banner_h = if side_banner.is_some() { 76.0 + toggle_h + news_h } else { 0.0 };
-            let list_h = (ui.available_height() - banner_h).max(40.0);
+            let list_h = (ui.available_height() - banner_h).max(if news.is_some() { 0.0 } else { 40.0 });
             egui::ScrollArea::vertical().id_salt("lib").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
                 self.library_list(ui);
             });
