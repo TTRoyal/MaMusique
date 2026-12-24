@@ -63,7 +63,7 @@ export function connect(h) {
 /** Le mix s'entend ou se cale. */
 export const on = () => !!job && job.phase !== 'armed';
 /** Le titre suivant a pris le dessus. */
-const dropped = () => on() && job.dropped;
+export const dropped = () => on() && job.dropped;
 const at = () => over.currentTime - LEAD;
 
 /** Position dans le titre suivant tant que sa platine attend ; null sinon. */

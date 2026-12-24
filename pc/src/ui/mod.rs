@@ -9,5 +9,6 @@ pub mod decks;
 mod party;
 mod queue;
 pub mod shell;
+mod sleep;
 pub mod theme;
 pub mod widgets;

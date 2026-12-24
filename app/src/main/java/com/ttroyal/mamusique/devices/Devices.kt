@@ -21,6 +21,8 @@ import com.ttroyal.mamusique.party.PartyHost
 import com.ttroyal.mamusique.party.PartyState
 import com.ttroyal.mamusique.player.DjMixer
 import com.ttroyal.mamusique.player.PlaybackMemory
+import com.ttroyal.mamusique.player.Sleep
+import com.ttroyal.mamusique.player.SleepTimer
 import com.ttroyal.mamusique.player.isAuto
 import com.ttroyal.mamusique.player.playOrder
 import com.ttroyal.mamusique.player.playlistId
@@ -66,6 +68,8 @@ data class Playback(
     val playlist: String? = null,
     /** Dernière fois que la lecture a été lancée là (ms depuis 1970) : le son sort du plus récent de tes appareils. */
     val used: Long = System.currentTimeMillis(),
+    /** Minuteur de sommeil. */
+    val sleep: Sleep? = null,
 ) {
     /** La playlist dont on joue un titre (pas la suite automatique). */
     val playingPlaylist: String? get() = playlist?.takeIf { track != null && track.id !in auto }
@@ -88,6 +92,7 @@ data class Playback(
             "volume" -> s.copy(volume = cmd.optDouble("value", 1.0).toFloat())
             "shuffle" -> s.copy(shuffle = cmd.optBoolean("value"))
             "repeat" -> s.copy(repeat = repeatMode(cmd.optString("value")))
+            "sleep" -> s.copy(sleep = Sleep.parse(cmd.optJSONObject("value"), 0, SystemClock.elapsedRealtime()))
             "next" -> s.at(if (index + 1 >= queue.size && repeat == Player.REPEAT_MODE_ALL) 0 else index + 1)
             "previous" -> if ((position() > 3 && track?.isRadio != true) || index == 0) s.movedTo(0.0) else s.at(index - 1)
             "take", "queue" -> parse(cmd.optJSONObject("state"), 0)?.copy(used = used) ?: s
@@ -143,6 +148,7 @@ data class Playback(
             .put("queue", JSONArray(lines))
             .put("index", index)
             .putOpt("party", soiree)
+            .putOpt("sleep", sleep?.toJson(SystemClock.elapsedRealtime()))
     }
 
     fun movedTo(position: Double) = copy(position = position, at = SystemClock.elapsedRealtime())
@@ -186,6 +192,7 @@ data class Playback(
                 source = if (o.isNull("source")) null else o.optString("source").ifEmpty { null },
                 playlist = if (o.isNull("playlist")) null else o.optString("playlist").ifEmpty { null },
                 used = o.optLong("used"),
+                sleep = Sleep.parse(o.optJSONObject("sleep"), ageMs, SystemClock.elapsedRealtime()),
             )
         }
     }
@@ -311,6 +318,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
                 changed.trySend(Unit)
             }
         }
+        scope.launch { SleepTimer.state.collect { changed.trySend(Unit) } }
         scope.launch {
             for (body in outbox) {
                 try {
@@ -515,6 +523,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
         if (s.shuffle) p.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(IntArray(s.queue.size) { it }, System.nanoTime()))
         p.prepare()
         p.playWhenReady = s.playing
+        SleepTimer.set(s.sleep)
         soundHere()
     }
 
@@ -559,6 +568,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             playlist = items.firstNotNullOfOrNull { it.playlistId },
             source = memory.source.takeIf { !party.active },
             used = used,
+            sleep = SleepTimer.state.value,
         )
     }
 
@@ -631,7 +641,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
                 kind = d.optString("kind"),
                 online = online,
                 // Un appareil éteint sans prévenir s'est arrêté : sa position n'avance plus.
-                state = Playback.parse(state, if (online) d.optLong("age_ms") else 0)?.let { if (online) it else it.copy(playing = false) },
+                state = Playback.parse(state, if (online) d.optLong("age_ms") else 0)?.let { if (online) it else it.copy(playing = false, sleep = null) },
                 party = soiree?.takeIf { online || alive(it) },
             )
         }
@@ -640,6 +650,8 @@ class Devices(private val context: Context, private val server: MaServer, privat
         for (d in _list.value) if (d.online) d.party?.let { party.releaseTo(it.optString("code"), it.optLong("hop")) }
         refresh()
         onlyOne()
+        // La musique est partie sur un autre appareil : son minuteur aussi.
+        if (_shown.value != null) SleepTimer.set(null)
     }
 
     /** Une soirée laissée par un appareil éteint existe-t-elle encore ? Il n'a pas pu dire qu'elle est finie. */
@@ -681,6 +693,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             }
             "shuffle" -> p.shuffleModeEnabled = c.optBoolean("value")
             "repeat" -> p.repeatMode = repeatMode(c.optString("value"))
+            "sleep" -> SleepTimer.set(Sleep.parse(c.optJSONObject("value"), 0, SystemClock.elapsedRealtime()))
             "take" -> Playback.parse(c.optJSONObject("state"), 0)?.let(::load)
             "queue" -> Playback.parse(c.optJSONObject("state"), 0)?.let { replaceQueue(p, it) }
         }

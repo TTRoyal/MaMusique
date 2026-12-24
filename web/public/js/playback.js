@@ -1,6 +1,8 @@
 // Le lecteur d'un appareil tel qu'il circule entre les apps, quel appareil tient la musique, et ce qui la
 // déplace. Mêmes règles que pc/src/devices.rs, pc/src/deck.rs et devices/Devices.kt : les modifier ensemble.
 
+import * as sleep from './sleep.js';
+
 /** Titres publiés autour du titre en cours, et taille maximale de l'état (le serveur refuse 64 Ko). */
 const AROUND = 200;
 const MAX_BYTES = 60_000;
@@ -9,10 +11,10 @@ const encoder = new TextEncoder();
 const size = (v) => encoder.encode(JSON.stringify(v)).length + 1;
 const repeats = new Set(['all', 'one']);
 
-export const EMPTY = Object.freeze({ playing: false, position: 0, at: 0, volume: 1, shuffle: false, repeat: 'off', source: null, playlist: null, track: null, queue: [], index: 0, used: 0 });
+export const EMPTY = Object.freeze({ playing: false, position: 0, at: 0, volume: 1, shuffle: false, repeat: 'off', source: null, playlist: null, track: null, queue: [], index: 0, used: 0, sleep: null });
 
 /** État à envoyer. `line` : un titre au format commun (log.trackJson). */
-export function pack({ queue, index, party = null, ...rest }, line) {
+export function pack({ queue, index, party = null, sleep: timer = null, ...rest }, line) {
   const from = Math.max(0, index - 50);
   const lines = queue.slice(from, from + AROUND).map((t) => ({ ...line(t), ...(t.auto ? { auto: true } : {}) }));
   let at = index - from;
@@ -25,7 +27,7 @@ export function pack({ queue, index, party = null, ...rest }, line) {
   }
   const track = queue[index];
   // `multi` : une app d'avant ne le dit pas, le serveur la laisse alors seule à jouer.
-  return { ...rest, multi: true, track: track ? line(track) : null, queue: lines, index: Math.max(0, at), party };
+  return { ...rest, multi: true, track: track ? line(track) : null, queue: lines, index: Math.max(0, at), party, sleep: sleep.write(timer) };
 }
 
 const titled = (t) => ({ ...t, title: t.title || '', artist: t.artist || '' });
@@ -44,7 +46,7 @@ export function parse(v, age = 0, now = Date.now()) {
   return {
     playing: v.playing === true, position: Math.max(0, Number(v.position) || 0), at: now - age,
     volume: Math.min(1, Math.max(0, Number(v.volume ?? 1) || 0)), shuffle: v.shuffle === true, repeat: repeats.has(v.repeat) ? v.repeat : 'off',
-    source: v.source || null, playlist: v.playlist || null, track, queue, index, used: Number(v.used) || 0,
+    source: v.source || null, playlist: v.playlist || null, track, queue, index, used: Number(v.used) || 0, sleep: sleep.read(v.sleep, age, now),
   };
 }
 
@@ -67,6 +69,7 @@ export function expect(s, cmd, now = Date.now()) {
     case 'take': case 'queue': return { ...(parse(cmd.state, 0, now) || s), used: s.used };
     case 'shuffle': return { ...s, shuffle: cmd.value === true };
     case 'repeat': return { ...s, repeat: cmd.value };
+    case 'sleep': return { ...s, sleep: sleep.read(cmd.value, 0, now) };
     case 'party_remove': { const i = coming(s.queue, s.index, cmd.id); return i < 0 ? s : { ...s, queue: s.queue.toSpliced(i, 1) }; }
     case 'party_move': {
       const i = coming(s.queue, s.index, cmd.id);

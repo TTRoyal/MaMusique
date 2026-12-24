@@ -275,3 +275,6 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bo
 .bar.none .txt small { white-space: normal; }
 /* Platines du mode DJ, par-dessus la pochette. */
 .decks { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Minuteur de sommeil : la lune, et le temps qui reste. */
+.zzz.on { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: auto; padding: 0 8px; }
+.zzz small { font-size: 12px; font-weight: 700; white-space: nowrap; color: inherit; letter-spacing: 0; } .zzz small:empty { display: none; }

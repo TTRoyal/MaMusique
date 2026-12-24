@@ -530,7 +530,7 @@ impl App {
 
         // Droite : file, plein écran, et le volume quand on écoute ici (celui d'un autre appareil se règle sur lui).
         let here = self.devices.sounding().is_none();
-        let rw = 310.0;
+        let rw = 352.0;
         let right = Rect::from_min_max(pos2(rect.right() - rw - 20.0, rect.top()), pos2(rect.right() - 20.0, rect.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
             if here {
@@ -555,6 +555,12 @@ impl App {
             if icon_button(ui, ph::QUEUE, 32.0, 18.0, None, qc, false).on_hover_text("File d'attente").clicked() {
                 self.show_queue = !self.show_queue;
                 crate::store::settings().set("show_queue", self.show_queue);
+            }
+            // Fenêtre étroite : la lune seule, colorée quand il y a un minuteur.
+            let label = rect.width() >= 1240.0;
+            if cur.is_some() {
+                let (r, _) = ui.allocate_exact_size(self.sleep_size(ui, 32.0, label), Sense::hover());
+                self.sleep_button(ui, r, 18.0, self.play_accent, label);
             }
             // En dernier : les autres boutons ne bougent pas quand un titre n'a pas de paroles.
             if cur.as_ref().is_some_and(|t| self.has_lyrics(t))
@@ -688,6 +694,8 @@ impl App {
         if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Réduire le lecteur (Échap)").clicked() {
             self.full_player = false;
         }
+        let moon = Rect::from_min_size(pos2(down.right() + 8.0, top), self.sleep_size(ui, 44.0, true));
+        self.sleep_button(ui, moon, 20.0, accent, true);
         let label_src = pl.with_queue(|q| q.label.clone());
         let away = self.devices.sounding();
         if let Some(d) = &away {

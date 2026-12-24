@@ -6,6 +6,7 @@ import * as devices from './devices.js';
 import * as log from './log.js';
 import * as player from './player.js';
 import { EMPTY, comesHere, expect, pack, positionOf } from './playback.js';
+import * as sleep from './sleep.js';
 
 // Ce qui n'est pas redéfini plus bas ne concerne que cet appareil (volume, transitions…).
 export * from './player.js';
@@ -41,7 +42,7 @@ export const state = {
   /** Celui d'ici : le volume des autres appareils se règle sur eux. */
   get volume() { return player.state.volume; },
 };
-for (const k of ['playing', 'shuffle', 'repeat', 'source', 'playlist']) {
+for (const k of ['playing', 'shuffle', 'repeat', 'source', 'playlist', 'sleep']) {
   Object.defineProperty(state, k, { get: () => (there()?.s || player.state)[k], enumerable: true });
 }
 
@@ -67,16 +68,18 @@ function act(kind, cmd, local) {
 }
 /** Fait jouer ou change la file de l'appareil qui tient la musique, ou la reprend ici avec ce changement. */
 const give = ({ s }, kind, action, change) =>
-  act(kind, { action, state: pack({ playing: s.playing, position: positionOf(s), volume: s.volume, shuffle: s.shuffle, repeat: s.repeat, source: s.source || '', playlist: s.playlist, used: s.used, queue: s.queue, index: s.index, ...change }, log.trackJson) });
+  act(kind, { action, state: pack({ playing: s.playing, position: positionOf(s), volume: s.volume, shuffle: s.shuffle, repeat: s.repeat, source: s.source || '', playlist: s.playlist, sleep: s.sleep, used: s.used, queue: s.queue, index: s.index, ...change }, log.trackJson) });
 
 export function playQueue(tracks, index = 0, options = {}) {
   const t = there();
   if (!tracks.length) return;
   if (!t || !remote(t, 'start')) {
-    // Aléatoire et répétition suivent la musique.
+    // Aléatoire, répétition et minuteur suivent la musique.
     if (t) Object.assign(player.state, { shuffle: t.s.shuffle, repeat: t.s.repeat });
     devices.soundHere();
-    return player.playQueue(tracks, index, options);
+    const started = player.playQueue(tracks, index, options);
+    if (t) player.setSleep(t.s.sleep);
+    return started;
   }
   const shuffle = options.shuffle ?? t.s.shuffle;
   const [queue, at] = player.arrange(tracks, index, shuffle, options.shuffle === true);
@@ -110,6 +113,8 @@ export function setShuffle(on) {
   player.setShuffle(on);
 }
 export const cycleRepeat = () => act('adjust', { action: 'repeat', value: player.REPEATS[state.repeat] }, player.cycleRepeat);
+/** Minuteur de sommeil (sleep.js), ou null pour l'enlever. */
+export const setSleep = (s) => { if (current()) act('adjust', { action: 'sleep', value: sleep.write(s) }, () => player.setSleep(s)); };
 
 const find = (t, key) => view(t.s).findIndex((x) => x.key === key);
 export function jump(key) {

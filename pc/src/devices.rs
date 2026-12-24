@@ -7,6 +7,7 @@
 use crate::api::Api;
 use crate::api::models::Track;
 use crate::party::Party;
+use crate::player::sleep::Sleep;
 use crate::player::{Player, Queue, Repeat, Status, now_ms};
 use crate::reco::log::{track_from, track_json};
 use crate::server;
@@ -45,6 +46,8 @@ pub struct Playback {
     playlist: Option<String>,
     /// Voir `Player::used`.
     used: u64,
+    /// Minuteur de sommeil.
+    pub sleep: Option<Sleep>,
 }
 
 /// Un appareil où rien n'a encore joué.
@@ -71,7 +74,13 @@ impl Playback {
             label: q.label,
             playlist: q.playlist,
             used: now_ms(),
+            sleep: None,
         }
+    }
+
+    /// La file `q` sur ce lecteur ; volume et minuteur ne changent pas.
+    pub fn with(&self, q: Queue, playing: bool, position: f64) -> Self {
+        Playback { sleep: self.sleep, ..Playback::of(q, playing, position, self.volume) }
     }
 
     pub fn as_queue(&self) -> Queue {
@@ -120,7 +129,7 @@ impl Playback {
             "shuffle": self.shuffle, "repeat": repeat_name(self.repeat), "source": self.label, "playlist": self.playlist, "used": self.used,
             // Une app d'avant ne le dit pas : le serveur la laisse alors seule à jouer.
             "multi": true,
-            "track": self.track.as_ref().map(track_json), "queue": lines, "index": index, "party": party,
+            "track": self.track.as_ref().map(track_json), "queue": lines, "index": index, "party": party, "sleep": Sleep::json(self.sleep),
         })
     }
 
@@ -165,6 +174,7 @@ impl Playback {
             label: v["source"].as_str().unwrap_or("").to_string(),
             playlist: v["playlist"].as_str().map(str::to_string),
             used: v["used"].as_u64().unwrap_or(0),
+            sleep: Sleep::parse(&v["sleep"], age),
         })
     }
 
@@ -204,6 +214,7 @@ impl Playback {
             }
             "shuffle" => self.shuffle = cmd["value"] == true,
             "repeat" => self.repeat = parse_repeat(&cmd["value"]),
+            "sleep" => self.sleep = Sleep::parse(&cmd["value"], Duration::ZERO),
             _ => self.expect(cmd),
         }
     }
@@ -454,6 +465,7 @@ impl Devices {
     pub fn load(self: &Arc<Self>, s: &Playback) {
         if !s.queue.is_empty() {
             self.player.take(s.as_queue(), s.position(), s.playing);
+            self.player.set_sleep(s.sleep);
             self.sound_here();
         }
     }
@@ -462,7 +474,7 @@ impl Devices {
 
     fn here(&self) -> Playback {
         let q = self.player.queue.lock().unwrap().clone();
-        Playback { used: self.player.used(), track: self.player.current(), ..Playback::of(q, self.player.is_playing(), self.player.position(), self.player.volume()) }
+        Playback { used: self.player.used(), sleep: self.player.sleep(), track: self.player.current(), ..Playback::of(q, self.player.is_playing(), self.player.position(), self.player.volume()) }
     }
 
     fn snapshot(&self) -> Value {
@@ -485,13 +497,13 @@ impl Devices {
     }
 
     /// Ce dont un changement se publie, sauf la position, qui avance toute seule.
-    fn signature(&self) -> (bool, u32, bool, &'static str, usize, Vec<String>, Option<Value>, Option<String>, i64, u64) {
+    fn signature(&self) -> (bool, u32, bool, &'static str, usize, Vec<String>, Option<Value>, Option<String>, i64, (u64, Option<Sleep>)) {
         let party = self.party.share();
         // Ce qui passe à la radio change sans changer de titre.
         let on_air = self.player.current().filter(|t| t.is_radio()).map(|t| t.artist);
         let q = self.player.queue.lock().unwrap();
         let ids = q.order.iter().filter_map(|i| q.tracks.get(*i)).map(|t| t.id.clone()).collect();
-        (self.player.is_playing(), (self.player.volume() * 100.0).round() as u32, q.shuffle, repeat_name(q.repeat), q.pos, ids, party, on_air, crate::reco::sync::SENT.load(Ordering::Relaxed), self.player.used())
+        (self.player.is_playing(), (self.player.volume() * 100.0).round() as u32, q.shuffle, repeat_name(q.repeat), q.pos, ids, party, on_air, crate::reco::sync::SENT.load(Ordering::Relaxed), (self.player.used(), self.player.sleep()))
     }
 
     fn publish(self: Arc<Self>) {
@@ -580,7 +592,7 @@ impl Devices {
             id: d["id"].as_str().unwrap_or("").into(),
             name: d["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Appareil").into(),
             online,
-            state: state.map(|s| Arc::new(Playback { playing: s.playing && online, ..s })),
+            state: state.map(|s| Arc::new(Playback { playing: s.playing && online, sleep: s.sleep.filter(|_| online), ..s })),
             party: Some(&d["state"]["party"]).filter(|p| p.is_object() && (online || self.alive(p))).cloned(),
             }
         });
@@ -603,6 +615,10 @@ impl Devices {
         }
         drop(i);
         self.only_one();
+        // La musique est partie sur un autre appareil : son minuteur aussi.
+        if self.shown().is_some() {
+            self.player.set_sleep(None);
+        }
         self.ctx.request_repaint();
     }
 
@@ -634,6 +650,7 @@ impl Devices {
                 }
             }
             "repeat" => p.queue.lock().unwrap().repeat = parse_repeat(&c["value"]),
+            "sleep" => p.set_sleep(Sleep::parse(&c["value"], Duration::ZERO)),
             "party_take" => {
                 let from = self.lock().list.iter().find(|d| c["from"] == d.id.as_str()).cloned();
                 if let Some(d) = from {
