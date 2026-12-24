@@ -123,32 +123,43 @@ async function computeWeek(week, before) {
   const [a, b] = await Promise.all([api.recommendations(seeds.slice(0, 3), [], 30), api.recommendations(seeds.slice(3, 6), [], 30)]);
   const near = [];
   // Un artiste à la fois : le reste de l'app garde des requêtes disponibles.
-  for (const artist of byNoise(l.artists.filter((x) => usable(x.id)).slice(0, 10), seed).slice(0, 3)) {
-    const own = await api.artistTopTracks(artist.id).catch(() => []);
-    const from = [...p.known.filter((t) => mainArtist(t) === artist.name.toLowerCase() && !p.rejected(t)), ...own].slice(0, 3).map((t) => t.id);
-    const [recs, close] = await Promise.all([api.recommendations(from, [artist.id], 30), nearArtists([artist.id], seed)]);
+  for (const artist of byNoise(p.bestArtists(l.artists.filter((x) => usable(x.id))), seed).slice(0, 3)) {
+    const me = artist.name.toLowerCase(), ids = usable(artist.id) ? [artist.id] : [];
+    // Sans identifiant, ses titres viennent de la recherche.
+    const own = await (ids.length ? api.artistTopTracks(artist.id) : api.search(artist.name, 30).then((r) => r.tracks.filter((t) => mainArtist(t) === me))).catch(() => []);
+    const from = [...p.known.filter((t) => mainArtist(t) === me && !p.rejected(t)), ...own].slice(0, 3).map((t) => t.id);
+    const [recs, close] = await Promise.all([api.recommendations(from, ids, 30), nearArtists(ids, seed)]);
     near.push({ artist, own, close, recs });
   }
   const recs = [...a, ...b];
   const list = weekly(p, { near, recs, recent: l.recent, before }, seed);
-  return { list, complete: list.length >= 3 && recs.length + near.reduce((n, x) => n + x.close.length + x.recs.length, 0) > 0 };
+  return { list, complete: list.length >= 3 && list[0].id === 'decouvertes' && recs.length + near.reduce((n, x) => n + x.close.length + x.recs.length, 0) > 0 };
 }
 
+const PARTIAL_MS = 60 * 60_000;
 let thisWeek = null;
 async function loadWeek(week) {
   const saved = settings.get('week');
   const keep = (list, shared) => { settings.set('week', { week, list, shared }); return list; };
-  if (saved?.week === week) {
+  const partial = saved?.week === week && saved.partial ? saved : null;
+  // Sélection incomplète : gardée telle quelle une heure, pour que ses playlists s'ouvrent, puis recalculée.
+  if (partial && Date.now() - partial.partial < PARTIAL_MS) { thisWeek = null; return partial.list; }
+  if (saved?.week === week && !partial) {
     const common = saved.shared ? null : await shareWeek(week, saved.list);
     return common ? keep(common, true) : saved.list;
   }
   let reachable = true;
   const existing = await remoteWeek(week).catch((e) => { reachable = e.status === 404; return null; });
   if (existing) return keep(existing, true);
-  const before = new Set(saved?.list.find((x) => x.id === 'decouvertes')?.tracks.map((t) => t.id));
+  const before = new Set((partial ? [] : saved?.list || []).find((x) => x.id === 'decouvertes')?.tracks.map((t) => t.id));
   const mine = await computeWeek(week, before);
   // SB'Music injoignable : on ne fige pas ces playlists pour la semaine.
-  if (!mine.complete) { thisWeek = null; return mine.list; }
+  if (!mine.complete) {
+    thisWeek = null;
+    const list = [...mine.list, ...(partial?.list || []).filter((x) => !mine.list.some((y) => y.id === x.id))];
+    if (list.length) settings.set('week', { week, list, shared: false, partial: Date.now() });
+    return list;
+  }
   const common = reachable ? await shareWeek(week, mine.list) : null;
   return keep(common || mine.list, !!common);
 }

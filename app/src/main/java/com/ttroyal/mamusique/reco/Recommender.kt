@@ -164,17 +164,24 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
             withContext(Dispatchers.IO) { weekStore.save(WeekStore.Saved(week, list, shared)) }
             return list
         }
-        if (saved != null && saved.week == week) {
+        val partial = saved?.takeIf { it.week == week && it.partial > 0 }
+        // Sélection incomplète : gardée telle quelle une heure, pour que ses playlists s'ouvrent, puis recalculée.
+        if (partial != null && System.currentTimeMillis() - partial.partial < 60 * 60_000) return@withLock partial.list
+        if (saved != null && saved.week == week && partial == null) {
             if (!saved.shared) shareWeek(week, saved.list)?.let { return@withLock keep(it, true) }
             return@withLock saved.list
         }
         val remote = remoteWeek("GET", week)
         if (!remote.isNullOrEmpty()) return@withLock keep(remote, true)
 
-        val before = saved?.list?.firstOrNull { it.id == "decouvertes" }?.tracks.orEmpty().mapTo(HashSet()) { it.id }
+        val before = saved?.takeIf { partial == null }?.list?.firstOrNull { it.id == "decouvertes" }?.tracks.orEmpty().mapTo(HashSet()) { it.id }
         val (mine, complete) = computeWeek(week, before)
         // SB'Music injoignable : on ne fige pas ces playlists pour la semaine.
-        if (!complete) return@withLock mine
+        if (!complete) {
+            val list = mine + partial?.list.orEmpty().filter { old -> mine.none { it.id == old.id } }
+            if (list.isNotEmpty()) withContext(Dispatchers.IO) { weekStore.save(WeekStore.Saved(week, list, false, System.currentTimeMillis())) }
+            return@withLock list
+        }
         val common = if (remote != null) shareWeek(week, mine) else null
         keep(common ?: mine, common != null)
     }
@@ -191,18 +198,22 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
 
         val recs = coroutineScope { p.seeds(6, seed).chunked(3).map { async { recs(it) } }.awaitAll().flatten() }
         // Un artiste à la fois : le reste de l'app garde des requêtes disponibles.
-        val near = lib.artists.filter { usable(it.id) }.take(10).sortedBy { noise(seed, it.id) }.take(3).map { artist ->
-            val own = runCatching { api.artistTopTracks(artist.id) }.getOrDefault(emptyList())
+        val near = p.bestArtists(lib.artists.filter { usable(it.id) }).sortedBy { noise(seed, it.id) }.take(3).map { artist ->
             val me = artist.name.lowercase()
+            val ids = listOf(artist.id).filter(::usable)
+            // Sans identifiant, ses titres viennent de la recherche.
+            val own = runCatching {
+                if (ids.isNotEmpty()) api.artistTopTracks(artist.id) else api.search(artist.name, 30).tracks.filter { mainArtist(it) == me }
+            }.getOrDefault(emptyList())
             val from = (p.known.values.filter { mainArtist(it) == me && !p.rejected(it) } + own).take(3)
             coroutineScope {
-                val r = async { recs(from, listOf(artist.id)) }
-                val close = nearArtists(listOf(artist.id), seed)
+                val r = async { recs(from, ids) }
+                val close = nearArtists(ids, seed)
                 Near(artist, own, close, r.await())
             }
         }
         val list = weekly(p, near, recs, lib.recent, before, seed)
-        return list to (list.size >= 3 && (recs.isNotEmpty() || near.any { it.close.isNotEmpty() || it.recs.isNotEmpty() }))
+        return list to (list.size >= 3 && list[0].id == "decouvertes" && (recs.isNotEmpty() || near.any { it.close.isNotEmpty() || it.recs.isNotEmpty() }))
     }
 
     /**

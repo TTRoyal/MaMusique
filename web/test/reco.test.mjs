@@ -59,6 +59,15 @@ const WEEKLY = [
   'À redécouvrir | Des titres aimés, pas écoutés récemment | k45 k34 k37 k38 k41 k49 k32 k25 k31 k28 k5 k39 k47 k30 k40 k27 k33 k44 k29 k48 k46 k36',
 ];
 
+// Même jeu de données et même résultat attendu que `best_artists_without_ids` dans pc/src/reco/algo.rs.
+test('artistes préférés quand SB’Music ne donne pas leur identifiant', () => {
+  const p = new Profile({ liked: library.slice(0, 27), dislikedTracks: range(3, () => t('z', 'Artiste 2')), now: NOW });
+  const names = (ranked) => p.bestArtists(ranked, 5).map((a) => a.id).join(' ');
+  assert.equal(names([]), 'name:Artiste 0 name:Artiste 1 name:Artiste 10 name:Artiste 11 name:Artiste 3');
+  assert.equal(names([{ id: 'a1', name: 'Artiste 1' }]), 'a1 name:Artiste 0 name:Artiste 10 name:Artiste 11 name:Artiste 3');
+  assert.equal(names(range(6, (i) => ({ id: `a${i}`, name: `Artiste ${i}` }))), 'a0 a1 a2 a3 a4');
+});
+
 test('les mêmes titres ne reviennent pas sans arrêt', () => {
   // Six semaines de mix du jour, dont on écoute à chaque fois les douze premiers titres.
   const liked = range(200, (i) => t(`k${i}`, `Artiste ${i % 40}`));

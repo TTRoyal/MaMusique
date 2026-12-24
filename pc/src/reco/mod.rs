@@ -227,7 +227,13 @@ struct SavedWeek {
     list: Vec<Weekly>,
     /// Ce sont celles du serveur, les mêmes sur tous tes appareils.
     shared: bool,
+    /// Heure (ms) du calcul d'une sélection incomplète.
+    #[serde(default)]
+    partial: Option<i64>,
 }
+
+/// Une sélection incomplète est gardée telle quelle ce temps-là, pour que ses playlists s'ouvrent, puis recalculée.
+const PARTIAL_MS: i64 = 60 * 60_000;
 
 /// Le lundi de cette semaine (le 1er janvier 1970 était un jeudi).
 pub fn monday() -> i64 {
@@ -263,13 +269,20 @@ pub fn week(api: &Api, history: &[Track]) -> Vec<Weekly> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let week = monday();
     let keep = |list: Vec<Weekly>, shared: bool| {
-        let s = SavedWeek { week, list, shared };
+        let s = SavedWeek { week, list, shared, partial: None };
         crate::store::write_json("week.json", &s);
         s.list
     };
     let saved: Option<SavedWeek> = crate::store::read_json("week.json");
     let mut before = HashSet::new();
+    let mut partial = vec![];
     match saved {
+        Some(s) if s.week == week && s.partial.is_some() => {
+            if s.partial.is_some_and(|at| log::now_ms() - at < PARTIAL_MS) {
+                return s.list;
+            }
+            partial = s.list;
+        }
         Some(s) if s.week == week => {
             return match if s.shared { None } else { share_week(api, week, &s.list) } {
                 Some(common) => keep(common, true),
@@ -286,7 +299,13 @@ pub fn week(api: &Api, history: &[Track]) -> Vec<Weekly> {
     let (mine, complete) = compute_week(api, history, week, before);
     // SB'Music injoignable : on ne fige pas ces playlists pour la semaine.
     if !complete {
-        return mine;
+        partial.retain(|w| !mine.iter().any(|m| m.id == w.id));
+        let list = [mine, partial].concat();
+        let s = SavedWeek { week, list, shared: false, partial: Some(log::now_ms()) };
+        if !s.list.is_empty() {
+            crate::store::write_json("week.json", &s);
+        }
+        return s.list;
     }
     match remote.ok().and_then(|_| share_week(api, week, &mine)) {
         Some(common) => keep(common, true),
@@ -303,17 +322,21 @@ fn compute_week(api: &Api, history: &[Track], week: i64, before: HashSet<String>
         let calls: Vec<_> = seeds.chunks(3).map(|c| s.spawn(|| api.recommendations(c, &[], 30))).collect();
         calls.into_iter().flat_map(|c| c.join().unwrap_or_default()).collect()
     });
-    let mut artists: Vec<Artist> = lib.artists.iter().filter(|a| usable(&a.id)).take(10).cloned().collect();
+    let mut artists: Vec<Artist> = p.best_artists(lib.artists.iter().filter(|a| usable(&a.id)).cloned().collect(), 10);
     by_noise(&mut artists, &seed);
     // Un artiste à la fois : le reste de l'app garde des requêtes disponibles.
     let near: Vec<Near> = artists
         .into_iter()
         .take(3)
         .map(|artist| {
-            let own = api.artist_top_tracks(&artist.id).unwrap_or_default();
             let me = artist.name.to_lowercase();
+            let id: Vec<String> = Some(artist.id.clone()).filter(|id| usable(id)).into_iter().collect();
+            // Sans identifiant, ses titres viennent de la recherche.
+            let own = match id.first() {
+                Some(id) => api.artist_top_tracks(id).unwrap_or_default(),
+                None => api.search(&artist.name, 30).map(|r| r.tracks).unwrap_or_default().into_iter().filter(|t| main_artist(t) == me).collect(),
+            };
             let from: Vec<Track> = p.known.iter().filter(|t| main_artist(t) == me && !p.rejected(t)).chain(&own).take(3).cloned().collect();
-            let id = [artist.id.clone()];
             let (recs, close) = std::thread::scope(|s| {
                 let r = s.spawn(|| api.recommendations(&ids(&from), &id, 30));
                 let close = near_artists(api, &id, &seed);
@@ -324,7 +347,7 @@ fn compute_week(api: &Api, history: &[Track], week: i64, before: HashSet<String>
         .collect();
     let found = !recs.is_empty() || near.iter().any(|n| !n.close.is_empty() || !n.recs.is_empty());
     let list = weekly(&p, &near, &recs, &lib.recent, before, &seed);
-    let complete = list.len() >= 3 && found;
+    let complete = list.len() >= 3 && list[0].id == "decouvertes" && found;
     (list, complete)
 }
 
