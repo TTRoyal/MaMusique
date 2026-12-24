@@ -11,6 +11,10 @@ pub const REDIRECT_URI: &str = "com.mamusique.app://callback";
 /// Dépôt des releases (mises à jour automatiques).
 pub const UPDATE_REPO: &str = "TTRoyal/MaMusique";
 
+/// Application Discord « MaMusique » (Application ID, public) : son nom et son icône s'affichent dans
+/// le statut Discord. Vide = pas de statut Discord, ni son réglage.
+pub const DISCORD_APP_ID: &str = "";
+
 /// Canal de mises à jour : « prod » (branche main, releases pc-rust-N)
 /// ou « dev » = Bêta (branche dev, pré-releases beta-N), communes avec l'APK Android.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
