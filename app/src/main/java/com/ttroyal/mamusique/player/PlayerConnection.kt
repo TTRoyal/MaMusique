@@ -209,8 +209,9 @@ class PlayerConnection(context: Context) {
     }
 
     fun previous() {
-        if (!devices.act("previous")) withController {
-            if ((currentPosition > 3000 && !isRadioId(currentMediaItem?.mediaId)) || !hasPreviousMediaItem()) seekTo(0) else devices.leave { seekToPreviousMediaItem() }
+        // Choisi dans `leave` : deux appuis de suite vont bien au titre d'avant.
+        if (!devices.act("previous")) devices.leave {
+            withController { if ((currentPosition > 3000 && !isRadioId(currentMediaItem?.mediaId)) || !hasPreviousMediaItem()) seekTo(0) else seekToPreviousMediaItem() }
         }
     }
 

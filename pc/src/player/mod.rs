@@ -421,6 +421,15 @@ impl Player {
         self.engine.seek(secs);
     }
 
+    /// Reprend le titre au début, en douceur.
+    fn restart(&self) {
+        if self.current().is_some_and(|t| t.is_on_air()) {
+            return self.seek(0.0);
+        }
+        self.mix_reset();
+        self.engine.restart();
+    }
+
     /// Lit une radio ou un épisode directement sur internet.
     fn open_stream(&self, t: &Track, start: f64, autoplay: bool) {
         let Some(url) = t.url.clone().filter(|u| u.starts_with("http")) else {
@@ -439,7 +448,7 @@ impl Player {
     pub fn previous(self: &Arc<Self>) {
         // À la radio, on change toujours de station.
         if self.position() > 3.0 && !self.current().is_some_and(|t| t.is_radio()) {
-            self.seek(0.0);
+            self.restart();
             return;
         }
         self.end_listen(End::Stop);
@@ -447,7 +456,7 @@ impl Player {
             let mut q = self.queue.lock().unwrap();
             if q.pos == 0 {
                 drop(q);
-                self.seek(0.0);
+                self.restart();
                 return;
             }
             q.pos -= 1;

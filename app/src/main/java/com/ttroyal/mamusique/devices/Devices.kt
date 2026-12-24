@@ -639,7 +639,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             }
             "pause" -> p.pause()
             "next" -> leave { if (p.hasNextMediaItem()) p.seekToNextMediaItem() }
-            "previous" -> if ((p.currentPosition > 3_000 && !isRadioId(p.currentMediaItem?.mediaId)) || !p.hasPreviousMediaItem()) p.seekTo(0) else leave { p.seekToPreviousMediaItem() }
+            "previous" -> leave { if ((p.currentPosition > 3_000 && !isRadioId(p.currentMediaItem?.mediaId)) || !p.hasPreviousMediaItem()) p.seekTo(0) else p.seekToPreviousMediaItem() }
             "seek" -> if (!isRadioId(p.currentMediaItem?.mediaId)) p.seekTo((c.optDouble("position", 0.0).coerceAtLeast(0.0) * 1000).toLong())
             // Refusé par Android en mode Ne pas déranger : sans effet, tant pis.
             "volume" -> runCatching {

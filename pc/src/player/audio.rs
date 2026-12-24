@@ -147,13 +147,26 @@ struct Ghost {
     source: Arc<Source>,
     mix: Option<Arc<Vec<i16>>>,
     pos: f64,
-    /// Trames restantes.
+    /// Trames restantes, et au départ.
     left: f64,
+    len: f64,
+    /// Niveau au départ : le titre quitté montait peut-être encore.
+    level: f32,
 }
 
-/// Durée des fondus quand on change de titre à la main (trames).
-const GHOST: f64 = 0.35 * RATE;
-const FADE_IN: f64 = 0.2 * RATE;
+impl Ghost {
+    fn gain(&self) -> f32 {
+        self.level * smooth(self.left / self.len)
+    }
+}
+
+/// Fondus (trames) quand on change de titre à la main : le titre quitté s'éteint pendant que l'autre monte.
+/// Plus court, on n'entend qu'une coupure. Durées proches de DjMixer.kt et player.js.
+const LEAVE: (f64, f64) = (1.1 * RATE, 0.9 * RATE);
+/// Quand un mix abandonné rend la place au titre en cours.
+const BACK: (f64, f64) = (0.35 * RATE, 0.2 * RATE);
+/// Quand on se déplace dans le titre : juste de quoi éviter un claquement.
+const SEEK: (f64, f64) = (0.2 * RATE, 0.1 * RATE);
 
 struct Play {
     source: Option<Arc<Source>>,
@@ -163,25 +176,32 @@ struct Play {
     volume: f32,
     overlay: Option<Overlay>,
     ghost: Option<Ghost>,
-    /// Trames jouées depuis le changement de titre à la main (jusqu'à FADE_IN).
+    /// Trames jouées depuis le changement à la main, et durée de la montée.
     faded: f64,
+    rise: f64,
 }
 
 impl Play {
     fn new(volume: f32) -> Self {
-        Play { source: None, pos: 0.0, playing: false, volume, overlay: None, ghost: None, faded: FADE_IN }
+        Play { source: None, pos: 0.0, playing: false, volume, overlay: None, ghost: None, faded: 0.0, rise: 0.0 }
     }
 
-    /// Ce qu'on entend s'éteint en douceur. Renvoie l'ancien fantôme, à libérer hors du verrou.
-    fn let_go(&mut self) -> Option<Ghost> {
+    /// Ce qu'on entend s'éteint en douceur (`out`, `rise` : voir [`LEAVE`]). Renvoie l'ancien fantôme, à libérer hors du verrou.
+    fn let_go(&mut self, (out, rise): (f64, f64)) -> Option<Ghost> {
         let overlay = self.overlay.take();
         let Some(source) = self.source.clone().filter(|s| self.playing && !s.window) else { return None };
         let (mix, pos) = match overlay {
             Some(o) if o.playing && o.pos < o.end => (Some(o.mix), o.pos),
             _ => (None, self.pos),
         };
+        let level = if self.rise > 0.0 { smooth(self.faded / self.rise) } else { 1.0 };
         self.faded = 0.0;
-        self.ghost.replace(Ghost { source, mix, pos, left: GHOST })
+        self.rise = rise;
+        // Appuis rapides : le nouveau titre s'entend à peine, l'ancien finit de s'éteindre.
+        if self.ghost.as_ref().is_some_and(|g| g.gain() > level) {
+            return None;
+        }
+        self.ghost.replace(Ghost { source, mix, pos, left: out, len: out, level })
     }
 }
 
@@ -281,7 +301,7 @@ impl Engine {
         {
             let mut p = self.play.lock().unwrap();
             // Un titre encore en lecture (reprise au même endroit…) s'éteint en douceur.
-            _ghost = if src.window { None } else { p.let_go() };
+            _ghost = if src.window { None } else { p.let_go(LEAVE) };
             _old = p.source.take();
             if let Some(old) = &_old {
                 old.cancel.store(true, Ordering::Relaxed);
@@ -356,7 +376,7 @@ impl Engine {
     /// Abandonne le mix. S'il joue déjà, on revient au titre en cours par un fondu court.
     pub fn disarm(&self) {
         let mut p = self.play.lock().unwrap();
-        let old = if p.overlay.as_ref().is_some_and(|o| o.playing) { p.let_go() } else { None };
+        let old = if p.overlay.as_ref().is_some_and(|o| o.playing) { p.let_go(BACK) } else { None };
         let o = p.overlay.take();
         drop(p);
         drop((old, o));
@@ -398,7 +418,7 @@ impl Engine {
     /// Arrête le titre ; s'il jouait, il s'éteint en douceur (le suivant peut déjà arriver).
     pub fn stop(&self) {
         let mut p = self.play.lock().unwrap();
-        let ghost = p.let_go();
+        let ghost = p.let_go(LEAVE);
         if let Some(old) = p.source.take() {
             old.cancel.store(true, Ordering::Relaxed);
         }
@@ -420,9 +440,18 @@ impl Engine {
     }
 
     pub fn seek(&self, secs: f64) {
+        self.go_to(secs, SEEK);
+    }
+
+    /// Reprend le titre au début, avec le même fondu qu'un changement de titre.
+    pub fn restart(&self) {
+        self.go_to(0.0, LEAVE);
+    }
+
+    fn go_to(&self, secs: f64, how: (f64, f64)) {
         let mut p = self.play.lock().unwrap();
         // Un déplacement manuel annule une transition en cours.
-        let ghost = p.let_go();
+        let ghost = p.let_go(how);
         p.pos = (secs.max(0.0) * RATE).floor();
         if let Some(s) = &p.source {
             s.played.store(p.pos as usize, Ordering::Relaxed);
@@ -771,7 +800,7 @@ fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, en
             let rate = if o.dropped { (o.b_end - o.b_drop) / (total - o.drop).max(1.0) } else { 1.0 };
             for frame in now.chunks_mut(out_channels) {
                 let s = sample(&o.mix, o.pos).unwrap_or_default();
-                put(frame, s, vol * fade_in(&mut p.faded, step));
+                put(frame, s, vol * fade_in(&mut p.faded, p.rise, step));
                 o.pos += step;
                 p.pos += step * rate;
             }
@@ -803,7 +832,7 @@ fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, en
                 rest = &mut [];
                 break;
             };
-            put(frame, s, vol * fade_in(&mut p.faded, step));
+            put(frame, s, vol * fade_in(&mut p.faded, p.rise, step));
             p.pos += step;
         }
         src.played.store(p.pos as usize, Ordering::Relaxed);
@@ -817,8 +846,7 @@ fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, en
     };
     for frame in out.chunks_mut(out_channels) {
         let Some(s) = sample(pcm, g.pos).filter(|_| g.left > 0.0) else { break };
-        let k = (g.left / GHOST) as f32;
-        put(frame, s, vol * k * k);
+        put(frame, s, vol * g.gain());
         g.pos += step;
         g.left -= step;
     }
@@ -826,12 +854,18 @@ fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, en
 
 /// Niveau du titre qui arrive après un changement à la main.
 #[inline]
-fn fade_in(faded: &mut f64, step: f64) -> f32 {
-    if *faded >= FADE_IN {
+fn fade_in(faded: &mut f64, rise: f64, step: f64) -> f32 {
+    if *faded >= rise {
         return 1.0;
     }
     *faded += step;
-    (*faded / FADE_IN).min(1.0) as f32
+    smooth(*faded / rise)
+}
+
+#[inline]
+fn smooth(x: f64) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    (x * x * (3.0 - 2.0 * x)) as f32
 }
 
 /// Ajoute une trame, crêtes arrondies au lieu d'être écrêtées (craquements).
@@ -987,12 +1021,12 @@ mod tests {
         let mut out = vec![0f32; 2 * 480];
         render_into(&mut p, &mut out, 2, 1.0, &ended);
         // Titre quitté, rien de prêt : le son descend sans marche jusqu'au silence.
-        p.let_go();
+        p.let_go(LEAVE);
         p.source = None;
         p.playing = false;
         let mut last = out[2 * 479];
         let mut all = Vec::new();
-        for _ in 0..40 {
+        for _ in 0..120 {
             let mut out = vec![0f32; 2 * 480];
             render_into(&mut p, &mut out, 2, 1.0, &ended);
             all.extend(out.chunks(2).map(|f| f[0]));
@@ -1002,12 +1036,14 @@ mod tests {
             last = *v;
         }
         assert_eq!(last, 0.0);
+        // Assez long pour s'entendre : encore bien présent après une demi-seconde.
+        assert!(all[24_000] > 0.2);
         // Le nouveau titre monte de zéro à son niveau.
         p.source = Some(src_of(96_000, 16_000));
         p.playing = true;
-        let mut out = vec![0f32; 2 * 12_000];
+        let mut out = vec![0f32; 2 * 45_000];
         render_into(&mut p, &mut out, 2, 1.0, &ended);
-        assert!(out[0] < 0.001 && (out[2 * 11_999] - 16_000.0 / 32_768.0).abs() < 1e-3);
+        assert!(out[0] < 0.001 && (out[2 * 44_999] - 16_000.0 / 32_768.0).abs() < 1e-3);
     }
 
     #[test]

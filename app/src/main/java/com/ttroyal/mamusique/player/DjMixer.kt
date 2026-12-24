@@ -239,7 +239,7 @@ class DjMixer(
         }
         pending = go
         leaving = scope.launch {
-            ramp(main.volume, 0f, 160)
+            ramp(main.volume, 0f, (LEAVE_MS * main.volume).toLong())
             pending = null
             go()
             comeBack()
@@ -252,7 +252,7 @@ class DjMixer(
         kotlinx.coroutines.delay(60)
         val limit = SystemClock.elapsedRealtime() + 5_000
         while (!main.isPlaying && main.playWhenReady && SystemClock.elapsedRealtime() < limit) kotlinx.coroutines.delay(15)
-        ramp(main.volume, 1f, 200)
+        ramp(main.volume, 1f, RISE_MS)
     }
 
     private suspend fun ramp(from: Float, to: Float, ms: Long) {
@@ -282,5 +282,10 @@ class DjMixer(
         DjStage.current.value = null
     }
 
-    private companion object { const val TAG = "DjMixer" }
+    private companion object {
+        const val TAG = "DjMixer"
+        /** Fondu quand on passe un titre. Plus court, on n'entend qu'une coupure. Pareil dans player.js. */
+        const val LEAVE_MS = 450L
+        const val RISE_MS = 600L
+    }
 }

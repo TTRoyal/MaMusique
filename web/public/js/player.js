@@ -111,7 +111,7 @@ function play(d) {
 
 for (const d of decks) {
   const on = (name, fn) => d.audio.addEventListener(name, () => { if (d === deck && d.track) fn(); });
-  on('playing', () => { back.tries = 0; if (rising) { rising = false; ramp(1, 200); } state.loading = false; state.playing = true; pendingSeek = 0; Object.assign(radio, { since: performance.now(), pausedAt: 0 }); emit(); prefetch(); });
+  on('playing', () => { back.tries = 0; if (rising) { rising = false; ramp(1, RISE); } state.loading = false; state.playing = true; pendingSeek = 0; Object.assign(radio, { since: performance.now(), pausedAt: 0 }); emit(); prefetch(); });
   on('waiting', () => { state.loading = true; emit(); });
   on('canplay', () => { if (state.loading && !d.audio.paused) { state.loading = false; emit(); } });
   on('loadedmetadata', () => { if (pendingSeek && Math.abs(d.audio.currentTime - pendingSeek) > 1) d.audio.currentTime = pendingSeek; emit(); });
@@ -436,6 +436,8 @@ export const mixing = dj.showing;
 
 /* ---------- Fondu léger quand on passe un titre ---------- */
 
+/** Durées (ms). Plus court, on n'entend qu'une coupure. Pareil dans DjMixer.kt. */
+const LEAVE = 450, RISE = 600;
 let ramping = 0;
 /** Le prochain titre arrive en douceur. */
 let rising = false;
@@ -464,18 +466,26 @@ function ended() {
 
 /* ---------- Commandes ---------- */
 
+/** Un titre s'entend-il en ce moment ? Radios et podcasts : rien à adoucir. */
+const heard = () => state.playing && !!deck.track && !onair.isOnAir(deck.track) && !fading
+  && (dj.on() || (!deck.audio.paused && !deck.audio.ended && deck.gain > 0.05));
+/** Efface ce qu'on entend ; déjà en train de baisser, il ne reste que la fin. */
+function fadeAway() {
+  dj.leave();
+  return ramp(0, LEAVE * (dj.on() ? dj.level() : deck.gain));
+}
+
 function go(pos, at = 0) {
   noteEpisode({ settled: true });
-  const left = deck.track, heard = left && !onair.isOnAir(left) && !fading && (dj.on() || (!deck.audio.paused && !deck.audio.ended && deck.gain > 0.05));
+  const soft = heard();
   state.pos = pos;
   pendingSeek = at;
   save();
-  if (!heard || !state.playing || onair.isOnAir(current())) return start(current(), at);
-  dj.leave();
-  // Le titre qu'on quitte s'efface en 160 ms ; un autre appui entre-temps prend la suite.
+  if (!soft || onair.isOnAir(current())) return start(current(), at);
+  // Le titre qu'on quitte s'efface d'abord ; un autre appui entre-temps prend la suite.
   emit();
   const track = current();
-  return ramp(0, 160).then(() => { if (current() === track && state.playing) return start(track, pendingSeek, true); });
+  return fadeAway().then(() => { if (current() === track && state.playing) return start(track, pendingSeek, true); });
 }
 
 const shuffled = (list) => {
@@ -539,9 +549,24 @@ export function next() {
   return go(state.pos + 1 < state.queue.length ? state.pos + 1 : 0);
 }
 export function previous() {
-  if (state.pos === 0 || position() > 4) return seek(0);
+  // Deux appuis de suite : le second va au titre d'avant.
+  if (state.pos === 0 || (position() > 4 && restarting !== current()?.key)) return restart();
   endListen('stop');
   return go(state.pos - 1);
+}
+/** Reprend le titre au début, avec le même fondu. */
+let restarting = null;
+async function restart() {
+  const track = current();
+  if (!heard() || deck.track.key !== track.key) return seek(0);
+  restarting = track.key;
+  setTimeout(() => { restarting = null; }, LEAVE);
+  await fadeAway();
+  if (current() !== track || !state.playing) return;
+  seek(0);
+  deck.gain = 0;
+  setVolume(deck);
+  ramp(1, RISE);
 }
 export function jump(key) {
   const i = state.queue.findIndex((t) => t.key === key);
