@@ -263,7 +263,7 @@ fun HomeScreen(
                 ChipRow(listOf("Tout", "Musique", "Playlists"), filter, { filter = it ?: 0 }, allowNone = false)
             }
             item {
-                ShortcutGrid(data.playlists, mix, onLiked = onLiked, onRecent = onRecent, onMix = onMix, onPlaylist = { p ->
+                ShortcutGrid(data.playlists, onLiked = onLiked, onRecent = onRecent, onPlaylist = { p ->
                     Previews.playlists[p.id] = p
                     onPlaylist(p.id)
                 })
@@ -365,21 +365,18 @@ fun HomeScreen(
     }
 }
 
-/** Grille 2 colonnes de raccourcis : Titres likés, Récemment écoutés, mix, puis tes playlists. */
+/** Grille 2 colonnes de raccourcis : Titres likés, Récemment écoutés, puis tes playlists. */
 @Composable
 private fun ShortcutGrid(
     playlists: List<Playlist>,
-    mix: Mix,
     onLiked: () -> Unit,
     onRecent: () -> Unit,
-    onMix: () -> Unit,
     onPlaylist: (Playlist) -> Unit,
 ) {
     class Tile(val name: String, val image: String?, val icon: androidx.compose.ui.graphics.vector.ImageVector?, val seed: String? = null, val playlist: Playlist? = null, val onClick: () -> Unit)
     val tiles = buildList {
         add(Tile("Titres likés", null, Icons.Filled.Favorite, onClick = onLiked))
         add(Tile("Récemment écoutés", null, Icons.Filled.History, onClick = onRecent))
-        if (mix.tracks.isNotEmpty()) add(Tile("Ton mix du jour", mix.tracks.first().thumbnail, null, "mix", onClick = onMix))
         playlists.take(8 - size).forEach { p -> add(Tile(p.name, p.image, null, p.id, p) { onPlaylist(p) }) }
     }
     Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
