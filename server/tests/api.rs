@@ -182,6 +182,32 @@ async fn mix_commun() {
 }
 
 #[tokio::test]
+async fn playlists_de_la_semaine() {
+    let api = Api::start().await;
+    let (pc, tel) = (api.device().await, api.device().await);
+    let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 86400;
+    let call = |m: reqwest::Method, day: u64, token: &str, body: Value| {
+        let r = api.http.request(m, format!("{}/v1/week/{day}", api.url)).bearer_auth(token).json(&body);
+        async move {
+            let r = r.send().await.unwrap();
+            (r.status().as_u16(), r.json::<Value>().await.unwrap())
+        }
+    };
+    use reqwest::Method as M;
+    let monday = today - (today + 3) % 7;
+    assert_eq!(call(M::GET, monday, &tel, json!({})).await.0, 404);
+    // Plus lourd qu'un mix : six playlists de 25 titres.
+    let (a, b) = (json!({ "playlists": ["x".repeat(100_000)] }), json!({ "playlists": ["tel"] }));
+    assert_eq!(call(M::PUT, monday, &pc, a.clone()).await, (200, a.clone()));
+    assert_eq!(call(M::PUT, monday, &tel, b.clone()).await, (200, a.clone())); // le premier gagne
+    assert_eq!(call(M::GET, monday, &tel, json!({})).await, (200, a));
+    assert_eq!(call(M::PUT, today - 8, &pc, b).await.0, 400);
+    assert_eq!(call(M::PUT, monday, &pc, json!({ "x": "y".repeat(140_000) })).await.0, 413);
+    // Le mix du jour est rangé à part.
+    assert_eq!(api.http.get(format!("{}/v1/mix/{monday}", api.url)).bearer_auth(&pc).send().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
 async fn cover_de_playlist() {
     let api = Api::start().await;
     let (pc, tel) = (api.device().await, api.device().await);

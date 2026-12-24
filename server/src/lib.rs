@@ -21,7 +21,12 @@ use error::Error;
 use std::{sync::Arc, time::Duration};
 use tokio_postgres::NoTls;
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_init.sql"), include_str!("../migrations/002_mixes.sql"), include_str!("../migrations/003_covers.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001_init.sql"),
+    include_str!("../migrations/002_mixes.sql"),
+    include_str!("../migrations/003_covers.sql"),
+    include_str!("../migrations/004_weeks.sql"),
+];
 
 pub struct Config {
     pub database_url: String,
@@ -69,6 +74,7 @@ pub async fn router(cfg: Config) -> Result<Router, BoxError> {
         .route("/v1/session", post(auth::login).delete(auth::logout))
         .route("/v1/sync", post(sync::sync))
         .route("/v1/mix/{day}", get(mix::read).put(mix::publish))
+        .route("/v1/week/{day}", get(mix::read_week).put(mix::publish_week))
         .route("/v1/bilan", get(bilan::show))
         .route("/v1/bilan/home", get(bilan::home))
         .route("/v1/bilan/card", get(bilan::card))

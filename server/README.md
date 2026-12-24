@@ -102,6 +102,11 @@ Le premier appareil qui calcule le mix le fixe pour tous. `day` est le nombre de
 - `PUT` avec le mix (objet JSON, 64 Ko au plus) : rend le mix gardé, celui de l'autre appareil s'il est
   arrivé avant. `400` si `day` est à plus d'un jour de la date du serveur. Gardé 30 jours.
 
+## Playlists de la semaine : `/v1/week/{day}`
+
+Même fonctionnement que le mix du jour, une fois par semaine : `day` est le lundi où elle commence. Le corps
+est `{ "week": …, "playlists": [{ "id", "name", "about", "image", "tracks" }] }`, 128 Ko au plus.
+
 ## Bilan d'écoute : `/v1/bilan`
 
 Le mois ou l'année du compte, calculé d'après tout le journal (`src/bilan.rs`). Les phrases viennent aussi
