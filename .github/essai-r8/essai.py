@@ -10,7 +10,7 @@ sh("settings put global package_verifier_enable 0; settings put global verifier_
 adb("install", "auto.apk")
 d = u2.connect(); d.settings["wait_timeout"] = 12
 RES = {}; label = ""
-SHOTS = ("Accueil rempli", "Lecteur plein écran", "Page playlist", "Soirée avec QR code", "Radios (vraies)", "Podcasts (vrais)")
+SHOTS = ("Accueil rempli", "Lecteur plein écran", "Page playlist", "Bibliothèque", "Page album", "Soirée avec QR code", "Radios (vraies)", "Podcasts (vrais)")
 def shot(name):
     if name not in SHOTS: return
     import io, base64
@@ -81,16 +81,28 @@ def scenario():
     step("Titre suivant", nxt)
     def queue():
         desc("File d"); time.sleep(2); return has("File d")
-    step("File d'attente", queue); back(2)
+    step("File d'attente", queue)
+    for _ in range(5):
+        if d(description="Réduire").exists or d(description="Bibliothèque").exists is False: back()
+        else: break
     def lib():
         tab("Bibliothèque"); time.sleep(3); return has("Playlist Essai")
     step("Bibliothèque", lib)
     def pl():
         tap("Playlist Essai"); time.sleep(3); return has("Titre 1") and has("Titre 4")
     step("Page playlist", pl); back()
+    def art():
+        tab("Recherche"); time.sleep(2)
+        if not d(text="Album Essai").exists: d(className="android.widget.EditText").click(); d.send_keys("essai", clear=True); time.sleep(4); d.press("back") if "mInputShown=true" in sh("dumpsys input_method") else None
+        d(scrollable=True).scroll.to(text="Album Essai") if not d(text="Album Essai").exists else None
+        d(text="Album Essai").click(); time.sleep(3); return has("Titre 4")
+    step("Page album", art); back()
     def radio():
         tab("Radios"); time.sleep(8); n = len(re.findall(r'text="[^"]{3,}"', d.dump_hierarchy())); return n > 8, f"{n} textes"
     step("Radios (vraies)", radio)
+    def onair():
+        els = [e for e in d(className="android.widget.TextView") if 700 < e.info["bounds"]["top"] < 1500]; els[0].click(); time.sleep(3); return playing(25)
+    step("Lecture d'une vraie radio", onair)
     def pod():
         tab("Podcasts"); time.sleep(8); n = len(re.findall(r'text="[^"]{3,}"', d.dump_hierarchy())); return n > 8, f"{n} textes"
     step("Podcasts (vrais)", pod)
@@ -168,7 +180,7 @@ def main():
         for _ in range(30):
             if vers() == "2001": break
             time.sleep(1)
-        launch(); return vers() == "2001" and has("Testeur", 20), vers()
+        sh(f"am start -W --activity-clear-task -n {PKG}/.MainActivity"); time.sleep(4); return vers() == "2001" and has("Testeur", 20), vers()
     step("Mise à jour depuis l'app", upd); crashes()
     print("\n=== BILAN"); bad = 0
     for k, v in RES.items():
