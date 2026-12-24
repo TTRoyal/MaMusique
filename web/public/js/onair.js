@@ -39,7 +39,7 @@ export const titleOf = async (t) => (await read('title', { url: t.url })).title;
 /* ---------- Stations et podcasts ---------- */
 
 // `artist` laisse la place au titre qui passe à l'antenne ; `album` reste.
-export const stationTrack = (s) => ({ id: RADIO + s.id, title: s.name, artist: s.about || '', album: s.about || '', thumbnail: s.image || null, url: s.url });
+export const stationTrack = (s) => ({ id: RADIO + s.id, title: s.name, artist: s.about || '', album: s.about || '', thumbnail: logo(s.name, s.image), url: s.url });
 export const stationOf = (t) => ({ id: t.id.slice(RADIO.length), name: t.title, url: t.url, image: t.thumbnail || null, about: t.album || '' });
 /** Le podcast d'un épisode. */
 export const showOf = (t) => ({ id: (t.albumId || '').slice(SHOW.length), name: t.album || '', author: '', image: t.thumbnail || null });
@@ -48,6 +48,31 @@ export const keep = (s, on) => log.add('station', { station: { id: s.id, name: s
 export const follow = (s, on) => log.add('show', { show: { id: s.id, name: s.name, author: s.author || '', image: s.image || null }, on });
 /** Le cœur du lecteur : garder la radio, ou suivre le podcast. */
 export const like = (t, on) => (isRadio(t) ? keep(stationOf(t), on) : follow(showOf(t), on));
+
+/* ---------- Logos : l'annuaire n'a souvent qu'une petite icône ---------- */
+
+let logos = [];
+/** À lire avant d'afficher : `texte` est le contenu de /radios/logos.txt. */
+export function setLogos(text) {
+  logos = text.split('\n').filter((l) => l && !l.startsWith('#')).flatMap((l) => {
+    const names = l.trim().split(/\s+/), url = names.pop();
+    return names.map((n) => ({ exact: n.startsWith('='), name: n.replace('=', ''), url }));
+  }).sort((a, b) => b.name.length - a.name.length);
+}
+export const loadLogos = () => fetch('/radios/logos.txt').then((r) => (r.ok ? r.text() : '')).then(setLogos).catch(() => {});
+
+const plain = (s) => s.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
+/** Grand logo connu de cette radio, sinon l'image de l'annuaire. Mêmes règles que `logo` dans pc/src/onair.rs. */
+export function logo(name, image) {
+  // L'annuaire a parfois un logo propre à la webradio, assez grand.
+  if (Number(/(\d{2,4})x\1(?!\d)/.exec(image || '')?.[1]) >= 300) return image;
+  const key = plain(name);
+  for (const k of [key, key.replace(/^(radio|le)/, '')]) {
+    const found = logos.find((l) => (l.exact ? k === l.name : k.startsWith(l.name)));
+    if (found) return found.url;
+  }
+  return image || null;
+}
 
 /** Adresse à donner à la balise audio. Un épisode est lu chez son hébergeur, ou par notre serveur si ça échoue. */
 export function source(t, relayed) {

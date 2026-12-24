@@ -1,0 +1,52 @@
+# Grands logos des radios françaises, communs aux trois apps : noms (minuscules, sans accent, espace ni
+# ponctuation ; « = » : nom exact, sinon début du nom), puis l'adresse. Le nom le plus long gagne.
+=rtl =rtlfrance =rtlparis =rtlfm =rtlhq https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/0b/35/4d/0b354d5e-51f5-af43-9ec9-a5037ba712ea/AppIcon-0-0-1x_U007epad-0-1-0-85-220.jpeg/512x512bb.jpg
+rtl2 https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/7f/d5/17/7fd51725-9b47-c7b4-467d-1883ac61fced/AppIcon-0-0-1x_U007epad-0-1-0-85-220.png/512x512bb.jpg
+franceinfo https://charte.radiofrance.fr/images/franceinfo/franceinfo_avatar.png
+franceinter https://charte.radiofrance.fr/images/franceinter/france-inter-avatar.png
+franceculture https://charte.radiofrance.fr/images/franceculture/france-culture-avatar.png
+francemusique https://charte.radiofrance.fr/images/francemusique/france-musique-avatar.png
+fip https://charte.radiofrance.fr/images/fip/fip-avatar.png
+mouv https://charte.radiofrance.fr/images/mouv/mouv-avatar.png
+francebleu =ici icibyfrancebleu https://charte.radiofrance.fr/images/ici/ici-avatar.png
+europe1 https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/31/b3/7a/31b37a87-5726-e280-d62c-0f5a5830728c/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg
+europe2 https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/f0/5d/11/f05d11d1-df17-9cf7-1f5a-847be15f57e1/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg
+rmc bfmavecrmc https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/3b/9a/a1/3b9aa1bf-6ae7-9276-8798-2e09e11d9979/LauncherIcon-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg
+nostalgie https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/80/87/5b/80875ba5-9b26-72c4-5f01-912007b62437/AppIcon-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg
+nrj https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/b5/0d/25/b50d2535-8e63-c574-1a8a-4a129f9e7433/AppIcon-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg
+cheriefm cherie https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/4c/d4/ae/4cd4ae07-6dd6-ab59-defd-d0f8087b6717/AppIcon-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg
+rireetchansons rirechansons https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ed/9f/7b/ed9f7beb-7623-871d-c52c-47690d22972f/AppIcon-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg
+funradio https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ea/47/9d/ea479d8f-2837-7b0f-fb7a-8b974466888b/AppIcon-0-0-1x_U007epad-0-1-0-85-220.png/512x512bb.jpg
+rfm https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/e7/d3/bf/e7d3bf85-e8b8-d535-30bc-9d9b7bc850fe/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg
+skyrock https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/39/19/a8/3919a8ce-b12b-d684-b119-afda7cb3a8ca/AppIcon-0-0-1x_U007emarketing-0-4-0-85-220.png/512x512bb.jpg
+rfi https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/13/d8/ff/13d8ff8c-9566-0948-c91e-fcf4d0a860a5/AppIcon-RFI-0-0-1x_U007emarketing-0-6-0-85-220.png/512x512bb.jpg
+radioclassique https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/74/14/69/741469ad-c7f9-2dc1-e456-2de6d900f3ee/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg
+radionova =nova https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/b0/b5/4e/b0b54ea1-03fd-3088-a271-b139af72924e/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg
+jazzradio https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/95/87/79/9587791e-e980-8e4a-3d0f-61f524c90776/AppIcon-jazzradio-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg
+chantefrance https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/4c/1f/51/4c1f51d3-943a-c5ee-8191-0cf583885b73/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+radioorient https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/91/64/de/9164def8-de8e-5500-3056-53eed73dfe73/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg
+hits1 christmashits1 https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/e5/2a/8b/e52a8b84-da35-cda1-06d4-0fe34038572c/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg
+sudradio https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/c6/d4/b0/c6d4b0c3-18e8-f285-deb5-7fad9ba11850/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+bfmbusiness https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/8e/dc/8e/8edc8edc-7b85-f4de-f06a-b56a6a0b3982/LauncherIcon-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg
+bfm https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ed/95/13/ed951301-20e2-7d58-4b24-8a511f6fcea9/LauncherIcon-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg
+ouifm https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/9c/f9/c6/9cf9c64e-e470-2987-c82f-1fd554ebc135/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+generations https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/c4/62/81/c46281d8-2571-a8e1-0f40-4856c0161207/AppIcon-generations-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg
+tropiquesfm https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/64/7e/28/647e2812-3f89-4a0e-1c67-b6e53ea621cf/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+=mradio mradiochanson https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/0e/c2/c4/0ec2c408-54a8-2f17-7a0c-7bf42d980ade/AppIcon-mradio-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg
+radiofg https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/b1/b1/84/b1b1842e-a4a5-c608-2234-86de99c7501e/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+=latina =latinafm latinasalsa https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/55/ac/e9/55ace975-6d77-5160-bc2d-5fea20f9a78e/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+tsfjazz https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/79/53/98/795398e7-a9b9-e1f8-fda1-8ec2296d61a6/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+alouette https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/d5/83/7d/d5837d40-b903-478c-a5af-b52b0011ba17/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+radiomeuh https://is1-ssl.mzstatic.com/image/thumb/Purple112/v4/72/f7/90/72f79036-c268-7db0-f990-70759b38d509/AppIcon-0-0-1x_U007emarketing-0-10-0-0-85-220.png/512x512bb.jpg
+100radio https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/27/9d/cd/279dcdf4-bb8b-3323-9e0f-548ff0224fc4/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+=ado =adofm https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/c9/50/3b/c9503b8c-39b2-4805-1c38-7ea2b0b9f397/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+hitwest https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/13/2d/8c/132d8c5e-e832-f583-2bf8-813615dbe207/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+=vibration =vibrationfm https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/19/b9/65/19b965c2-4f37-d1a1-919e-6d2747705d5d/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+=voltage =voltagefm https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/88/6e/8a/886e8a6d-32a8-8a1d-e419-683cddaa55bd/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+=africaradio https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ea/f6/75/eaf67510-488e-8f8d-70d0-251fc17db9c5/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg
+croonerradio https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/7a/c9/c2/7ac9c272-6a43-9967-37dc-4efc0c127c4d/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg
+radioscoop https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/d0/22/82/d02282d1-4da2-62bc-6c7c-c34d92582926/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+champagnefm https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/b0/f9/31/b0f93188-2d25-60c1-4b0d-48be0e80cc38/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+witfm https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/b3/28/f5/b328f548-d305-9e79-1b9e-434b51efce60/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg
+radiomonaco https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/8a/c8/46/8ac846f3-26d1-a009-9147-bb72d445155c/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg
+rcf https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/21/a0/cc/21a0cca2-1a2a-fec6-fc7a-f241178bf67a/AppIcon-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg

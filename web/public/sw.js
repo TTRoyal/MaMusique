@@ -1,7 +1,7 @@
 // L'app s'ouvre même hors ligne : ses fichiers sont gardés, et remplacés dès que le serveur en a
 // de nouveaux. La musique et l'API ne passent jamais par ici.
 const CACHE = 'app-v1';
-const FILES = ['/', '/app.css', '/playlists.css', '/app.webmanifest', '/manrope.woff2', '/manrope-ext.woff2', '/icons/192.png',
+const FILES = ['/', '/app.css', '/playlists.css', '/app.webmanifest', '/radios/logos.txt', '/manrope.woff2', '/manrope-ext.woff2', '/icons/192.png',
   ...['api', 'auth', 'deck', 'decks', 'devices', 'devices-ui', 'dj', 'dj-mix', 'dj-worker', 'find', 'icons', 'log', 'lyrics', 'lyricsview', 'main', 'mix', 'normalize', 'onair', 'onair-pages', 'pages', 'playback', 'player', 'playlist-editor', 'playlists', 'quota', 'reco', 'shared', 'shell', 'store', 'ui', 'wave'].map((n) => `/js/${n}.js`)];
 
 self.addEventListener('install', (e) => {

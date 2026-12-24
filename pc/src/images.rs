@@ -75,6 +75,36 @@ fn mosaic(api: &Api, urls: &str, max: u32) -> Option<ColorImage> {
     Some(out)
 }
 
+/// Logo d'une radio sur un carré : grand et carré, il le remplit ; sinon il reste net, au centre d'un
+/// fond assorti. Trop petit : rien, une icône le remplace. Comme PlaylistCovers.logo sur Android.
+fn logo(img: image::DynamicImage, side: u32) -> Option<ColorImage> {
+    use image::{Rgba, RgbaImage, imageops};
+    let img = img.into_rgba8();
+    let (w, h) = img.dimensions();
+    let (small, big) = (w.min(h).max(1), w.max(h));
+    let corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].map(|(x, y)| *img.get_pixel(x, y));
+    let opaque = corners.iter().all(|c| c[3] >= 250);
+    let full = opaque && big * 4 < small * 5 && small * 2 >= side;
+    let part = if full { 1.0 } else { (big as f32 * 2.5 / side as f32).min(0.68) };
+    if !full && (big < 32 || part < 0.25) {
+        return None;
+    }
+    let ground = if opaque {
+        let mean = |i: usize| (corners.iter().map(|c| c[i] as u32).sum::<u32>() / 4) as u8;
+        Rgba([mean(0), mean(1), mean(2), 255])
+    } else {
+        // Un logo clair ne se verrait pas sur un fond clair.
+        let (sum, n) = img.pixels().filter(|p| p[3] > 128).fold((0.0, 0.0), |(s, n), p| (s + 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32, n + 1.0));
+        if n > 0.0 && sum / n > 200.0 { Rgba([27, 33, 48, 255]) } else { Rgba([244, 246, 250, 255]) }
+    };
+    let mut out = RgbaImage::from_pixel(side, side, ground);
+    let scale = if full { side as f32 / small as f32 } else { part * side as f32 / big as f32 };
+    let size = |x: u32| ((x as f32 * scale).round() as u32).max(1);
+    let img = imageops::resize(&img, size(w), size(h), imageops::FilterType::CatmullRom);
+    imageops::overlay(&mut out, &img, (side as i64 - img.width() as i64) / 2, (side as i64 - img.height() as i64) / 2);
+    Some(ColorImage::from_rgba_unmultiplied([side as usize; 2], out.as_raw()))
+}
+
 fn tone(img: &ColorImage) -> egui::Color32 {
     let step = (img.pixels().len() / 4096).max(1) | 1;
     crate::playlists::dominant(img.pixels().iter().step_by(step).copied())
@@ -87,20 +117,24 @@ fn fetch(api: &Api, url: &str, max: u32) -> Option<ColorImage> {
     if url.starts_with("cover:") {
         return decode(&crate::playlists::photo(api, url)?, max);
     }
+    if let Some(url) = url.strip_prefix("logo:") {
+        return logo(image::load_from_memory(&download(api, url)?).ok()?, max);
+    }
+    decode(&download(api, url)?, max)
+}
+
+fn download(api: &Api, url: &str) -> Option<Vec<u8>> {
     let f = cache_file(url);
-    let bytes = match std::fs::read(&f) {
-        Ok(b) => b,
-        Err(_) => {
-            let res = api.http.get(url).send().ok()?;
-            if !res.status().is_success() {
-                return None;
-            }
-            let b = res.bytes().ok()?.to_vec();
-            let _ = std::fs::write(&f, &b);
-            b
-        }
-    };
-    decode(&bytes, max)
+    if let Ok(b) = std::fs::read(&f) {
+        return Some(b);
+    }
+    let res = api.http.get(url).send().ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let b = res.bytes().ok()?.to_vec();
+    let _ = std::fs::write(&f, &b);
+    Some(b)
 }
 
 impl Images {
@@ -266,5 +300,25 @@ impl Images {
             };
             slots.insert(key, slot);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logos_stay_sharp() {
+        let img = |w, h, c: [u8; 4]| image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(w, h, image::Rgba(c)));
+        let at = |i: &ColorImage, x: usize, y: usize| i.pixels()[y * i.size()[0] + x].to_array();
+        // Grand et opaque : tout le carré. Petit : au centre, sur sa propre couleur. Minuscule : l'icône.
+        assert_eq!(at(&logo(img(512, 512, [200, 0, 0, 255]), 256).unwrap(), 0, 0), [200, 0, 0, 255]);
+        assert!(logo(img(16, 16, [200, 0, 0, 255]), 256).is_none());
+        assert!(logo(img(64, 64, [200, 0, 0, 255]), 1024).is_none());
+        // Transparent : fond clair, ou foncé pour un logo clair ; une image large n'est ni étirée ni coupée.
+        let mut wide = img(200, 50, [0; 4]).into_rgba8();
+        (0..200).for_each(|x| wide.put_pixel(x, 25, image::Rgba([255; 4])));
+        let l = logo(image::DynamicImage::ImageRgba8(wide), 256).unwrap();
+        assert_eq!((l.size(), at(&l, 0, 0), at(&l, 128, 64)), ([256, 256], [27, 33, 48, 255], [27, 33, 48, 255]));
     }
 }

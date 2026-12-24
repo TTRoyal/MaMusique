@@ -30,6 +30,9 @@ android {
     lint { checkReleaseBuilds = false }
 
     namespace = "com.ttroyal.mamusique"
+
+    // logos.txt, commun aux trois apps.
+    sourceSets { getByName("main") { assets.srcDir("../web/public/radios") } }
     // Certaines libs (Coil, AndroidX) demandent l'API 37.1 au minimum.
     compileSdk {
         version = release(37) { minorApiLevel = 2 }

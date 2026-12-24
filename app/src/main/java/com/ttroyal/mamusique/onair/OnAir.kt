@@ -54,7 +54,10 @@ data class Station(
     val about: String = "",
 ) {
     // `artist` laisse la place au titre qui passe à l'antenne ; `album` reste.
-    val track get() = Track(RADIO + id, name, about, album = about, thumbnail = image, url = url)
+    val track get() = Track(RADIO + id, name, about, album = about, thumbnail = logo, url = url)
+
+    /** Grand logo si on le connaît. */
+    val logo by lazy { Logos.of(name, image) }
 
     fun toJson() = JSONObject().put("id", id).put("name", name).put("url", url).put("image", image ?: JSONObject.NULL).put("about", about)
 

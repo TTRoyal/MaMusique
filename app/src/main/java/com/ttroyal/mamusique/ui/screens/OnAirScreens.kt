@@ -146,7 +146,7 @@ private fun StationRow(s: Station, state: PlayerUiState, kept: Boolean, onClick:
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlayingArtwork(s.image, s.id, 56.dp, active, state.isPlaying)
+        PlayingArtwork(s.logo, s.track.id, 56.dp, active, state.isPlaying)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(s.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (active) AppColors.AccentText else AppColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(s.about, fontSize = 12.sp, color = AppColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)

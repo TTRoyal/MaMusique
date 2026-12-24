@@ -26,6 +26,7 @@ const CLIENT_ID = process.env.SB_CLIENT_ID || '';
 const MAX_BODY = 512 * 1024;
 
 const TYPES = {
+  '.txt': 'text/plain; charset=utf-8',
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json',
 };

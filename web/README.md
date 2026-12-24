@@ -31,6 +31,9 @@ en http, que le navigateur refuse, et lui seul peut lire le titre à l'antenne. 
 directement chez son hébergeur, et par le relais seulement si ça échoue. Le relais (`/stream/onair/`) ne
 sert qu'à un compte SB'Music, n'ouvre jamais une adresse interne et n'envoie jamais le jeton.
 
+Logos des radios : l'annuaire n'a souvent qu'une petite icône. `public/radios/logos.txt`, lu aussi par le PC et
+Android, donne un grand logo selon le nom ; un logo trop petit reste au centre, ou laisse place à une icône.
+
 Une station ou un épisode circule comme un titre, avec un id `radio:…` ou `podcast:…` et un champ `url`.
 Toute fonction qui touche aux titres SB'Music doit les laisser de côté : `isOnAir()` de `onair.js`.
 Partagés par le journal : favoris (`station`, `show`) et position dans chaque épisode (`episode`), envoyée à la

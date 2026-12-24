@@ -77,7 +77,7 @@ function stationList(list, ctx, l, source) {
   return html`<ul class="stations">${list.map((s, i) => {
     const kept = log.isKept(s.id);
     return html`<li class="row on-air" data-track="radio:${s.id}"><button class="hit" data-act="air" data-l="${l}" data-i="${i}" aria-label="Écouter ${s.name}"></button>
-      <span class="thumb">${art(s.image, s.id, { cls: 's56', glyph: 'radio' })}${over}</span><span class="txt"><b>${s.name}</b><small>${s.about}</small></span>
+      <span class="thumb">${art(onair.logo(s.name, s.image), `radio:${s.id}`, { cls: 's56', glyph: 'radio' })}${over}</span><span class="txt"><b>${s.name}</b><small>${s.about}</small></span>
       <button class="ib" data-act="keep" data-l="${l}" data-i="${i}" aria-pressed="${String(kept)}" aria-label="${kept ? 'Retirer' : 'Ajouter'} ${s.name} ${kept ? 'de' : 'à'} tes radios">${icon(kept ? 'heart' : 'heartO')}</button></li>`;
   })}</ul>`;
 }

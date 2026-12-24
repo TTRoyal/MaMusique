@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -25,9 +26,11 @@ import coil3.request.ImageRequest
 import coil3.request.Options
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
+import coil3.size.Precision
 import coil3.size.pxOrElse
 import coil3.toBitmap
 import com.ttroyal.mamusique.MaMusiqueApp
+import com.ttroyal.mamusique.onair.isRadioId
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -42,7 +45,8 @@ class CoverIcon(val key: String, val label: String, val path: String)
  * Covers fabriquées par l'app, désignées par une adresse comme les autres images :
  * - `drawn:<motif>:<icône>:<#RRGGBB>` : dessinée ; icône vide : le motif seul ;
  * - `cover:<version>:<id de la playlist>` : photo, gardée ici ou sur le serveur ;
- * - `mosaic:<4 adresses séparées par des retours à la ligne>`.
+ * - `mosaic:<4 adresses séparées par des retours à la ligne>` ;
+ * - `logo:<adresse>` : logo d'une radio, posé proprement sur un carré.
  */
 object PlaylistCovers {
     /** Mêmes tracés que sur PC. */
@@ -66,7 +70,10 @@ object PlaylistCovers {
     /** Ce que Coil reçoit pour une de ces adresses (une chaîne serait lue comme une adresse web). */
     data class Own(val url: String)
 
-    fun isOwn(url: String) = url.startsWith("drawn:") || url.startsWith("cover:") || url.startsWith("mosaic:")
+    fun isOwn(url: String) = url.startsWith("drawn:") || url.startsWith("cover:") || url.startsWith("mosaic:") || url.startsWith("logo:")
+
+    /** Image à montrer pour ce titre : le logo d'une radio est rarement une vraie pochette. */
+    fun shown(id: String?, url: String?): String? = if (isRadioId(id) && url?.startsWith("http") == true) "logo:$url" else url
     fun data(url: String): Any = if (isOwn(url)) Own(url) else url
 
     private const val MAX = 640
@@ -83,6 +90,7 @@ object PlaylistCovers {
     suspend fun bitmap(context: Context, url: String, side: Int): Bitmap? = when {
         url.startsWith("drawn:") -> draw(url, side)
         url.startsWith("mosaic:") -> mosaic(context, url.removePrefix("mosaic:").split("\n"), side)
+        url.startsWith("logo:") -> logo(context, url.removePrefix("logo:"), side)
         else -> {
             val (version, id) = url.removePrefix("cover:").split(":", limit = 2)
             PlaylistStyles.photo(id, version.toLong(), MaMusiqueApp.instance.server)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
@@ -139,6 +147,46 @@ object PlaylistCovers {
             canvas.drawBitmap(b, square(b), RectF(x, y, x + h, y + h), Paint(Paint.FILTER_BITMAP_FLAG))
         }
         return out
+    }
+
+    /**
+     * Grand et carré, le logo remplit la case ; sinon il reste net, au centre d'un fond assorti.
+     * Trop petit : rien, une icône le remplace. Comme `logo` dans pc/src/images.rs.
+     */
+    private suspend fun logo(context: Context, url: String, side: Int): Bitmap? {
+        val request = ImageRequest.Builder(context).data(url).allowHardware(false).size(1024).precision(Precision.INEXACT).build()
+        val b = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap() ?: return null
+        val small = minOf(b.width, b.height)
+        val big = maxOf(b.width, b.height)
+        val corners = listOf(b.getPixel(0, 0), b.getPixel(b.width - 1, 0), b.getPixel(0, b.height - 1), b.getPixel(b.width - 1, b.height - 1))
+        val opaque = corners.all { Color.alpha(it) >= 250 }
+        val full = opaque && big * 4 < small * 5 && small * 2 >= side
+        val part = if (full) 1f else minOf(0.68f, big * 2.5f / side)
+        if (!full && (big < 32 || part < 0.25f)) return null
+        val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(
+            if (opaque) Color.rgb(corners.sumOf { Color.red(it) } / 4, corners.sumOf { Color.green(it) } / 4, corners.sumOf { Color.blue(it) } / 4)
+            // Un logo clair ne se verrait pas sur un fond clair.
+            else if (isLight(b)) 0xFF1B2130.toInt() else 0xFFF4F6FA.toInt(),
+        )
+        val scale = if (full) side.toFloat() / small else part * side / big
+        val w = b.width * scale
+        val h = b.height * scale
+        canvas.drawBitmap(b, null, RectF((side - w) / 2, (side - h) / 2, (side + w) / 2, (side + h) / 2), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        return out
+    }
+
+    private fun isLight(b: Bitmap): Boolean {
+        val px = IntArray(b.width * b.height)
+        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        var sum = 0.0
+        var n = 0
+        for (p in px) if (Color.alpha(p) > 128) {
+            sum += 0.299 * Color.red(p) + 0.587 * Color.green(p) + 0.114 * Color.blue(p)
+            n++
+        }
+        return n > 0 && sum / n > 200
     }
 
     private fun square(b: Bitmap): Rect {
