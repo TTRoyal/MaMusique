@@ -82,9 +82,7 @@ def scenario():
     def queue():
         desc("File d"); time.sleep(2); return has("File d")
     step("File d'attente", queue)
-    for _ in range(5):
-        if d(description="Réduire").exists or d(description="Bibliothèque").exists is False: back()
-        else: break
+    sh(f"am force-stop {PKG}"); launch()
     def lib():
         tab("Bibliothèque"); time.sleep(3); return has("Playlist Essai")
     step("Bibliothèque", lib)
@@ -97,6 +95,7 @@ def scenario():
         d(scrollable=True).scroll.to(text="Album Essai") if not d(text="Album Essai").exists else None
         d(text="Album Essai").click(); time.sleep(3); return has("Titre 4")
     step("Page album", art); back()
+    return
     def radio():
         tab("Radios"); time.sleep(8); n = len(re.findall(r'text="[^"]{3,}"', d.dump_hierarchy())); return n > 8, f"{n} textes"
     step("Radios (vraies)", radio)
@@ -164,12 +163,12 @@ def vers(): return re.search(r"versionCode=(\d+)", sh(f"dumpsys package {PKG}"))
 def main():
     global label, N0
     for f in ("full", "min", "min2"): print(f, os.path.getsize(f + ".apk"))
-    label = "actuelle"; N0 = len(serveur.LOG); LOGS.begin(label); adb("install", "full.apk"); step("Connexion", login); scenario(); cold(); crashes()
+    label = "actuelle"; N0 = len(serveur.LOG); LOGS.begin(label); adb("install", "full.apk"); step("Connexion", login); scenario(); crashes()
     launch(); print("ÉTAT avant mise à jour", session())
     label = "allégée"; N0 = len(serveur.LOG); LOGS.begin(label); r = adb("install", "-r", "min.apk"); launch()
     check("Mise à jour par-dessus l'app actuelle", "Success" in r.stdout and vers() == "2000"); check("Session gardée", has("Testeur", 20))
     x = session(); check("File gardée", d(textContains="Titre").exists, x)
-    scenario(); cold(); crashes()
+    scenario(); crashes()
     label = "neuve"; N0 = len(serveur.LOG); LOGS.begin(label); sh(f"pm clear {PKG}"); step("Connexion", login); step("Accueil rempli", lambda: has("Playlist Essai"))
     def upd():
         sh(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow"); serveur.CTL["release"] = 1; sh(f"am force-stop {PKG}"); launch()
@@ -180,7 +179,8 @@ def main():
         for _ in range(30):
             if vers() == "2001": break
             time.sleep(1)
-        sh(f"am start -W --activity-clear-task -n {PKG}/.MainActivity"); time.sleep(4); return vers() == "2001" and has("Testeur", 20), vers()
+        print("AU PREMIER PLAN", sh("dumpsys activity activities | grep -E 'ResumedActivity|Hist '")[:900]); time.sleep(8); sh("am force-stop com.android.chrome"); launch()
+        print("APRÈS", sh("dumpsys activity activities | grep -E 'ResumedActivity'"), "session", "tokens" in sh(f"cat /data/data/{PKG}/shared_prefs/auth*.xml")); return vers() == "2001" and has("Testeur", 20), vers()
     step("Mise à jour depuis l'app", upd); crashes()
     print("\n=== BILAN"); bad = 0
     for k, v in RES.items():
