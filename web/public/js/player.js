@@ -338,6 +338,32 @@ async function keep(t) {
   return body;
 }
 
+/** « Opus · 48 kHz · 140 kb/s », comme l'app PC ; null si on ne sait pas le lire. */
+export async function quality(t) {
+  const blob = await cached(t.id);
+  let head, size;
+  if (blob) [head, size] = [await blob.slice(0, 64).arrayBuffer(), blob.size];
+  else {
+    await auth.token();
+    const res = await fetch(`/stream/${encodeURIComponent(t.id)}`, { headers: { Range: 'bytes=0-63' } });
+    size = Number(res.headers.get('content-range')?.split('/')[1]);
+    if (res.status !== 206) { await res.body?.cancel(); return null; }
+    head = await res.arrayBuffer();
+  }
+  const kbps = Math.round((size * 8) / (t.duration || duration()) / 1000);
+  const base = format(new Uint8Array(head));
+  return base && Number.isFinite(kbps) ? `${base} · ${kbps} kb/s` : base;
+}
+function format(b) {
+  const text = String.fromCharCode(...b), hz = (at) => `${(b[at] | (b[at + 1] << 8) | (b[at + 2] << 16)) / 1000} kHz`;
+  if (text.includes('OpusHead')) return 'Opus · 48 kHz';
+  const v = text.indexOf('\x01vorbis');
+  if (v >= 0) return `Vorbis · ${hz(v + 12)}`;
+  if (text.startsWith('fLaC')) return `FLAC · ${((b[18] << 12) | (b[19] << 4) | (b[20] >> 4)) / 1000} kHz`;
+  if (text.startsWith('ID3') || (b[0] === 0xFF && (b[1] & 0xE0) === 0xE0)) return 'MP3';
+  return text.slice(4, 8) === 'ftyp' ? 'AAC' : null;
+}
+
 /* ---------- Transitions ---------- */
 
 /** « dj », « fade » ou « off ». Durée par défaut : 16 s en DJ, 8 s en fondu, comme sur PC et Android. */

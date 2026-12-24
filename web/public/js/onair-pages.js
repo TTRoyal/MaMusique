@@ -1,9 +1,10 @@
 // Pages Radios, Podcasts et page d'un podcast, comme pc/src/ui/onair.rs et OnAirScreens.kt.
+import * as desk from './desk.js';
 import * as log from './log.js';
 import * as onair from './onair.js';
 import { head, previews, waiting } from './pages.js';
 import * as player from './deck.js';
-import { art, card, empty, fail, html, icon, section, sheet, sheetItem, shelf, skeleton, toast } from './ui.js';
+import { art, card, empty, fail, html, icon, menu, menuItem, pcTint, section, sheet, sheetItem, shelf, skeleton, toast, wide } from './ui.js';
 
 const FRESH = 10 * 60_000;
 const enc = encodeURIComponent;
@@ -36,7 +37,7 @@ function finder({ key, title, hint, genres, fetch, run, view, mine, heading }) {
     key, run, live: true,
     load: async () => null,
     view: (_, ctx) => html`
-      <div class="pad stick"><h1>${title}</h1><label class="find">${icon('search')}<input type="search" id="q" value="${ctx.query || ''}" placeholder="${hint}" aria-label="${hint}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
+      <div class="pad stick"><h1>${title}</h1><label class="find">${icon('search')}<input type="search" id="q" value="${ctx.query || ''}" placeholder="${hint}" aria-label="${hint}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button class="wipe" type="button" data-act="wipe" aria-label="Effacer">${icon('close')}</button></label>
       ${chips(genres, ctx.genre || 0)}</div><div id="results" aria-live="polite">${page.results(ctx)}</div>`,
     results(ctx) {
       const q = (ctx.query || '').trim(), g = ctx.genre || 0;
@@ -59,6 +60,7 @@ function finder({ key, title, hint, genres, fetch, run, view, mine, heading }) {
         b.parentNode.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
         ctx.redraw();
       },
+      wipe(ctx) { ctx.query = document.querySelector('#q').value = ''; ctx.redraw(); },
       again(ctx) { delete ctx.genres[ctx.genre || 0]; ctx.redraw(); },
       keep(ctx, b) {
         const s = onair.stationOf(ctx.lists[b.dataset.l].tracks[b.dataset.i]);
@@ -108,8 +110,8 @@ export const podcasts = finder({
   key: 'podcasts', title: 'Podcasts', hint: 'Chercher un podcast…', genres: onair.PODCAST_GENRES,
   fetch: onair.topShows, run: onair.searchShows,
   heading: (g) => (g ? `Les plus écoutés : ${onair.PODCAST_GENRES[g][0]}` : 'Les plus écoutés en France'),
-  view: (list) => html`<ul class="cards">${list.map(showCard)}</ul>`,
-  mine(ctx) { const l = log.shows(); return html`${resume(ctx)}${l.length > 0 && section('Tes podcasts', shelf(l.map(showCard)))}`; },
+  view: (list) => html`<ul class="${wide() ? 'grid' : 'cards'}">${list.map(showCard)}</ul>`,
+  mine(ctx) { const l = log.shows(); return html`${resume(ctx)}${l.length > 0 && section('Tes podcasts', html`<div style="--card:150px">${shelf(l.map(showCard))}</div>`)}`; },
 });
 // « Reprendre » doit connaître ce qui vient d'être écouté ailleurs.
 podcasts.load = async () => { log.wake(); return null; };
@@ -134,13 +136,13 @@ export const podcast = (id) => ({
   color: (d) => d.show.image,
   skeleton() {
     const s = previews.get(`podcast:${id}`) || log.shows().find((x) => x.id === id);
-    return waiting({ pic: art(s?.image, id, { cls: 'xl', glyph: 'podcast' }), kind: 'Podcast', title: s?.name || ' ', sub: s?.author });
+    return waiting({ tint: pcTint(id), pic: art(s?.image, id, { cls: 'xl', glyph: 'podcast' }), kind: 'Podcast', title: s?.name || ' ', sub: s?.author });
   },
   view({ show: s, episodes }, ctx) {
     ctx.lists = { main: { tracks: episodes.map((e) => e.track), source: s.name } };
     const on = log.isSubscribed(id), n = episodes.length;
-    return html`${head({
-      pic: art(s.image, id, { cls: 'xl', glyph: 'podcast' }), kind: 'Podcast', title: s.name, color: ctx.color,
+    return html`${(wide() ? desk.head : head)({
+      tint: pcTint(id), pic: art(s.image, id, { cls: 'xl', glyph: 'podcast' }), kind: 'Podcast', title: s.name, color: ctx.color,
       sub: [s.author, `${n} épisode${n > 1 ? 's' : ''}`].filter(Boolean).join(' · '),
       buttons: html`<button class="follow" data-act="follow" aria-pressed="${String(on)}">${icon(on ? 'check' : 'add')}${on ? 'Abonné' : 'Suivre'}</button>`,
     })}${n ? html`<ul class="rows">${episodes.map(episodeRow)}</ul>` : empty('Aucun épisode à écouter.')}`;
@@ -151,8 +153,13 @@ export const podcast = (id) => ({
       const on = !log.isSubscribed(id);
       say(onair.follow(ctx.data.show, on).then(() => toast(on ? 'Podcast suivi' : 'Podcast retiré')));
     },
-    episode(ctx, b) {
+    episode(ctx, b, at = b) {
       const t = ctx.lists.main.tracks[b.dataset.i];
+      if (wide()) {
+        return menu(at, html`${menuItem('next', 'playO', 'Lire ensuite')}${menuItem('queue', 'queue', 'Ajouter à la file d’attente')}`, {
+          onClick(what, _, d) { d.close(); if (what === 'next') player.playNext(t); else player.enqueue(t); toast(what === 'next' ? 'Sera lu ensuite' : 'Ajouté à la file d’attente'); },
+        });
+      }
       sheet(html`<div class="row">${art(t.thumbnail, t.id, { cls: 's48', glyph: 'podcast' })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span></div>${sheetItem('next', 'queue', 'Lire ensuite')}`, {
         onClick(_, __, d) { d.close(); player.playNext(t); toast('Sera lu ensuite'); },
       });

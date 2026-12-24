@@ -41,17 +41,4 @@
 #editor .wide { width: 100%; min-height: 48px; margin-top: 12px; border-radius: 14px; background: var(--surface2); font-weight: 700; }
 #editor footer { display: none; }
 
-/* Ordinateur : panneau à droite, à la place de « En cours ». */
-@media (min-width: 900px) {
-  .editing .shell { grid-template-columns: 272px minmax(0, 1fr) 320px; }
-  .editing .now { display: none; }
-  #editor { --pad: 20px; position: static; min-height: 0; overflow: hidden; border-radius: 24px; animation: none; grid-area: 1 / 3; }
-  #editor > header, #editor > .top { background: none; }
-  #editor > header { padding: 14px 10px 6px 20px; } #editor > header .ib { order: 2; } #editor > header .main { display: none; }
-  #editor > header h2 { font-size: 18px; }
-  #editor > .top { gap: 14px; } #ed-cover { width: 96px; }
-  #editor .top :is(input, textarea) { background: var(--surface); font-size: 14px; }
-  #editor footer { display: flex; gap: 8px; padding: 12px var(--pad) 16px; border-top: 1px solid var(--surface2); }
-  #editor footer button { flex: 1; min-height: 44px; border-radius: 14px; font-weight: 700; font-size: 14px; background: var(--surface2); }
-}
 @media (max-height: 560px) and (max-width: 899px) { #editor { overflow: auto; } #editor .body { flex: none; overflow: visible; } }
