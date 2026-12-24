@@ -1276,7 +1276,7 @@ pub(super) fn news_lines(ui: &Ui, notes: &[String], size: f32, w: f32) -> (NewsL
 
 pub(super) fn show_news(ui: &mut Ui, r: Rect, lines: NewsLines, h: f32) {
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt("upd_news_list"));
-    egui::ScrollArea::vertical().id_salt("upd_news").max_height(r.height()).auto_shrink([false, false]).show(&mut inner, |ui| {
+    egui::ScrollArea::vertical().id_salt("upd_news").min_scrolled_height(0.0).max_height(r.height()).auto_shrink([false, false]).show(&mut inner, |ui| {
         let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
         let mut y = area.top();
         for g in lines {

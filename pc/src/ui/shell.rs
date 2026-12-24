@@ -127,9 +127,12 @@ impl App {
             let news_h = news.as_ref().map_or(0.0, |n| n.1.min(room) + 12.0);
             let banner_h = if side_banner.is_some() { 76.0 + toggle_h + news_h } else { 0.0 };
             let list_h = (ui.available_height() - banner_h).max(if news.is_some() { 0.0 } else { 40.0 });
-            egui::ScrollArea::vertical().id_salt("lib").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
-                self.library_list(ui);
-            });
+            // egui ne descend pas une zone défilante sous 64 px.
+            if news.is_none() || list_h >= 64.0 {
+                egui::ScrollArea::vertical().id_salt("lib").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
+                    self.library_list(ui);
+                });
+            }
             if let Some((text, ready)) = side_banner {
                 ui.add_space(8.0);
                 let (full, _) = ui.allocate_exact_size(vec2(side_w, 64.0 + toggle_h + news_h), Sense::hover());
