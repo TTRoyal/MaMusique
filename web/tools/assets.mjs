@@ -20,7 +20,6 @@ const ICONS = {
   route: 'round/directions_car', eclair: 'round/bolt', lune: 'round/nightlight_round', soleil: 'round/wb_sunny',
   sport: 'round/fitness_center', casque: 'round/headphones',
   party: 'round/groups', qr: 'round/qr_code_2', link: 'round/link', share: 'round/share', grip: 'round/drag_indicator',
-  devices: 'round/devices', phone: 'round/smartphone', computer: 'round/computer', web: 'round/public',
   radio: 'round/radio', podcast: 'round/podcasts',
 };
 
@@ -35,7 +34,6 @@ const PC_ICONS = {
   queue: 'queue', enqueue: 'list-plus', playlistAdd: 'playlist', history: 'clock-counter-clockwise', album: 'vinyl-record',
   person: 'user', remove: 'trash', volume: 'speaker-high', volumeLow: 'speaker-low', mute: 'speaker-x',
   lyrics: 'microphone-stage', star: 'sparkle', edit: 'pencil-simple', trash: 'trash',
-  devices: 'devices', phone: 'device-mobile', computer: 'desktop', web: 'globe',
   radio: 'radio', podcast: 'microphone', party: 'users-three', gear: 'gear', logout: 'sign-out',
   image: 'image', grid: 'squares-four', tune: 'sliders-horizontal', wave: 'wave-sine', none: 'arrow-line-right',
   expand: 'corners-out', shrink: 'corners-in', qr: 'qr-code', link: 'link', grip: 'dots-six-vertical', warning: 'warning-circle',

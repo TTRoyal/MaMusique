@@ -45,7 +45,7 @@ const setGuest = (v, guest, rights) => to(v, { action: 'party_guest', guest, ...
 async function takeHere(device) {
   player.unlock();
   await party.adopt(device.party, device.state);
-  devices.listenHere();
+  devices.soundHere();
 }
 
 /* ---------- Page ---------- */

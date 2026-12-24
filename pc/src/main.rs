@@ -93,6 +93,9 @@ impl eframe::App for MainApp {
         });
         app.apply_later();
         app.party_tv &= app.party_on();
+        if let Some(e) = app.devices.take_failed() {
+            app.toast(e);
+        }
         if toggle_fs && app.party_tv {
             app.party_tv = false;
         } else if toggle_fs {

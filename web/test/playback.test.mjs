@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { expect, pack, parse, pick, positionOf } from '../public/js/playback.js';
+import { comesHere, expect, outranks, pack, parse, pick, positionOf } from '../public/js/playback.js';
 
 const t = (id, extra) => ({ id, title: id, artist: 'x', duration: 60, ...extra });
 const line = ({ id, title, artist, duration }) => ({ id, title, artist, duration });
@@ -15,19 +15,23 @@ test('lit le lecteur d’un autre appareil', () => {
   assert.equal(parse(null), null);
 });
 
-test('l’appareil montré suit le choix', () => {
-  const now = 1e9;
+test('le dernier appareil utilisé tient la musique', () => {
   const d = (id, online, playing, used, party = null) => ({ id, online, party, state: { track: t('a'), playing, used } });
-  const list = [d('salon', true, false, now - 1000), d('tel', true, true, now), d('off', false, false, now)];
-  const who = (choice, playing = false, used = 0, l = list) => pick(choice, l, playing, used, now)?.id ?? null;
-  assert.equal(who(null), 'tel');
-  assert.equal(who(null, true), null); // on écoute déjà ici
-  assert.equal(who('here'), null);
-  assert.equal(who('salon', true), 'salon');
-  assert.equal(who('off'), null); // éteint : retour ici
-  assert.equal(who(null, false, 0, [d('tel', true, false, now - 601_000)]), null); // en pause depuis longtemps
-  assert.equal(who(null, false, now, [list[0]]), null); // ici a servi plus récemment
-  assert.equal(who(null, false, 0, [...list, d('hote', true, false, 1, { code: 'A' })]), 'hote');
+  const who = (list, here = {}) => pick(list, { playing: false, used: 100, empty: false, ...here })?.id ?? null;
+  const [tel, salon, off] = [d('tel', true, true, 50), d('salon', true, false, 80), d('off', false, false, 90)];
+  assert.equal(who([tel, salon, off]), 'tel'); // celui qui joue
+  assert.equal(who([tel, salon, off], { playing: true }), null); // le son sort d'ici
+  assert.equal(who([salon, off], { used: 85 }), 'off'); // sinon le dernier utilisé, même éteint
+  assert.equal(who([salon, off]), null);
+  assert.equal(who([salon, off], { empty: true }), 'off'); // rien ici : la musique d'ailleurs
+  assert.equal(who([tel, d('hote', true, false, 1, { code: 'A' })]), 'hote'); // une soirée passe avant
+  assert.equal(who([d('hote', false, false, 999, { code: 'A' })]), null);
+});
+
+test('seul le lancement amène le son ici', () => {
+  assert.deepEqual(['start', 'skip', 'adjust'].map((k) => comesHere(k, true)), [true, false, false]);
+  assert.deepEqual(['start', 'skip', 'adjust'].map((k) => comesHere(k, false)), [true, true, false]);
+  assert.ok(outranks({ used: 2 }, { used: 1 }) && !outranks({ used: 2 }, { used: 1, party: {} }));
 });
 
 test('montre l’effet d’une commande', () => {
@@ -37,6 +41,7 @@ test('montre l’effet d’une commande', () => {
   assert.equal(expect(s, { action: 'previous' }, 9000).track.id, 'b');
   const paused = expect(s, { action: 'pause' }, 4000);
   assert.deepEqual([paused.playing, positionOf(paused, 99_000)], [false, 5]);
+  assert.equal(paused.used, s.used); // une commande ne dit pas qui a le son
   assert.equal(ids(expect(s, { action: 'party_move', id: 'd', before: 'c' }, 0)), 'abdc');
   assert.equal(ids(expect(s, { action: 'party_remove', id: 'c' }, 0)), 'abd');
 });

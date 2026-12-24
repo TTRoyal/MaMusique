@@ -1,6 +1,6 @@
-//! Le lecteur que montre l'interface : celui d'ici (`Player`), ou celui de l'appareil choisi derrière
-//! le bouton « Appareils » (`Devices::shown`). Ses boutons, sa file et les titres lancés n'agissent
-//! que sur lui ; les autres appareils continuent. Comme player/PlayerConnection.kt sur Android.
+//! Le lecteur que montre l'interface : ta musique, la même sur tous tes appareils. Le son sort d'ici
+//! (`Player`) ou d'un autre appareil (`Devices::shown`). Ce qui lance la lecture amène le son ici ; le
+//! reste agit à distance (`comes_here`). Comme player/PlayerConnection.kt et web/public/js/deck.js.
 
 use crate::api::models::Track;
 use crate::devices::{Device, Devices, Playback};
@@ -8,6 +8,28 @@ use crate::player::{Player, Queue, Repeat, Status};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
+
+/// Ce que fait une action du lecteur.
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    /// Lancer un titre, ou appuyer sur lecture.
+    Start,
+    /// Titre suivant ou précédent.
+    Skip,
+    /// Pause, déplacement dans le titre, file, aléatoire, répétition.
+    Adjust,
+}
+
+/// LE choix de ce qui amène le son sur cet appareil quand la musique est sur un autre ; `playing` : elle
+/// y joue. À garder identique dans PlayerConnection.kt et deck.js.
+fn comes_here(act: Act, playing: bool) -> bool {
+    match act {
+        Act::Start => true,
+        // En pause, changer de titre relance la lecture.
+        Act::Skip => !playing,
+        Act::Adjust => false,
+    }
+}
 
 pub struct Deck {
     here: Arc<Player>,
@@ -19,18 +41,47 @@ impl Deck {
         Arc::new(Deck { here, devices })
     }
 
-    /// L'autre appareil contrôlé, et son lecteur.
+    /// L'autre appareil qui tient la musique, et son lecteur.
     fn there(&self) -> Option<(Device, Arc<Playback>)> {
         let d = self.devices.shown()?;
         let s = d.state.clone().unwrap_or_default();
         Some((d, s))
     }
 
-    /// Le lecteur d'ici, sur le point de changer.
-    fn local(&self) -> &Arc<Player> {
-        self.here.touch();
-        self.devices.settle_here();
-        &self.here
+    /// Agit sur le lecteur d'ici. Si la lecture y démarre, le son sort d'ici.
+    fn local<R>(&self, f: impl FnOnce(&Arc<Player>) -> R) -> R {
+        let before = self.here.wants_play();
+        let r = f(&self.here);
+        if !before && self.here.wants_play() {
+            self.devices.sound_here();
+        }
+        r
+    }
+
+    /// L'appareil à qui envoyer cette action ; `None` : elle se fait ici.
+    fn remote(&self, act: Act) -> Option<(Device, Arc<Playback>)> {
+        // Une soirée reste chez son hôte. Un appareil éteint ne reçoit rien.
+        self.there().filter(|(d, s)| d.online && (d.party.is_some() || !comes_here(act, s.playing)))
+    }
+
+    /// Amène ici la musique d'un autre appareil, avant d'y toucher.
+    fn bring(&self) {
+        if let Some((_, s)) = self.there() {
+            self.devices.load(&s);
+        }
+    }
+
+    /// Commande du lecteur : à distance, ou `local` ici.
+    fn act(&self, act: Act, cmd: Value, local: impl FnOnce(&Arc<Player>)) {
+        if let Some((d, _)) = self.remote(act) {
+            self.devices.send(&d.id, cmd);
+        } else if let Some((_, s)) = self.there() {
+            let mut s = Playback::clone(&s);
+            s.after(&cmd);
+            self.devices.load(&s);
+        } else {
+            self.local(local);
+        }
     }
 
     /* ---------- Ce qui joue ---------- */
@@ -113,20 +164,12 @@ impl Deck {
 
     /* ---------- Agir ---------- */
 
-    /// Envoie `cmd` à l'appareil contrôlé ; faux si c'est ici qu'il faut agir.
-    fn send(&self, cmd: Value) -> bool {
-        match self.there() {
-            Some((d, _)) => {
-                self.devices.send(&d.id, cmd);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Change la file de l'appareil contrôlé ; faux si c'est ici qu'il faut le faire.
+    /// Change la file de l'appareil qui joue ; faux si c'est ici qu'il faut le faire.
     fn edit(&self, f: impl FnOnce(&mut Queue)) -> bool {
-        let Some((d, s)) = self.there() else { return false };
+        let Some((d, s)) = self.remote(Act::Adjust) else {
+            self.bring();
+            return false;
+        };
         let mut q = s.as_queue();
         f(&mut q);
         let state = Playback::of(q, s.playing, s.position(), s.volume);
@@ -134,100 +177,90 @@ impl Deck {
         true
     }
 
-    /// Fait jouer la file `q` à l'appareil `d`.
-    fn start_there(&self, d: &Device, s: &Playback, q: Queue) {
-        self.devices.send(&d.id, json!({ "action": "take", "state": Playback::of(q, true, 0.0, s.volume).json() }));
-    }
-
     /// `playlist` : celle d'où viennent les titres, pour ses réglages.
     pub fn play_from(&self, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<&str>) {
         if tracks.is_empty() {
             return;
         }
-        if let Some((d, s)) = self.there() {
+        let there = self.there();
+        if let (Some((d, s)), Some((_, _))) = (&there, self.remote(Act::Start)) {
             let mut q = Queue { shuffle: s.shuffle, repeat: s.repeat, ..Default::default() };
             q.start(tracks, index, label, playlist);
-            return self.start_there(&d, &s, q);
+            return self.devices.send(&d.id, json!({ "action": "take", "state": Playback::of(q, true, 0.0, s.volume).json() }));
         }
-        self.local().play_from(tracks, index, label, playlist);
+        if let Some((_, s)) = there {
+            // Aléatoire et répétition suivent la musique.
+            let mut q = self.here.queue.lock().unwrap();
+            (q.shuffle, q.repeat) = (s.shuffle, s.repeat);
+        }
+        self.local(|p| p.play_from(tracks, index, label, playlist));
     }
 
     pub fn play_in_party(&self, tracks: Vec<Track>, index: usize) {
-        self.here.play_in_party(tracks, index);
-    }
-
-    /// Sans titre en cours là-bas, il n'y a pas de file à compléter : `t` démarre.
-    fn starts_there(&self, t: &Track) -> bool {
-        match self.there() {
-            Some((d, s)) if s.track.is_none() => {
-                let mut q = Queue { shuffle: s.shuffle, repeat: s.repeat, ..Default::default() };
-                q.start(vec![t.clone()], 0, "", None);
-                self.start_there(&d, &s, q);
-                true
-            }
-            _ => false,
-        }
+        self.local(|p| p.play_in_party(tracks, index));
     }
 
     pub fn play_next(&self, t: Track) {
-        if !self.starts_there(&t) && !self.edit(|q| q.put_next(t.clone())) {
-            self.local().play_next(t);
+        if !self.edit(|q| q.put_next(t.clone())) {
+            self.local(|p| p.play_next(t));
         }
     }
 
     pub fn enqueue(&self, t: Track) {
-        if !self.starts_there(&t) && !self.edit(|q| q.put_last(t.clone())) {
-            self.local().enqueue(t);
+        if !self.edit(|q| q.put_last(t.clone())) {
+            self.local(|p| p.enqueue(t));
         }
     }
 
     /// Titre `id` déplacé par toi dans la file ; faux s'il ne peut plus bouger.
     pub fn move_in_queue(&self, from: usize, to: usize, id: &str) -> bool {
         let mut moved = false;
-        if self.edit(|q| moved = q.shift(from, to, id, false)) { moved } else { self.local().move_in_queue(from, to, id) }
+        if self.edit(|q| moved = q.shift(from, to, id, false)) { moved } else { self.here.move_in_queue(from, to, id) }
     }
 
     /// Retire le titre `id` de la file ; faux s'il est déjà en train d'arriver.
     pub fn remove_from_queue(&self, at: usize, id: &str) -> bool {
-        self.edit(|q| q.remove(at, id)) || self.local().remove_from_queue(at, id)
+        self.edit(|q| q.remove(at, id)) || self.here.remove_from_queue(at, id)
     }
 
     pub fn jump_to(&self, at: usize) {
-        let Some((d, s)) = self.there() else { return self.local().jump_to(at) };
+        let Some((d, s)) = self.there() else { return self.local(|p| p.jump_to(at)) };
         let mut q = s.as_queue();
-        if at < q.order.len() {
-            q.pos = at;
-            self.start_there(&d, &s, q);
+        if at >= q.order.len() {
+            return;
+        }
+        q.pos = at;
+        let s = Playback::of(q, true, 0.0, s.volume);
+        match self.remote(Act::Start) {
+            Some(_) => self.devices.send(&d.id, json!({ "action": "take", "state": s.json() })),
+            None => self.devices.load(&s),
         }
     }
 
     pub fn toggle(&self) {
-        if !self.send(json!({ "action": if self.is_playing() { "pause" } else { "play" } })) {
-            self.local().toggle();
-        }
+        let (act, action) = if self.is_playing() { (Act::Adjust, "pause") } else { (Act::Start, "play") };
+        self.act(act, json!({ "action": action }), |p| p.toggle());
     }
 
     pub fn seek(&self, secs: f64) {
-        if !self.send(json!({ "action": "seek", "position": secs })) {
-            self.local().seek(secs);
-        }
+        self.act(Act::Adjust, json!({ "action": "seek", "position": secs }), |p| p.seek(secs));
     }
 
     pub fn next(&self) {
-        if !self.send(json!({ "action": "next" })) {
-            self.local().next();
-        }
+        self.act(Act::Skip, json!({ "action": "next" }), |p| p.next());
     }
 
     pub fn previous(&self) {
-        if !self.send(json!({ "action": "previous" })) {
-            self.local().previous();
-        }
+        self.act(Act::Skip, json!({ "action": "previous" }), |p| p.previous());
     }
 
     pub fn toggle_shuffle(&self) {
-        if !self.send(json!({ "action": "shuffle", "value": !self.shuffle() })) {
-            self.local().toggle_shuffle();
+        match self.remote(Act::Adjust) {
+            Some((d, s)) => self.devices.send(&d.id, json!({ "action": "shuffle", "value": !s.shuffle })),
+            None => {
+                self.bring();
+                self.here.toggle_shuffle();
+            }
         }
     }
 
@@ -237,9 +270,7 @@ impl Deck {
             Repeat::All => "one",
             Repeat::One => "off",
         };
-        if !self.send(json!({ "action": "repeat", "value": next })) {
-            self.local().cycle_repeat();
-        }
+        self.act(Act::Adjust, json!({ "action": "repeat", "value": next }), |p| p.cycle_repeat());
     }
 
     pub fn set_volume(&self, v: f32) {
@@ -251,5 +282,17 @@ impl Deck {
         self.devices.closing();
         self.here.shutdown();
         self.devices.publish_last();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_starting_brings_the_sound_here() {
+        assert!(comes_here(Act::Start, true) && comes_here(Act::Start, false));
+        assert!(!comes_here(Act::Skip, true) && comes_here(Act::Skip, false));
+        assert!(!comes_here(Act::Adjust, true) && !comes_here(Act::Adjust, false));
     }
 }

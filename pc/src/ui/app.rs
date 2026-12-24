@@ -59,7 +59,6 @@ pub struct App {
     pub updater: Arc<Updater>,
     pub party: Arc<Party>,
     pub devices: Arc<Devices>,
-    pub devices_open: bool,
     /// Affichage « télé » de la soirée, en plein écran.
     pub party_tv: bool,
     /// Confirmation avant de terminer la soirée.
@@ -157,7 +156,6 @@ impl App {
             player: Deck::new(player, devices.clone()),
             party,
             devices,
-            devices_open: false,
             party_tv: false,
             party_end: false,
             party_guest: None,

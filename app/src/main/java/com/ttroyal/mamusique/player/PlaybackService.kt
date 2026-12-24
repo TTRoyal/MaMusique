@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -46,6 +47,7 @@ import kotlinx.coroutines.launch
 import com.ttroyal.mamusique.MainActivity
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.SbApi
+import com.ttroyal.mamusique.devices.Act
 import com.ttroyal.mamusique.onair.Directory
 import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.isOnAirId
@@ -62,6 +64,7 @@ class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var library: AutoLibrary
+    private val devices get() = (application as MaMusiqueApp).devices
 
     /** Le titre en cours est-il liké ? (bouton cœur d'Android Auto et de la notification) */
     private var currentLiked = false
@@ -207,7 +210,7 @@ class PlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         library = AutoLibrary(this)
-        session = MediaLibrarySession.Builder(this, mixer?.forSession() ?: player, LibraryCallback())
+        session = MediaLibrarySession.Builder(this, shared(mixer?.forSession() ?: player), LibraryCallback())
             .setSessionActivity(openApp)
             .setMediaButtonPreferences(buttons(player))
             .build()
@@ -226,6 +229,27 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { combine(OnAir.stations, OnAir.shows) { _, _ -> }.collect { refreshLiked(player) } }
         // Épisode avancé sur un autre appareil.
         scope.launch { OnAir.moved.collect { onAir?.follow() } }
+    }
+
+    /**
+     * Notification, écran verrouillé, casque, voiture : comme les boutons de l'appli, ils agissent sur ta
+     * musique, même si elle est sur un autre appareil, et non sur l'ancienne file de ce téléphone.
+     */
+    @OptIn(UnstableApi::class)
+    private fun shared(player: Player): Player = object : ForwardingPlayer(player) {
+        private fun start() {
+            if (!devices.act(Act.START, "play")) super.play()
+        }
+
+        override fun play() {
+            if (devices.asleep) scope.launch { devices.catchUpMusic(); start() } else start()
+        }
+
+        override fun setPlayWhenReady(on: Boolean) = if (on) play() else super.setPlayWhenReady(false)
+        override fun seekToNext() { if (!devices.act(Act.SKIP, "next")) super.seekToNext() }
+        override fun seekToNextMediaItem() { if (!devices.act(Act.SKIP, "next")) super.seekToNextMediaItem() }
+        override fun seekToPrevious() { if (!devices.act(Act.SKIP, "previous")) super.seekToPrevious() }
+        override fun seekToPreviousMediaItem() { if (!devices.act(Act.SKIP, "previous")) super.seekToPreviousMediaItem() }
     }
 
     /* ---------- Boutons en plus : j'aime et aléatoire ---------- */
@@ -342,6 +366,7 @@ class PlaybackService : MediaLibraryService() {
                 return scope.future {
                     val (list, index) = library.resolve(single.mediaId)
                         ?: throw IllegalStateException("Titre introuvable")
+                    devices.soundHere()
                     if (single.mediaId.startsWith(AutoLibrary.SHUFFLE)) mediaSession.player.shuffleModeEnabled = false
                     MediaSession.MediaItemsWithStartPosition(list, index, 0L)
                 }
@@ -350,6 +375,7 @@ class PlaybackService : MediaLibraryService() {
                 return scope.future {
                     val list = library.playFromSearch(single.requestMetadata.searchQuery.orEmpty())
                     if (list.isEmpty()) throw IllegalStateException("Rien trouvé")
+                    devices.soundHere()
                     MediaSession.MediaItemsWithStartPosition(list, 0, 0L)
                 }
             }
