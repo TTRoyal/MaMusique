@@ -111,6 +111,8 @@ pub struct App {
     pub bilan: super::bilan::Bilan,
 
     pub home_filter: usize,
+    /// Nouveautés dépliées dans le bandeau de mise à jour.
+    pub news_open: bool,
     pub lib_tab: usize,
     pub show_queue: bool,
     pub full_player: bool,
@@ -199,6 +201,7 @@ impl App {
             on_air: Default::default(),
             bilan: Default::default(),
             home_filter: 0,
+            news_open: false,
             lib_tab: 0,
             show_queue,
             full_player: false,

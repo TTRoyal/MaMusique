@@ -8,6 +8,7 @@ import * as likes from './likes.js';
 import * as log from './log.js';
 import * as lyrics from './lyricsview.js';
 import * as mix from './mix.js';
+import { loadNotes } from './notes.js';
 import * as onair from './onair.js';
 import * as pages from './pages.js';
 import * as party from './party-ui.js';
@@ -654,6 +655,9 @@ const FADES = {
 };
 const CHANNELS = { prod: 'Prod', dev: 'Bêta' };
 
+/** Dépliant « Nouveautés » de la version en cours. */
+const whatsNew = (notes) => notes?.length > 0 && html`<details class="news"><summary>Nouveautés</summary><div>${notes.map((v) => html`${v.title && html`<h4>${v.title}</h4>`}<ul>${v.lines.map((l) => html`<li>${l}</li>`)}</ul>`)}</div></details>`;
+
 /** Passe à l'autre version de l'app, servie à la même adresse : ni reconnexion, ni réglage perdu. */
 async function switchChannel(to) {
   document.cookie = `mm_channel=${to}; Path=/; SameSite=Strict; Max-Age=34560000${location.protocol === 'https:' ? '; Secure' : ''}`;
@@ -693,13 +697,14 @@ function accountMenu(button) {
 
 /** « Réglages » de l'app PC. Le site se met à jour tout seul : pas de jeton GitHub ni de recherche à lancer. */
 function pcSettings() {
-  let version = null;
+  let version = null, notes = [];
   const draw = () => html`<h2>Réglages</h2><h3>Lecteur</h3>
     <label class="tick"><input type="checkbox" ${settings.get('show_audio_quality', true) ? html`checked` : ''}>Afficher la qualité audio (ex. Opus · 48 kHz · 140 kb/s)</label>
     <h3>Mises à jour automatiques</h3><p>Le site charge la dernière version à chaque ouverture.</p>
     ${version && html`<div class="canal"><b>Canal</b>${Object.entries(CHANNELS).map(([id, name]) => html`<button data-do="channel" data-id="${id}" aria-pressed="${String(version.channel === id)}" ${version.channels.includes(id) ? '' : html`disabled`}>${name}</button>`)}</div>
     <small>${version.channels.includes('prod') ? 'Prod : versions stables (main). Bêta : dernières nouveautés (dev), parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small>`}
     ${install && html`<button class="soft" data-do="install">${icon('add')}Installer l’app sur cet ordinateur</button>`}
+    ${whatsNew(notes)}
     ${version && html`<small class="build">MaMusique · build ${version.version} · ${CHANNELS[version.channel]}</small>`}
     <button class="pill" data-do="close">Fermer</button>`;
   const d = sheet(draw(), {
@@ -711,11 +716,11 @@ function pcSettings() {
     },
   });
   d.addEventListener('change', (e) => { settings.set('show_audio_quality', e.target.checked); quality(player.current()); });
-  fetch('/config.json').then((r) => r.json()).then((c) => { if (c.channels) { version = c; $('.in', d).innerHTML = draw(); } }).catch(() => {});
+  Promise.all([fetch('/config.json').then((r) => r.json()), loadNotes()]).then(([c, n]) => { if (c.channels) { version = c; notes = n; $('.in', d).innerHTML = draw(); } }).catch(() => {});
 }
 
 function account() {
-  let version = null;
+  let version = null, notes = [];
   const draw = () => {
     const { mode, secs } = player.transition();
     return html`<h2>Réglages</h2>
@@ -725,6 +730,7 @@ function account() {
       ${mode !== 'off' && html`<label class="opt"><span>${mode === 'dj' ? 'Durée des mix superposés' : 'Durée du fondu'} <b id="secs">${secs} s</b></span><input type="range" min="2" max="20" value="${secs}" id="fadesecs" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée en secondes"></label>`}
       ${version && html`<div class="opt"><span>Version ${version.version}<small>${version.channels.includes('prod') ? 'Prod : version stable. Bêta : dernières nouveautés, parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small></span>
         <div class="seg">${Object.entries(CHANNELS).map(([id, name]) => html`<button data-do="channel" data-id="${id}" aria-pressed="${String(version.channel === id)}" ${version.channels.includes(id) ? '' : html`disabled`}>${name}</button>`)}</div></div>`}
+      ${whatsNew(notes)}
       ${sheetItem('logout', 'person', 'Se déconnecter', 'danger')}`;
   };
   const d = sheet(draw(), {
@@ -736,7 +742,7 @@ function account() {
     },
   });
   // Hors ligne, le choix n'est pas proposé : l'autre version ne pourrait pas se charger.
-  fetch('/config.json').then((r) => r.json()).then((c) => { if (c.channels) { version = c; $('.in', d).innerHTML = draw(); } }).catch(() => {});
+  Promise.all([fetch('/config.json').then((r) => r.json()), loadNotes()]).then(([c, n]) => { if (c.channels) { version = c; notes = n; $('.in', d).innerHTML = draw(); } }).catch(() => {});
   d.addEventListener('input', (e) => {
     if (e.target.id !== 'fadesecs') return;
     settings.set('transition_secs', Number(e.target.value));

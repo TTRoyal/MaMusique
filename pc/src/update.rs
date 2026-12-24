@@ -24,8 +24,8 @@ pub struct Updater {
     http: reqwest::blocking::Client,
     wake: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     ctx: Mutex<Option<egui::Context>>,
-    /// Nouveautés de la mise à jour trouvée (notes de la release).
-    notes: Mutex<String>,
+    /// Nouveautés de la mise à jour trouvée, une phrase par modification.
+    notes: Mutex<Vec<String>>,
     /// Dernière liste de releases et son ETag : GitHub répond 304 (sans la liste) tant que rien ne change.
     cache: Mutex<Option<(String, serde_json::Value)>>,
     /// Délai entre deux vérifications (allongé si GitHub limite).
@@ -45,7 +45,7 @@ fn dir() -> PathBuf {
 
 impl Updater {
     pub fn new(http: reqwest::blocking::Client) -> Arc<Self> {
-        Arc::new(Updater { state: Mutex::new(State::Idle), http, wake: Mutex::new(None), ctx: Mutex::new(None), notes: Mutex::new(String::new()), cache: Mutex::new(None), interval: Mutex::new(FAST) })
+        Arc::new(Updater { state: Mutex::new(State::Idle), http, wake: Mutex::new(None), ctx: Mutex::new(None), notes: Mutex::new(Vec::new()), cache: Mutex::new(None), interval: Mutex::new(FAST) })
     }
 
     pub fn start(self: &Arc<Self>, ctx: &egui::Context) {
@@ -182,7 +182,7 @@ impl Updater {
         };
         let channel = config::channel();
         let mut best: Option<(u32, u64, u64)> = None;
-        let mut best_notes = String::new();
+        let mut best_notes = Vec::new();
         for r in list.as_array().into_iter().flatten() {
             // Canal décidé par le drapeau « pre-release » de GitHub, pas par le nom du tag :
             // Prod = releases normales, Bêta = toutes. Numéro = chiffres en fin de tag.
@@ -197,7 +197,7 @@ impl Updater {
             let (Some(id), Some(size)) = (asset["id"].as_u64(), asset["size"].as_u64()) else { continue };
             if best.map(|b| build > b.0).unwrap_or(true) {
                 best = Some((build, id, size));
-                best_notes = platform_notes(r["body"].as_str().unwrap_or(""), "PC");
+                best_notes = release_notes(r["body"].as_str().unwrap_or(""), "PC", config::build_number());
             }
         }
         // Même canal que ce build : seulement plus récent. Canal changé : la dernière de
@@ -253,11 +253,9 @@ impl Updater {
         Ok(file)
     }
 
-    /// Texte du bandeau (texte, cliquable).
-    /// Nouveautés de la mise à jour en cours de téléchargement ou prête.
-    pub fn notes(&self) -> Option<String> {
-        let n = self.notes.lock().unwrap().clone();
-        (!n.is_empty() && matches!(*self.state.lock().unwrap(), State::Downloading { .. } | State::Ready { .. })).then_some(n)
+    /// Nouveautés de la mise à jour trouvée, une phrase par modification.
+    pub fn notes(&self) -> Vec<String> {
+        self.notes.lock().unwrap().clone()
     }
 
     /// Mise à jour trouvée, pour le bandeau de l'accueil : (build, progression du téléchargement
@@ -270,6 +268,7 @@ impl Updater {
         }
     }
 
+    /// Texte du bandeau (texte, cliquable).
     pub fn banner(&self) -> Option<(String, bool)> {
         match &*self.state.lock().unwrap() {
             State::Downloading { done, total, .. } if *total > 0 => {
@@ -332,12 +331,45 @@ fn trailing_number(tag: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// Notes d'une release commune : seulement la section « ## <titre> » si elle existe.
-pub fn platform_notes(body: &str, title: &str) -> String {
+/// Nouveautés d'une release commune : la section « ## <titre> », une phrase par modification,
+/// jusqu'à la version installée (« ### Version N », voir .github/notes.mjs).
+pub fn release_notes(body: &str, title: &str, installed: u32) -> Vec<String> {
     let head = format!("## {title}");
-    let mut lines = body.lines().skip_while(|l| l.trim() != head);
-    if lines.next().is_none() {
-        return body.trim().to_string();
+    let mut out: Vec<String> = Vec::new();
+    let mut nothing = None;
+    for line in body.lines().map(str::trim).skip_while(|l| *l != head).skip(1).take_while(|l| !l.starts_with("## ")) {
+        if line.starts_with("### ") {
+            if trailing_number(line).is_some_and(|n| n <= installed) {
+                break;
+            }
+        } else if let Some(text) = line.strip_prefix('•') {
+            let text = text.trim().to_string();
+            if !out.contains(&text) {
+                out.push(text);
+            }
+        } else if !line.is_empty() {
+            nothing.get_or_insert(line.to_string());
+        }
     }
-    lines.take_while(|l| !l.trim_start().starts_with("## ")).collect::<Vec<_>>().join("\n").trim().to_string()
+    if out.is_empty() {
+        out.extend(nothing);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nouveautes_depuis_la_version_installee() {
+        let body = "## Android\n• Non\n\n## PC\r\n• Trois\r\n• Trois bis\n\n### Version 10\n• Deux\n• Trois\n\n### Version 9\n• Un\n\n## Web\n• Non";
+        assert_eq!(release_notes(body, "PC", 9), ["Trois", "Trois bis", "Deux"]);
+        assert_eq!(release_notes(body, "PC", 10), ["Trois", "Trois bis"]);
+        assert_eq!(release_notes(body, "PC", 3), ["Trois", "Trois bis", "Deux", "Un"]);
+        let calm = "## PC\nRien de nouveau.\n\n### Version 10\n• Deux";
+        assert_eq!(release_notes(calm, "PC", 10), ["Rien de nouveau."]);
+        assert_eq!(release_notes(calm, "PC", 9), ["Deux"]);
+        assert!(release_notes("texte libre", "PC", 1).is_empty());
+    }
 }

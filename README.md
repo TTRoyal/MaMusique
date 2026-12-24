@@ -70,6 +70,17 @@ Un push sur `dev` sort la Bêta N, un push sur `main` la Prod N : `release.yml` 
 le site https://mamusique-web.dev.tweastly.com au même numéro. Titre des commits : `Android :`, `PC :` ou
 `Web :` si une seule app est touchée. Voir `web/README.md` pour la version web.
 
+**Nouveautés** : chaque modification visible s'annonce par une phrase courte, une ligne par modification dans le
+corps du commit. Les apps les listent dans le dépliant « Nouveautés » (`.github/notes.mjs`) :
+
+```
+Note : minuteur de sommeil dans le lecteur
+Note Android : la fenêtre de mise à jour disparaît
+Note PC et Web : barre de volume plus large
+```
+
+`Note :` seul vaut pour les trois. Sans ligne `Note`, c'est le titre du commit qui est affiché.
+
 ## Structure
 
 ```

@@ -278,3 +278,12 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bo
 /* Minuteur de sommeil : la lune, et le temps qui reste. */
 .zzz.on { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: auto; padding: 0 8px; }
 .zzz small { font-size: 12px; font-weight: 700; white-space: nowrap; color: inherit; letter-spacing: 0; } .zzz small:empty { display: none; }
+/* Dépliant des nouveautés, dans les réglages. */
+.news { padding: 0 var(--pad); }
+.news summary { display: flex; align-items: center; justify-content: space-between; min-height: 52px; font-size: 15px; font-weight: 600; cursor: pointer; list-style: none; }
+.news summary::-webkit-details-marker { display: none; }
+.news summary::after { content: ''; width: 8px; height: 8px; margin: -4px 6px 0 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.news[open] summary::after { margin-top: 4px; transform: rotate(225deg); }
+.news div { max-height: 240px; padding-bottom: 12px; overflow-y: auto; font-size: 14px; line-height: 1.4; }
+.news ul { margin: 0; padding-left: 18px; list-style: disc; } .news li { margin-bottom: 6px; } .news li::marker { color: var(--accent); }
+.news h4 { margin: 10px 0 6px; font-size: 12px; font-weight: 700; color: var(--muted); }

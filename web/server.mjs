@@ -55,7 +55,7 @@ function load(dir) {
   // Le service worker change dès qu'un fichier change (pas le seul numéro) : il garde ainsi chaque version en entier.
   const sw = files.get('/sw.js');
   if (sw) {
-    const version = digest([...files].filter(([name]) => name !== '/version.txt').map(([name, f]) => name + f.etag).sort().join());
+    const version = digest([...files].filter(([name]) => !['/version.txt', '/notes.txt'].includes(name)).map(([name, f]) => name + f.etag).sort().join());
     sw.body = Buffer.from(String(sw.body).replace('__VERSION__', version));
     sw.gzip = zlib.gzipSync(sw.body);
     sw.etag = `"${version}"`;

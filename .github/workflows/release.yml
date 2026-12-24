@@ -123,28 +123,10 @@ jobs:
           BUILD=$((200 + GITHUB_RUN_NUMBER))
           # Version web : le dossier web/ tel que déployé (sans les tests ni node_modules).
           zip -qr "MaMusique-web-$BUILD.zip" web -x 'web/test/*' 'web/node_modules/*'
-          # Commit de la release précédente du même canal (anciens tags compris).
-          if [ "$CHANNEL" = "prod" ]; then OLD='^(build-|pc-rust-)'; else OLD='^(beta-|android-beta-|pc-beta-)'; fi
-          PREV=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq "[.[] | select(.tag_name | test(\"$OLD\"))][0].target_commitish // empty")
-          if [ -n "$PREV" ] && git cat-file -e "$PREV" 2>/dev/null; then RANGE="$PREV..$GITHUB_SHA"; else RANGE="-1 $GITHUB_SHA"; fi
-          # Nouveautés lisibles par app : titres des commits, sans fusions ni préfixe « PC : ».
-          # Chaque app n'affiche que sa section (## Android / ## PC / ## Web).
-          android=$(git log --no-merges --format='%s' $RANGE -- app | grep -viE '^(PC|Merge)' | head -15 | sed 's/^/• /')
-          pc=$(git log --no-merges --format='%s' $RANGE -- pc | grep -viE '^Merge' \
-            | sed -E 's/^PC( Rust)? ?: ?//' | sed -E 's/^(.)/\U\1/' | head -15 | sed 's/^/• /')
-          web=$(git log --no-merges --format='%s' $RANGE -- web | grep -viE '^Merge' \
-            | sed -E 's/^Web ?: ?//' | sed -E 's/^(.)/\U\1/' | head -15 | sed 's/^/• /')
-          {
-            echo "## Android"
-            echo "${android:-• Améliorations et corrections.}"
-            echo
-            echo "## PC"
-            echo "${pc:-• Améliorations et corrections.}"
-            echo
-            echo "## Web"
-            echo "${web:-• Améliorations et corrections.}"
-          } > notes.md
+          # Nouveautés depuis la release précédente du même canal, une phrase par modification
+          # (lignes « Note : … » des commits, voir notes.mjs). Chaque app n'affiche que sa section.
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json
+          node .github/notes.mjs releases.json "$CHANNEL" "$GITHUB_SHA" > notes.md
           cat notes.md
           if [ "$CHANNEL" = "prod" ]; then
             gh release create "build-$BUILD" "MaMusique-$BUILD.apk" MaMusique.exe "MaMusique-web-$BUILD.zip" \
@@ -153,6 +135,11 @@ jobs:
             gh release create "beta-$BUILD" "MaMusique-$BUILD.apk" MaMusique.exe "MaMusique-web-$BUILD.zip" \
               --target "$GITHUB_SHA" --title "Bêta $BUILD" --notes-file notes.md --prerelease --latest=false
           fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes.md
 
       # Ménage : on garde les versions Prod communes (build-N, N >= 200, avec APK + exe + web) et
       # seulement la dernière bêta (beta-N). Tout le reste (anciennes bêtas, doublons android-/pc-,
@@ -207,5 +194,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: notes
+          path: web
       - run: node tools/deploy.mjs
         working-directory: web

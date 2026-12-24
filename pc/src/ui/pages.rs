@@ -1123,13 +1123,21 @@ impl App {
     fn update_banner(&mut self, ui: &mut Ui) {
         let Some((build, progress)) = self.updater.offer() else { return };
         let w = ui.available_width();
-        let (r, _) = ui.allocate_exact_size(vec2(w, 76.0), Sense::hover());
-        ui.painter().rect_filled(r, CornerRadius::same(24), MINI);
+        let notes = self.updater.notes();
+        let news = (self.news_open && !notes.is_empty()).then(|| news_lines(ui, &notes, 13.5, w - 74.0 - 24.0));
+        let news_h = news.as_ref().map_or(0.0, |n| n.1.min(200.0) + 16.0);
+        let (full, _) = ui.allocate_exact_size(vec2(w, 76.0 + news_h), Sense::hover());
+        ui.painter().rect_filled(full, CornerRadius::same(24), MINI);
+        if let Some((lines, h)) = news {
+            show_news(ui, Rect::from_min_max(pos2(full.left() + 74.0, full.top() + 76.0), pos2(full.right() - 16.0, full.bottom() - 16.0)), lines, h);
+        }
+        let r = Rect::from_min_size(full.min, vec2(w, 76.0));
         let logo = Rect::from_min_size(pos2(r.left() + 16.0, r.center().y - 22.0), Vec2s::sq(44.0));
         app_logo_at(ui.painter(), logo);
         let tx = logo.right() + 14.0;
         let btn_w = 150.0;
-        let tw = r.right() - tx - btn_w - 32.0;
+        let news_w = if notes.is_empty() { 0.0 } else { 132.0 };
+        let tw = r.right() - tx - btn_w - news_w - 32.0;
         let title = match progress {
             Some(_) => format!("Nouvelle version de MaMusique ({build})"),
             None => format!("Nouvelle version prête ({build})"),
@@ -1137,11 +1145,12 @@ impl App {
         text_at(ui, pos2(tx, r.top() + 17.0), &title, extrabold(16.0), TEXT, tw);
         let sub = match progress {
             Some(p) => format!("Téléchargement… {p} %"),
-            None => self.updater.notes().and_then(|n| n.lines().map(|l| l.trim().trim_start_matches(['-', '*', '•']).trim().to_string()).find(|l| !l.is_empty())).unwrap_or_else(|| "La musique reprend toute seule après l'installation.".into()),
+            None => "La musique reprend toute seule après l'installation.".into(),
         };
-        let sr = text_at(ui, pos2(tx, r.top() + 41.0), &sub, regular(13.0), ON_HEADER_MUTED, tw);
-        if let Some(n) = self.updater.notes() {
-            ui.interact(sr, ui.id().with("upd_notes"), Sense::hover()).on_hover_text(format!("Nouveautés\n\n{n}"));
+        text_at(ui, pos2(tx, r.top() + 41.0), &sub, regular(13.0), ON_HEADER_MUTED, tw);
+        if !notes.is_empty() {
+            let n = Rect::from_min_size(pos2(r.right() - 16.0 - btn_w - news_w, r.center().y - 22.0), vec2(news_w - 8.0, 44.0));
+            self.news_toggle(ui, n, 13.0);
         }
         let b = Rect::from_min_size(pos2(r.right() - 16.0 - btn_w, r.center().y - 22.0), vec2(btn_w, 44.0));
         match progress {
@@ -1162,6 +1171,44 @@ impl App {
         }
         ui.add_space(16.0);
     }
+
+    /// « Nouveautés » et sa flèche : déplie la liste des modifications de la mise à jour.
+    pub(super) fn news_toggle(&mut self, ui: &Ui, r: Rect, size: f32) {
+        let resp = ui.interact(r, ui.id().with("upd_news"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let color = if resp.hovered() { TEXT } else { ON_HEADER_MUTED };
+        let g = galley(ui, "Nouveautés", bold(size), color, r.width() - 24.0);
+        let x = r.center().x - (g.size().x + 20.0) / 2.0;
+        let end = x + g.size().x;
+        ui.painter().galley(pos2(x, r.center().y - g.size().y / 2.0), g, color);
+        icon_char(ui, pos2(end + 13.0, r.center().y), if self.news_open { ph::CARET_UP } else { ph::CARET_DOWN }, 14.0, color, false);
+        if resp.clicked() {
+            self.news_open = !self.news_open;
+        }
+    }
+}
+
+type NewsLines = Vec<std::sync::Arc<egui::Galley>>;
+
+/// Les phrases mises en page, et leur hauteur totale.
+pub(super) fn news_lines(ui: &Ui, notes: &[String], size: f32, w: f32) -> (NewsLines, f32) {
+    let lines: NewsLines = notes.iter().map(|n| wrapped(ui, n, regular(size), TEXT, w - 14.0, 6)).collect();
+    let h = lines.iter().map(|g| g.size().y + 6.0).sum::<f32>() - 6.0;
+    (lines, h)
+}
+
+pub(super) fn show_news(ui: &mut Ui, r: Rect, lines: NewsLines, h: f32) {
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt("upd_news_list"));
+    egui::ScrollArea::vertical().id_salt("upd_news").max_height(r.height()).auto_shrink([false, false]).show(&mut inner, |ui| {
+        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+        let mut y = area.top();
+        for g in lines {
+            let row = g.rows.first().map_or(0.0, |r| r.height());
+            ui.painter().circle_filled(pos2(area.left() + 3.0, y + row / 2.0), 2.5, ACCENT);
+            let next = y + g.size().y + 6.0;
+            ui.painter().galley(pos2(area.left() + 14.0, y), g, TEXT);
+            y = next;
+        }
+    });
 }
 
 fn tag(ui: &Ui, pos: egui::Pos2, text: &str) {
