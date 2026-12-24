@@ -558,10 +558,11 @@ impl App {
         std::thread::spawn(move || {
             let msg = match api.create_playlist(&name) {
                 Ok(p) => {
-                    if !add.is_empty() && !p.id.is_empty() {
-                        let _ = api.add_to_playlist(&p.id, &add);
+                    let added = if add.is_empty() || p.id.is_empty() { Ok(()) } else { api.add_to_playlist(&p.id, &add) };
+                    match added {
+                        Ok(()) => format!("Playlist « {} » créée", p.name),
+                        Err(e) => format!("Playlist créée, mais sans ses titres : {}", e.message.lines().next().unwrap_or("")),
                     }
-                    format!("Playlist « {} » créée", p.name)
                 }
                 Err(e) => format!("Création impossible : {}", e.message.lines().next().unwrap_or("")),
             };
