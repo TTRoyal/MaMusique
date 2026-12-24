@@ -139,24 +139,35 @@ jobs:
               --target "$GITHUB_SHA" --title "Bêta $BUILD" --notes-file notes.md --prerelease --latest=false
           fi
 
-      # Ménage : on garde toutes les versions Prod (releases normales) et seulement la dernière
-      # bêta (beta-N). Les autres pré-releases (anciennes bêtas, doublons android-/pc-) sont
-      # supprimées avec leur tag. Ce pas tourne après la publication : la nouvelle bêta, avec
-      # ses trois fichiers, existe déjà quand l'ancienne disparaît.
+      # Ménage : on garde les versions Prod communes (build-N, N >= 200, avec APK + exe + web) et
+      # seulement la dernière bêta (beta-N). Tout le reste (anciennes bêtas, doublons android-/pc-,
+      # anciennes prods séparées) est supprimé avec son tag, puis les tags sans release.
+      # Ce pas tourne après la publication : la nouvelle bêta existe déjà quand l'ancienne disparaît.
       - name: Ranger les anciennes releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           : > all.txt
           for page in 1 2 3 4 5 6 7 8 9 10; do
-            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100&page=$page" --jq '.[] | "\(.tag_name) \(.prerelease)"' > page.txt
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100&page=$page" --jq '.[].tag_name' > page.txt
             [ -s page.txt ] || break
             cat page.txt >> all.txt
           done
-          LAST=$(awk '$2 == "true" {print $1}' all.txt | grep -E '^beta-[0-9]+$' | sed 's/^beta-//' | sort -n | tail -1)
-          echo "Dernière bêta gardée : beta-$LAST"
-          awk '$2 == "true" {print $1}' all.txt | grep -vxF "beta-$LAST" | while read -r tag; do
+          LAST=$(grep -E '^beta-[0-9]+$' all.txt | sed 's/^beta-//' | sort -n | tail -1)
+          { echo "beta-$LAST"; grep -E '^build-[0-9]+$' all.txt | awk -F- '$2 >= 200'; } > keep.txt
+          echo "Gardées :"; cat keep.txt
+          grep -vxF -f keep.txt all.txt | while read -r tag; do
             gh release delete "$tag" --yes --cleanup-tag || echo "impossible de supprimer $tag"
+          done
+          # Tags restés sans release.
+          : > tags.txt
+          for page in 1 2 3 4 5 6 7 8 9 10; do
+            gh api "repos/$GITHUB_REPOSITORY/tags?per_page=100&page=$page" --jq '.[].name' > page.txt
+            [ -s page.txt ] || break
+            cat page.txt >> tags.txt
+          done
+          grep -vxF -f keep.txt tags.txt | while read -r tag; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" || echo "impossible de supprimer le tag $tag"
           done
 
   # Le site passe à la version qui vient de sortir. Aucun secret : GitHub signe un jeton (id-token)
