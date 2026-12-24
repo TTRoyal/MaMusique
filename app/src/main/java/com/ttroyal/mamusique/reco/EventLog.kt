@@ -332,3 +332,41 @@ internal class MixStore(context: Context) {
         }
     }
 }
+
+/** Playlists de la semaine, gardées jusqu'au lundi suivant. */
+internal class WeekStore(context: Context) {
+    private val file = File(context.filesDir, "week.json")
+
+    /** [week] : le lundi où elle commence ; [shared] : ce sont celles du serveur. */
+    class Saved(val week: Long, val list: List<Weekly>, val shared: Boolean)
+
+    fun load(): Saved? = runCatching {
+        val o = JSONObject(file.readText())
+        Saved(o.getLong("week"), read(o), o.optBoolean("shared"))
+    }.getOrNull()
+
+    fun save(s: Saved) {
+        runCatching { file.writeText(write(s.week, s.list).put("shared", s.shared).toString()) }
+    }
+
+    fun forget() { file.delete() }
+
+    /** Même format dans le fichier et sur le serveur (`/v1/week/{lundi}`). */
+    companion object {
+        fun write(week: Long, list: List<Weekly>): JSONObject = JSONObject().put("week", week).put("playlists", JSONArray(list.map { w ->
+            JSONObject().put("id", w.id).put("name", w.name).put("about", w.about).put("image", w.image ?: JSONObject.NULL)
+                .put("tracks", JSONArray(w.tracks.map { it.toJson() }))
+        }))
+
+        fun read(o: JSONObject): List<Weekly> {
+            val a = o.getJSONArray("playlists")
+            return (0 until a.length()).map(a::getJSONObject).map { w ->
+                val t = w.getJSONArray("tracks")
+                Weekly(
+                    w.getString("id"), w.getString("name"), w.optString("about"), if (w.isNull("image")) null else w.getString("image"),
+                    (0 until t.length()).map { trackFrom(t.getJSONObject(it)) },
+                )
+            }.filter { it.tracks.isNotEmpty() }
+        }
+    }
+}

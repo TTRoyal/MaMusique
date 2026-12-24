@@ -1,9 +1,9 @@
-// Mix du jour et suite automatique : va chercher les candidats, puis laisse reco.js choisir.
+// Mix du jour, playlists de la semaine et suite automatique : va chercher les candidats, puis laisse reco.js choisir.
 // Même fonctionnement que pc/src/reco/mod.rs.
 import * as api from './api.js';
 import * as log from './log.js';
 import { mainArtist } from './normalize.js';
-import { DISCOVERY_REST_DAYS, MIX_SIZE, Profile, RADIO_SIZE, candidates, compose, noise } from './reco.js';
+import { DISCOVERY_REST_DAYS, MIX_SIZE, Profile, RADIO_SIZE, candidates, compose, noise, weekly } from './reco.js';
 import { settings } from './store.js';
 
 let lib = null;
@@ -19,7 +19,7 @@ export function library() {
   lib = { at: Date.now(), data };
   return data;
 }
-export const forget = () => { lib = null; today = null; settings.set('mix', null); };
+export const forget = () => { lib = null; today = null; thisWeek = null; settings.set('mix', null); settings.set('week', null); };
 
 const profile = (l) => new Profile({ ...log.tastes(), liked: l.liked, top: l.top, topArtists: l.artists, recent: l.recent, now: Date.now() });
 const usable = (id) => id && !id.startsWith('name:');
@@ -65,6 +65,9 @@ async function compute(day, before) {
   return { tracks, fromApi: recs.length > 0, complete: tracks.length >= 10 && recs.length + near.length > 0 };
 }
 
+/** Sans les « Je n'aime pas ». */
+export const allowed = (tracks) => { const no = log.disliked(); return tracks.filter((t) => !no.has(t.id)); };
+
 let today = null;
 async function load(day) {
   const saved = settings.get('mix');
@@ -92,10 +95,70 @@ export async function mix() {
   const day = dayNumber();
   if (today?.day !== day) today = { day, data: load(day) };
   const m = await today.data.catch((e) => { today = null; throw e; });
-  const no = log.disliked();
-  return { fromApi: m.fromApi, tracks: m.tracks.filter((t) => !no.has(t.id)) };
+  return { fromApi: m.fromApi, tracks: allowed(m.tracks) };
 }
 
+/* ---------- Playlists de la semaine ---------- */
+
+/** Le lundi de la semaine d'un jour (nombre de jours depuis le 1er janvier 1970, un jeudi). */
+export const mondayOf = (day) => day - ((day + 3) % 7);
+
+const remoteWeek = async (week, options) => {
+  const v = await (await log.server(`/v1/week/${week}`, options)).json();
+  const list = (v.playlists || []).map((x) => ({ ...x, tracks: (x.tracks || []).filter((t) => t?.id).map((t) => ({ title: '', artist: '', ...t })) }))
+    .filter((x) => x.id && x.name && x.tracks.length);
+  if (!list.length) throw new Error('semaine vide');
+  return list;
+};
+const shareWeek = (week, list) => remoteWeek(week, {
+  method: 'PUT', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ week, playlists: list.map((x) => ({ ...x, tracks: x.tracks.map(log.trackJson) })) }),
+}).catch(() => null);
+
+async function computeWeek(week, before) {
+  const seed = `week:${week}`;
+  const l = await library();
+  const p = profile(l);
+  const seeds = p.seeds(6, seed).map((t) => t.id);
+  const [a, b] = await Promise.all([api.recommendations(seeds.slice(0, 3), [], 30), api.recommendations(seeds.slice(3, 6), [], 30)]);
+  const near = [];
+  // Un artiste à la fois : le reste de l'app garde des requêtes disponibles.
+  for (const artist of byNoise(l.artists.filter((x) => usable(x.id)).slice(0, 10), seed).slice(0, 3)) {
+    const own = await api.artistTopTracks(artist.id).catch(() => []);
+    const from = [...p.known.filter((t) => mainArtist(t) === artist.name.toLowerCase() && !p.rejected(t)), ...own].slice(0, 3).map((t) => t.id);
+    const [recs, close] = await Promise.all([api.recommendations(from, [artist.id], 30), nearArtists([artist.id], seed)]);
+    near.push({ artist, own, close, recs });
+  }
+  const recs = [...a, ...b];
+  const list = weekly(p, { near, recs, recent: l.recent, before }, seed);
+  return { list, complete: list.length >= 3 && recs.length + near.reduce((n, x) => n + x.close.length + x.recs.length, 0) > 0 };
+}
+
+let thisWeek = null;
+async function loadWeek(week) {
+  const saved = settings.get('week');
+  const keep = (list, shared) => { settings.set('week', { week, list, shared }); return list; };
+  if (saved?.week === week) {
+    const common = saved.shared ? null : await shareWeek(week, saved.list);
+    return common ? keep(common, true) : saved.list;
+  }
+  let reachable = true;
+  const existing = await remoteWeek(week).catch((e) => { reachable = e.status === 404; return null; });
+  if (existing) return keep(existing, true);
+  const before = new Set(saved?.list.find((x) => x.id === 'decouvertes')?.tracks.map((t) => t.id));
+  const mine = await computeWeek(week, before);
+  // SB'Music injoignable : on ne fige pas ces playlists pour la semaine.
+  if (!mine.complete) { thisWeek = null; return mine.list; }
+  const common = reachable ? await shareWeek(week, mine.list) : null;
+  return keep(common || mine.list, !!common);
+}
+
+/** Playlists proposées, les mêmes toute la semaine et sur tous tes appareils ; de nouvelles chaque lundi. */
+export async function week() {
+  const monday = mondayOf(dayNumber());
+  if (thisWeek?.monday !== monday) thisWeek = { monday, data: loadWeek(monday) };
+  return thisWeek.data.catch((e) => { thisWeek = null; throw e; });
+}
 /** La suite d'une file qui se termine. `heard` : ce qui a été joué, le titre en cours en dernier.
  *  `avoid` : artistes que tu viens de passer ; s'il y en a, on repart de tes goûts. */
 export async function next(heard, exclude, avoid) {

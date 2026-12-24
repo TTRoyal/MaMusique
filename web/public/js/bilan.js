@@ -4,7 +4,7 @@ import * as api from './api.js';
 import * as player from './deck.js';
 import * as log from './log.js';
 import { kv } from './store.js';
-import { $, art, artistRoute, fail, html, icon, section, sheet, toast, wide } from './ui.js';
+import { $, art, artistRoute, card, fail, html, icon, section, sheet, toast, wide } from './ui.js';
 
 export const TAB = ['bilan', 'bilan', 'Bilan'];
 const LIGHT = '#F2F6FF';
@@ -18,12 +18,15 @@ const ask = (path, params, ms = 20_000) => {
 let myName = null;
 const name = async () => (myName ??= (await api.me().catch(() => null))?.name ?? null) || '';
 
+/** Dernier bilan ouvert ici : sa carte de l'accueil n'est plus « Nouveau ». */
+const SEEN = 'bilan-vu';
 /** Le bilan d'une période, ou le dernier gardé ici quand le serveur ne répond pas. */
 async function read(period) {
   const key = `bilan:${period}`;
   try {
     const d = await (await ask('', { period, name: period.length === 4 ? await name() : '' })).json();
     await kv.set(key, d).catch(() => {});
+    try { localStorage.setItem(SEEN, period); } catch { /* stockage refusé */ }
     return d;
   } catch (e) {
     const kept = await kv.get(key).catch(() => null);
@@ -132,7 +135,14 @@ export function page(id) {
   };
 }
 
-export const homeCard = (b) => b && html`<a class="bhome" href="#/bilan/${b.period}">${print(b.print)}<span><b>${b.title}</b><small>${b.text}</small></span><i class="go">${icon('play')}</i></a>`;
+export const homeCard = (b) => {
+  if (!b?.print) return '';
+  let seen = null;
+  try { seen = localStorage.getItem(SEEN); } catch { /* stockage refusé */ }
+  // Le serveur envoie une phrase entière ; la carte n'en garde que le début.
+  const title = b.title.replace(/ est prêt$/, ''), sub = b.text.split(',')[0];
+  return card(`#/bilan/${b.period}`, html`<span class="art fill bprint">${print(b.print)}${seen !== b.period && html`<i>Nouveau</i>`}</span>`, title, sub);
+};
 
 /* ---------- Partage ---------- */
 

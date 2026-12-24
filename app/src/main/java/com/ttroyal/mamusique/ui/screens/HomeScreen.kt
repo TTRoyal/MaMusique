@@ -106,6 +106,7 @@ fun HomeScreen(
     onLiked: () -> Unit,
     onRecent: () -> Unit,
     onMix: () -> Unit,
+    onForYou: (String) -> Unit,
     onBilan: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -136,6 +137,8 @@ fun HomeScreen(
         data == null -> return
     }
     val mix = data.mix.withoutDisliked()
+    // Une fois l'accueil affiché : elles s'y ajoutent quand elles sont prêtes.
+    val forYou = rememberLoad("week") { loadWeek() }.data.orEmpty()
     // Filtre : 0 = Tout, 1 = Musique, 2 = Playlists
     var filter by rememberSaveable { mutableStateOf(0) }
     var menu by remember { mutableStateOf(false) }
@@ -260,18 +263,34 @@ fun HomeScreen(
                 ChipRow(listOf("Tout", "Musique", "Playlists"), filter, { filter = it ?: 0 }, allowNone = false)
             }
             item {
-                ShortcutGrid(data.playlists, mix, onLiked = onLiked, onRecent = onRecent, onMix = onMix, onPlaylist = { p ->
+                ShortcutGrid(data.playlists, onLiked = onLiked, onRecent = onRecent, onPlaylist = { p ->
                     Previews.playlists[p.id] = p
                     onPlaylist(p.id)
                 })
             }
-            if (music && data.bilan != null) item { BilanCard(data.bilan) { onBilan(data.bilan.optString("period")) } }
-            if (music && mix.tracks.isNotEmpty()) {
-                item {
+            if (music || forYou.isNotEmpty()) {
+                item { SectionTitle("Pour toi") }
+                if (mix.tracks.isEmpty() && data.bilan == null && forYou.isEmpty()) item {
+                    EmptyText("Écoute ou like quelques titres et tes recommandations apparaîtront ici." +
+                        (mix.note?.let { "\n(Recommandations SB'Music indisponibles : $it)" } ?: ""))
+                } else item {
                     val st by player.state.collectAsState()
                     val mixPlaying = st.source == "ton mix du jour" && st.queue.isNotEmpty() && st.isPlaying
-                    MixCard(mix, onOpen = onMix, playing = mixPlaying) {
-                        player.playOrToggle("ton mix du jour") { player.playQueue(mix.tracks, 0, source = "ton mix du jour") }
+                    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (music && mix.tracks.isNotEmpty()) item(key = "mix") {
+                            MixCard(mix, onOpen = onMix, playing = mixPlaying) {
+                                player.playOrToggle("ton mix du jour") { player.playQueue(mix.tracks, 0, source = "ton mix du jour") }
+                            }
+                        }
+                        if (music && data.bilan != null) item(key = "bilan") {
+                            val period = data.bilan.optString("period")
+                            val prefs = remember { context.getSharedPreferences("home", android.content.Context.MODE_PRIVATE) }
+                            BilanCard(data.bilan, isNew = prefs.getString("bilan_seen", null) != period) {
+                                prefs.edit().putString("bilan_seen", period).apply()
+                                onBilan(period)
+                            }
+                        }
+                        items(forYou, key = { "w-" + it.id }) { w -> CoverCard(w.image, w.name, w.about, size = 152) { onForYou(w.id) } }
                     }
                 }
             }
@@ -282,22 +301,6 @@ fun HomeScreen(
                         itemsIndexed(recentShown, key = { i, t -> "${t.id}-$i" }) { i, t ->
                             CoverCard(t.thumbnail, t.title, t.artist, active = state.current?.id == t.id, size = 120) {
                                 player.playQueue(recentShown, i, source = "tes écoutes récentes")
-                            }
-                        }
-                    }
-                }
-            }
-            if (music) {
-                val picks = mix.tracks.take(15)
-                item { SectionTitle("Pour toi", if (picks.isEmpty()) null else "Tout voir", onMix) }
-                if (picks.isEmpty()) item {
-                    EmptyText("Écoute ou like quelques titres et tes recommandations apparaîtront ici." +
-                        (mix.note?.let { "\n(Recommandations SB'Music indisponibles : $it)" } ?: ""))
-                } else item {
-                    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        itemsIndexed(picks, key = { i, t -> "r-${t.id}-$i" }) { i, t ->
-                            CoverCard(t.thumbnail, t.title, t.artist, active = state.current?.id == t.id) {
-                                player.playQueue(picks, i, source = "ton mix du jour")
                             }
                         }
                     }
@@ -354,21 +357,18 @@ fun HomeScreen(
     }
 }
 
-/** Grille 2 colonnes de raccourcis : Titres likés, Récemment écoutés, mix, puis tes playlists. */
+/** Grille 2 colonnes de raccourcis : Titres likés, Récemment écoutés, puis tes playlists. */
 @Composable
 private fun ShortcutGrid(
     playlists: List<Playlist>,
-    mix: Mix,
     onLiked: () -> Unit,
     onRecent: () -> Unit,
-    onMix: () -> Unit,
     onPlaylist: (Playlist) -> Unit,
 ) {
     class Tile(val name: String, val image: String?, val icon: androidx.compose.ui.graphics.vector.ImageVector?, val seed: String? = null, val playlist: Playlist? = null, val onClick: () -> Unit)
     val tiles = buildList {
         add(Tile("Titres likés", null, Icons.Filled.Favorite, onClick = onLiked))
         add(Tile("Récemment écoutés", null, Icons.Filled.History, onClick = onRecent))
-        if (mix.tracks.isNotEmpty()) add(Tile("Ton mix du jour", mix.tracks.first().thumbnail, null, "mix", onClick = onMix))
         playlists.take(8 - size).forEach { p -> add(Tile(p.name, p.image, null, p.id, p) { onPlaylist(p) }) }
     }
     Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -401,41 +401,37 @@ private fun ShortcutGrid(
     }
 }
 
-/** Grande carte « Ton mix du jour » : trois pochettes en éventail et un bouton Lire. */
+/** Le mix du jour dans « Pour toi », en carte large : trois pochettes en éventail, les artistes et un bouton Lire. */
 @Composable
 private fun MixCard(mix: Mix, onOpen: () -> Unit, playing: Boolean = false, onPlay: () -> Unit) {
     val covers = mix.tracks.mapNotNull { it.thumbnail }.distinct().take(3)
-    Row(
-        Modifier
-            .padding(start = 18.dp, end = 18.dp, top = 22.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(AppShapes.Card))
-            .background(AppColors.Header)
-            .clickable(onClick = onOpen)
-            .padding(18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(112.dp)) {
-            for (i in 2 downTo 0) {
-                val offset = (2 - i) * 12
-                Artwork(covers.getOrNull(i), 88.dp, modifier = Modifier.padding(start = (24 - offset).dp, top = offset.dp), radius = 14.dp)
+    val artists = mix.tracks.map { it.artist }.filter { it.isNotBlank() }.distinct().take(2)
+    Column(Modifier.width(244.dp).clickable(onClick = onOpen)) {
+        Box(Modifier.fillMaxWidth().height(152.dp).clip(RoundedCornerShape(AppShapes.Artwork)).background(AppColors.Header)) {
+            Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(112.dp)) {
+                for (i in 2 downTo 0) {
+                    val offset = (2 - i) * 12
+                    Artwork(covers.getOrNull(i), 88.dp, modifier = Modifier.padding(start = (24 - offset).dp, top = offset.dp), radius = 14.dp)
+                }
             }
-        }
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Pour toi", fontSize = 12.sp, color = AppColors.OnHeaderMuted, fontWeight = FontWeight.SemiBold)
-            Text("Ton mix du jour", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 24.sp)
-            Text(
-                "${mix.tracks.size} titres " + if (mix.fromApi) "recommandés pour toi" else "d’après tes écoutes",
-                fontSize = 12.sp, color = AppColors.OnHeaderMuted, modifier = Modifier.padding(top = 6.dp),
-            )
-            Spacer(Modifier.height(12.dp))
+            Column(Modifier.padding(start = 136.dp, end = 12.dp, top = 34.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                artists.forEach { Text(it, fontSize = 12.sp, color = AppColors.OnHeaderMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
             Box(
-                Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(AppColors.Accent).clickable(onClick = onPlay),
+                Modifier.align(Alignment.BottomEnd).padding(10.dp).size(44.dp).clip(RoundedCornerShape(15.dp)).background(AppColors.Accent).clickable(onClick = onPlay),
                 contentAlignment = Alignment.Center,
-            ) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Lire le mix", tint = AppColors.OnAccent, modifier = Modifier.size(26.dp)) }
+            ) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Lire le mix", tint = AppColors.OnAccent, modifier = Modifier.size(24.dp)) }
         }
+        CardText("Ton mix du jour", "${mix.tracks.size} titres " + if (mix.fromApi) "recommandés pour toi" else "d’après tes écoutes")
     }
+}
+
+/** Titre et sous-titre sous l'image d'une carte de « Pour toi ». */
+@Composable
+internal fun CardText(title: String, subtitle: String) {
+    Spacer(Modifier.height(6.dp))
+    Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(subtitle, color = AppColors.TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
