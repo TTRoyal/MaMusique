@@ -21,6 +21,7 @@ const ICONS = {
   sport: 'round/fitness_center', casque: 'round/headphones',
   moon: 'round/bedtime', party: 'round/groups', qr: 'round/qr_code_2', link: 'round/link', share: 'round/share', grip: 'round/drag_indicator',
   radio: 'round/radio', podcast: 'round/podcasts',
+  bilan: 'round/donut_large', flag: 'round/flag', day: 'round/event', copy: 'round/content_copy', download: 'round/file_download',
 };
 
 /** Icônes de l'affichage ordinateur : les mêmes que l'app PC (Phosphor, licence MIT). */
@@ -37,6 +38,7 @@ const PC_ICONS = {
   moon: 'moon', radio: 'radio', podcast: 'microphone', party: 'users-three', gear: 'gear', logout: 'sign-out',
   image: 'image', grid: 'squares-four', tune: 'sliders-horizontal', wave: 'wave-sine', none: 'arrow-line-right',
   expand: 'corners-out', shrink: 'corners-in', qr: 'qr-code', link: 'link', grip: 'dots-six-vertical', warning: 'warning-circle',
+  bilan: 'chart-polar', flag: 'flag', day: 'calendar-blank', copy: 'copy', download: 'download-simple', share: 'share-network',
 };
 
 const svg = (name) => fs.readFileSync(new URL(`@material-design-icons/svg/${name}.svg`, mod), 'utf8')

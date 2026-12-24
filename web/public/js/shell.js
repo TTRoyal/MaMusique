@@ -1,6 +1,7 @@
 // Cadre de l'app : navigation, page affichée, mini-lecteur, panneau « En cours », lecteur plein écran.
 import * as api from './api.js';
 import * as auth from './auth.js';
+import * as bilan from './bilan.js';
 import * as decks from './decks.js';
 import * as devices from './devices.js';
 import * as likes from './likes.js';
@@ -46,7 +47,7 @@ const thumbs = html`
 export function mount(root) {
   root.innerHTML = html`
     <div class="shell">
-      <aside class="side"><div class="panel"><a class="logo" href="#/"><img src="/icons/logo.svg" alt=""><span>MaMusique</span></a>${nav('menu', [...TABS.slice(0, -1), party.TAB, TABS.at(-1)])}</div><div class="panel lib" id="lib">${skeleton(4)}</div></aside>
+      <aside class="side"><div class="panel"><a class="logo" href="#/"><img src="/icons/logo.svg" alt=""><span>MaMusique</span></a>${nav('menu', [...TABS.slice(0, -1), party.TAB, bilan.TAB, TABS.at(-1)])}</div><div class="panel lib" id="lib">${skeleton(4)}</div></aside>
       <div class="mainbox panel">
         <header class="topbar"><button class="disc" data-act="goback" aria-label="Page précédente">${icon('back')}</button><button class="disc" data-act="goforward" aria-label="Page suivante">${icon('forward')}</button>
           <label class="find">${icon('search')}<input type="search" id="topq" placeholder="Artistes, titres, albums…" aria-label="Rechercher" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="wipe" type="button" data-act="wipesearch" aria-label="Effacer">${icon('close')}</button></label>
@@ -167,7 +168,7 @@ async function show() {
   place();
   const next = pages.route(shownHash);
   document.querySelectorAll('[data-tab]').forEach((a) => {
-    if (a.dataset.tab === (shownHash.replace(/^#?\/?/, '') || '')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    if (a.dataset.tab === shownHash.replace(/^#?\/?/, '').split('/')[0]) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   if (!history.state?.full) fullscreen(false);
   page = next;

@@ -233,7 +233,9 @@ struct Stats<'a> {
     devices: Vec<(&'static str, f64)>,
     /// Secondes par jour, dans l'ordre.
     days: Vec<(NaiveDate, f64)>,
-    /// Secondes par heure de la journée, en cumulant : l'artiste 1, puis 1 et 2, puis 1 à 3, puis tous.
+    /// Les artistes qui ont leur couleur (rangs dans `artists`), trois au plus.
+    leaders: Vec<usize>,
+    /// Secondes par heure de la journée, en cumulant : la 1re couleur, puis 1 et 2, puis 1 à 3, puis tous.
     hours: [[f64; 24]; 4],
     /// L'heure la plus remplie.
     peak: (NaiveDate, u32, f64),
@@ -323,9 +325,17 @@ fn stats(listens: &[Listen], period: Period) -> Stats<'_> {
     artists.sort_by(|a, b| b.secs.total_cmp(&a.secs).then_with(|| a.name.cmp(&b.name)));
 
     let mut hours = [[0.0; 24]; 4];
-    let leaders: Vec<String> = artists.iter().take(OTHERS).map(|a| a.name.to_lowercase()).collect();
+    // Un invité toujours présent avec un artiste déjà en couleur n'aurait presque rien à lui sur le dessin.
+    let mut leaders: Vec<usize> = vec![];
+    let sings = |i: usize, a: usize| listens[i].names.iter().any(|n| n.1 == artists[a].name.to_lowercase());
+    for a in 0..artists.len().min(12) {
+        let alone: f64 = segments.iter().filter(|s| sings(s.2, a) && !leaders.iter().any(|&l| sings(s.2, l))).map(|s| s.1 - s.0).sum();
+        if leaders.len() < OTHERS && alone * 2.0 >= artists[a].secs {
+            leaders.push(a);
+        }
+    }
     for &(a, b, i) in &segments {
-        let layer = leaders.iter().position(|l| listens[i].names.iter().any(|n| n.1 == *l)).unwrap_or(OTHERS);
+        let layer = leaders.iter().position(|&l| sings(i, l)).unwrap_or(OTHERS);
         for (t, s) in by_hour(a, b) {
             let h = at(t).hour() as usize;
             hours[layer..].iter_mut().for_each(|l| l[h] += s);
@@ -336,7 +346,7 @@ fn stats(listens: &[Listen], period: Period) -> Stats<'_> {
     let mut days: Vec<(NaiveDate, f64)> = days.into_iter().collect();
     days.sort_by_key(|d| d.0);
     let peak = slots.into_iter().max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).map(|((d, h), s)| (d, h, s)).unwrap_or_default();
-    Stats { listens, total: segments.iter().map(|s| s.1 - s.0).sum(), artists, titles, devices, days, hours, peak, segments }
+    Stats { listens, total: segments.iter().map(|s| s.1 - s.0).sum(), artists, titles, devices, days, leaders, hours, peak, segments }
 }
 
 struct Night {
@@ -364,11 +374,15 @@ impl Stats<'_> {
     fn print(&self, layers: &[usize]) -> Value {
         let max = self.hours[OTHERS].iter().copied().fold(1.0, f64::max);
         let layer = |&l: &usize| {
-            let name = if l == OTHERS { "Les autres" } else { self.artists.get(l)?.name.as_str() };
+            let name = if l == OTHERS { "Les autres" } else { self.artists[*self.leaders.get(l)?].name.as_str() };
             let v: Vec<f64> = self.hours[l].iter().map(|s| (s / max * 1000.0).round() / 1000.0).collect();
             Some(json!({ "name": name, "color": COLORS[l], "v": v }))
         };
         Value::Array(layers.iter().filter_map(layer).collect())
+    }
+
+    fn color(&self, artist: usize) -> &'static str {
+        COLORS[self.leaders.iter().position(|&l| l == artist).unwrap_or(OTHERS)]
     }
 
     /// Les trois heures de suite les plus écoutées.
@@ -590,7 +604,7 @@ impl Stats<'_> {
         }
         if let Some(n) = self.night() {
             let h = at(n.tracks[0].0).hour();
-            let title = if h == 0 { "Et après minuit, il y avait ça".into() } else { format!("Et à {} du matin, il y avait ça", hour(h)) };
+            let title = if h == 0 { "Et après minuit, il\u{a0}y\u{a0}avait ça".into() } else { format!("Et à {} du matin, il\u{a0}y\u{a0}avait ça", hour(h)) };
             let rows: Vec<Value> = n.tracks.iter().take(3).map(|(t, i)| json!({ "at": format!("{}\u{a0}h\u{a0}{:02}", at(*t).hour(), at(*t).minute()), "track": self.listens[*i].raw_track() })).collect();
             let text = format!("{}, sur {}. {}\u{a0}minutes en pleine nuit.", capital(&day_name(n.date)), on_device(&self.listens[n.tracks[0].1].device), (n.secs / 60.0).round());
             out.push(json!({ "kind": "night", "bg": "#06090F", "title": title, "text": text, "tracks": rows }));
@@ -669,7 +683,7 @@ fn build(listens: &[Listen], period: Period, name: &str, today: NaiveDate) -> Va
     let max = s.artists.first().map_or(1.0, |a| a.secs);
     let artist = |(i, a): (usize, &Artist)| {
         let top = &listens[a.top];
-        json!({ "name": a.name, "time": duration(a.secs), "tracks": count(a.tracks, "titre"), "v": (a.secs / max * 1000.0).round() / 1000.0, "color": COLORS[i.min(OTHERS)], "track": top.raw_track() })
+        json!({ "name": a.name, "time": duration(a.secs), "tracks": count(a.tracks, "titre"), "v": (a.secs / max * 1000.0).round() / 1000.0, "color": s.color(i), "track": top.raw_track() })
     };
     let more = json!({
         "title": s.headline(period), "text": s.lede(),
@@ -686,7 +700,14 @@ fn build(listens: &[Listen], period: Period, name: &str, today: NaiveDate) -> Va
     });
     o.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
     if matches!(period, Period::Year(_)) {
-        o["slides"] = json!(s.slides(period, name, started, today));
+        let slides = s.slides(period, name, started, today);
+        // Avant décembre, l'année n'est pas finie.
+        let ready = today >= NaiveDate::from_ymd_opt(period.first().year(), 12, 1).unwrap_or(today);
+        o["recap"] = json!({
+            "title": if ready { format!("Ton récap {} est prêt", period.id()) } else { format!("Ton année {}, jusqu’ici", period.id()) },
+            "text": format!("{} écrans faits de tes écoutes, jusqu’à la carte que tu peux envoyer.", capital(&word(slides.len()))),
+        });
+        o["slides"] = json!(slides);
     }
     o
 }
@@ -796,7 +817,7 @@ pub async fn card(State(app): State<Shared>, user: User, Query(ask): Query<Ask>)
             return None;
         }
         let h = s.window();
-        let layers = [3, 2, 1, 0].into_iter().filter(|&l| l == OTHERS || l < s.artists.len()).map(|l| (COLORS[l], s.hours[l])).collect();
+        let layers = [3, 2, 1, 0].into_iter().filter(|&l| l == OTHERS || l < s.leaders.len()).map(|l| (COLORS[l], s.hours[l])).collect();
         crate::card::render(&crate::card::Card {
             title: if name.is_empty() { "Mon empreinte".into() } else { format!("L’empreinte {}", of(&name)) },
             when: period.label(),
@@ -862,6 +883,15 @@ mod tests {
     }
 
     #[test]
+    fn invite_sans_couleur() {
+        let l = vec![listen(h(2, 10, 0), 900.0, 300.0, "pc", "Duo", "A, Invité"), listen(h(2, 11, 0), 600.0, 300.0, "pc", "Solo", "B")];
+        let s = stats(&l, Period::Month(2026, 12));
+        let colored: Vec<&str> = s.leaders.iter().map(|&i| s.artists[i].name.as_str()).collect();
+        assert_eq!(colored, ["A", "B"]);
+        assert_eq!(s.print(&[3, 2, 1, 0]).as_array().unwrap().len(), 3);
+    }
+
+    #[test]
     fn phrases_du_mois() {
         let b = build(&december(), Period::Month(2026, 12), "Mathéo", today());
         assert_eq!(b["title"], "Le mois Tiësto");
@@ -885,6 +915,8 @@ mod tests {
         let kinds: Vec<&str> = b["slides"].as_array().unwrap().iter().map(|s| s["kind"].as_str().unwrap()).collect();
         assert_eq!(kinds, ["print", "time", "artist", "titles", "night", "loop", "card"]);
         assert_eq!(b["slides"][0]["title"], "Mathéo, voilà ton empreinte 2026");
+        assert_eq!(b["recap"]["title"], "Ton récap 2026 est prêt");
+        assert_eq!(b["recap"]["text"], "Sept écrans faits de tes écoutes, jusqu’à la carte que tu peux envoyer.");
         let p = b["prints"].as_array().unwrap();
         assert_eq!((p.len(), &p[0]["period"], &p[1]["period"], &p[1]["print"]), (12, &json!("2026-12"), &json!("2027-01"), &Value::Null));
         assert_eq!(p[0]["print"], b["print"]);

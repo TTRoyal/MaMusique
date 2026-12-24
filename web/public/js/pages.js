@@ -1,6 +1,7 @@
 // Les pages. Chacune donne `key`, `load()` et `view(données, contexte)`.
 // `ctx.lists` relie les boutons « lire » d'une page aux titres qu'ils lancent.
 import * as api from './api.js';
+import * as bilan from './bilan.js';
 import * as desk from './desk.js';
 import * as find from './find.js';
 import * as likes from './likes.js';
@@ -50,13 +51,13 @@ const home = {
   async load() {
     // La bibliothèque sert aussi au mix : lue une seule fois.
     const lib = mix.library();
-    const [me, releases, playlists, l, m] = await Promise.all([
-      none(api.me(), null), none(api.newReleases()), none(api.myPlaylists()), none(lib, { artists: [], recent: [] }), none(mix.mix(), { tracks: [] }),
+    const [me, releases, playlists, l, m, b] = await Promise.all([
+      none(api.me(), null), none(api.newReleases()), none(api.myPlaylists()), none(lib, { artists: [], recent: [] }), none(mix.mix(), { tracks: [] }), none(bilan.announced(), null),
     ]);
     if (!me && !playlists.length && !m.tracks.length) await api.me(); // tout a échoué : montrer pourquoi
     const seed = l.artists[0] || null;
     const related = seed ? await none(api.relatedArtists(seed.id)) : [];
-    return { me, releases, playlists, artists: l.artists, recent: l.recent, mix: m, seed, related: related.filter((a) => a.id) };
+    return { me, releases, playlists, artists: l.artists, recent: l.recent, mix: m, bilan: b, seed, related: related.filter((a) => a.id) };
   },
   view(d, ctx) {
     if (wide()) return desk.home({ ...d, recent: withHistory(d.recent) }, ctx);
@@ -75,6 +76,7 @@ const home = {
       <header class="pad top"><h1>${greeting()} ${d.me?.name || ''}</h1><button class="me" data-act="account" aria-label="Ton compte et réglages">${(d.me?.name || '?')[0].toUpperCase()}</button></header>
       ${chips(['Tout', 'Musique', 'Playlists'], f)}
       <ul class="quick">${quick.map(([href, pic, name]) => html`<li><a href="${href}">${pic}<b>${name}</b></a></li>`)}</ul>
+      ${music && bilan.homeCard(d.bilan)}
       ${music && picks.length > 0 && html`<div class="mix"><a class="hit" href="#/mix" aria-label="Ouvrir ton mix du jour"></a>
         <span class="fan">${[2, 1, 0].map((i) => art(covers[i], `mix${i}`))}</span>
         <span class="txt"><small>Pour toi</small><b>Ton mix du jour</b><small>${titles(picks.length)} ${d.mix.fromApi ? 'recommandés pour toi' : 'd’après tes écoutes'}</small></span>${playButton('ton mix du jour', '', 'mix')}</div>`}
@@ -160,7 +162,7 @@ const library = {
     return html`<header class="pad top"><h1>Bibliothèque</h1><button class="ib" data-act="newplaylist" aria-label="Nouvelle playlist">${icon('add')}</button></header>
       ${chips(['Playlists', 'Albums', 'Artistes'], f)}
       <ul class="rows">
-      ${(all || f === 0) && [linkRow('#/liked', glyphTile('heart', LIKED, 's48'), 'Titres likés', 'Playlist'), linkRow('#/recent', glyphTile('history', ALT, 's48'), 'Récemment écoutés', 'Historique'), ...d.playlists.map(playlistRow)]}
+      ${(all || f === 0) && [linkRow('#/liked', glyphTile('heart', LIKED, 's48'), 'Titres likés', 'Playlist'), linkRow('#/recent', glyphTile('history', ALT, 's48'), 'Récemment écoutés', 'Historique'), linkRow('#/bilan', glyphTile('bilan', '#2E7D6B', 's48'), 'Bilan', 'Ton mois et ton année en musique'), ...d.playlists.map(playlistRow)]}
       ${(all || f === 1) && d.albums.map((a) => { know('album', a); return linkRow(`#/album/${enc(a.id)}`, art(a.image, a.id, { cls: 's48' }), a.title, ['Album', a.artist].filter(Boolean).join(' · ')); })}
       ${(all || f === 2) && d.artists.map((a) => { know('artist', a); return linkRow(artistRoute(a.id), avatar(a, 's48'), a.name, 'Artiste'); })}
       </ul>
@@ -374,8 +376,8 @@ const artist = (id) => ({
   },
 });
 
-const FIXED = { '': home, search, library, liked, recent, mix: mixPage, party, radios, podcasts };
-const WITH_ID = { album, playlist, artist, podcast };
+const FIXED = { '': home, search, library, liked, recent, mix: mixPage, party, radios, podcasts, get bilan() { return bilan.page(); } };
+const WITH_ID = { bilan: bilan.page, album, playlist, artist, podcast };
 export function route(hash) {
   const [name = '', id] = hash.replace(/^#?\/?/, '').split('/');
   let decoded;

@@ -109,7 +109,7 @@ d'ici : les apps ne font que mettre en page, donc le PC, le téléphone et le si
 
 - `GET /v1/bilan?period=2026-12&tz=Europe/Paris` (ou `period=2026`, et `name=` pour le prénom du récap) :
   `title`, `text`, `stats`, `print`, `artists`, `titles`, `moments`, `bars`, `devices`, `soundtrack`, `note`,
-  `previous` et `next` (périodes voisines ou `null`). L'année ajoute `prints` (une case par mois) et `slides`
+  `previous` et `next` (périodes voisines ou `null`). L’année ajoute `prints` (une case par mois), `recap` et `slides`
   (les écrans du récap). Sous 30 minutes d'écoute, `enough` vaut `false` et seuls `title` et `text` restent.
 - `GET /v1/bilan/home` : l'annonce de l'accueil, ou `null` (récap du 1er décembre au 15 janvier, bilan du mois
   passé pendant sept jours).
