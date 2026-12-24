@@ -63,7 +63,10 @@ android {
             signingConfig = signingConfigs.getByName("mamusique")
         }
         release {
-            isMinifyEnabled = false
+            // R8 enlève le code et les ressources des bibliothèques qui ne servent pas (18,5 → ~4 Mo).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("mamusique")
         }
     }
