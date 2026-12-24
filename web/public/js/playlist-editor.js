@@ -2,13 +2,13 @@
 // change se voit tout de suite dans l'app ; Annuler revient en arrière.
 import * as api from './api.js';
 import * as looks from './playlists.js';
-import { $, fail, html, icon, toast } from './ui.js';
+import { $, fail, html, icon, toast, wide } from './ui.js';
 
 const TABS = ['Cover', 'Couleur', 'Lecture'];
 const KINDS = [['drawn', 'star', 'Dessinée'], ['photo', 'image', 'Ma photo'], ['mosaic', 'grid', 'Mosaïque'], ['first', 'album', '1er titre']];
 const FADES = [
   ['app', 'tune', 'Comme l’appli', 'Suit le réglage général de MaMusique.'],
-  ['dj', 'album', 'DJ', 'Scratch, rembobinage, montée, écho… calés sur la musique.'],
+  ['dj', 'album', 'DJ', wide() ? "Scratch, rembobinage, montée, écho : les titres s'enchaînent comme avec un DJ." : 'Scratch, rembobinage, montée, écho… calés sur la musique.'],
   ['fade', 'wave', 'Fondu', 'Le titre baisse pendant que le suivant monte.'],
   ['off', 'next', 'Aucune', 'Un titre finit, le suivant commence.'],
 ];
@@ -18,7 +18,7 @@ const GLYPHS = {
   tune: '<path d="M4 6h9v2H4zm13 0h3v2h-3v2h-2V4h2zM4 11h3V9h2v6H7v-2H4zm7 0h9v2h-9zm-7 5h9v2H4zm13 0h3v2h-3v2h-2v-6h2z"/>',
   wave: '<path d="M2 12c2.5-7 5-7 7.5-1.5S14.5 19 17 14l3-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
 };
-const glyph = (name) => (GLYPHS[name] ? `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[name]}</svg>` : String(icon(name)));
+const glyph = (name) => wide() ? String(icon(name === 'next' ? 'none' : name)) : (GLYPHS[name] ? `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[name]}</svg>` : String(icon(name)));
 
 let open = null;
 const phone = matchMedia('(max-width: 899px)');
@@ -46,7 +46,7 @@ export function editPlaylist(playlist, tracks, { renamed }) {
   el.addEventListener('change', onChange);
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); cancel(); } });
   // Sur téléphone, le bouton Retour ferme l'écran.
-  history.pushState({ ...history.state, edit: true }, '');
+  if (phone.matches) history.pushState({ ...history.state, edit: true }, '');
   layout();
   update();
   draw();

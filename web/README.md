@@ -18,11 +18,16 @@ dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépend
 | `public/js/devices-ui.js` | bouton et liste « Appareils » |
 | `public/js/playlists.js`, `playlist-editor.js`, `playlists.css` | cover, couleur et transition par playlist. **Mêmes calculs et même format que `pc/src/playlists.rs` et `PlaylistStyles.kt`** |
 | `public/js/pages.js`, `shell.js`, `ui.js`, `wave.js`, `app.css` | interface |
+| `public/js/desk.js`, `icons-pc.js`, `pc.css` | affichage ordinateur (dès 900 px) : copie de l'app PC |
 | `public/sw.js` | ouverture hors ligne ; tout nouveau fichier JS doit être ajouté à sa liste |
 
 Le relais existe parce que l'API n'annonce pas d'accès depuis un autre site. Il n'enregistre rien.
 
 Plusieurs onglets ouverts font un seul appareil : celui où on lance la musique la joue, les autres se taisent.
+
+## Affichage ordinateur
+
+Dès 900 px de large, le site reprend l'app PC à l'identique : mesures, couleurs et pictogrammes viennent de `pc/src/ui`. Une retouche d'un côté se fait aussi de l'autre. `wide()` (`ui.js`) choisit l'affichage, `desk.js` écrit les pages, `pc.css` contient tout le style. `icons-pc.js` (Phosphor) est fabriqué par `npm run assets`. En dessous de 900 px, le site suit l'app Android et n'utilise rien de tout cela.
 
 ## Radios et podcasts
 

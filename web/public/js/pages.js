@@ -1,16 +1,19 @@
 // Les pages. Chacune donne `key`, `load()` et `view(données, contexte)`.
 // `ctx.lists` relie les boutons « lire » d'une page aux titres qu'ils lancent.
 import * as api from './api.js';
+import * as desk from './desk.js';
 import * as find from './find.js';
+import * as likes from './likes.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
 import { podcast, podcasts, radios } from './onair-pages.js';
 import * as player from './deck.js';
 import {
-  HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, prompt,
-  section, sheet, sheetItem, shelf, skeleton, tile, titles, toast, trackRow,
+  HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, menu, menuItem,
+  pcTint, prompt, section, sheet, sheetItem, shelf, skeleton, tile, titles, toast, trackRow, wide,
 } from './ui.js';
 import { editPlaylist } from './playlist-editor.js';
+import { splitArtists } from './normalize.js';
 import * as looks from './playlists.js';
 
 const { playlistLook } = looks;
@@ -19,9 +22,9 @@ const none = (p, v = []) => p.catch(() => v);
 const enc = encodeURIComponent;
 /** Ce qu'on sait déjà d'une page avant de l'avoir chargée. */
 export const previews = new Map();
-const know = (kind, x) => { previews.set(`${kind}:${x.id}`, x); return x; };
+export const know = (kind, x) => { previews.set(`${kind}:${x.id}`, x); return x; };
 
-const playButton = (source, cls = '', list = 'main') => html`
+export const playButton = (source, cls = '', list = 'main') => html`
 <button class="play ${cls}" data-act="playall" data-l="${list}" data-source="${source}" aria-label="Lire ${source}">${icon('play', 'p')}${icon('pause', 'q')}</button>`;
 
 const glyphTile = (name, color, cls) => html`<span class="art ${cls}" style="background:${color}">${icon(name)}</span>`;
@@ -35,14 +38,14 @@ const trackCard = (list) => (t, i) => html`<li class="card" data-track="${t.id}"
 
 /* ---------- Accueil ---------- */
 
-const greeting = () => { const h = new Date().getHours(); return h >= 5 && h < 12 ? 'Bonjour' : h >= 12 && h < 18 ? 'Bon après-midi' : 'Bonsoir'; };
+export const greeting = () => { const h = new Date().getHours(); return h >= 5 && h < 12 ? 'Bonjour' : h >= 12 && h < 18 ? 'Bon après-midi' : 'Bonsoir'; };
 
 /** L'historique à jour (ici et sur les autres appareils), puis ce que `loaded` a en plus. */
 const withHistory = (loaded) => api.uniq([...log.history(), ...loaded]);
 
 const home = {
   key: 'home',
-  skeleton: () => html`<div class="pad"><h1>${greeting()}</h1></div>${skeleton()}`,
+  skeleton: () => html`<div class="${wide() ? 'hello' : 'pad'}"><h1>${greeting()}</h1></div>${skeleton()}`,
   async load() {
     // La bibliothèque sert aussi au mix : lue une seule fois.
     const lib = mix.library();
@@ -55,6 +58,7 @@ const home = {
     return { me, releases, playlists, artists: l.artists, recent: l.recent, mix: m, seed, related: related.filter((a) => a.id) };
   },
   view(d, ctx) {
+    if (wide()) return desk.home({ ...d, recent: withHistory(d.recent) }, ctx);
     const f = ctx.filter ?? 0;
     const music = f !== 2, lists = f !== 1;
     const recent = withHistory(d.recent).slice(0, 12);
@@ -97,10 +101,12 @@ function best(q, r) {
 const search = {
   key: 'search', live: true,
   load: async () => null,
-  view: (_, ctx) => html`
+  // Sur grand écran, le champ est dans la barre du haut.
+  view: (_, ctx) => wide() ? html`<div id="results" aria-live="polite">${search.results(ctx)}</div>` : html`
     <div class="pad stick"><h1>Recherche</h1><label class="find">${icon('search')}<input type="search" id="q" value="${ctx.query || ''}" placeholder="Titres, artistes, albums, playlists" aria-label="Rechercher" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
     ${chips(['Titres', 'Albums', 'Artistes', 'Playlists'], ctx.filter ?? null)}</div><div id="results" aria-live="polite">${search.results(ctx)}</div>`,
   results(ctx) {
+    if (wide()) return desk.results(ctx);
     const q = (ctx.query || '').trim(), r = ctx.found, f = ctx.filter ?? null;
     if (q.length < 2) return empty('Tape au moins 2 lettres pour chercher.');
     if (ctx.error) return empty(ctx.error);
@@ -122,6 +128,15 @@ const search = {
     const [r, mine, more] = await Promise.all([api.searchAll(q), none(playlists()), none(api.searchPlaylists(q))]);
     const local = mine.filter((p) => find.matches(p.name, q));
     return { ...r, playlists: api.uniq([...local, ...more]) };
+  },
+  acts: {
+    kind(ctx, b) { ctx.kind = Number(b.dataset.i); ctx.redraw(); },
+    async playartist(_, b) {
+      try {
+        const { tracks } = await api.artist(b.dataset.id);
+        if (tracks.length) player.playQueue(tracks, 0, { source: b.dataset.name, shuffle: false });
+      } catch (e) { fail(e, 'Impossible de lire cet artiste'); }
+    },
   },
 };
 
@@ -166,16 +181,20 @@ function trackPage(ctx, { tracks, source, playlist = null, numbered, before, aft
   return html`${head({ ...h, buttons: html`${before}${shuffleButton}<span class="grow"></span>${playButton(source)}` })}
     ${tracks.length ? html`<ul class="rows">${tracks.map((t, i) => trackRow(t, i, { numbered }))}</ul>` : nothing}${after}`;
 }
-export const waiting = (h) => html`${head(h)}${skeleton()}`;
+export const waiting = (h) => html`${wide() ? desk.head(h) : head(h)}${skeleton()}`;
 
 const simple = (key, title, source, load, sub, nothing, now = (tracks) => tracks) => ({
   key, load,
   color: (d) => d[0]?.thumbnail,
-  skeleton: () => waiting({ pic: art(null, title, { cls: 'xl' }), title }),
-  view: (loaded, ctx) => { const tracks = now(loaded); return trackPage(ctx, { tracks, source, title, color: ctx.color, pic: art(tracks[0]?.thumbnail, title, { cls: 'xl', big: true }), sub: sub(tracks), none: empty(nothing) }); },
+  skeleton: () => waiting(wide() ? desk.simpleHead(key, title) : { pic: art(null, title, { cls: 'xl' }), title }),
+  view(loaded, ctx) {
+    const tracks = now(loaded);
+    if (wide()) return desk.simple(key, title, source, tracks, ctx);
+    return trackPage(ctx, { tracks, source, title, color: ctx.color, pic: art(tracks[0]?.thumbnail, title, { cls: 'xl', big: true }), sub: sub(tracks), none: empty(nothing) });
+  },
 });
 
-const liked = simple('liked', 'Titres likés', 'tes titres likés', api.likedTracks, (l) => `Playlist · ${titles(l.length)}`, 'Touche le cœur d’un titre pour le retrouver ici.');
+const liked = simple('liked', 'Titres likés', 'tes titres likés', likes.tracks, (l) => `Playlist · ${titles(l.length)}`, 'Touche le cœur d’un titre pour le retrouver ici.');
 const recent = simple('recent', 'Récemment écoutés', 'tes écoutes récentes', api.recentlyPlayed, (l) => titles(l.length), 'Tes prochaines écoutes apparaîtront ici.', withHistory);
 const mixPage = simple('mix', 'Ton mix du jour', 'ton mix du jour', async () => (await mix.mix()).tracks, (l) => `${titles(l.length)} · pour toi`, 'Écoute ou aime quelques titres pour avoir ton mix.');
 
@@ -186,8 +205,16 @@ const album = (id) => ({
     return { ...p, saved: saved.some((a) => a.id === id) };
   },
   color: (d) => d.album.image,
-  skeleton: () => { const a = previews.get(`album:${id}`); return waiting({ pic: art(a?.image, id, { cls: 'xl' }), kind: 'Album', title: a?.title || ' ', sub: a?.artist }); },
+  skeleton: () => { const a = previews.get(`album:${id}`); return waiting({ pic: art(a?.image, id, { cls: 'xl', big: wide() }), kind: 'Album', title: a?.title || ' ', sub: a?.artist, tint: pcTint(id) }); },
   view({ album: a, tracks, saved }, ctx) {
+    if (wide()) {
+      const min = Math.round(tracks.reduce((n, t) => n + (t.duration || 0), 0) / 60);
+      return desk.trackPage(ctx, {
+        tracks, source: `l’album ${a.title}`, album: false, kind: 'Album', title: a.title, tint: pcTint(id), pic: art(a.image, id, { cls: 'xl', big: true }),
+        sub: [a.artist, tracks.length && titles(tracks.length), min && `${min} min`].filter(Boolean).join(' · '),
+        after: html`<button class="disc" data-act="savealbum" aria-pressed="${String(saved)}" title="${saved ? 'Retirer de' : 'Ajouter à'} ta bibliothèque" aria-label="Enregistrer l’album">${icon(saved ? 'heart' : 'heartO')}</button>`,
+      });
+    }
     const artistId = a.artistId || tracks.find((t) => t.artistId)?.artistId;
     return trackPage(ctx, {
       tracks, source: `l’album ${a.title}`, numbered: 'only', kind: 'Album', title: a.title, color: ctx.color, pic: art(a.image, id, { cls: 'xl', big: true }),
@@ -208,10 +235,15 @@ const playlist = (id) => ({
   key: `playlist:${id}`,
   async load() { const [p, own] = await Promise.all([api.playlist(id), none(playlists())]); looks.learn(id, p.tracks); return { ...p, own: own.some((x) => x.id === id) }; },
   color: async (d) => { const l = playlistLook(d.playlist, d.tracks), c = await l.tone(); return c ? { fixed: looks.header(c) } : l.image; },
-  skeleton: () => { const p = previews.get(`playlist:${id}`) || { id, name: ' ' }; return waiting({ pic: playlistLook(p).art('xl'), kind: 'Playlist', title: p.name }); },
+  skeleton: () => { const p = previews.get(`playlist:${id}`) || { id, name: ' ' }; return waiting({ pic: playlistLook(p).art('xl'), kind: 'Playlist', title: p.name, tint: pcTint(id) }); },
   view({ playlist: p, tracks, own }, ctx) {
     const look = playlistLook(p, tracks), c = look.color;
-    const page = trackPage(ctx, {
+    const page = wide() ? desk.trackPage(ctx, {
+      tracks, source: `la playlist ${p.name}`, playlist: id, title: looks.nameOf(p), tint: c ? looks.header(c) : pcTint(id), pic: look.art('xl', true),
+      sub: `${titles(tracks.length)}${looks.transitionText(look.settings)}`, description: look.settings?.description?.trim(),
+      after: own && html`${desk.round('customize', 'edit', 'Personnaliser')}${desk.round('playlistdelete', 'trash', 'Supprimer')}`,
+      none: 'Cette playlist est vide. Ajoute des titres avec un clic droit sur un titre.',
+    }) : trackPage(ctx, {
       tracks, source: `la playlist ${p.name}`, playlist: id, kind: 'Playlist', title: looks.nameOf(p), color: c ? looks.header(c) : ctx.color, pic: look.art('xl', true),
       sub: `${titles(tracks.length)}${looks.transitionText(look.settings)}`, description: look.settings?.description,
       before: own && html`<button class="custom" data-act="customize">${icon('edit')}Personnaliser</button><button class="ib" data-act="playlistmenu" aria-label="Options de la playlist">${icon('more')}</button>`,
@@ -225,6 +257,7 @@ const playlist = (id) => ({
         renamed(n) { player.renamePlaylist(id, `la playlist ${n}`); ctx.data.playlist.name = n; ctx.redraw(); ctx.stale('library', 'home'); },
       });
     },
+    playlistdelete: (ctx) => deletePlaylist(ctx.data.playlist, ctx).catch((e) => fail(e, 'Action impossible')),
     playlistmenu(ctx) {
       const name = ctx.data.playlist.name;
       sheet(html`<h2>${name}</h2>${sheetItem('rename', 'edit', 'Renommer')}${sheetItem('delete', 'trash', 'Supprimer la playlist', 'danger')}`, {
@@ -238,20 +271,53 @@ const playlist = (id) => ({
               player.renamePlaylist(id, `la playlist ${n}`);
               ctx.data.playlist.name = n;
               ctx.redraw();
-            } else {
-              if (!(await confirm(`Supprimer « ${name} » ?`, 'La playlist sera supprimée de ta bibliothèque.', 'Supprimer'))) return;
-              const gone = await api.deletePlaylist(id);
-              looks.forget(id);
-              toast(gone ? 'Playlist supprimée' : 'Playlist retirée de l’app (SB’Music ne permet pas encore de la supprimer)');
-              history.back();
-            }
-            ctx.stale('library', 'home');
+              ctx.stale('library', 'home');
+            } else await deletePlaylist(ctx.data.playlist, ctx);
           } catch (e) { fail(e, 'Action impossible'); }
         },
       });
     },
   },
 });
+
+async function deletePlaylist({ id, name }, ctx) {
+  const sure = wide() ? confirm('Supprimer la playlist ?', `« ${name} » sera supprimée de ton compte SB'Music.`, 'Supprimer')
+    : confirm(`Supprimer « ${name} » ?`, 'La playlist sera supprimée de ta bibliothèque.', 'Supprimer');
+  if (!(await sure)) return;
+  const gone = await api.deletePlaylist(id);
+  looks.forget(id);
+  toast(gone ? 'Playlist supprimée' : 'Playlist retirée de l’app (SB’Music ne permet pas encore de la supprimer)');
+  if (location.hash === `#/playlist/${enc(id)}`) history.back();
+  ctx.stale('library', 'home');
+}
+
+/** Clic droit sur une playlist de la bibliothèque. */
+export function playlistMenu(at, p, ctx) {
+  menu(at, html`${menuItem('edit', '', 'Personnaliser')}${menuItem('rename', '', 'Renommer')}${menuItem('delete', '', 'Supprimer')}`, {
+    async onClick(what, _, d) {
+      d.close();
+      try {
+        if (what === 'edit') { editNext = p.id; location.hash = `#/playlist/${enc(p.id)}`; openEditor(ctx); } else if (what === 'delete') await deletePlaylist(p, ctx);
+        else {
+          const n = await prompt('Renommer la playlist', 'Renommer', p.name);
+          if (!n || n === p.name) return;
+          await api.renamePlaylist(p.id, n);
+          player.renamePlaylist(p.id, `la playlist ${n}`);
+          ctx.stale('library', 'home', `playlist:${p.id}`);
+          if (location.hash === `#/playlist/${enc(p.id)}`) ctx.reload();
+        }
+      } catch (e) { fail(e, 'Action impossible'); }
+    },
+  });
+}
+let editNext = null;
+/** « Personnaliser » demandé avant que la page de la playlist soit chargée. */
+export function openEditor(ctx) {
+  const id = editNext;
+  if (!id || location.hash !== `#/playlist/${enc(id)}` || ctx?.data?.playlist?.id !== id) return;
+  editNext = null;
+  playlist(id).acts.customize(ctx);
+}
 
 /* ---------- Artiste ---------- */
 
@@ -263,8 +329,10 @@ const artist = (id) => ({
   },
   // Sans photo : la couleur de l'artiste mêlée au bleu nuit.
   color: (d) => d.artist.image || { fixed: headerColor(tile(d.artist.id), 0.5) },
-  skeleton: () => { const a = previews.get(`artist:${id}`) || { id, name: id.startsWith('name:') ? id.slice(5) : ' ' }; return waiting({ pic: avatar(a, 'xl'), kind: 'Artiste', title: a.name }); },
-  view({ artist: a, tracks, albums, related, on }, ctx) {
+  skeleton: () => { const a = previews.get(`artist:${id}`) || { id, name: id.startsWith('name:') ? id.slice(5) : ' ' }; return wide() ? desk.artistWait(a) : waiting({ pic: avatar(a, 'xl'), kind: 'Artiste', title: a.name }); },
+  view(d, ctx) {
+    if (wide()) return desk.artist(d, ctx);
+    const { artist: a, tracks, albums, related, on } = d;
     const full = ctx.all && ctx.songs;
     const songs = full || tracks;
     ctx.lists = { main: { tracks: songs, source: a.name } };
@@ -286,6 +354,17 @@ const artist = (id) => ({
       ctx.songs = await api.allArtistTracks(ctx.data).catch(() => ctx.data.tracks);
       ctx.redraw();
     },
+    artistmenu(ctx, b) {
+      const { tracks, on } = ctx.data, off = tracks.length ? '' : html`disabled`;
+      menu(b, html`${menuItem('follow', '', on ? 'Ne plus suivre' : 'Suivre')}${menuItem('next', '', 'Lire ensuite les titres phares', off)}${menuItem('queue', '', 'Ajouter les titres phares à la file', off)}`, {
+        cls: 'w220',
+        onClick(what, _, d) {
+          d.close();
+          if (what === 'follow') return artist(id).acts.follow(ctx);
+          if (what === 'next') { tracks.toReversed().forEach(player.playNext); toast('Titres phares lus ensuite'); } else { tracks.forEach(player.enqueue); toast('Titres phares ajoutés à la file d’attente'); }
+        },
+      });
+    },
     async follow(ctx) {
       const on = (ctx.data.on = !ctx.data.on);
       ctx.redraw();
@@ -300,6 +379,8 @@ export function route(hash) {
   const [name = '', id] = hash.replace(/^#?\/?/, '').split('/');
   let decoded;
   try { decoded = id && decodeURIComponent(id); } catch { decoded = null; }
+  // Sur grand écran, la bibliothèque est la colonne de gauche.
+  if (name === 'library' && wide()) return home;
   if (decoded && WITH_ID[name]) return WITH_ID[name](decoded);
   return FIXED[name] || home;
 }
@@ -307,7 +388,7 @@ export function route(hash) {
 /* ---------- Actions sur un titre ---------- */
 
 export async function newPlaylist(track) {
-  const name = await prompt('Nouvelle playlist', 'Créer', '', { placeholder: 'Ma playlist n°1' });
+  const name = await prompt('Nouvelle playlist', 'Créer', '', { placeholder: wide() ? 'Nom de la playlist' : 'Ma playlist n°1' });
   if (!name) return null;
   const p = await api.createPlaylist(name);
   if (track && p.id) await api.addToPlaylist(p.id, track.id);
@@ -316,7 +397,42 @@ export async function newPlaylist(track) {
   return p;
 }
 
-export function trackMenu(t, ctx, playlistId) {
+/** Le menu d'un titre dans l'app PC. `at` : le bouton, ou l'endroit du clic droit. */
+async function trackPopup(at, t, ctx, playlistId) {
+  const list = await none(playlists());
+  const names = splitArtists(t.artist || '');
+  menu(at, html`${menuItem('next', 'playO', 'Lire ensuite')}${menuItem('queue', 'queue', 'Ajouter à la file d’attente')}
+    <button data-sub aria-haspopup="true">${icon('enqueue')}<span>Ajouter à une playlist</span><i class="tri"></i></button>
+    ${playlistId && menuItem('remove', 'trash', 'Retirer de cette playlist')}<hr>
+    ${t.albumId && html`<a href="#/album/${enc(t.albumId)}">Aller à l'album</a>`}
+    ${names.map((n) => html`<a href="${artistRoute(names.length < 2 ? t.artistId : null, n)}">${names.length > 1 ? `Aller à ${n}` : 'Aller à l’artiste'}</a>`)}`, {
+    sub: html`${menuItem('new', 'add', 'Nouvelle playlist')}<hr><div class="long">${list.map((p) => menuItem('add', '', p.name, html`data-id="${p.id}"`))}</div>`,
+    async onClick(what, b, d) {
+      d.close();
+      try {
+        if (what === 'next') { player.playNext(t); toast('Sera lu ensuite'); }
+        if (what === 'queue') { player.enqueue(t); toast('Ajouté à la file d’attente'); }
+        if (what === 'remove') await removeFrom(playlistId, t, ctx);
+        if (what === 'new' && (await newPlaylist(t))) ctx.stale('library', 'home');
+        if (what === 'add') await addTo(list.find((p) => p.id === b.dataset.id), t, ctx);
+      } catch (e) { fail(e, 'Action impossible'); }
+    },
+  });
+}
+async function removeFrom(id, t, ctx) {
+  await api.removeFromPlaylist(id, t.id);
+  toast('Retiré de la playlist');
+  ctx.stale(`playlist:${id}`, 'library');
+  ctx.reload();
+}
+async function addTo(p, t, ctx) {
+  await api.addToPlaylist(p.id, t.id);
+  ctx.stale(`playlist:${p.id}`, 'library');
+  toast(`Ajouté à « ${p.name} »`);
+}
+
+export function trackMenu(t, ctx, playlistId, at) {
+  if (wide()) return trackPopup(at, t, ctx, playlistId);
   const title = html`<div class="row">${art(t.thumbnail, t.id, { cls: 's48' })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span></div>`;
   const no = log.isDisliked(t.id);
   sheet(html`${title}${sheetItem('add', 'playlistAdd', 'Ajouter à une playlist')}${sheetItem('next', 'queue', 'Lire ensuite')}${sheetItem('like', 'heart', 'Aimer')}
@@ -328,9 +444,9 @@ export function trackMenu(t, ctx, playlistId) {
       d.close();
       try {
         if (what === 'next') { player.playNext(t); toast('Ajouté à la file d’attente'); }
-        if (what === 'like') { await api.setLiked([t.id], true); ctx.stale('liked'); toast('Ajouté à tes titres likés'); }
+        if (what === 'like') { await likes.set(t.id, true); ctx.stale('liked'); toast('Ajouté à tes titres likés'); }
         if (what === 'dislike') { await log.add('dislike', { track: log.trackJson(t), on: !no }); toast(no ? 'Ce titre peut revenir dans ton mix' : 'Tu ne verras plus ce titre dans ton mix'); }
-        if (what === 'remove') { await api.removeFromPlaylist(playlistId, t.id); toast('Retiré de la playlist'); ctx.stale(`playlist:${playlistId}`, 'library'); ctx.reload(); }
+        if (what === 'remove') await removeFrom(playlistId, t, ctx);
         if (what === 'add') await pickPlaylist(t, ctx, title);
       } catch (e) { fail(e, 'Action impossible'); }
     },
@@ -344,9 +460,7 @@ export async function pickPlaylist(t, ctx, title) {
       d.close();
       try {
         if (what === 'new') { if (await newPlaylist(t)) ctx.stale('library', 'home'); return; }
-        await api.addToPlaylist(b.dataset.id, t.id);
-        ctx.stale(`playlist:${b.dataset.id}`, 'library');
-        toast(`Ajouté à « ${list.find((p) => p.id === b.dataset.id).name} »`);
+        await addTo(list.find((p) => p.id === b.dataset.id), t, ctx);
       } catch (e) { fail(e, 'Impossible d’ajouter le titre'); }
     },
   });

@@ -60,12 +60,15 @@ export function track(raw) {
 
 export const artist = (o) => ({ id: id(o), name: name(first(o, ['name', 'title'])) || 'Artiste', image: image(o) });
 
+const KINDS = { single: 'Single', ep: 'EP', compilation: 'Compilation' };
+
 export function album(o) {
   const year = str(first(o, ['year', 'release_date', 'releaseDate', 'released_at', 'date']))?.slice(0, 4);
   return {
     id: id(o), title: name(first(o, ['title', 'name'])) || 'Album', artist: name(first(o, ['artist', 'artists'])),
     artistId: str(o?.artistId) || str(o?.artist?.id) || str(o?.artists?.[0]?.id) || null,
     image: image(o), year: /^\d{4}$/.test(year || '') ? year : null,
+    kind: KINDS[str(first(o, ['album_type', 'albumType', 'type']))?.toLowerCase()] || 'Album',
   };
 }
 

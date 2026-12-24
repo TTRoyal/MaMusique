@@ -1,5 +1,6 @@
 // Briques d'affichage communes : gabarits HTML échappés, pochettes, menus, messages.
 import { ICONS } from './icons.js';
+import { PC_ICONS } from './icons-pc.js';
 import { isPodcast, isRadio, showOf } from './onair.js';
 import { SEPARATOR, cleanName, hiRes, splitArtists } from './normalize.js';
 
@@ -10,7 +11,28 @@ const part = (v) => (v === null || v === undefined || v === false || v === true 
 export const html = (strings, ...values) => new Raw(strings.reduce((out, s, i) => out + part(values[i - 1]) + s));
 
 export const $ = (sel, root = document) => root.querySelector(sel);
-export const icon = (name, cls = '') => new Raw(`<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`);
+
+/* ---------- Ordinateur ou téléphone ---------- */
+
+// Sur grand écran, le site est la copie de l'app PC (pc/src/ui) ; en dessous, celle de l'app Android.
+const PC = globalThis.matchMedia?.('(min-width: 900px)');
+export const wide = () => !!PC?.matches;
+export const onWide = (fn) => PC?.addEventListener('change', fn);
+
+/** Dessin d'une icône : jeu Phosphor de l'app PC, ou jeu Material de l'app Android. */
+function drawing(name) {
+  const pc = wide() ? name in PC_ICONS : !(name in ICONS);
+  return pc ? ['0 0 256 256', PC_ICONS[name]] : ['0 0 24 24', ICONS[name]];
+}
+export const icon = (name, cls = '') => {
+  const [box, paths] = drawing(name);
+  return new Raw(`<svg class="i ${cls}" data-n="${name}" viewBox="${box}" aria-hidden="true">${paths}</svg>`);
+};
+onWide(() => document.querySelectorAll('svg.i[data-n]').forEach((el) => {
+  const [box, paths] = drawing(el.dataset.n);
+  el.setAttribute('viewBox', box);
+  el.innerHTML = paths;
+}));
 
 export function time(secs) {
   if (!Number.isFinite(secs) || secs < 0) return '0:00';
@@ -37,6 +59,8 @@ function luminance(c) {
   const [r, g, b] = c.map((x) => { const v = x / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
+/** Teinte des en-têtes et du lecteur dans l'app PC : la couleur fixe de l'élément mêlée au bleu nuit. */
+export const pcTint = (key, share = 0.35, color = tile(key)) => css(blend(rgb(HEADER), rgb(color), share));
 /** Couleur mêlée au bleu nuit, assez sombre pour que le texte clair reste lisible. */
 export function headerColor(color, share = 0.45) {
   let c = blend(typeof color === 'string' ? rgb(color) : color, rgb(HEADER), share);
@@ -76,6 +100,9 @@ async function readColor(url) {
 }
 
 /* ---------- Pochettes ---------- */
+
+/** Ce qui donne sa couleur à un titre sans image : l'album dans l'app PC, le titre sur Android. */
+export const seedOf = (t) => (wide() && t?.albumId) || t?.id || '';
 
 /** `big` : version haute résolution, avec retour à l'image d'origine si elle n'existe pas. */
 export function art(url, seed, { cls = '', big = false, glyph = 'note' } = {}) {
@@ -148,8 +175,20 @@ export const card = (href, picture, title, sub, attrs = '') => html`
 export const section = (title, content, action = '') => html`<section><header class="sec"><h2>${title}</h2>${action}</header>${content}</section>`;
 export const shelf = (items) => html`<ul class="shelf">${items}</ul>`;
 export const empty = (text) => html`<p class="empty">${text}</p>`;
-export const skeleton = (n = 8) => html`<ul class="rows" aria-hidden="true">${Array.from({ length: n }, () => html`<li class="row sk"><i class="art s48"></i><span class="txt"><i></i><i></i></span></li>`)}</ul>`;
+export const skeleton = (n = 8) => wide() ? html`<p class="wait"><i class="spin"></i></p>` : html`<ul class="rows" aria-hidden="true">${Array.from({ length: n }, () => html`<li class="row sk"><i class="art s48"></i><span class="txt"><i></i><i></i></span></li>`)}</ul>`;
 export const chips = (labels, selected) => html`<div class="chips">${labels.map((l, i) => html`<button data-act="filter" data-i="${i}" aria-pressed="${String(selected === i)}">${l}</button>`)}</div>`;
+
+/* ---------- Mesures (grand écran) ---------- */
+
+let pen;
+/** Plus grande taille, de 4 en 4, où le texte tient dans `width` ; jamais sous `min`. */
+export function fitText(text, width, max, min) {
+  pen ||= document.createElement('canvas').getContext('2d');
+  let size = max;
+  const long = () => { pen.font = `800 ${size}px Manrope`; return pen.measureText(text).width > width; };
+  while (size > min && long()) size -= 4;
+  return size;
+}
 
 /* ---------- Messages, menus, boîtes ---------- */
 
@@ -184,6 +223,52 @@ export function sheet(content, { cls = '', onClick } = {}) {
 }
 export const sheetItem = (action, glyph, label, cls = '') => html`<button class="item ${cls}" data-do="${action}">${icon(glyph)}<span>${label}</span></button>`;
 
+/**
+ * Menu de l'app PC, sous le bouton cliqué ou à l'endroit du clic droit (`{ x, y }`).
+ * `sub` : contenu du sous-menu de la ligne `data-sub`.
+ */
+export function menu(at, content, { cls = '', sub, onClick } = {}) {
+  const d = document.createElement('dialog');
+  d.className = `popup ${cls}`;
+  d.innerHTML = html`<div class="menu-box">${content}</div>${sub && html`<div class="menu-box sub" hidden>${sub}</div>`}`;
+  const [main, side] = d.children;
+  const near = (box, x, y) => {
+    box.style.left = `${Math.max(8, Math.min(x, innerWidth - box.offsetWidth - 8))}px`;
+    box.style.top = `${Math.max(8, Math.min(y, innerHeight - box.offsetHeight - 8))}px`;
+  };
+  const place = () => {
+    if (!(at instanceof Element)) {
+      const up = at.y + main.offsetHeight > innerHeight - 8, left = at.x + main.offsetWidth > innerWidth - 8;
+      return near(main, left ? at.x - main.offsetWidth : at.x, up ? at.y - main.offsetHeight : at.y);
+    }
+    const r = at.getBoundingClientRect(), up = r.bottom + main.offsetHeight > innerHeight - 8;
+    near(main, r.left + main.offsetWidth > innerWidth - 8 ? r.right - main.offsetWidth : r.left, up ? r.top - main.offsetHeight : r.bottom);
+  };
+  const open = (row) => {
+    if (!side) return;
+    side.hidden = !row;
+    main.querySelector('[data-sub]').classList.toggle('open', !!row);
+    if (!row) return;
+    const m = main.getBoundingClientRect(), r = row.getBoundingClientRect();
+    near(side, m.right + side.offsetWidth > innerWidth - 8 ? m.left - side.offsetWidth : m.right, r.top - 9);
+  };
+  d.addEventListener('pointerover', (e) => { const row = e.target.closest('.menu-box:not(.sub) button, .menu-box:not(.sub) a'); if (row) open('sub' in row.dataset ? row : null); });
+  d.addEventListener('contextmenu', (e) => e.preventDefault());
+  d.addEventListener('click', (e) => {
+    if (e.target === d) return d.close();
+    const row = e.target.closest('[data-sub]'), b = e.target.closest('[data-do]');
+    if (row) open(row);
+    else if (b) onClick?.(b.dataset.do, b, d);
+    else if (e.target.closest('a')) d.close();
+  });
+  d.addEventListener('close', () => d.remove());
+  document.body.append(d);
+  d.showModal();
+  place();
+  return Object.assign(d, { redraw(next) { main.innerHTML = html`${next}`; place(); } });
+}
+export const menuItem = (action, glyph, label, attrs = '') => html`<button data-do="${action}" ${attrs}>${glyph && icon(glyph)}<span>${label}</span></button>`;
+
 /** Demande un texte ; rend null si annulé. */
 export const prompt = (title, confirm, value = '', { placeholder = '', max = 100, note = '' } = {}) => new Promise((resolve) => {
   let answer = null;
@@ -197,7 +282,7 @@ export const prompt = (title, confirm, value = '', { placeholder = '', max = 100
 
 export const confirm = (title, text, yes) => new Promise((resolve) => {
   let answer = false;
-  const d = sheet(html`<h2>${title}</h2><p>${text}</p><div class="ok"><button data-do="no" autofocus>Annuler</button><button class="danger" data-do="yes">${yes}</button></div>`,
+  const d = sheet(html`<h2>${title}</h2><p>${text}</p><div class="ok"><button data-do="no" autofocus>Annuler</button><button class="danger yes" data-do="yes">${yes}</button></div>`,
     { cls: 'ask', onClick: (a, _, x) => { answer = a === 'yes'; x.close(); } });
   d.addEventListener('close', () => resolve(answer));
 });
