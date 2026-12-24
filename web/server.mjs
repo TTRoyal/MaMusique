@@ -107,7 +107,7 @@ function cookie(req, name) {
 }
 
 /** Transmet la requête et rend la réponse telle quelle, sans la garder en mémoire. */
-async function relay(req, res, url, { auth = req.headers.authorization, stream = false, patient = false } = {}) {
+async function relay(req, res, url, { auth = req.headers.authorization, stream = false, patient = false, page = false } = {}) {
   const headers = { 'Accept-Encoding': 'identity' };
   for (const h of ['accept', 'content-type', 'range']) if (req.headers[h]) headers[h] = req.headers[h];
   if (auth) headers.authorization = auth;
@@ -138,7 +138,9 @@ async function relay(req, res, url, { auth = req.headers.authorization, stream =
     if (up.headers.get(h)) out[h] = up.headers.get(h);
   }
   // Une page web renvoyée par erreur ne doit jamais s'ouvrir sous notre adresse.
-  if (/html|svg|xml/i.test(out['content-type'] || '')) out['content-type'] = 'text/plain; charset=utf-8';
+  // Seule exception, `page` : celle des invités, avec les restrictions que son serveur lui donne.
+  if (page && up.headers.get('content-security-policy')) out['content-security-policy'] = up.headers.get('content-security-policy');
+  else if (/html|svg|xml/i.test(out['content-type'] || '')) out['content-type'] = 'text/plain; charset=utf-8';
   if (stream && up.ok && !/^(audio|video|application\/(ogg|octet-stream))/i.test(out['content-type'] || '')) {
     await up.body?.cancel();
     return json(res, 502, { error: `Le flux n'est pas de l'audio (${out['content-type'] || 'type inconnu'})` });
@@ -206,6 +208,9 @@ async function handle(req, res) {
   }
   if (pathname === '/deploy' && req.method === 'POST') return update(req, res);
   if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: 'Méthode refusée' });
+  // La page des invités d'une soirée, à la même adresse que le site (server/src/party.html).
+  if (/^\/p\/[a-z0-9]+$/i.test(pathname)) return relay(req, res, MA + pathname, { auth: null, page: true });
+  // `party` : pour les pages gardées d'avant le 24/12, qui faisaient le lien des invités avec.
   if (pathname === '/config.json') return json(res, 200, { clientId: CLIENT_ID, party: MA, channel: channelOf(req), channels: Object.keys(channels), version: String(channels[channelOf(req)].get('/version.txt')?.body || '') });
   if (pathname === '/health') return res.end('ok');
   const files = channels[channelOf(req)];

@@ -151,15 +151,18 @@ player.subscribe(() => {
   soon();
 });
 
+let steals = 0;
 /** Cet onglet devient l'appareil : la musique y démarre, ou la soirée s'y tient. */
 export function lead(steal = !main) {
   if (!navigator.locks || (steal && main)) return;
-  if (steal) main = true;
+  if (steal) { main = true; steals++; }
+  const mine = steals;
   navigator.locks.request('mamusique-player', steal ? { steal } : {}, () => {
     main = true;
     changed();
     return new Promise(() => {}); // gardé jusqu'à la fermeture de l'onglet
   }).catch(() => {
+    if (mine !== steals) return; // repris par une demande plus récente de ce même onglet
     // La musique vient d'être lancée dans un autre onglet : celui-ci se tait.
     main = false;
     if (player.state.playing) player.toggle();

@@ -193,7 +193,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
     private suspend fun open(s: Session) = coroutineScope {
         session = s
         wakeLock.acquire(MAX_MS)
-        _state.update { it.copy(phase = PartyState.Phase.ON, url = MaServer.BASE + s.path, host = host, since = sinceBoot(s.since)) }
+        _state.update { it.copy(phase = PartyState.Phase.ON, url = MaServer.SITE + s.path, host = host, since = sinceBoot(s.since)) }
         launch { publish(s) }
         listen(s)
     }
@@ -224,7 +224,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         val waiting = by.filterKeys { it != d.state?.track?.id }.values.groupingBy { it.id }.eachCount()
         return PartyState(
             phase = PartyState.Phase.ON,
-            url = MaServer.BASE + info.optString("path"),
+            url = MaServer.SITE + info.optString("path"),
             host = info.optString("host"),
             since = sinceBoot(info.optLong("since", System.currentTimeMillis())),
             guests = info.optInt("guests"),

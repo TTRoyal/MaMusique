@@ -6,6 +6,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 pub const BASE: &str = "https://mamusique.dev.tweastly.com";
+/// Le site : le lien des invités d'une soirée y mène (il relaie leurs demandes au serveur).
+pub const SITE: &str = "https://mamusique-web.dev.tweastly.com";
 /// Le même que la synchro (reco/sync.rs) : le serveur n'en garde qu'un par appareil, une nouvelle
 /// connexion annule le précédent.
 pub const TOKEN: &str = "server";

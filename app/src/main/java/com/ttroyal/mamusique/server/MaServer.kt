@@ -125,6 +125,9 @@ class MaServer(context: Context, http: OkHttpClient, private val tokens: TokenSt
 
     companion object {
         const val BASE = "https://mamusique.dev.tweastly.com"
+
+        /** Le site : le lien des invités d'une soirée y mène (il relaie leurs demandes au serveur). */
+        const val SITE = "https://mamusique-web.dev.tweastly.com"
         private const val TOKEN = "token"
 
         /** Une seule connexion à la fois (synchro comprise) : chacune annule le jeton de la précédente. */

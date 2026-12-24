@@ -5,7 +5,7 @@ dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépend
 
 | Fichier | Rôle |
 | --- | --- |
-| `server.mjs` | fichiers + relais vers SB'Music (`/sb/api/`, `/sb/token`, `/stream/:id`), le serveur MaMusique (`/v1/`), les photos Deezer et les paroles LRCLIB (`/lyrics`) |
+| `server.mjs` | fichiers + relais vers SB'Music (`/sb/api/`, `/sb/token`, `/stream/:id`), le serveur MaMusique (`/v1/`, `/party`, et `/p/` : la page des invités d'une soirée), les photos Deezer et les paroles LRCLIB (`/lyrics`) |
 | `deploy.mjs`, `tools/deploy.mjs` | réception et envoi des mises à jour |
 | `public/js/api.js`, `normalize.js`, `auth.js` | API SB'Music, mêmes replis que `pc/src/api/` |
 | `public/js/reco.js`, `mix.js` | recommandations. **Même algorithme que `pc/src/reco/algo.rs` et `Reco.kt`** : les modifier ensemble |
