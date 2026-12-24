@@ -83,12 +83,3 @@ pub fn client_id() -> String {
     }
     crate::store::settings().get_str("client_id").unwrap_or_default()
 }
-
-/// Token GitHub lecture seule pour les mises à jour : celui du build, sinon celui des réglages.
-pub fn update_token() -> Option<String> {
-    let built = option_env!("UPDATE_TOKEN").unwrap_or("").trim();
-    if !built.is_empty() {
-        return Some(built.to_string());
-    }
-    crate::store::secret_get("gh_token").filter(|s| !s.is_empty())
-}

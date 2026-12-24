@@ -31,9 +31,8 @@ jobs:
           cache-read-only: false
       - name: Installeur Windows (.msi)
         env:
-          # Optionnels : client_id SB'Music et token GitHub lecture seule intégrés à l'installeur.
+          # Optionnel : client_id SB'Music intégré à l'installeur.
           SB_CLIENT_ID: ${{ secrets.SB_CLIENT_ID }}
-          UPDATE_TOKEN: ${{ secrets.UPDATE_TOKEN }}
         run: ./gradlew -p desktop packageMsi --build-cache
       - name: Renommer l'installeur
         run: mv desktop/build/compose/binaries/main/msi/*.msi "MaMusique-PC-$PC_BUILD.msi"

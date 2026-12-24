@@ -1,6 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
-    for v in ["PC_BUILD", "SB_CLIENT_ID", "UPDATE_TOKEN"] {
+    for v in ["PC_BUILD", "SB_CLIENT_ID"] {
         println!("cargo:rerun-if-env-changed={v}");
     }
     // Icône et infos de l'exe Windows.

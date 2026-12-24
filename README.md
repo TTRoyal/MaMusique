@@ -32,20 +32,16 @@ App perso, non publiée sur le Play Store.
 une **release** GitHub (`build-<numéro>`) avec l'APK. Au démarrage (et à chaque retour dans
 l'app), MaMusique regarde la dernière release et propose de l'installer si elle est plus récente.
 
-Le repo est privé, donc l'app a besoin d'un **token GitHub en lecture seule** :
-
-1. Sur <https://github.com/settings/personal-access-tokens/new> : crée un *fine-grained token*,
-   *Repository access* : **Only select repositories → MaMusique**,
-   *Permissions → Repository permissions → Contents* : **Read-only**. Mets une longue expiration.
-2. Ajoute-le dans `local.properties` : `gh.token=github_pat_...`
-3. Lance l'app une fois depuis Android Studio : le token est mémorisé (chiffré) dans l'app, les
-   versions installées ensuite depuis GitHub le gardent.
+Le dépôt est public : aucun jeton GitHub n'est nécessaire. L'app regarde toutes les 5 minutes quand
+elle est ouverte (GitHub limite à 60 requêtes par heure sans jeton).
 
 La première fois, Android demande d'autoriser MaMusique à installer des applications.
 
-Toutes les versions sont signées avec la même clé (`app/mamusique.keystore`, commitée exprès
-car le repo est privé), que ce soit depuis Android Studio ou GitHub Actions : c'est ce qui permet
-d'installer une mise à jour par-dessus l'app existante.
+Les APK publiés sont signés par `app/sign-release.sh` avec une clé gardée hors du dépôt, dans les secrets
+`ANDROID_KEYSTORE` (fichier .p12 en base64) et `ANDROID_KEYSTORE_PASSWORD`. **Garde une copie de cette clé** :
+sans elle, plus aucune mise à jour ne peut s'installer sans désinstaller l'app. L'ancienne clé
+(`app/mamusique.keystore`) est publique et ne signe plus que les builds locaux : pour installer un build
+d'Android Studio, désinstalle d'abord la version publiée (et inversement).
 
 L'APK de chaque build est aussi téléchargeable dans l'onglet *Releases* du repo.
 Pour que les APK compilés par GitHub contiennent ton `client_id`, ajoute-le comme secret du repo :
@@ -99,8 +95,6 @@ Le dossier `desktop/` contient l'app PC (Kotlin + Compose Desktop), avec la mêm
 - **Mises à jour automatiques** : chaque push qui touche `desktop/` publie une release `pc-build-N` (workflow « Build PC »).
   L'app vérifie toutes les 2 h, télécharge l'installeur en arrière-plan et l'installe à la fermeture
   (ou tout de suite via « Mise à jour prête » en bas de la bibliothèque).
-  Le repo étant privé, il faut un token GitHub en lecture seule : secret `UPDATE_TOKEN` du repo (intégré aux installeurs),
-  ou à coller une fois dans *Réglages et mises à jour* (menu de l'avatar).
 - **Connexion** : même adresse de retour que l'app Android (`com.mamusique.app://callback`). Le `client_id` vient du secret
   `SB_CLIENT_ID`, sinon il se saisit sur l'écran de connexion.
 - **Raccourcis** : touches multimédia, Ctrl+Espace (lecture/pause), Ctrl+←/→ (précédent/suivant), Ctrl+F (recherche).
