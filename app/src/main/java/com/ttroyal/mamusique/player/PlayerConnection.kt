@@ -2,6 +2,7 @@ package com.ttroyal.mamusique.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -41,6 +42,8 @@ data class PlayerUiState(
     val auto: Set<Int> = emptySet(),
     /** La playlist dont on joue un titre ; plus aucune une fois dans la suite automatique. */
     val playlist: String? = null,
+    /** Minuteur de sommeil. */
+    val sleep: Sleep? = null,
 ) {
     val current: Track? get() = queue.getOrNull(index)
     val next: Track? get() = queue.getOrNull(nextIndex)
@@ -67,7 +70,7 @@ class PlayerConnection(context: Context) {
     private val _state = MutableStateFlow(PlayerUiState())
 
     /** Le lecteur montré : celui d'ici, ou celui de l'appareil qui tient la musique. */
-    val state: StateFlow<PlayerUiState> = combine(_state, devices.shown) { here, d -> if (d == null) here else mirror(d.state ?: Playback.EMPTY) }
+    val state: StateFlow<PlayerUiState> = combine(_state, devices.shown, SleepTimer.state) { here, d, sleep -> if (d == null) here.copy(sleep = sleep) else mirror(d.state ?: Playback.EMPTY) }
         .stateIn(scope, SharingStarted.Eagerly, _state.value)
 
     private fun mirror(s: Playback) = PlayerUiState(
@@ -80,6 +83,7 @@ class PlayerConnection(context: Context) {
         nextIndex = if (s.index + 1 < s.queue.size) s.index + 1 else -1,
         source = s.source,
         playlist = s.playingPlaylist,
+        sleep = s.sleep,
         order = s.queue.indices.toList(),
         auto = s.queue.indices.filterTo(HashSet()) { s.queue[it].id in s.auto },
     )
@@ -165,8 +169,8 @@ class PlayerConnection(context: Context) {
             devices.act(Act.START, "take") { put("state", s.toJson()) }
             return
         }
-        // La répétition suit la musique.
-        val repeat = devices.shown.value?.state?.repeat
+        // La répétition et le minuteur suivent la musique.
+        val from = devices.shown.value?.state
         devices.soundHere()
         // Le titre en cours s'efface en douceur avant de laisser la place.
         devices.leave {
@@ -175,10 +179,11 @@ class PlayerConnection(context: Context) {
             memory.source = source
             withController {
                 shuffleModeEnabled = shuffle
-                if (repeat != null) repeatMode = repeat
+                if (from != null) repeatMode = from.repeat
                 setMediaItems(list.map { it.toMediaItem(playlist = playlist) }, start, 0L)
                 prepare()
                 play()
+                if (from != null) SleepTimer.set(from.sleep)
             }
         }
     }
@@ -263,12 +268,18 @@ class PlayerConnection(context: Context) {
         if (!devices.act(Act.ADJUST, "repeat") { put("value", name) }) withController { repeatMode = mode }
     }
 
+    /** Minuteur de sommeil, ou null pour l'enlever : il arrête l'appareil d'où sort le son. */
+    fun setSleep(s: Sleep?) {
+        if (!devices.act(Act.ADJUST, "sleep") { putOpt("value", s?.toJson(SystemClock.elapsedRealtime())) }) SleepTimer.set(s)
+    }
+
     /** À la déconnexion : on coupe tout et on vide la file. */
     fun stopAndClear() {
         tracks = emptyList()
         _state.value = PlayerUiState()
         memory.clear()
         PlayHistory.clear()
+        SleepTimer.set(null)
         withController { stop(); clearMediaItems() }
     }
 

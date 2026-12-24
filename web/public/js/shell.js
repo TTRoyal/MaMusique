@@ -13,6 +13,7 @@ import * as party from './party-ui.js';
 import * as player from './deck.js';
 import * as looks from './playlists.js';
 import * as shared from './shared.js';
+import { markSleep, sleepButton, sleepMenu } from './sleep-ui.js';
 import { settings } from './store.js';
 import {
   $, HEADER, art, artColor, artistLinks, artistRoute, avatar, empty, fail, fitText, html, icon, linkRow, menu, menuItem, onWide, pcTint, seedOf,
@@ -58,7 +59,7 @@ export function mount(root) {
         <div class="cur"><button class="hit" data-p="open" aria-label="Ouvrir le lecteur"></button><span data-f="art"></span><span class="txt"><b data-f="title"></b><small data-f="artist"></small></span>${likesButtons}</div>
         <button class="go mini" data-p="toggle" aria-label="Lecture">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>
         <div class="mid"><div class="ctl">${controls}</div><div class="line"><span data-f="pos"></span><input type="range" min="0" max="1000" value="0" data-f="range" aria-label="Position dans le titre"><span data-f="dur"></span></div></div>
-        <div class="end"><button class="ib gone" data-p="openlyrics" aria-label="Paroles" title="Paroles">${icon('lyrics')}</button><button class="ib" data-p="panel" title="File d’attente" aria-label="File d’attente">${icon('queue')}</button><button class="ib" data-p="expand" title="Lecteur plein écran" aria-label="Lecteur plein écran">${icon('expand')}</button>
+        <div class="end"><button class="ib gone" data-p="openlyrics" aria-label="Paroles" title="Paroles">${icon('lyrics')}</button>${sleepButton}<button class="ib" data-p="panel" title="File d’attente" aria-label="File d’attente">${icon('queue')}</button><button class="ib" data-p="expand" title="Lecteur plein écran" aria-label="Lecteur plein écran">${icon('expand')}</button>
           <button class="ib" data-p="mute" title="Couper le son" aria-label="Couper le son">${volumeIcons}</button><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"></div>
         <i class="thin" data-f="thin"></i>
       </footer>
@@ -66,7 +67,7 @@ export function mount(root) {
     </div>
     <div class="full" id="full" role="dialog" aria-modal="true" aria-label="Lecteur" hidden></div>`;
   $('#full').innerHTML = html`
-    <header><button class="ib" data-p="close" aria-label="Réduire">${icon('collapse')}</button><p><small data-f="from"></small><b data-f="source"></b></p><button class="ib" data-p="queue" aria-label="File d’attente">${icon('queue')}</button>
+    <header><button class="ib" data-p="close" aria-label="Réduire">${icon('collapse')}</button><p><small data-f="from"></small><b data-f="source"></b></p>${sleepButton}<button class="ib" data-p="queue" aria-label="File d’attente">${icon('queue')}</button>
       <div class="sound"><span class="slide"><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"><output data-f="loudness"></output></span><button class="ib" data-p="mute" aria-label="Couper le son">${volumeIcons}</button></div></header>
     <div class="cover"><div class="pic" data-f="cover"></div><div class="lyrics" id="lyrics" role="region" aria-label="Paroles" tabindex="0"></div></div>
     <div class="side2">
@@ -420,6 +421,7 @@ function playerAction(name, el) {
     case 'lyrics': return lyrics.show(!lyrics.isOn());
     case 'openlyrics': lyrics.show(true); return playerAction('open');
     case 'queue': return queueSheet();
+    case 'sleep': if (t) sleepMenu(el); return;
     case 'add': if (onair.isOnAir(t)) return; return pages.pickPlaylist(t, ctx).catch((e) => fail(e, 'Impossible de charger tes playlists'));
     case 'like': return like(t, !liked.on);
     case 'dislike': {
@@ -578,6 +580,7 @@ async function quality(t) {
 }
 
 function clock() {
+  markSleep();
   const d = player.duration(), p = scrub ?? player.position();
   const text = (name, v) => fields(name).forEach((el) => { if (el.textContent !== v) el.textContent = v; });
   text('pos', time(p));

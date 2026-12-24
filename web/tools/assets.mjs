@@ -19,7 +19,7 @@ const ICONS = {
   star: 'round/auto_awesome', edit: 'round/edit', trash: 'round/delete_outline', up: 'round/keyboard_arrow_up',
   route: 'round/directions_car', eclair: 'round/bolt', lune: 'round/nightlight_round', soleil: 'round/wb_sunny',
   sport: 'round/fitness_center', casque: 'round/headphones',
-  party: 'round/groups', qr: 'round/qr_code_2', link: 'round/link', share: 'round/share', grip: 'round/drag_indicator',
+  moon: 'round/bedtime', party: 'round/groups', qr: 'round/qr_code_2', link: 'round/link', share: 'round/share', grip: 'round/drag_indicator',
   radio: 'round/radio', podcast: 'round/podcasts',
 };
 
@@ -34,7 +34,7 @@ const PC_ICONS = {
   queue: 'queue', enqueue: 'list-plus', playlistAdd: 'playlist', history: 'clock-counter-clockwise', album: 'vinyl-record',
   person: 'user', remove: 'trash', volume: 'speaker-high', volumeLow: 'speaker-low', mute: 'speaker-x',
   lyrics: 'microphone-stage', star: 'sparkle', edit: 'pencil-simple', trash: 'trash',
-  radio: 'radio', podcast: 'microphone', party: 'users-three', gear: 'gear', logout: 'sign-out',
+  moon: 'moon', radio: 'radio', podcast: 'microphone', party: 'users-three', gear: 'gear', logout: 'sign-out',
   image: 'image', grid: 'squares-four', tune: 'sliders-horizontal', wave: 'wave-sine', none: 'arrow-line-right',
   expand: 'corners-out', shrink: 'corners-in', qr: 'qr-code', link: 'link', grip: 'dots-six-vertical', warning: 'warning-circle',
 };

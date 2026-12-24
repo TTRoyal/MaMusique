@@ -7,6 +7,7 @@ pub mod dj;
 pub mod history;
 pub mod mixer;
 mod party_queue;
+pub mod sleep;
 mod smart;
 mod stream;
 
@@ -145,6 +146,10 @@ pub struct Player {
     beats: Arc<beats::Beats>,
     mix: Mutex<mixer::MixState>,
     smart: Mutex<smart::Smart>,
+    /// Minuteur de sommeil.
+    sleep: Mutex<Option<sleep::Sleep>>,
+    /// La lecture était lancée la dernière fois qu'on a regardé le minuteur.
+    sleep_heard: AtomicBool,
 }
 
 pub fn now_ms() -> u64 {
@@ -184,6 +189,8 @@ impl Player {
             beats: beats::Beats::new(),
             mix: Mutex::new(mixer::MixState::default()),
             smart: Mutex::new(smart::Smart::default()),
+            sleep: Mutex::new(None),
+            sleep_heard: AtomicBool::new(false),
         });
         // Soirée interrompue par la fermeture de l'app : on rend la file d'avant.
         let aside = party_queue::take_aside().map(|a| Saved { queue: a.queue, position: a.position, volume, used: 0 });
@@ -626,11 +633,12 @@ impl Player {
     /// À appeler à chaque image : enchaîne les titres, signale les erreurs, sauvegarde.
     pub fn tick(self: &Arc<Self>) {
         self.follow_episode();
+        self.sleep_step();
         self.mix_step();
         if self.current().is_some_and(|t| t.is_on_air()) {
             self.stream_step();
         } else if self.engine.take_ended() {
-            self.advance(false);
+            self.title_over();
         } else if let Some(e) = self.engine.source_error() {
             let mut s = self.status.lock().unwrap();
             if *s == Status::Ready {
@@ -659,7 +667,7 @@ impl Player {
         }
         match self.engine.source_error() {
             Some(e) => *self.status.lock().unwrap() = Status::Error(e),
-            None => self.advance(false),
+            None => self.title_over(),
         }
     }
 

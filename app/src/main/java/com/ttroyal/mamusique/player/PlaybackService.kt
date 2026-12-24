@@ -166,6 +166,7 @@ class PlaybackService : MediaLibraryService() {
         smartQueue = SmartQueue(player, app.reco, scope).also(player::addListener)
         app.party.attach(player, mixer)
         app.devices.attach(player, mixer)
+        SleepTimer.attach(player, mixer)
 
         // Reprise : on recharge la dernière file, en pause, à la dernière position.
         memory = PlaybackMemory(this)
@@ -483,6 +484,7 @@ class PlaybackService : MediaLibraryService() {
         handler.removeCallbacks(savePositionTick)
         (application as MaMusiqueApp).party.detach()
         (application as MaMusiqueApp).devices.detach()
+        SleepTimer.release()
         onAir?.release()
         onAir = null
         recovery?.release()

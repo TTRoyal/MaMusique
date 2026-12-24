@@ -7,6 +7,7 @@ import * as auth from './auth.js';
 import * as log from './log.js';
 import * as player from './player.js';
 import { EMPTY, expect, expectParty, isPlaying, isSounding, outranks, pack, parse, pick, positionOf } from './playback.js';
+import * as sleep from './sleep.js';
 import { settings } from './store.js';
 
 /** Une commande met un moment à se voir : d'ici là, l'effet attendu reste affiché. */
@@ -57,6 +58,7 @@ export function load(s) {
   if (!s?.queue.length) return;
   player.unlock();
   player.take({ ...s, position: positionOf(s) });
+  player.setSleep(s.sleep);
   soundHere();
 }
 
@@ -103,15 +105,15 @@ let closing = false;
 let timer = 0;
 
 function snapshot() {
-  const { queue, pos, playing, volume, shuffle, repeat, source, playlist } = player.state;
-  return pack({ queue, index: Math.max(0, pos), playing, position: player.position(), volume, shuffle, repeat, source: source || '', playlist, used, journal: log.journal(), party: host?.share() || null }, log.trackJson);
+  const { queue, pos, playing, volume, shuffle, repeat, source, playlist, sleep: timer } = player.state;
+  return pack({ queue, index: Math.max(0, pos), playing, position: player.position(), volume, shuffle, repeat, source: source || '', playlist, sleep: timer, used, journal: log.journal(), party: host?.share() || null }, log.trackJson);
 }
 
 /** Ce dont un changement se publie, sauf la position, qui avance toute seule. */
 function signature() {
-  const { queue, pos, playing, volume, shuffle, repeat } = player.state;
+  const { queue, pos, playing, volume, shuffle, repeat, sleep: timer } = player.state;
   // Ce qui passe à la radio change sans changer de titre.
-  return JSON.stringify([playing, Math.round(volume * 100), shuffle, repeat, pos, queue.map((t) => t.id), queue[pos]?.artist, log.journal(), host?.share() || null, used]);
+  return JSON.stringify([playing, Math.round(volume * 100), shuffle, repeat, pos, queue.map((t) => t.id), queue[pos]?.artist, log.journal(), host?.share() || null, used, timer]);
 }
 
 /** À publier même sans changement : le serveur a pu perdre notre état, ou une commande vient de s'exécuter. */
@@ -224,11 +226,13 @@ function receive(r) {
     if (old) return { ...old, online };
     hold.delete(d.id);
     const state = parse(d.state, online ? d.age_ms : 0, now);
-    return { id: d.id, name: d.name || 'Appareil', kind: d.kind, online, state: state && { ...state, playing: state.playing && online }, // Soirée d'un appareil éteint : sa file ne se reprend pas comme ta musique.
+    return { id: d.id, name: d.name || 'Appareil', kind: d.kind, online, state: state && { ...state, playing: state.playing && online, sleep: online ? state.sleep : null }, // Soirée d'un appareil éteint : sa file ne se reprend pas comme ta musique.
       party: d.state?.party || null };
   });
   for (const d of list) if (d.online && d.party) host?.release(d.party.code || '', d.party.hop || 0);
   onlyOne();
+  // La musique est partie sur un autre appareil : son minuteur aussi.
+  if (shown()) player.setSleep(null);
   notify();
 }
 
@@ -244,6 +248,7 @@ function run(c) {
     case 'volume': if (Number.isFinite(c.value)) player.volume(Math.min(1, Math.max(0, c.value))); break;
     case 'shuffle': if (typeof c.value === 'boolean' && c.value !== s.shuffle) player.setShuffle(c.value); break;
     case 'repeat': player.setRepeat(c.value); break;
+    case 'sleep': player.setSleep(sleep.read(c.value)); break;
     case 'party_take': {
       const d = list.find((x) => x.id === c.from);
       if (host && d?.party && d.state) { host.adopt(d.party, d.state); soundHere(); }

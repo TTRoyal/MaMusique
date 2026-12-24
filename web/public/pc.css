@@ -301,6 +301,8 @@
   .full header small ~ b { margin-top: 2px; }
   .full header .ib { border-radius: 16px; } .full header .ib:hover { background: rgb(255 255 255 / .11); } .full header .i { width: 20px; height: 20px; }
   .full header > [data-p="queue"] { display: none; }
+  .full header .zzz { position: absolute; left: 52px; top: 0; } .full header .zzz small { font-size: 12px; }
+  .bar .zzz.on { width: auto; padding: 0 8px; border-radius: 16px; } .bar.none .end .zzz { display: none; }
   .sound { position: absolute; right: 120px; top: 0; display: flex; } .full:has(.words-on.gone) .sound { right: 0; }
   .slide { position: relative; display: grid; align-items: center; width: 0; padding: 0; overflow: hidden; opacity: 0; transition: width .18s, opacity .18s; } .sound:hover .slide, .sound:focus-within .slide { width: 140px; padding: 0 8px; opacity: 1; overflow: visible; }
   .slide input { width: 100%; --track: rgb(255 255 255 / .22); } .slide input:hover { --h: 4px; --ink: var(--text); }

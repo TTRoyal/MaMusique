@@ -4,6 +4,7 @@
 
 use crate::api::models::Track;
 use crate::devices::{Device, Devices, Playback};
+use crate::player::sleep::Sleep;
 use crate::player::{Player, Queue, Repeat, Status};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -172,7 +173,7 @@ impl Deck {
         };
         let mut q = s.as_queue();
         f(&mut q);
-        let state = Playback::of(q, s.playing, s.position(), s.volume);
+        let state = s.with(q, s.playing, s.position());
         self.devices.send(&d.id, json!({ "action": "queue", "state": state.json() }));
         true
     }
@@ -186,14 +187,17 @@ impl Deck {
         if let (Some((d, s)), Some((_, _))) = (&there, self.remote(Act::Start)) {
             let mut q = Queue { shuffle: s.shuffle, repeat: s.repeat, ..Default::default() };
             q.start(tracks, index, label, playlist);
-            return self.devices.send(&d.id, json!({ "action": "take", "state": Playback::of(q, true, 0.0, s.volume).json() }));
+            return self.devices.send(&d.id, json!({ "action": "take", "state": s.with(q, true, 0.0).json() }));
         }
-        if let Some((_, s)) = there {
-            // Aléatoire et répétition suivent la musique.
+        if let Some((_, s)) = &there {
+            // Aléatoire, répétition et minuteur suivent la musique.
             let mut q = self.here.queue.lock().unwrap();
             (q.shuffle, q.repeat) = (s.shuffle, s.repeat);
         }
         self.local(|p| p.play_from(tracks, index, label, playlist));
+        if let Some((_, s)) = there {
+            self.here.set_sleep(s.sleep);
+        }
     }
 
     pub fn play_in_party(&self, tracks: Vec<Track>, index: usize) {
@@ -230,7 +234,7 @@ impl Deck {
             return;
         }
         q.pos = at;
-        let s = Playback::of(q, true, 0.0, s.volume);
+        let s = s.with(q, true, 0.0);
         match self.remote(Act::Start) {
             Some(_) => self.devices.send(&d.id, json!({ "action": "take", "state": s.json() })),
             None => self.devices.load(&s),
@@ -271,6 +275,18 @@ impl Deck {
             Repeat::One => "off",
         };
         self.act(Act::Adjust, json!({ "action": "repeat", "value": next }), |p| p.cycle_repeat());
+    }
+
+    pub fn sleep(&self) -> Option<Sleep> {
+        match self.there() {
+            Some((_, s)) => s.sleep,
+            None => self.here.sleep(),
+        }
+    }
+
+    /// Minuteur de sommeil, ou `None` pour l'enlever : il arrête l'appareil d'où sort le son.
+    pub fn set_sleep(&self, s: Option<Sleep>) {
+        self.act(Act::Adjust, json!({ "action": "sleep", "value": Sleep::json(s) }), |p| p.set_sleep(s));
     }
 
     pub fn set_volume(&self, v: f32) {
