@@ -12,6 +12,7 @@ async fn main() -> Result<(), BoxError> {
         database_url: std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL manquant")?,
         sb_api: std::env::var("SB_API_BASE").unwrap_or_else(|_| "https://sb-music.com/api/v1".into()),
         max_users,
+        styles: Default::default(),
     })
     .await?;
     let listener = tokio::net::TcpListener::bind("0.0.0.0:8080").await?;

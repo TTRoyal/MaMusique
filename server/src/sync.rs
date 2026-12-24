@@ -66,6 +66,10 @@ pub async fn sync(State(app): State<Shared>, user: User, Json(req): Json<Request
         .await?;
     tx.commit().await?;
 
+    if req.events.iter().any(|e| e["type"] == "listen") {
+        app.heard.notify_one();
+    }
+
     let more = rows.len() > PAGE;
     rows.truncate(PAGE);
     Ok(Json(Response {

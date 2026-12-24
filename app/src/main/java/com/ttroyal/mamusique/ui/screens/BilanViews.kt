@@ -310,12 +310,12 @@ private fun Month(d: JSONObject, playing: Boolean, currentId: String?, act: Bila
     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) {
         Section("Tes artistes") { d.list("artists").forEachIndexed { i, a -> ArtistLine(i, a) { act.artist(a.optString("name")) } } }
         Section("Tes titres") { d.list("titles").forEachIndexed { i, t -> TitleLine(i, t, currentId) { act.title(i) } } }
+        d.optJSONObject("style")?.let { s -> Section("Ton style musical") { Style(s) } }
+        Section("Jour par jour") { Bars(d.list("bars"), Modifier.fillMaxWidth().height(176.dp)) }
         val moments = d.list("moments")
         if (moments.isNotEmpty()) Section("Ce qui n’arrive qu’à toi") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { moments.forEach { Moment(it) } }
         }
-        Section("Jour par jour") { Bars(d.list("bars"), Modifier.fillMaxWidth().height(176.dp)) }
-        Section("Sur quel appareil") { Devices(d.list("devices")) }
         T(d.optString("note"), 13.sp, color = AppColors.TextMuted, line = 1.55f)
     }
 }
@@ -412,17 +412,23 @@ private fun Bars(items: List<JSONObject>, modifier: Modifier, big: Boolean = fal
 private fun Modifier.wide() = wrapContentWidth(unbounded = true)
 
 @Composable
-private fun Devices(items: List<JSONObject>) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AppColors.Surface).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun Style(d: JSONObject) {
+    val items = remember(d) { d.list("styles") }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AppColors.Surface).padding(20.dp)) {
+        T(d.optString("title"), 28.sp, FontWeight.ExtraBold, line = 1.15f, tight = -.02f)
+        T(d.optString("text"), 14.sp, color = AppColors.TextMuted, modifier = Modifier.padding(top = 6.dp, bottom = 18.dp), line = 1.5f)
         Row(Modifier.height(16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (d in items) Box(Modifier.weight(d.part("v").coerceAtLeast(.02f)).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(d.color("color")))
+            for (s in items) Box(Modifier.weight(s.part("v").coerceAtLeast(.02f)).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(s.color("color")))
         }
-        Spacer(Modifier.height(0.dp))
-        for (d in items) Row(verticalAlignment = Alignment.CenterVertically) {
-            Dot(d.color("color"))
-            Spacer(Modifier.width(10.dp))
-            T(d.optString("name"), 14.sp, FontWeight.Bold, modifier = Modifier.weight(1f), lines = 1)
-            T(d.optString("time"), 14.sp, lines = 1)
+        Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            for (s in items) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Dot(s.color("color"))
+                Column(Modifier.weight(1f)) {
+                    T(s.optString("name"), 14.sp, FontWeight.Bold, lines = 1)
+                    s.textOrNull("text")?.let { T(it, 12.5.sp, color = AppColors.TextMuted, lines = 1) }
+                }
+                T(s.optString("time"), 14.sp, lines = 1)
+            }
         }
     }
 }
@@ -580,6 +586,15 @@ private fun Modifier.tap(label: String, onClick: () -> Unit) =
 private fun Visual(kind: String, s: JSONObject, bg: Color, card: ImageBitmap?, small: Boolean) {
     when (kind) {
         "time" -> BoxWithConstraints { Bars(s.list("bars"), Modifier.fillMaxWidth().height(min(maxHeight, 300.dp)), big = true) }
+        "styles" -> Column(Modifier.widthIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            for (v in s.list("styles")) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    T(v.optString("name"), 16.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f), lines = 1)
+                    T(v.optString("time"), 16.sp, FontWeight.ExtraBold, lines = 1)
+                }
+                Gauge(v.part("v"), 10.dp, v.color("color"))
+            }
+        }
         "titles" -> Column(Modifier.widthIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             s.list("titles").forEachIndexed { i, v ->
                 val t = remember(v) { trackFrom(v.getJSONObject("track")) }
