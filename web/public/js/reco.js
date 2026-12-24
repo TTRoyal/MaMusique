@@ -11,7 +11,11 @@ const WEEKLY_MIN = 10;
 export const MAX_PER_ARTIST = 3;
 export const DISCOVERY_REST_DAYS = 7;
 const HALF_LIFE_DAYS = 30;
-const FAMILIAR_REST_DAYS = 3;
+/** Une valeur sûre déjà proposée, ou un titre déjà écouté, revient peu à peu au bout de ces délais. */
+const FAMILIAR_REST_DAYS = 7;
+const HEARD_REST_DAYS = 14;
+/** Part du hasard dans la note : assez pour que les titres les mieux notés ne sortent pas à chaque fois. */
+const CHANCE = 0.6;
 const FORGOTTEN_DAYS = 21;
 
 function ratio(l) {
@@ -42,6 +46,9 @@ export function noise(seed, id) {
 
 const byId = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const artistsOf = (t) => { const v = splitArtists(t.artist); return v.length ? v : [t.artist]; };
+
+/** 1 juste après, 0 une fois le délai passé. */
+const tired = (days, rest) => Math.max(0, 1 - Math.max(0, days) / rest);
 
 export class Profile {
   /** listens, disliked (Set d'ids), dislikedTracks, liked, top, topArtists, recent, now (ms) */
@@ -83,13 +90,13 @@ export class Profile {
   rejected(t) { return !t.id || this.disliked.has(t.id) || this.trackScore(t.id) < -0.3 || this.artistScore(t) < -0.5; }
 
   score(t, prior, seed) {
-    let s = prior + 0.5 * this.artistScore(t) + 0.35 * noise(seed, t.id);
+    let s = prior + 0.5 * this.artistScore(t) + CHANCE * noise(seed, t.id);
     if (this.isKnown(t.id)) {
       const ts = this.trackScore(t.id);
       s += ts;
       const d = this.heard.has(t.id) ? this.#days(this.heard.get(t.id)) : null;
       if (ts > 0.3 && (d === null || d > FORGOTTEN_DAYS)) s += 0.25;
-      if (d !== null) s -= d < 1 ? 0.6 : d < 3 ? 0.3 : 0;
+      if (d !== null) s -= 1.2 * tired(d, HEARD_REST_DAYS);
     }
     return s;
   }
@@ -111,6 +118,30 @@ export class Profile {
 
 export const candidates = (tracks, prior) => tracks.map((track) => ({ track, prior }));
 
+const wantsNew = (i, share) => Math.floor((i + 1) * share + 1e-9) > Math.floor(i * share + 1e-9);
+
+/** Ordre de lecture des titres choisis : au hasard, pour que la liste ne s'ouvre pas toujours sur les
+ *  mieux notés. Les découvertes restent réparties et un artiste ne se suit pas lui-même. */
+function arrange(p, picked, seed, share, previous) {
+  const rest = picked.map((t) => ({ t, artist: mainArtist(t), at: noise(`${seed}:ordre`, t.id) }))
+    .sort((a, b) => a.at - b.at || byId(a.t.id, b.t.id));
+  const left = new Map();
+  for (const r of rest) left.set(r.artist, (left.get(r.artist) || 0) + 1);
+  const out = [];
+  let last = previous;
+  while (rest.length) {
+    const fresh = wantsNew(out.length, share);
+    const find = (ok) => rest.find((r) => r.artist !== last && ok(r));
+    // Un artiste qui remplit plus de la moitié du reste passe d'abord, sinon il finirait par se suivre.
+    const c = find((r) => left.get(r.artist) * 2 > rest.length) || find((r) => p.isKnown(r.t.id) !== fresh) || find(() => true) || rest[0];
+    rest.splice(rest.indexOf(c), 1);
+    left.set(c.artist, left.get(c.artist) - 1);
+    last = c.artist;
+    out.push(c.t);
+  }
+  return out;
+}
+
 /** Choisit `size` titres : dosage découvertes / valeurs sûres, jamais deux fois de suite le même
  *  artiste, au plus MAX_PER_ARTIST titres par artiste tant qu'il y a du choix. */
 export function compose(p, cands, seed, { size, share = DISCOVERY_SHARE, proposed = new Map(), exclude = new Set(), avoidArtists = new Set(), previous = null }) {
@@ -121,7 +152,7 @@ export function compose(p, cands, seed, { size, share = DISCOVERY_SHARE, propose
   const ranked = [...best.values()]
     .map((c) => ({ t: c.track, prior: c.prior, artist: mainArtist(c.track) }))
     .filter((r) => !p.rejected(r.t) && !exclude.has(r.t.id) && !avoidArtists.has(r.artist))
-    .map((r) => ({ ...r, score: p.score(r.t, r.prior, seed) - (p.isKnown(r.t.id) && ago(r.t.id) < FAMILIAR_REST_DAYS ? 1.5 : 0) }))
+    .map((r) => ({ ...r, score: p.score(r.t, r.prior, seed) - (p.isKnown(r.t.id) ? 1.5 * tired(ago(r.t.id), FAMILIAR_REST_DAYS) : 0) }))
     .sort((a, b) => b.score - a.score || byId(a.t.id, b.t.id))
     // Le même morceau existe souvent sous plusieurs ids (single, album…).
     .filter((r) => { const k = `${r.t.title.toLowerCase()}|${r.artist}`; return !names.has(k) && names.add(k); });
@@ -135,9 +166,7 @@ export function compose(p, cands, seed, { size, share = DISCOVERY_SHARE, propose
   const count = new Map();
   let last = previous;
   while (out.length < size) {
-    const i = out.length;
-    const wantsNew = Math.floor((i + 1) * share + 1e-9) > Math.floor(i * share + 1e-9);
-    const order = (wantsNew ? [discovery, familiar, stale] : [familiar, discovery, stale]).flat();
+    const order = (wantsNew(out.length, share) ? [discovery, familiar, stale] : [familiar, discovery, stale]).flat();
     const pick = (max, adjacent) => order.find((r) => !used.has(r.t.id) && (adjacent || r.artist !== last) && (count.get(r.artist) || 0) < max);
     const c = pick(MAX_PER_ARTIST, false) || pick(Infinity, false) || (out.length ? null : pick(Infinity, true));
     if (!c) break;
@@ -146,7 +175,7 @@ export function compose(p, cands, seed, { size, share = DISCOVERY_SHARE, propose
     last = c.artist;
     out.push(c.t);
   }
-  return out;
+  return arrange(p, out, seed, share, previous);
 }
 
 /** Les playlists de la semaine. `near` : pour chaque artiste choisi, ses titres phares (`own`), ceux
@@ -167,7 +196,7 @@ export function weekly(p, { near, recs, recent = [], before = new Set() }, seed)
     return { id, name: `Mix ${n.artist.name}`, about: others.length ? `Avec ${others.join(', ')} et d’autres` : `Autour de ${n.artist.name}`, image: n.artist.image || tracks.find((t) => t.thumbnail)?.thumbnail || null, tracks };
   });
   const loved = p.known.filter((t) => p.trackScore(t.id) > 0.3);
-  const favorites = make('favoris', loved.map((track) => ({ track, prior: 2 * p.trackScore(track.id) })), 0, new Set());
+  const favorites = make('favoris', loved.map((track) => ({ track, prior: 4 * p.trackScore(track.id) })), 0, new Set());
   const again = make('redecouvrir', candidates(loved.filter((t) => p.forgotten(t)), 0), 0, new Set([...idsOf(favorites), ...idsOf(recent)]));
   return [
     { id: 'decouvertes', name: 'Découvertes', about: 'Des titres nouveaux pour toi', image: 'drawn:bandes:eclair:#2E7D6B', tracks: fresh },
