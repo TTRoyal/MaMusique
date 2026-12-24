@@ -129,7 +129,7 @@ volume, file) et après chaque reconnexion, mais pas à intervalle régulier :
 
 ```json
 { "playing": true, "position": 83.5, "volume": 0.8, "shuffle": false, "repeat": "off", "source": "ton mix du jour",
-  "used": 1797948000000, "multi": true,
+  "sleep": { "left": 1200 }, "used": 1797948000000, "multi": true,
   "track": { "id": "…", "title": "…", "artist": "…", "duration": 215.0, "thumbnail": "https://…" },
   "queue": [ { "id": "…", "title": "…", "artist": "…" } ], "index": 3 }
 ```
@@ -137,7 +137,9 @@ volume, file) et après chaque reconnexion, mais pas à intervalle régulier :
 Le serveur ne lit que `playing` et `multi`. Sans `multi: true` (apps d'avant le 23/12/2026), un seul appareil
 joue : quand l'un démarre, le serveur envoie `pause` aux autres qui ne l'ont pas non plus. `track` a la forme du journal, les temps sont en secondes, `queue` a
 200 titres au plus autour de `index`, le tout fait 64 Ko au plus. `used` (ms depuis 1970) : dernière fois que
-la lecture y a été lancée (les apps d'avant le 24/12/2026 le changent à chaque usage). `gone: true` :
+la lecture y a été lancée (les apps d'avant le 24/12/2026 le changent à chaque usage). `sleep` : minuteur de sommeil,
+`{ "left": secondes }` ou `{ "end": true }` (fin du titre), absent ou `null` sans minuteur ; il suit la musique d'un appareil à
+l'autre, et c'est celui qui joue qui l'applique. `gone: true` :
 l'app se ferme, à traiter comme hors ligne. `journal` : dernière position du journal où cet appareil a envoyé des
 événements ; un appareil dont le curseur est plus petit appelle `/v1/sync` tout de suite, sans attendre 5 min.
 
@@ -159,7 +161,7 @@ l'app se ferme, à traiter comme hors ligne. `journal` : dernière position du j
 si l'appareil est hors ligne) :
 
 - `play`, `pause`, `next`, `previous` ; `seek` avec `position` ; `volume` avec `value` (0 à 1) ;
-  `shuffle` et `repeat` avec `value`.
+  `shuffle` et `repeat` avec `value` ; `sleep` avec `value` (même forme que `sleep` plus haut, `null` pour l'enlever).
 - `pause` peut porter `before` : à ignorer si le `used` de l'appareil n'est pas plus petit (relancé entre-temps).
 - `take` avec `state` : jouer cet état (titre lancé depuis un autre appareil).
 - `queue` avec `state` : remplacer la file sans couper le titre en cours.

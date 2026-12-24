@@ -15,6 +15,7 @@ dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépend
 | `public/js/player.js` | file, fondu, suite automatique |
 | `public/js/devices.js`, `playback.js` | lecture partagée : une seule musique, le son sur le dernier appareil où on la lance. **Mêmes règles que `pc/src/devices.rs` et `Devices.kt`** |
 | `public/js/deck.js` | le lecteur que montre l'interface : `player.js`, ou celui de l'appareil d'où sort le son. L'interface importe `deck.js`, jamais `player.js` |
+| `public/js/sleep.js`, `sleep-ui.js` | minuteur de sommeil et sa lune dans le lecteur. **Mêmes règles que `pc/src/player/sleep.rs` et `player/Sleep.kt`** |
 | `public/js/party.js`, `party-queue.js` | soirée côté hôte : serveur, invités, file. **Mêmes règles que `pc/src/party.rs`, `player/party_queue.rs` et `PartyHost.kt`** |
 | `public/js/party-ui.js`, `party.css`, `qr.js` | page Soirée, bandeau, affichage télé et QR code. Agit sur le lecteur d'ici, ou par commandes `party_*` si la soirée est sur un autre appareil |
 | `public/js/playlists.js`, `playlist-editor.js`, `playlists.css` | cover, couleur et transition par playlist. **Mêmes calculs et même format que `pc/src/playlists.rs` et `PlaylistStyles.kt`** |
