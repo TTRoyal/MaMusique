@@ -798,13 +798,3 @@ function media() {
   if (onair.isRadio(t)) try { ms.setPositionState(); } catch { /* pas de durée à montrer */ }
   if (d > 0) try { ms.setPositionState({ duration: d, position: Math.min(d, position()), playbackRate: 1 }); } catch { /* durée pas encore sûre */ }
 }
-if (navigator.mediaSession) {
-  const on = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* action inconnue du navigateur */ } };
-  on('play', () => { if (!state.playing) toggle(); });
-  on('pause', () => { if (state.playing) toggle(); });
-  on('nexttrack', next);
-  on('previoustrack', previous);
-  on('seekto', (e) => seek(e.seekTime));
-  on('seekforward', (e) => seek(position() + (e.seekOffset || 10)));
-  on('seekbackward', (e) => seek(position() - (e.seekOffset || 10)));
-}

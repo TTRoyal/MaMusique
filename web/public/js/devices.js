@@ -1,11 +1,12 @@
-// Lecture partagée entre tes appareils : chacun a son lecteur, et plusieurs peuvent jouer en même temps.
-// Publie ce qui joue ici, suit ce qui joue ailleurs et exécute les commandes reçues. Routes : « Lecture
+// Lecture partagée : une seule musique pour tous tes appareils (même titre, même file, même endroit), et le
+// son sort d'un seul, le dernier où tu as lancé la lecture. Publie ce qui joue ici, suit ce qui joue
+// ailleurs et exécute les commandes reçues ; playback.js dit ce qui amène le son ici. Routes : « Lecture
 // partagée » dans server/README.md. Même fonctionnement que pc/src/devices.rs. Sans serveur, la lecture
-// d'ici ne change pas. L'interface passe par deck.js, qui montre l'appareil choisi.
+// d'ici ne change pas. L'interface passe par deck.js.
 import * as auth from './auth.js';
 import * as log from './log.js';
 import * as player from './player.js';
-import { EMPTY, expect, expectParty, isPlaying, pack, parse, pick, positionOf } from './playback.js';
+import { EMPTY, expect, expectParty, isPlaying, isSounding, outranks, pack, parse, pick, positionOf } from './playback.js';
 import { settings } from './store.js';
 
 /** Une commande met un moment à se voir : d'ici là, l'effet attendu reste affiché. */
@@ -13,8 +14,6 @@ const HOLD = 4000;
 const POLL_TIMEOUT = 35_000;
 
 let list = [];
-let problem = null;
-let choice = settings.get('listen_on');
 const hold = new Map();
 const listeners = new Set();
 const failed = new Set();
@@ -28,26 +27,38 @@ let host = null;
 export function hostParty(h) { host = h; changed(); }
 export const hosting = () => !!host?.isOn();
 
-/** Les autres appareils dont l'app est ouverte. */
-export const others = () => list.filter((d) => d.online);
-export const error = () => problem;
 export { positionOf };
-/** L'autre appareil que montre et contrôle le lecteur ; null : c'est celui-ci. Une soirée d'ici se gère d'ici. */
-export const shown = () => (hosting() ? null : pick(choice, list, player.state.playing, used));
+/** L'autre appareil qui tient la musique ; null : c'est celui-ci. Une soirée d'ici se gère d'ici. */
+export const shown = () => (hosting() ? null : pick(list, { playing: player.state.playing, used, empty: !player.current() }));
+/** L'autre appareil d'où sort le son, à nommer dans le lecteur. */
+export const sounding = () => { const d = shown(); return d && isSounding(d) ? d : null; };
 /** L'autre appareil qui tient une soirée. Le même code sur deux : l'un vient de la reprendre à l'autre. */
-export const party = () => (hosting() ? null : others().filter((d) => d.party).sort((a, b) => (b.party.hop || 0) - (a.party.hop || 0))[0] || null);
+export const party = () => (hosting() ? null : list.filter((d) => d.online && d.party).sort((a, b) => (b.party.hop || 0) - (a.party.hop || 0))[0] || null);
 
-function choose(c) {
-  choice = c;
-  settings.set('listen_on', c);
-  notify();
+/** La lecture est lancée ici : le son sort de cet appareil, et les autres se taisent. */
+export function soundHere() {
+  // L'horloge d'un autre appareil peut avancer sur la nôtre.
+  used = Math.max(Date.now(), 1 + Math.max(0, ...list.map((d) => d.state?.used || 0)));
+  settings.set('player_used', used);
+  if (hosting() || !party()) hush();
 }
-/** « Écouter ici, les autres continuent ». */
-export const listenHere = () => choose('here');
-/** « Contrôler un autre appareil ». */
-export const control = (d) => choose(d.id);
-/** On se sert du lecteur d'ici alors que l'appareil choisi est éteint : on y reste s'il revient. */
-export function settleHere() { if (choice && choice !== 'here' && !hosting()) listenHere(); }
+/** `before` : relancé entre-temps, l'autre appareil garde le son. */
+const hush = () => list.filter(isPlaying).forEach((d) => send({ action: 'pause', before: used }, d));
+
+/** Un seul appareil à la fois : si un autre joue aussi, le dernier lancé garde le son. */
+function onlyOne() {
+  if (!player.state.playing) return;
+  const mine = { party: hosting(), used };
+  if (list.some((d) => isPlaying(d) && outranks({ party: d.party, used: d.state.used }, mine))) player.toggle(); else hush();
+}
+
+/** La musique passe sur cet appareil, à l'endroit où elle en est. */
+export function load(s) {
+  if (!s?.queue.length) return;
+  player.unlock();
+  player.take({ ...s, position: positionOf(s) });
+  soundHere();
+}
 
 /* ---------- Piloter les autres ---------- */
 
@@ -76,7 +87,7 @@ export function send(cmd, to = shown()) {
 
 /* ---------- Publier ce qui joue ici ---------- */
 
-/** Dernière fois où ce lecteur a servi (ms). */
+/** Dernière fois où la lecture a été lancée ici (ms) : le son sort du plus récent de tes appareils. */
 let used = settings.get('player_used', 0);
 /**
  * Plusieurs onglets ouverts font un seul appareil : un seul publie et reçoit les commandes, le premier
@@ -100,7 +111,7 @@ function snapshot() {
 function signature() {
   const { queue, pos, playing, volume, shuffle, repeat } = player.state;
   // Ce qui passe à la radio change sans changer de titre.
-  return JSON.stringify([playing, Math.round(volume * 100), shuffle, repeat, pos, queue.map((t) => t.id), queue[pos]?.artist, log.journal(), host?.share() || null]);
+  return JSON.stringify([playing, Math.round(volume * 100), shuffle, repeat, pos, queue.map((t) => t.id), queue[pos]?.artist, log.journal(), host?.share() || null, used]);
 }
 
 /** À publier même sans changement : le serveur a pu perdre notre état, ou une commande vient de s'exécuter. */
@@ -126,12 +137,14 @@ async function publish() {
   if (retry) soon(retry); else if (signature() !== sent) soon();
 }
 
-let lastUse = '';
+let wasPlaying = false;
 player.subscribe(() => {
   if (!started) return;
-  const { playing, pos, queue } = player.state;
-  const use = `${playing}|${queue[pos]?.key}`;
-  if (use !== lastUse) { lastUse = use; used = Date.now(); settings.set('player_used', used); }
+  const { playing } = player.state;
+  // Lancée d'ici, de l'écran verrouillé ou d'un casque : le son sort d'ici.
+  const now = playing && !wasPlaying;
+  wasPlaying = playing;
+  if (now) soundHere();
   if (playing) lead();
   soon();
 });
@@ -192,7 +205,6 @@ async function listen() {
       if (!started) return;
       if (e.name === 'AbortError') continue;
       offline = true;
-      problem = e.status === 403 ? 'Ce compte n’a pas accès aux autres appareils.' : navigator.onLine ? 'Le serveur MaMusique ne répond pas. Tes autres appareils reviendront tout seuls.' : 'Tu es hors ligne.';
       list = list.map((d) => ({ ...d, online: false }));
       notify();
       await pause(e.status === 403 ? 600_000 : wait);
@@ -212,18 +224,20 @@ function receive(r) {
     if (old) return { ...old, online };
     hold.delete(d.id);
     const state = parse(d.state, online ? d.age_ms : 0, now);
-    return { id: d.id, name: d.name || 'Appareil', kind: d.kind, online, state: state && { ...state, playing: state.playing && online }, party: (online && d.state?.party) || null };
+    return { id: d.id, name: d.name || 'Appareil', kind: d.kind, online, state: state && { ...state, playing: state.playing && online }, // Soirée d'un appareil éteint : sa file ne se reprend pas comme ta musique.
+      party: d.state?.party || null };
   });
-  problem = null;
-  for (const d of others()) if (d.party) host?.release(d.party.code || '', d.party.hop || 0);
+  for (const d of list) if (d.online && d.party) host?.release(d.party.code || '', d.party.hop || 0);
+  onlyOne();
   notify();
 }
 
+/** Commande d'un autre appareil. Elle n'amène le son ici que si elle y lance la lecture. */
 function run(c) {
   const s = player.state;
   switch (c.action) {
     case 'play': if (!s.playing) player.toggle(); break;
-    case 'pause': if (s.playing) player.toggle(); break;
+    case 'pause': if (s.playing && !(c.before <= used)) player.toggle(); break;
     case 'next': player.next(); break;
     case 'previous': player.previous(); break;
     case 'seek': if (Number.isFinite(c.position)) player.seek(Math.max(0, c.position)); break;
@@ -232,19 +246,18 @@ function run(c) {
     case 'repeat': player.setRepeat(c.value); break;
     case 'party_take': {
       const d = list.find((x) => x.id === c.from);
-      if (host && d?.party && d.state) { host.adopt(d.party, d.state); listenHere(); }
+      if (host && d?.party && d.state) { host.adopt(d.party, d.state); soundHere(); }
       break;
     }
     // La file d'une soirée ne se remplace pas par une autre.
     case 'take': case 'queue': {
       const got = !hosting() && parse(c.state);
       if (!got || !got.queue.length) break;
-      if (c.action === 'take') player.take({ ...got, position: positionOf(got) }); else player.replaceQueue(got);
+      if (c.action === 'take') load(got); else player.replaceQueue(got);
       break;
     }
     default: if (c.action?.startsWith('party_')) host?.command(c);
   }
-  used = Date.now();
   changed();
 }
 
@@ -268,15 +281,13 @@ export function start() {
   });
 }
 
-/** Déconnexion : cet appareil et le choix ne concernent plus le compte suivant. */
+/** Déconnexion : la musique d'ici n'est pas celle du compte suivant. */
 export function stop() {
   if (!started) return;
   leave();
   started = false;
   poke();
   list = [];
-  choice = null;
-  settings.set('listen_on', null);
+  used = 0;
   settings.set('player_used', null);
 }
-export { isPlaying };

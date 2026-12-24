@@ -213,7 +213,7 @@ private fun MainApp(app: MaMusiqueApp) {
                 // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
                 com.ttroyal.mamusique.update.UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
                 com.ttroyal.mamusique.party.PartyBanner(app.party, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
-                MiniPlayer(playerState, player, app.devices) { playerOpen = true }
+                MiniPlayer(playerState, player) { playerOpen = true }
                 PillNavBar(tabs, current = route, onSelect = { pages.clear(); nav.switchTab(it.route) })
             }
         },
@@ -293,7 +293,6 @@ private fun MainApp(app: MaMusiqueApp) {
         },
         label = "playlistEditor",
     ) { e -> if (e != null) com.ttroyal.mamusique.playlists.PlaylistEditorScreen(e, api) }
-    com.ttroyal.mamusique.devices.DevicesSheet(app.devices, player)
     }
     }
     }

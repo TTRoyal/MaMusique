@@ -135,7 +135,7 @@ pub struct Player {
     pub queue: Mutex<Queue>,
     pub status: Mutex<Status>,
     volume: Mutex<f32>,
-    /// Dernière fois que ce lecteur a joué ou changé (ms depuis 1970) : le plus récent de tes appareils fait foi.
+    /// Dernière fois que la lecture a été lancée ici (ms depuis 1970) : le son sort du plus récent de tes appareils.
     used: AtomicU64,
     load_gen: AtomicU64,
     /// Le titre en cours de chargement démarrera tout seul.
@@ -216,8 +216,9 @@ impl Player {
         self.used.load(Ordering::Relaxed)
     }
 
-    pub fn touch(&self) {
-        self.used.store(now_ms(), Ordering::Relaxed);
+    /// La lecture vient d'être lancée ici ; `least` : pour passer après les autres appareils.
+    pub fn touch(&self, least: u64) {
+        self.used.store(now_ms().max(least), Ordering::Relaxed);
     }
 
     /// Joue, ou va jouer dès que le titre est chargé.
@@ -405,6 +406,16 @@ impl Player {
         }
         self.engine.set_playing(on);
         self.save(true);
+    }
+
+    /// Se tait, même si le titre se charge encore ou attend le réseau.
+    pub fn pause(self: &Arc<Self>) {
+        let waiting = !matches!(*self.status.lock().unwrap(), Status::Ready | Status::Idle);
+        if self.is_playing() {
+            self.toggle();
+        } else if waiting && self.autoplay.load(Ordering::Relaxed) {
+            self.load_current(self.position(), false);
+        }
     }
 
     pub fn seek(&self, secs: f64) {
@@ -631,9 +642,6 @@ impl Player {
             }
         }
         self.smart_step();
-        if self.is_playing() {
-            self.touch();
-        }
         self.save(false);
     }
 
