@@ -21,7 +21,7 @@ dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépend
 | `public/js/playlists.js`, `playlist-editor.js`, `playlists.css` | cover, couleur et transition par playlist. **Mêmes calculs et même format que `pc/src/playlists.rs` et `PlaylistStyles.kt`** |
 | `public/js/pages.js`, `shell.js`, `ui.js`, `wave.js`, `app.css` | interface |
 | `public/js/desk.js`, `icons-pc.js`, `pc.css` | affichage ordinateur (dès 900 px) : copie de l'app PC |
-| `public/sw.js` | ouverture hors ligne ; tout nouveau fichier JS doit être ajouté à sa liste |
+| `public/sw.js` | ouverture hors ligne, et mises à jour en bloc : une version est gardée et servie en entier, jamais mélangée à la suivante. Tout nouveau fichier (JS ou CSS) doit être ajouté à sa liste |
 
 Le relais existe parce que l'API n'annonce pas d'accès depuis un autre site. Il n'enregistre rien.
 

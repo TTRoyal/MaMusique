@@ -1,13 +1,21 @@
-// L'app s'ouvre même hors ligne : ses fichiers sont gardés, et remplacés dès que le serveur en a
-// de nouveaux. La musique et l'API ne passent jamais par ici.
-const CACHE = 'app-v1';
+// L'app s'ouvre même hors ligne. Une version est gardée en entier et servie en entier : mélanger la
+// page d'une version et les styles d'une autre casse l'affichage. La suivante est téléchargée à part,
+// et main.js passe dessus au lancement. La musique et l'API ne passent jamais par ici.
+const VERSION = '__VERSION__'; // empreinte de tous les fichiers, mise par server.mjs
+const CACHE = `app-${VERSION}`;
 const FILES = ['/', '/app.css', '/playlists.css', '/pc.css', '/party.css', '/app.webmanifest', '/radios/logos.txt', '/manrope.woff2', '/manrope-ext.woff2', '/icons/192.png', '/icons/logo.svg',
   ...['api', 'auth', 'deck', 'decks', 'desk', 'devices', 'devices-ui', 'dj', 'dj-mix', 'dj-worker', 'find', 'icons', 'icons-pc', 'likes', 'log', 'lyrics', 'lyricsview', 'main', 'mix', 'normalize', 'onair', 'onair-pages', 'pages', 'party', 'party-queue', 'party-ui', 'playback', 'player', 'playlist-editor', 'playlists', 'qr', 'quota', 'reco', 'shared', 'shell', 'store', 'ui', 'wave'].map((n) => `/js/${n}.js`)];
 
-self.addEventListener('install', (e) => {
-  self.skipWaiting();
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
-});
+self.addEventListener('install', (e) => e.waitUntil((async () => {
+  const cache = await caches.open(CACHE);
+  try {
+    await cache.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })));
+    // Le site a pu changer de version pendant le téléchargement : on recommencera au prochain lancement.
+    if (!(await (await fetch('/sw.js', { cache: 'no-store' })).text()).includes(VERSION)) throw new Error('version changée en route');
+  } catch (x) { await caches.delete(CACHE); throw x; }
+})()));
+
+self.addEventListener('message', (e) => { if (e.data === 'switch') self.skipWaiting(); });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
@@ -19,19 +27,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  const page = e.request.mode === 'navigate';
-  const key = page ? '/' : url.pathname;
+  const key = e.request.mode === 'navigate' ? '/' : url.pathname;
   if (!FILES.includes(key)) return;
-  e.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    const fresh = fetch(e.request).then(async (res) => {
-      if (!res.ok) throw new Error(res.status);
-      await cache.put(key, res.clone());
-      return res;
-    });
-    // Réseau lent ou absent : la version gardée, et la nouvelle sera prête au lancement suivant.
-    const slow = new Promise((_, no) => setTimeout(no, 2500));
-    e.waitUntil(fresh.catch(() => {}));
-    try { return await Promise.race([fresh, slow]); } catch { return (await cache.match(key)) || fresh; }
-  })());
+  e.respondWith((async () => (await caches.has(CACHE) && await (await caches.open(CACHE)).match(key)) || fetch(e.request))());
 });
