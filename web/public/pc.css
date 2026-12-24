@@ -65,7 +65,7 @@
   .topbar { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; margin: 18px 28px 10px; }
   .topbar .disc { width: 36px; height: 36px; }
   .topbar .find { flex: 0 1 380px; margin: 0 auto 0 4px; }
-  .topbar .me { width: 40px; height: 40px; border-radius: 50%; font-size: 16px; }
+  .topbar .me { flex: none; width: 40px; height: 40px; border-radius: 50%; font-size: 16px; }
   .find { gap: 0; height: 44px; margin: 0; padding: 0 10px 0 0; border-radius: 18px; }
   .find > .i { flex: none; width: 18px; height: 18px; margin: 0 11px 0 15px; }
   .find input { font-size: 14px; font-weight: 400; } .find input::-webkit-search-cancel-button { display: none; }

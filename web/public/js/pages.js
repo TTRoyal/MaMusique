@@ -7,6 +7,7 @@ import * as likes from './likes.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
 import { podcast, podcasts, radios } from './onair-pages.js';
+import { page as party } from './party-ui.js';
 import * as player from './deck.js';
 import {
   HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, menu, menuItem,
@@ -373,7 +374,7 @@ const artist = (id) => ({
   },
 });
 
-const FIXED = { '': home, search, library, liked, recent, mix: mixPage, radios, podcasts };
+const FIXED = { '': home, search, library, liked, recent, mix: mixPage, party, radios, podcasts };
 const WITH_ID = { album, playlist, artist, podcast };
 export function route(hash) {
   const [name = '', id] = hash.replace(/^#?\/?/, '').split('/');
@@ -435,7 +436,7 @@ export function trackMenu(t, ctx, playlistId, at) {
   if (wide()) return trackPopup(at, t, ctx, playlistId);
   const title = html`<div class="row">${art(t.thumbnail, t.id, { cls: 's48' })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span></div>`;
   const no = log.isDisliked(t.id);
-  sheet(html`${title}${sheetItem('add', 'playlistAdd', 'Ajouter à une playlist')}${sheetItem('next', 'queue', 'Lire ensuite')}${sheetItem('like', 'heart', 'Aimer')}
+  sheet(html`${title}${sheetItem('add', 'playlistAdd', 'Ajouter à une playlist')}${sheetItem('next', 'queue', 'Lire ensuite')}${sheetItem('last', 'add', 'Ajouter à la file')}${sheetItem('like', 'heart', 'Aimer')}
     ${sheetItem('dislike', no ? 'down' : 'downO', no ? 'Annuler « Je n’aime pas »' : 'Je n’aime pas')}
     ${playlistId && sheetItem('remove', 'remove', 'Retirer de cette playlist')}
     ${t.albumId && html`<a class="item" href="#/album/${enc(t.albumId)}">${icon('album')}<span>Voir l’album</span></a>`}
@@ -443,7 +444,8 @@ export function trackMenu(t, ctx, playlistId, at) {
     async onClick(what, _, d) {
       d.close();
       try {
-        if (what === 'next') { player.playNext(t); toast('Ajouté à la file d’attente'); }
+        if (what === 'next') { player.playNext(t); toast('Sera lu ensuite'); }
+        if (what === 'last') { player.enqueue(t); toast('Ajouté à la file d’attente'); }
         if (what === 'like') { await likes.set(t.id, true); ctx.stale('liked'); toast('Ajouté à tes titres likés'); }
         if (what === 'dislike') { await log.add('dislike', { track: log.trackJson(t), on: !no }); toast(no ? 'Ce titre peut revenir dans ton mix' : 'Tu ne verras plus ce titre dans ton mix'); }
         if (what === 'remove') await removeFrom(playlistId, t, ctx);

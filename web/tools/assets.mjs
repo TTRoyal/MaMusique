@@ -19,6 +19,7 @@ const ICONS = {
   star: 'round/auto_awesome', edit: 'round/edit', trash: 'round/delete_outline', up: 'round/keyboard_arrow_up',
   route: 'round/directions_car', eclair: 'round/bolt', lune: 'round/nightlight_round', soleil: 'round/wb_sunny',
   sport: 'round/fitness_center', casque: 'round/headphones',
+  party: 'round/groups', qr: 'round/qr_code_2', link: 'round/link', share: 'round/share', grip: 'round/drag_indicator',
   devices: 'round/devices', phone: 'round/smartphone', computer: 'round/computer', web: 'round/public',
   radio: 'round/radio', podcast: 'round/podcasts',
 };

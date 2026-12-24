@@ -132,12 +132,13 @@ player.subscribe(() => {
   const { playing, pos, queue } = player.state;
   const use = `${playing}|${queue[pos]?.key}`;
   if (use !== lastUse) { lastUse = use; used = Date.now(); settings.set('player_used', used); }
-  if (playing && !main) lead(true);
+  if (playing) lead();
   soon();
 });
 
-function lead(steal = false) {
-  if (!navigator.locks) return;
+/** Cet onglet devient l'appareil : la musique y démarre, ou la soirée s'y tient. */
+export function lead(steal = !main) {
+  if (!navigator.locks || (steal && main)) return;
   if (steal) main = true;
   navigator.locks.request('mamusique-player', steal ? { steal } : {}, () => {
     main = true;
@@ -147,7 +148,7 @@ function lead(steal = false) {
     // La musique vient d'être lancée dans un autre onglet : celui-ci se tait.
     main = false;
     if (player.state.playing) player.toggle();
-    lead();
+    lead(false);
   });
 }
 
@@ -250,7 +251,7 @@ function run(c) {
 export function start() {
   if (started) return;
   started = true;
-  lead();
+  lead(false);
   // La session d'avant ne disait pas que cet appareil est un site web.
   log.introduce().catch(() => {}).finally(listen);
   log.whenSent(() => soon());

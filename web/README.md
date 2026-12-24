@@ -16,6 +16,8 @@ dans `public/` est servi tel quel par `server.mjs`, un serveur Node sans dépend
 | `public/js/devices.js`, `playback.js` | lecture partagée : publie le lecteur d'ici, suit et commande les autres. **Mêmes règles que `pc/src/devices.rs` et `Devices.kt`** |
 | `public/js/deck.js` | le lecteur que montre l'interface : `player.js`, ou celui de l'appareil choisi. L'interface importe `deck.js`, jamais `player.js` |
 | `public/js/devices-ui.js` | bouton et liste « Appareils » |
+| `public/js/party.js`, `party-queue.js` | soirée côté hôte : serveur, invités, file. **Mêmes règles que `pc/src/party.rs`, `player/party_queue.rs` et `PartyHost.kt`** |
+| `public/js/party-ui.js`, `party.css`, `qr.js` | page Soirée, bandeau, affichage télé et QR code. Agit sur le lecteur d'ici, ou par commandes `party_*` si la soirée est sur un autre appareil |
 | `public/js/playlists.js`, `playlist-editor.js`, `playlists.css` | cover, couleur et transition par playlist. **Mêmes calculs et même format que `pc/src/playlists.rs` et `PlaylistStyles.kt`** |
 | `public/js/pages.js`, `shell.js`, `ui.js`, `wave.js`, `app.css` | interface |
 | `public/js/desk.js`, `icons-pc.js`, `pc.css` | affichage ordinateur (dès 900 px) : copie de l'app PC |
@@ -43,8 +45,6 @@ Une station ou un épisode circule comme un titre, avec un id `radio:…` ou `po
 Toute fonction qui touche aux titres SB'Music doit les laisser de côté : `isOnAir()` de `onair.js`.
 Partagés par le journal : favoris (`station`, `show`) et position dans chaque épisode (`episode`), envoyée à la
 pause, au changement, à la fermeture et toutes les 2 min. La plus récente gagne, et un épisode en pause s'y place.
-
-Pas encore ici : soirée.
 
 ## Mode DJ
 

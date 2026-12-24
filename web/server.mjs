@@ -159,7 +159,7 @@ async function handle(req, res) {
   // Pas de `new URL` : il réécrirait « .. » et permettrait de sortir du préfixe autorisé.
   const [pathname, query = ''] = req.url.split(/\?(.*)/s);
   const search = query ? '?' + query : '';
-  const api = /^\/(sb|v1|stream|artist-photo|artist-top|lyrics|onair)(\/|$)/.test(pathname);
+  const api = /^\/(sb|v1|party|stream|artist-photo|artist-top|lyrics|onair)(\/|$)/.test(pathname);
   if (api) {
     if (/(^|\/|%2f)(\.|%2e){1,2}(\/|%2f|$)|\\|%5c/i.test(pathname)) return json(res, 400, { error: 'Adresse invalide' });
     const site = req.headers['sec-fetch-site'];
@@ -174,7 +174,7 @@ async function handle(req, res) {
     }
     if (pathname === '/sb/token' && req.method === 'POST') return relay(req, res, `${SB}/oauth/token`, { auth: null });
     if (pathname.startsWith('/sb/api/')) return relay(req, res, `${SB}/api/v1/${pathname.slice(8)}${search}`);
-    if (pathname.startsWith('/v1/')) return relay(req, res, MA + pathname + search);
+    if (/^\/(v1|party)(\/|$)/.test(pathname)) return relay(req, res, MA + pathname + search);
     // Une balise audio ne peut pas envoyer d'en-tête : le jeton vient d'un cookie limité à /stream.
     if (/^\/stream\/[^/]+$/.test(pathname) && req.method === 'GET') {
       return relay(req, res, `${SB}/api/v1/streams/${pathname.slice(8)}`, { auth: `Bearer ${cookie(req, 'sb_stream')}`, stream: true, patient: query !== 'once' });
@@ -196,7 +196,7 @@ async function handle(req, res) {
   }
   if (pathname === '/deploy' && req.method === 'POST') return update(req, res);
   if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: 'Méthode refusée' });
-  if (pathname === '/config.json') return json(res, 200, { clientId: CLIENT_ID, channel: channelOf(req), channels: Object.keys(channels), version: String(channels[channelOf(req)].get('/version.txt')?.body || '') });
+  if (pathname === '/config.json') return json(res, 200, { clientId: CLIENT_ID, party: MA, channel: channelOf(req), channels: Object.keys(channels), version: String(channels[channelOf(req)].get('/version.txt')?.body || '') });
   if (pathname === '/health') return res.end('ok');
   const files = channels[channelOf(req)];
   const file = files.get(pathname);

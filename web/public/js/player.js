@@ -8,6 +8,7 @@ import * as onair from './onair.js';
 import { shared as quota } from './quota.js';
 import { earlySkip, weight } from './reco.js';
 import { settings } from './store.js';
+import { shift } from './party-queue.js';
 
 const AUDIO_CACHE = 'audio-v1';
 /** Titres gardés sur l'appareil (environ 4 Mo chacun). */
@@ -24,9 +25,12 @@ export const subscribe = (fn) => { listeners.add(fn); return () => listeners.del
 const emit = () => { listeners.forEach((fn) => fn(state)); media(); };
 
 let counter = 0;
-const entry = (t, extra = {}) => ({ ...t, key: ++counter, order: counter, ...extra });
+export const entry = (t, extra = {}) => ({ ...t, key: ++counter, order: counter, ...extra });
 export const current = () => state.queue[state.pos] || null;
 export const upNext = () => state.queue.slice(state.pos + 1);
+/** Pendant une soirée (party.js) : ce qui reçoit les titres lancés. Rien n'est alors noté dans tes goûts. */
+let party = null;
+export const setParty = (fn) => { party = fn; };
 export const hasNext = () => state.pos + 1 < state.queue.length || (state.repeat === 'all' && state.queue.length > 0);
 
 /* ---------- Platines ---------- */
@@ -277,7 +281,7 @@ function tick() {
 function endListen(end) {
   const l = listening;
   listening = null;
-  if (!l || l.played < 0.5) return;
+  if (!l || l.played < 0.5 || party) return;
   // « Suivant » tout à la fin, ou un fondu : c'est une écoute complète.
   if (end === 'skip' && l.duration > 0 && l.played >= l.duration * 0.8) end = 'done';
   const round = (x) => Math.round(x * 10) / 10;
@@ -291,7 +295,7 @@ function endListen(end) {
 async function continueQueue() {
   const t = current();
   const style = state.playlist && !t.auto ? log.playlistSettings(state.playlist) : null;
-  if (filling || !navigator.onLine || state.repeat !== 'off' || style?.continue === false) return;
+  if (party || filling || !navigator.onLine || state.repeat !== 'off' || style?.continue === false) return;
   const last = state.pos + 1 >= state.queue.length;
   const turn = !!t.auto && skipped.length >= 2;
   if (!last && !turn) return;
@@ -413,6 +417,8 @@ async function crossfade(next, secs) {
   if (!(await load(into, next)) || fading !== mine) return;
   try { await into.audio.play(); } catch { if (fading === mine) { fading = null; release(into); } return; }
   if (fading !== mine) return;
+  // La file a changé pendant le chargement : ce n'est plus lui le suivant.
+  if (upNext()[0]?.key !== next.key) { fading = null; return release(into); }
   endListen('done');
   deck = into;
   state.pos++;
@@ -535,6 +541,7 @@ export function renamePlaylist(id, source) {
 
 export function playQueue(tracks, index = 0, { source = null, shuffle, playlist = null } = {}) {
   if (!tracks.length) return;
+  if (party) return shuffle ? party(shuffled(tracks), 0) : party(tracks, index);
   endListen('stop');
   skipped = [];
   if (shuffle !== undefined) state.shuffle = shuffle;
@@ -663,10 +670,23 @@ export function volume(v) {
 }
 export function playNext(track) {
   if (!current()) return playQueue([track]);
-  state.queue.splice(state.pos + 1, 0, entry(track));
+  change((s) => s.queue.splice(s.pos + 1, 0, entry(track, { placed: true })));
+}
+/** Ajoute à la fin de la file, avant la suite automatique. */
+export function enqueue(track) {
+  if (!current()) return playQueue([track]);
+  change((s) => {
+    const auto = s.queue.findIndex((t, i) => i > s.pos && t.auto);
+    s.queue.splice(auto < 0 ? s.queue.length : auto, 0, entry(track, { placed: true }));
+  });
+}
+/** Change la file sans toucher au titre en cours. */
+export function change(fn) {
+  const result = fn(state);
   save();
   emit();
   prefetch();
+  return result;
 }
 export function removeFromQueue(key) {
   state.queue = state.queue.filter((t, i) => i <= state.pos || t.key !== key);
@@ -679,20 +699,51 @@ export function moveInQueue(key, by) {
   const i = state.queue.findIndex((t) => t.key === key);
   const j = i + by;
   if (i <= state.pos || j <= state.pos || j >= state.queue.length) return;
-  const [t] = state.queue.splice(i, 1);
-  state.queue.splice(j, 0, t);
+  change((s) => shift(s, key, j));
+}
+/** Arrête le son et vide la file. */
+export function silence() {
+  clearTimeout(back.timer);
+  endListen('stop');
+  stopFade();
+  leaveRadio();
+  decks.forEach(release);
+  Object.assign(state, { queue: [], pos: -1, playing: false, loading: false, error: null, source: null, playlist: null });
+  pendingSeek = 0;
   save();
   emit();
-  prefetch();
 }
-export function clear() {
+/** Lit le titre à cette place, ou l'y attend en pause. */
+export function open(pos, at = 0, playing = true) {
+  endListen('stop');
+  if (playing) return go(pos, at);
   clearTimeout(back.timer);
   stopFade();
   leaveRadio();
   decks.forEach(release);
-  listening = null;
-  Object.assign(state, { queue: [], pos: -1, playing: false, loading: false, error: null, source: null, playlist: null });
-  pendingSeek = 0;
+  Object.assign(state, { pos, playing: false, loading: false, error: null });
+  pendingSeek = at;
+  save();
+  emit();
+}
+/** La file est arrivée au bout : plus rien ne joue. */
+export const finished = () => !state.playing && !!deck.track && deck.audio.ended;
+/** Dans un clic : autorise les deux platines à jouer plus tard sans nouveau clic (iPhone). */
+export function unlock() {
+  const wav = new Uint8Array(46);
+  const v = new DataView(wav.buffer);
+  [[0, 'RIFF'], [8, 'WAVEfmt '], [36, 'data']].forEach(([at, s]) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0))));
+  [[4, 38], [16, 16], [24, 8000], [28, 16000], [40, 2]].forEach(([at, n]) => v.setUint32(at, n, true));
+  [[20, 1], [22, 1], [32, 2], [34, 16]].forEach(([at, n]) => v.setUint16(at, n, true));
+  for (const d of decks) {
+    if (d.track) continue;
+    const url = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+    d.audio.src = url;
+    d.audio.play().catch(() => {}).finally(() => URL.revokeObjectURL(url));
+  }
+}
+export function clear() {
+  silence();
   settings.set('player', null);
   caches?.delete(AUDIO_CACHE);
   emit();
@@ -701,18 +752,23 @@ export function clear() {
 /* ---------- Reprise au lancement, écran verrouillé ---------- */
 
 let savedAt = 0;
+/** L'état du lecteur, à rendre à `apply`. */
+export function saved(max = MAX_SAVED) {
+  const from = Math.max(0, state.pos - 20);
+  return {
+    queue: state.queue.slice(from, from + max).map((t) => ({ ...log.trackJson(t), ...(onair.isRadio(t) ? { artist: t.album } : {}), auto: t.auto, placed: t.placed, order: t.order })),
+    pos: state.pos - from, at: position(), shuffle: state.shuffle, repeat: state.repeat, source: state.source, playlist: state.playlist,
+  };
+}
 function save() {
   savedAt = performance.now();
-  const from = Math.max(0, state.pos - 20);
-  settings.set('player', {
-    queue: state.queue.slice(from, from + MAX_SAVED).map((t) => ({ ...log.trackJson(t), ...(onair.isRadio(t) ? { artist: t.album } : {}), auto: t.auto, order: t.order })),
-    pos: state.pos - from, at: position(), shuffle: state.shuffle, repeat: state.repeat, source: state.source, playlist: state.playlist,
-  });
+  settings.set('player', saved());
 }
 addEventListener('pagehide', () => { if (current()) save(); if (state.playing) noteEpisode({ settled: true, closing: true }); });
 
-export function restore() {
-  const s = settings.get('player');
+export const restore = () => apply(settings.get('player'));
+/** Reprend un état rendu par `saved`, en pause. */
+export function apply(s) {
   if (!s?.queue?.length) return;
   state.queue = s.queue.map((t) => entry({ title: '', artist: '', ...t }, { auto: t.auto, order: t.order }));
   counter = Math.max(counter, ...state.queue.map((t) => t.order || 0));

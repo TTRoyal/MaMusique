@@ -10,6 +10,7 @@ import * as lyrics from './lyricsview.js';
 import * as mix from './mix.js';
 import * as onair from './onair.js';
 import * as pages from './pages.js';
+import * as party from './party-ui.js';
 import * as player from './deck.js';
 import * as looks from './playlists.js';
 import * as shared from './shared.js';
@@ -27,7 +28,7 @@ const scrolls = new Map();
 let ctx = null;
 let page = null;
 
-const nav = (cls) => html`<nav class="${cls}" aria-label="Navigation">${TABS.map(([r, i, l]) => html`<a href="#/${r}" data-tab="${r}">${icon(i)}<span>${l}</span></a>`)}</nav>`;
+const nav = (cls, tabs = TABS) => html`<nav class="${cls}" aria-label="Navigation">${tabs.map(([r, i, l]) => html`<a href="#/${r}" data-tab="${r}">${icon(i)}<span>${l}</span></a>`)}</nav>`;
 const controls = html`
   <button class="ib" data-p="shuffle" aria-label="Lecture aléatoire">${icon('shuffle')}</button>
   <button class="ib big" data-p="previous" aria-label="Précédent">${icon('prev')}</button>
@@ -45,7 +46,7 @@ const thumbs = html`
 export function mount(root) {
   root.innerHTML = html`
     <div class="shell">
-      <aside class="side"><div class="panel"><a class="logo" href="#/"><img src="/icons/logo.svg" alt=""><span>MaMusique</span></a>${nav('menu')}</div><div class="panel lib" id="lib">${skeleton(4)}</div></aside>
+      <aside class="side"><div class="panel"><a class="logo" href="#/"><img src="/icons/logo.svg" alt=""><span>MaMusique</span></a>${nav('menu', [...TABS.slice(0, -1), party.TAB, TABS.at(-1)])}</div><div class="panel lib" id="lib">${skeleton(4)}</div></aside>
       <div class="mainbox panel">
         <header class="topbar"><button class="disc" data-act="goback" aria-label="Page précédente">${icon('back')}</button><button class="disc" data-act="goforward" aria-label="Page suivante">${icon('forward')}</button>
           <label class="find">${icon('search')}<input type="search" id="topq" placeholder="Artistes, titres, albums…" aria-label="Rechercher" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="wipe" type="button" data-act="wipesearch" aria-label="Effacer">${icon('close')}</button></label>
@@ -53,6 +54,7 @@ export function mount(root) {
         <main id="page" tabindex="-1"></main>
       </div>
       <aside class="now panel" id="now" aria-label="En cours"></aside>
+      ${party.banner}
       <footer class="bar" id="bar" hidden>
         <div class="cur"><button class="hit" data-p="open" aria-label="Ouvrir le lecteur"></button><span data-f="art"></span><span class="txt"><b data-f="title"></b><small data-f="artist"></small></span>${likesButtons}</div>
         ${devicesButton}
@@ -93,6 +95,7 @@ export function mount(root) {
   $('#page').addEventListener('scroll', (e) => { if (shownHash !== null) scrolls.set(shownHash, e.target.scrollTop); }, { passive: true });
   swipeDown($('#full'));
   player.subscribe(render);
+  party.mount();
   lyrics.mount();
   decks.mount();
   setInterval(clock, 500);
@@ -713,6 +716,7 @@ function account() {
   const draw = () => {
     const { mode, secs } = player.transition();
     return html`<h2>Réglages</h2>
+      <a class="item" href="#/party">${icon('party')}<span>Soirée</span></a>
       ${install && sheetItem('install', 'add', 'Installer l’app sur cet appareil')}
       <div class="opt"><span>Transitions<small>${FADES[mode][1]}</small></span><div class="seg">${Object.entries(FADES).map(([id, [name]]) => html`<button data-do="fade" data-id="${id}" aria-pressed="${String(mode === id)}">${name}</button>`)}</div></div>
       ${mode !== 'off' && html`<label class="opt"><span>${mode === 'dj' ? 'Durée des mix superposés' : 'Durée du fondu'} <b id="secs">${secs} s</b></span><input type="range" min="2" max="20" value="${secs}" id="fadesecs" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée en secondes"></label>`}
@@ -743,6 +747,7 @@ function account() {
 }
 
 export async function leave() {
+  await party.leave();
   devices.stop();
   player.clear();
   onair.forget();
