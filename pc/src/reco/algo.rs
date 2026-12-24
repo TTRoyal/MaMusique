@@ -18,7 +18,11 @@ pub const MAX_PER_ARTIST: usize = 3;
 const HALF_LIFE_DAYS: f64 = 30.0;
 /// Une découverte proposée ne revient pas avant ce délai ; une valeur sûre est seulement repoussée.
 pub const DISCOVERY_REST_DAYS: i64 = 7;
-const FAMILIAR_REST_DAYS: i64 = 3;
+/// Une valeur sûre déjà proposée, ou un titre déjà écouté, revient peu à peu au bout de ces délais.
+const FAMILIAR_REST_DAYS: f64 = 7.0;
+const HEARD_REST_DAYS: f64 = 14.0;
+/// Part du hasard dans la note : assez pour que les titres les mieux notés ne sortent pas à chaque fois.
+const CHANCE: f64 = 0.6;
 /// Un titre aimé pas entendu depuis ce délai est un « titre oublié » à ressortir.
 const FORGOTTEN_DAYS: f64 = 21.0;
 
@@ -95,6 +99,11 @@ pub fn noise(seed: &str, id: &str) -> f64 {
 
 fn desc(a: f64, b: f64) -> Ordering {
     b.partial_cmp(&a).unwrap_or(Ordering::Equal)
+}
+
+/// 1 juste après, 0 une fois le délai passé.
+fn tired(days: f64, rest: f64) -> f64 {
+    (1.0 - days.max(0.0) / rest).max(0.0)
 }
 
 #[derive(Default)]
@@ -208,7 +217,7 @@ impl Profile {
 
     /// Note d'un candidat. `prior` : confiance dans la source (proximité avec le point de départ).
     fn score(&self, t: &Track, prior: f64, seed: &str) -> f64 {
-        let mut s = prior + 0.5 * self.artist_score(t) + 0.35 * noise(seed, &t.id);
+        let mut s = prior + 0.5 * self.artist_score(t) + CHANCE * noise(seed, &t.id);
         if self.is_known(&t.id) {
             let ts = self.track_score(&t.id);
             s += ts;
@@ -216,10 +225,8 @@ impl Profile {
             if ts > 0.3 && d.is_none_or(|d| d > FORGOTTEN_DAYS) {
                 s += 0.25;
             }
-            match d {
-                Some(d) if d < 1.0 => s -= 0.6,
-                Some(d) if d < 3.0 => s -= 0.3,
-                _ => {}
+            if let Some(d) = d {
+                s -= 1.2 * tired(d, HEARD_REST_DAYS);
             }
         }
         s
@@ -270,6 +277,40 @@ struct Ranked {
     score: f64,
 }
 
+fn wants_new(i: usize, share: f64) -> bool {
+    let i = i as f64;
+    ((i + 1.0) * share + 1e-9).floor() > (i * share + 1e-9).floor()
+}
+
+/// Ordre de lecture des titres choisis : au hasard, pour que la liste ne s'ouvre pas toujours sur les
+/// mieux notés. Les découvertes restent réparties et un artiste ne se suit pas lui-même.
+fn arrange(p: &Profile, picked: Vec<Track>, seed: &str, share: f64, previous: Option<String>) -> Vec<Track> {
+    let mut rest: Vec<(f64, String, Track)> = picked.into_iter().map(|t| (noise(&format!("{seed}:ordre"), &t.id), main_artist(&t), t)).collect();
+    rest.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.2.id.cmp(&b.2.id)));
+    let mut left: HashMap<String, usize> = HashMap::new();
+    for r in &rest {
+        *left.entry(r.1.clone()).or_insert(0) += 1;
+    }
+    let mut out: Vec<Track> = vec![];
+    let mut last = previous;
+    while !rest.is_empty() {
+        let fresh = wants_new(out.len(), share);
+        let find = |ok: &dyn Fn(&(f64, String, Track)) -> bool| rest.iter().position(|r| Some(&r.1) != last.as_ref() && ok(r));
+        // Un artiste qui remplit plus de la moitié du reste passe d'abord, sinon il finirait par se suivre.
+        let i = find(&|r| left[&r.1] * 2 > rest.len())
+            .or_else(|| find(&|r| p.is_known(&r.2.id) != fresh))
+            .or_else(|| find(&|_| true))
+            .unwrap_or(0);
+        let (_, artist, t) = rest.remove(i);
+        if let Some(n) = left.get_mut(&artist) {
+            *n -= 1;
+        }
+        last = Some(artist);
+        out.push(t);
+    }
+    out
+}
+
 /// Choisit `size` titres : dosage découvertes / valeurs sûres, jamais deux fois de suite le même
 /// artiste, au plus MAX_PER_ARTIST titres par artiste tant qu'il y a du choix.
 pub fn compose(p: &Profile, cands: Vec<Candidate>, seed: &str, rules: &Rules) -> Vec<Track> {
@@ -285,8 +326,8 @@ pub fn compose(p: &Profile, cands: Vec<Candidate>, seed: &str, rules: &Rules) ->
         .map(|c| (main_artist(&c.track), c))
         .filter(|(a, c)| !p.rejected(&c.track) && !rules.exclude.contains(&c.track.id) && !rules.avoid_artists.contains(a))
         .map(|(artist, c)| {
-            let rest = p.is_known(&c.track.id) && ago(&c.track.id) < FAMILIAR_REST_DAYS;
-            Ranked { score: p.score(&c.track, c.prior, seed) - if rest { 1.5 } else { 0.0 }, artist, t: c.track }
+            let rest = if p.is_known(&c.track.id) { 1.5 * tired(ago(&c.track.id) as f64, FAMILIAR_REST_DAYS) } else { 0.0 };
+            Ranked { score: p.score(&c.track, c.prior, seed) - rest, artist, t: c.track }
         })
         .collect();
     ranked.sort_by(|a, b| desc(a.score, b.score).then_with(|| a.t.id.cmp(&b.t.id)));
@@ -301,9 +342,7 @@ pub fn compose(p: &Profile, cands: Vec<Candidate>, seed: &str, rules: &Rules) ->
     let mut count: HashMap<&str, usize> = HashMap::new();
     let mut last = rules.previous.clone();
     while out.len() < rules.size {
-        let i = out.len() as f64;
-        let wants_new = ((i + 1.0) * rules.share + 1e-9).floor() > (i * rules.share + 1e-9).floor();
-        let order = if wants_new { [&discovery, &familiar, &stale] } else { [&familiar, &discovery, &stale] };
+        let order = if wants_new(out.len(), rules.share) { [&discovery, &familiar, &stale] } else { [&familiar, &discovery, &stale] };
         let pick = |max: usize, adjacent: bool| {
             order.iter().flat_map(|l| l.iter()).find(|r| {
                 !used.contains(r.t.id.as_str())
@@ -322,7 +361,7 @@ pub fn compose(p: &Profile, cands: Vec<Candidate>, seed: &str, rules: &Rules) ->
         last = Some(c.artist.clone());
         out.push(c.t.clone());
     }
-    out
+    arrange(p, out, seed, rules.share, rules.previous.clone())
 }
 
 /// Ce qu'on a trouvé autour d'un artiste préféré.
@@ -371,7 +410,7 @@ pub fn weekly(p: &Profile, near: &[Near], recs: &[Track], recent: &[Track], befo
     }
 
     let loved: Vec<&Track> = p.known.iter().filter(|t| p.track_score(&t.id) > 0.3).collect();
-    let favorites = make("favoris", loved.iter().map(|t| Candidate { track: (*t).clone(), prior: 2.0 * p.track_score(&t.id) }).collect(), 0.0, HashSet::new());
+    let favorites = make("favoris", loved.iter().map(|t| Candidate { track: (*t).clone(), prior: 4.0 * p.track_score(&t.id) }).collect(), 0.0, HashSet::new());
     let mut heard = ids_of(&favorites);
     heard.extend(ids_of(recent));
     let forgotten = loved.iter().filter(|t| p.forgotten(t)).map(|t| Candidate { track: (*t).clone(), prior: 0.0 }).collect();
@@ -472,7 +511,7 @@ mod tests {
         let ids = |v: &[Track]| v.iter().map(|t| t.id.clone()).collect::<Vec<_>>().join(" ");
         assert_eq!(ids(&mix), EXPECTED);
     }
-    const EXPECTED: &str = "k14 k18 k13 n2 k27 k43 n46 k40 k10 n32 k39 k19 k30 n1 k23 k12 n15 k9 k38 n47 k34 k5 k3 n31 k42 k36 n30 k44 k41 n45";
+    const EXPECTED: &str = "k27 k37 k42 n47 k26 k43 n31 k14 k40 n32 k39 k41 k32 n45 k30 k36 n2 k44 k35 n46 k34 k29 k13 n15 k10 k38 n1 k12 k33 n30";
 
     /// Même jeu de données et même résultat attendu que dans web/test/reco.test.mjs.
     #[test]
@@ -499,10 +538,10 @@ mod tests {
         assert_eq!(list[2].image.as_deref(), Some("https://i/1"));
     }
     const WEEKLY: [&str; 5] = [
-        "Découvertes | Des titres nouveaux pour toi | n46 n49 n38 n56 n52 n43 n30 n58 n53 n35 n26 n23 n47 n54 n44 n25 n48 n27 n32 n24 n18 n55 n14 n41 n31",
-        "Mix Artiste 0 | Avec Artiste 7, Nouveau 1 et d’autres | k24 k7 k12 n1 k48 k14 n10 k13 k19 n9 k4 k11 k8 n8 k15 k6 n6 k17 k9 n5 k5 k16 k2 n7 k3",
-        "Mix Artiste 1 | Avec Artiste 11, Nouveau 5 et d’autres | k13 k23 k25 n20 k37 k21 n15 k24 k22 n19 k30 k36 k39 n29 k28 k38 n21 k26 k29 n17 k33 k35 k20 n22 k34",
-        "Tes favoris du moment | Ce que tu aimes et écoutes le plus | k21 k22 k13 k14 k3 k2 k19 k18 k9 k4 k11 k12 k1 k23 k16 k6 k7 k24 k8 k17 k10 k15 k43 k42 k35",
-        "À redécouvrir | Des titres aimés, pas écoutés récemment | k5 k33 k28 k45 k46 k47 k40 k37 k27 k41 k39 k29 k31 k25 k32 k49 k30 k34 k48 k38 k36 k26 k44",
+        "Découvertes | Des titres nouveaux pour toi | n30 n1 n38 n14 n48 n46 n56 n49 n32 n13 n24 n25 n44 n18 n43 n26 n52 n35 n53 n27 n23 n54 n19 n47 n58",
+        "Mix Artiste 0 | Avec Artiste 3, Artiste 11 et d’autres | k3 k11 k8 n8 k24 k1 n5 k13 k4 n7 k19 k12 k14 n10 k15 k17 n2 k48 k7 n9 k6 k5 k2 n6 k16",
+        "Mix Artiste 1 | Avec Artiste 5, Artiste 9 et d’autres | k29 k21 k35 n29 k33 k13 n15 k26 k39 n17 k37 k24 k25 n20 k36 k22 n16 k30 k38 n21 k23 k28 k34 n22 k20",
+        "Tes favoris du moment | Ce que tu aimes et écoutes le plus | k1 k35 k16 k18 k20 k3 k42 k15 k2 k9 k7 k4 k43 k11 k24 k23 k8 k17 k12 k14 k21 k22 k6 k19 k13",
+        "À redécouvrir | Des titres aimés, pas écoutés récemment | k45 k34 k37 k38 k41 k49 k32 k25 k31 k28 k5 k39 k47 k30 k40 k27 k33 k44 k29 k48 k46 k36",
     ];
 }

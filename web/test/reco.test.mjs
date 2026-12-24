@@ -29,7 +29,7 @@ test('même mix que les apps PC et Android', () => {
   });
   const mix = compose(p, [...candidates(fresh, 0.5), ...candidates(p.known, 0)], 'mix:20809', { size: MIX_SIZE });
   assert.equal(mix.map((x) => x.id).join(' '),
-    'k14 k18 k13 n2 k27 k43 n46 k40 k10 n32 k39 k19 k30 n1 k23 k12 n15 k9 k38 n47 k34 k5 k3 n31 k42 k36 n30 k44 k41 n45');
+    'k27 k37 k42 n47 k26 k43 n31 k14 k40 n32 k39 k41 k32 n45 k30 k36 n2 k44 k35 n46 k34 k29 k13 n15 k10 k38 n1 k12 k33 n30');
 });
 
 // Même jeu de données et même résultat attendu que `weekly_is_stable_across_apps` dans pc/src/reco/algo.rs.
@@ -52,12 +52,33 @@ test('mêmes playlists de la semaine que les apps PC et Android', () => {
   assert.deepEqual(weekly(new Profile({ liked: library.slice(0, 5), now: NOW }), { near: [], recs: [] }, 'x'), []);
 });
 const WEEKLY = [
-  'Découvertes | Des titres nouveaux pour toi | n46 n49 n38 n56 n52 n43 n30 n58 n53 n35 n26 n23 n47 n54 n44 n25 n48 n27 n32 n24 n18 n55 n14 n41 n31',
-  'Mix Artiste 0 | Avec Artiste 7, Nouveau 1 et d’autres | k24 k7 k12 n1 k48 k14 n10 k13 k19 n9 k4 k11 k8 n8 k15 k6 n6 k17 k9 n5 k5 k16 k2 n7 k3',
-  'Mix Artiste 1 | Avec Artiste 11, Nouveau 5 et d’autres | k13 k23 k25 n20 k37 k21 n15 k24 k22 n19 k30 k36 k39 n29 k28 k38 n21 k26 k29 n17 k33 k35 k20 n22 k34',
-  'Tes favoris du moment | Ce que tu aimes et écoutes le plus | k21 k22 k13 k14 k3 k2 k19 k18 k9 k4 k11 k12 k1 k23 k16 k6 k7 k24 k8 k17 k10 k15 k43 k42 k35',
-  'À redécouvrir | Des titres aimés, pas écoutés récemment | k5 k33 k28 k45 k46 k47 k40 k37 k27 k41 k39 k29 k31 k25 k32 k49 k30 k34 k48 k38 k36 k26 k44',
+  'Découvertes | Des titres nouveaux pour toi | n30 n1 n38 n14 n48 n46 n56 n49 n32 n13 n24 n25 n44 n18 n43 n26 n52 n35 n53 n27 n23 n54 n19 n47 n58',
+  'Mix Artiste 0 | Avec Artiste 3, Artiste 11 et d’autres | k3 k11 k8 n8 k24 k1 n5 k13 k4 n7 k19 k12 k14 n10 k15 k17 n2 k48 k7 n9 k6 k5 k2 n6 k16',
+  'Mix Artiste 1 | Avec Artiste 5, Artiste 9 et d’autres | k29 k21 k35 n29 k33 k13 n15 k26 k39 n17 k37 k24 k25 n20 k36 k22 n16 k30 k38 n21 k23 k28 k34 n22 k20',
+  'Tes favoris du moment | Ce que tu aimes et écoutes le plus | k1 k35 k16 k18 k20 k3 k42 k15 k2 k9 k7 k4 k43 k11 k24 k23 k8 k17 k12 k14 k21 k22 k6 k19 k13',
+  'À redécouvrir | Des titres aimés, pas écoutés récemment | k45 k34 k37 k38 k41 k49 k32 k25 k31 k28 k5 k39 k47 k30 k40 k27 k33 k44 k29 k48 k46 k36',
 ];
+
+test('les mêmes titres ne reviennent pas sans arrêt', () => {
+  // Six semaines de mix du jour, dont on écoute à chaque fois les douze premiers titres.
+  const liked = range(200, (i) => t(`k${i}`, `Artiste ${i % 40}`));
+  const listens = [], proposed = new Map(), openings = new Set(), plays = new Map();
+  for (let day = 1; day <= 42; day++) {
+    const p = new Profile({ listens, liked, top: liked.slice(0, 30), now: day * DAY });
+    const news = range(60, (i) => t(`n${day}-${i}`, `Nouveau ${i % 20}`));
+    const ago = new Map([...proposed].map(([id, d]) => [id, day - d]));
+    const mix = compose(p, [...candidates(news, 0.5), ...candidates(p.known, 0)], `mix:${day}`, { size: MIX_SIZE, proposed: ago });
+    assert.ok(mix.every((x, i) => !i || x.artist !== mix[i - 1].artist));
+    openings.add(mix[0].id);
+    for (const x of mix) proposed.set(x.id, day);
+    for (const x of mix.slice(0, 12)) {
+      plays.set(x.id, (plays.get(x.id) || 0) + 1);
+      listens.push({ track: x, at: day * DAY, played: 200, duration: 200, end: 'done' });
+    }
+  }
+  assert.ok(openings.size >= 35, `${openings.size} ouvertures différentes`);
+  assert.ok(Math.max(...plays.values()) <= 5, `${Math.max(...plays.values())} fois le même titre`);
+});
 
 test("noms d'artistes", () => {
   assert.deepEqual(splitArtists('Tiësto & Tate McRae'), ['Tiësto', 'Tate McRae']);
