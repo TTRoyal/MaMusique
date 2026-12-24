@@ -11,7 +11,10 @@ on:
     paths-ignore:
       - "desktop/**"
       - "server/**"
-      - ".github/workflows/desktop.yml"
+      # Modifier un workflow ou un test du site ne change aucune des trois apps : pas de nouvelle
+      # version (bouton « Run workflow » pour essayer un changement de ce fichier).
+      - ".github/**"
+      - "web/test/**"
       - "**.md"
   workflow_dispatch:
 
@@ -27,9 +30,24 @@ concurrency:
 env:
   CHANNEL: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
 
+# Les petits jobs tournent sur ubuntu-slim (1 cœur, 3 fois moins cher). Les tests passent d'abord :
+# s'ils échouent, on ne paie pas les compilations.
 jobs:
+  web-test:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test
+        working-directory: web
+
   android:
+    needs: web-test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -56,7 +74,9 @@ jobs:
           path: MaMusique-*.apk
 
   pc:
+    needs: web-test
     runs-on: windows-latest
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
@@ -79,16 +99,6 @@ jobs:
         with:
           name: MaMusique-PC-exe
           path: MaMusique.exe
-
-  web-test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: node --test
-        working-directory: web
 
   release:
     needs: [android, pc, web-test]
@@ -182,7 +192,7 @@ jobs:
   # que le site vérifie, voir web/deploy.mjs.
   web:
     needs: release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       contents: read
