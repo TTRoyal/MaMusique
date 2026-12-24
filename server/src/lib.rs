@@ -10,6 +10,7 @@ mod error;
 mod mix;
 mod party;
 mod player;
+pub mod styles;
 mod sync;
 
 use axum::{
@@ -25,7 +26,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_init.sql"),
     include_str!("../migrations/002_mixes.sql"),
     include_str!("../migrations/003_covers.sql"),
-    include_str!("../migrations/004_weeks.sql"),
+    include_str!("../migrations/004_styles.sql"),
+    include_str!("../migrations/005_weeks.sql"),
 ];
 
 pub struct Config {
@@ -34,6 +36,8 @@ pub struct Config {
     pub sb_api: String,
     /// Nombre de comptes acceptés. Le premier compte connecté prend la première place.
     pub max_users: i64,
+    /// Annuaires où chercher le style des titres.
+    pub styles: styles::Sources,
 }
 
 pub struct App {
@@ -43,6 +47,9 @@ pub struct App {
     max_users: i64,
     logins: auth::Limiter,
     players: player::Players,
+    styles: styles::Sources,
+    /// Prévient la recherche des styles qu'une écoute vient d'arriver.
+    heard: tokio::sync::Notify,
 }
 
 type Shared = Arc<App>;
@@ -68,7 +75,10 @@ pub async fn router(cfg: Config) -> Result<Router, BoxError> {
         max_users: cfg.max_users,
         logins: auth::Limiter::default(),
         players: player::Players::default(),
+        styles: cfg.styles,
+        heard: tokio::sync::Notify::new(),
     });
+    tokio::spawn(styles::run(app.clone()));
     Ok(Router::new()
         .route("/health", get(health))
         .route("/v1/session", post(auth::login).delete(auth::logout))
