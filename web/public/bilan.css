@@ -4,7 +4,7 @@
 .print .ring { fill: none; stroke: var(--mini-muted); stroke-opacity: .28; stroke-dasharray: 2 6; }
 .print text { text-anchor: middle; fill: var(--mini-muted); }
 .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; font-size: 13px; font-weight: 600; color: var(--mini-muted); }
-.legend li { display: flex; align-items: center; gap: 8px; } .legend i, .devs li i { width: 10px; height: 10px; border-radius: 50%; }
+.legend li { display: flex; align-items: center; gap: 8px; } .legend i { width: 10px; height: 10px; border-radius: 50%; }
 
 .btop { display: flex; align-items: center; gap: 6px; padding: 14px 16px 14px 6px; }
 .btop h1 { flex: 1; font-size: 24px; }
@@ -46,9 +46,6 @@
 .bars i { width: 100%; max-width: 88px; height: calc((100% - 58px) * var(--v)); min-height: 6px; flex: none; border-radius: 12px; background: var(--track); } .bars .top i { background: var(--accent); }
 .bars b { font-size: 14px; font-weight: 800; white-space: nowrap; } .bars small { height: 18px; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .bars.many { gap: 3px; } .bars.many i { border-radius: 5px; } .bars.many b { height: 20px; width: 0; display: flex; justify-content: center; } .bars.many small { width: 0; display: flex; justify-content: center; font-size: 12px; }
-.devs { padding: 20px; border-radius: 20px; background: var(--surface); }
-.devs .share { display: flex; gap: 4px; height: 16px; } .devs .share i { flex: 0 1 0; min-width: 6px; border-radius: 6px; }
-.devs ul { display: grid; gap: 12px; margin-top: 18px; } .devs li { display: flex; align-items: center; gap: 10px; font-size: 14px; } .devs li b { flex: 1; font-weight: 700; }
 .bnote { max-width: 720px; font-size: 13px; line-height: 1.55; color: var(--muted); }
 
 .brecap { --hole: var(--accent); display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 0 12px; padding: 20px; border-radius: 28px; background: var(--accent); color: var(--on-accent); text-align: center; }
@@ -103,7 +100,7 @@
   .draw { flex: 0 1 400px; min-width: 0; } .draw .print { max-width: 380px; }
   .bhero .does { width: auto; margin-top: 6px; flex-wrap: wrap; } .bhero .bbtn:not(.main) { width: auto; padding: 0 20px; }
   .bbody { gap: 40px; padding: 32px 0 8px; } .two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; }
-  .moments { grid-template-columns: repeat(4, minmax(0, 1fr)); } .bars { height: 206px; } .devs { padding: 22px; }
+  .moments { grid-template-columns: repeat(4, minmax(0, 1fr)); } .bars { height: 206px; }
   .brow:hover { background: var(--surface); }
   .brecap { flex-direction: row; gap: 36px; margin: 0; padding: 28px 36px; border-radius: 24px; text-align: left; } .brecap .print { width: 230px; flex: none; } .brecap h2 { font-size: 40px; line-height: 1.1; } .brecap p { margin: 10px 0 20px; font-size: 16px; } .brecap .bbtn { width: auto; padding: 0 22px; }
   .prints { grid-template-columns: repeat(6, minmax(0, 1fr)); } .prints a:hover { background: var(--mini); --hole: var(--mini); }

@@ -81,7 +81,6 @@ const titles = (list) => html`<ol class="blist">${list.map(({ track: t, time, pl
   <span class="txt"><b>${t.title}</b><small>${t.artist}</small></span><span class="much"><b>${plays}</b><small>${time}</small></span></li>`)}</ol>`;
 const GLYPHS = { night: 'moon', loop: 'repeat', heart: 'heart', first: 'flag', day: 'day' };
 const moments = (list) => html`<ul class="moments">${list.map((m) => html`<li class="k-${m.kind}">${icon(GLYPHS[m.kind] || 'star')}<b>${m.title}</b><p>${m.text}</p></li>`)}</ul>`;
-const devices = (list) => html`<div class="devs"><div class="share">${list.map((d) => html`<i style="flex-grow:${d.v};background:${d.color}"></i>`)}</div><ul>${list.map((d) => html`<li><i style="background:${d.color}"></i><b>${d.name}</b><span>${d.time}</span></li>`)}</ul></div>`;
 const stats = (list) => html`<div class="stats">${list.map(([v, l]) => html`<div><b>${v}</b><small>${l}</small></div>`)}</div>`;
 
 const arrow = (id, glyph, label) => (id ? html`<a class="ib" href="#/bilan/${id}" aria-label="${label}">${icon(glyph)}</a>` : html`<span class="ib off" aria-hidden="true">${icon(glyph)}</span>`);
@@ -100,7 +99,7 @@ const month = (d) => html`
   <div class="bbody">
     <div class="two">${section('Tes artistes', artists(d.artists))}${section('Tes titres', titles(d.titles))}</div>
     ${d.moments.length > 0 && section('Ce qui n’arrive qu’à toi', moments(d.moments))}
-    <div class="two">${section('Jour par jour', bars(d.bars))}${section('Sur quel appareil', devices(d.devices))}</div>
+    ${section('Jour par jour', bars(d.bars))}
     <p class="bnote">${d.note}</p></div>`;
 
 const collection = (list) => html`<ul class="prints">${list.map((m) => (m.print ? html`<li><a href="#/bilan/${m.period}">${print(m.print)}<b>${m.label}</b><small>${m.title}</small></a></li>` : html`<li class="none"><i></i><b>${m.label}</b></li>`))}</ul>`;

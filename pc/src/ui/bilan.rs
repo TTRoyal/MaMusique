@@ -395,16 +395,9 @@ impl App {
             moments(ui, m);
         }
         ui.add_space(32.0);
-        two(ui, |ui, right| {
-            if right {
-                section(ui, "Sur quel appareil");
-                devices(ui, list(d, "devices"));
-            } else {
-                section(ui, "Jour par jour");
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 206.0), Sense::hover());
-                bars(ui, r, list(d, "bars"), &BARS);
-            }
-        });
+        section(ui, "Jour par jour");
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 206.0), Sense::hover());
+        bars(ui, r, list(d, "bars"), &BARS);
         ui.add_space(32.0);
         note(ui, text(d, "note"));
     }
@@ -678,26 +671,6 @@ fn bars(ui: &Ui, r: Rect, items: &[Value], look: &Bars) {
         ui.painter().rect_filled(bar, CornerRadius::same(if many { 5 } else { look.round }), if b["top"] == true { look.top } else { look.normal });
         ui.painter().text(pos2(x, bar.top() - 8.0), Align2::CENTER_BOTTOM, text(b, "time"), extrabold(look.value), TEXT);
         ui.painter().text(pos2(x, r.bottom() - 18.0), Align2::CENTER_TOP, text(b, "label"), if look.label == TEXT { bold(size) } else { regular(size) }, look.label);
-    }
-}
-
-fn devices(ui: &mut Ui, items: &[Value]) {
-    let w = ui.available_width();
-    let h = 44.0 + 16.0 + 18.0 + items.len() as f32 * 31.0 - 12.0;
-    let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::same(20), SURFACE);
-    let i = r.shrink(22.0);
-    let room = i.width() - 4.0 * (items.len() as f32 - 1.0);
-    let (mut x, mut y) = (i.left(), i.top() + 34.0);
-    for d in items {
-        let c = color(text(d, "color"));
-        let part = Rect::from_min_size(pos2(x, i.top()), vec2((room * num(d, "v")).max(6.0).min(i.right() - x), 16.0));
-        ui.painter().rect_filled(part, CornerRadius::same(6), c);
-        x = part.right() + 4.0;
-        ui.painter().circle_filled(pos2(i.left() + 5.0, y + 9.5), 5.0, c);
-        text_at(ui, pos2(i.left() + 20.0, y), text(d, "name"), bold(14.0), TEXT, 200.0);
-        ui.painter().text(pos2(i.right(), y), Align2::RIGHT_TOP, text(d, "time"), regular(14.0), TEXT);
-        y += 31.0;
     }
 }
 

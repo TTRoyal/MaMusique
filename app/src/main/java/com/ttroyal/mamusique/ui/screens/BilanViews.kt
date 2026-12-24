@@ -315,7 +315,6 @@ private fun Month(d: JSONObject, playing: Boolean, currentId: String?, act: Bila
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { moments.forEach { Moment(it) } }
         }
         Section("Jour par jour") { Bars(d.list("bars"), Modifier.fillMaxWidth().height(176.dp)) }
-        Section("Sur quel appareil") { Devices(d.list("devices")) }
         T(d.optString("note"), 13.sp, color = AppColors.TextMuted, line = 1.55f)
     }
 }
@@ -410,22 +409,6 @@ private fun Bars(items: List<JSONObject>, modifier: Modifier, big: Boolean = fal
 
 /** Un texte peut être plus large que sa colonne, sans la pousser. */
 private fun Modifier.wide() = wrapContentWidth(unbounded = true)
-
-@Composable
-private fun Devices(items: List<JSONObject>) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(AppColors.Surface).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.height(16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (d in items) Box(Modifier.weight(d.part("v").coerceAtLeast(.02f)).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(d.color("color")))
-        }
-        Spacer(Modifier.height(0.dp))
-        for (d in items) Row(verticalAlignment = Alignment.CenterVertically) {
-            Dot(d.color("color"))
-            Spacer(Modifier.width(10.dp))
-            T(d.optString("name"), 14.sp, FontWeight.Bold, modifier = Modifier.weight(1f), lines = 1)
-            T(d.optString("time"), 14.sp, lines = 1)
-        }
-    }
-}
 
 @Composable
 private fun Year(d: JSONObject, act: BilanActions) {
