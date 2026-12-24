@@ -8,6 +8,7 @@ use super::widgets::*;
 use crate::api::dedup_by;
 use crate::api::models::*;
 use crate::playlists::{self, Fade};
+use crate::reco::algo::Weekly;
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ph;
 use std::time::Duration;
@@ -44,6 +45,7 @@ impl App {
             Screen::Liked => self.liked_page(ui),
             Screen::Recent => self.recent_page(ui),
             Screen::Mix => self.mix_page(ui),
+            Screen::ForYou(id) => self.for_you_page(ui, &id),
             Screen::Party => self.party_page(ui),
             Screen::Radios => self.radios_page(ui),
             Screen::Podcasts => self.podcasts_page(ui),
@@ -141,6 +143,7 @@ impl App {
             ui.add_space(18.0);
             self.mix_card(ui, &mix_tracks);
         }
+        self.for_you_row(ui);
         let recent = self.with_history(&d.recent, 20);
         if music && !recent.is_empty() {
             if section_title(ui, "Récemment écoutés", Some("Tout voir")) {
@@ -966,6 +969,67 @@ impl App {
         if self.simple_list_page(ui, "Ton mix du jour", mix(ACCENT, HEADER, 0.3), ph::SPARKLE, self.mix.clone(), "ton mix du jour") {
             self.mix = None;
         }
+    }
+
+    /* ---------- Playlists de la semaine ---------- */
+
+    fn for_you(&mut self) -> Load<Vec<Weekly>> {
+        let week = crate::reco::monday();
+        if let Some((_, l)) = self.week.as_ref().filter(|(w, _)| *w == week) {
+            return l.clone();
+        }
+        let api = self.api.clone();
+        let history = self.player.history();
+        let load = Load::spawn(&self.ctx, move || Ok(crate::reco::week(&api, &history)));
+        self.week = Some((week, load.clone()));
+        load
+    }
+
+    /// Sur l'accueil, une fois le reste affiché : elles arrivent quand elles sont prêtes.
+    fn for_you_row(&mut self, ui: &mut Ui) {
+        let Some(res) = self.for_you().get() else { return };
+        let Ok(list) = res.as_ref() else { return };
+        if list.is_empty() {
+            return;
+        }
+        section_title(ui, "Playlists pour toi", None);
+        let items: Vec<CardItem> = list.iter().map(|w| CardItem { key: w.id.clone(), image: w.image.clone(), title: w.name.clone(), sub: w.about.clone(), round: false }).collect();
+        if let Some(i) = self.card_row(ui, "foryou", &items, 170.0) {
+            self.open(Screen::ForYou(list[i].id.clone()));
+        }
+    }
+
+    fn for_you_page(&mut self, ui: &mut Ui, id: &str) {
+        let res = self.for_you().get();
+        let Some(list) = res.as_ref().and_then(|r| r.as_ref().as_ref().ok()) else {
+            spinner(ui);
+            return;
+        };
+        let Some(w) = list.iter().find(|w| w.id == id) else {
+            // Rien n'a pu être calculé, ou la semaine a changé.
+            if center_message(ui, "Cette playlist n'est plus proposée.", Some("Réessayer")) {
+                self.week = None;
+            }
+            return;
+        };
+        let no = crate::api::disliked();
+        let tracks: Vec<Track> = w.tracks.iter().filter(|t| !no.contains(&t.id)).cloned().collect();
+        let color = w.image.as_deref().filter(|u| u.starts_with("drawn:")).and_then(|u| playlists::parse_hex(u.rsplit(':').next()?));
+        let sub = format!("{} titres · nouvelle sélection lundi", tracks.len());
+        self.collection_header(ui, id, w.image.as_deref(), "Playlist pour toi", &w.name, &sub, &w.about, color.map(playlists::header), false);
+        // « Mix Ninho (21/12) » : deux semaines enregistrées ne se confondent pas.
+        let monday = chrono::NaiveDate::default() + chrono::Duration::days(crate::reco::monday());
+        let name = format!("{} ({})", w.name, monday.format("%d/%m"));
+        let ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+        self.play_buttons(ui, &tracks, &w.name, move |app, ui| {
+            // Une copie dans tes playlists : elle reste quand la sélection change.
+            let done = app.pending_playlists_reload.is_some() || app.my_playlists().iter().any(|p| p.name == name);
+            let (icon, label) = if done { (ph::CHECK, "Enregistrée dans tes playlists") } else { (ph::PLUS, "Enregistrer dans tes playlists") };
+            if icon_button(ui, icon, 44.0, 20.0, Some(SURFACE), TEXT, false).on_hover_text(label).clicked() && !done {
+                app.create_playlist(name, ids);
+            }
+        });
+        self.track_list(ui, &tracks, &w.name, true, None, true);
     }
 
     /* ---------- Liste de titres ---------- */

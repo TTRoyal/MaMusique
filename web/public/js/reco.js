@@ -5,6 +5,9 @@ import { mainArtist, splitArtists } from './normalize.js';
 export const DISCOVERY_SHARE = 0.30;
 export const MIX_SIZE = 30;
 export const RADIO_SIZE = 10;
+export const WEEKLY_SIZE = 25;
+/** En dessous, une playlist de la semaine n'est pas proposée. */
+const WEEKLY_MIN = 10;
 export const MAX_PER_ARTIST = 3;
 export const DISCOVERY_REST_DAYS = 7;
 const HALF_LIFE_DAYS = 30;
@@ -91,6 +94,11 @@ export class Profile {
     return s;
   }
 
+  /** Aimé et pas entendu depuis longtemps. */
+  forgotten(t) {
+    return this.trackScore(t.id) > 0.3 && (!this.heard.has(t.id) || this.#days(this.heard.get(t.id)) > FORGOTTEN_DAYS);
+  }
+
   /** Titres dont partir pour demander des recommandations. */
   seeds(n, seed, avoid = new Set()) {
     return this.known
@@ -139,4 +147,32 @@ export function compose(p, cands, seed, { size, share = DISCOVERY_SHARE, propose
     out.push(c.t);
   }
   return out;
+}
+
+/** Les playlists de la semaine. `near` : pour chaque artiste choisi, ses titres phares (`own`), ceux
+ *  d'artistes proches (`close`) et des recommandations (`recs`). `before` : ids des découvertes de la
+ *  semaine d'avant. Celles qui seraient trop courtes sont laissées de côté. */
+export function weekly(p, { near, recs, recent = [], before = new Set() }, seed) {
+  const idsOf = (list) => new Set(list.map((t) => t.id));
+  const make = (id, cands, share, exclude) => compose(p, cands, `${seed}:${id}`, { size: WEEKLY_SIZE, share, exclude });
+  const unknown = (list) => list.filter((t) => !p.isKnown(t.id));
+
+  const fresh = make('decouvertes', [...candidates(unknown(recs), 0.5), ...near.flatMap((n) => candidates(unknown([...n.close, ...n.recs]), 0.35))], 1, before);
+  const taken = idsOf(fresh);
+  const mixes = near.map((n, i) => {
+    const id = `artiste-${i + 1}`, me = n.artist.name.toLowerCase();
+    const around = new Set([me, ...n.close.map(mainArtist)]);
+    const tracks = make(id, [...candidates(n.own, 1), ...candidates(p.known.filter((t) => around.has(mainArtist(t))), 0.8), ...candidates(n.close, 0.6), ...candidates(n.recs, 0.5)], DISCOVERY_SHARE, taken);
+    const others = [...new Map(tracks.filter((t) => mainArtist(t) !== me).map((t) => [mainArtist(t), artistsOf(t)[0]])).values()].slice(0, 2);
+    return { id, name: `Mix ${n.artist.name}`, about: others.length ? `Avec ${others.join(', ')} et d’autres` : `Autour de ${n.artist.name}`, image: n.artist.image || tracks.find((t) => t.thumbnail)?.thumbnail || null, tracks };
+  });
+  const loved = p.known.filter((t) => p.trackScore(t.id) > 0.3);
+  const favorites = make('favoris', loved.map((track) => ({ track, prior: 2 * p.trackScore(track.id) })), 0, new Set());
+  const again = make('redecouvrir', candidates(loved.filter((t) => p.forgotten(t)), 0), 0, new Set([...idsOf(favorites), ...idsOf(recent)]));
+  return [
+    { id: 'decouvertes', name: 'Découvertes', about: 'Des titres nouveaux pour toi', image: 'drawn:bandes:eclair:#2E7D6B', tracks: fresh },
+    ...mixes,
+    { id: 'favoris', name: 'Tes favoris du moment', about: 'Ce que tu aimes et écoutes le plus', image: 'drawn:vagues:coeur:#983A3A', tracks: favorites },
+    { id: 'redecouvrir', name: 'À redécouvrir', about: 'Des titres aimés, pas écoutés récemment', image: 'drawn:disque:lune:#4A5A8A', tracks: again },
+  ].filter((x) => x.tracks.length >= WEEKLY_MIN);
 }

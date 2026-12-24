@@ -24,6 +24,8 @@ pub enum Screen {
     Liked,
     Recent,
     Mix,
+    /// Une des playlists de la semaine, par son identifiant.
+    ForYou(String),
     Party,
     Radios,
     Podcasts,
@@ -100,6 +102,8 @@ pub struct App {
     pub recent: Option<Load<Vec<Track>>>,
     pub mix: Option<Load<Vec<Track>>>,
     pub home_day: i64,
+    /// Playlists de la semaine, avec le lundi où elle commence.
+    pub week: Option<(i64, Load<Vec<crate::reco::algo::Weekly>>)>,
 
     pub search_q: String,
     pub search_edited: Option<Instant>,
@@ -190,6 +194,7 @@ impl App {
             playlist_pages: HashMap::new(),
             recent: None,
             mix: None,
+            week: None,
             home_day: 0,
             search_q: String::new(),
             search_edited: None,
@@ -694,6 +699,7 @@ impl App {
         crate::store::settings().set("sb_session", false);
         crate::reco::forget_account();
         self.mix = None;
+        self.week = None;
         self.logged_in = false;
         self.home = None;
         self.albums.clear();

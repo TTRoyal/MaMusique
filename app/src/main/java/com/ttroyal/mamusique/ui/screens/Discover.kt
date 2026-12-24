@@ -7,7 +7,11 @@ import androidx.compose.runtime.remember
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Dislikes
 import com.ttroyal.mamusique.reco.Mix
+import com.ttroyal.mamusique.reco.Weekly
 import com.ttroyal.mamusique.ui.components.PageCache
+
+/** Les playlists de la semaine, partagées par l'accueil et leur page. */
+suspend fun loadWeek(): List<Weekly> = MaMusiqueApp.instance.reco.week()
 
 /** « Ton mix du jour », partagé par l'accueil et la page du mix. */
 suspend fun loadMix(): Mix = MaMusiqueApp.instance.reco.mix().also { PageCache.put("mix", it) }

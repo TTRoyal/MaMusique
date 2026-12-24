@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
@@ -57,19 +59,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ttroyal.mamusique.api.Dislikes
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayHistory
 import com.ttroyal.mamusique.player.PlayerConnection
+import com.ttroyal.mamusique.playlists.PlaylistColors
 import com.ttroyal.mamusique.playlists.PlaylistEditor
 import com.ttroyal.mamusique.playlists.PlaylistStyles
 import com.ttroyal.mamusique.playlists.Transition
 import com.ttroyal.mamusique.playlists.rememberPlaylistLook
+import com.ttroyal.mamusique.reco.monday
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.EmptyText
 import com.ttroyal.mamusique.ui.components.ErrorView
@@ -85,6 +91,8 @@ import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 /** Ce que l'en-tête coloré affiche. */
 private class HeaderInfo(
@@ -101,8 +109,11 @@ private class HeaderInfo(
     /** Playlist jouée depuis cette page, et si « Lire » la mélange. */
     val playlist: String? = null,
     val shuffle: Boolean = false,
-    val onCustomize: (() -> Unit)? = null,
+    val action: HeaderAction? = null,
 )
+
+/** Bouton avec un texte, à côté de « Aléatoire ». */
+private class HeaderAction(val icon: ImageVector, val label: String, val enabled: Boolean = true, val onClick: () -> Unit)
 
 @Composable
 fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit, onArtist: (String) -> Unit) {
@@ -180,8 +191,8 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
         accent = look.accent,
         playlist = id,
         shuffle = style?.shuffle == true,
-        onCustomize = if (mine && title != null) {
-            { PlaylistEditor.open(id, title, page?.playlist?.image ?: preview?.image) { renamed = it } }
+        action = if (mine && title != null) {
+            HeaderAction(Icons.Outlined.Edit, "Personnaliser") { PlaylistEditor.open(id, title, page?.playlist?.image ?: preview?.image) { renamed = it } }
         } else null,
     )
     var open by remember { mutableStateOf(false) }
@@ -279,6 +290,49 @@ fun MixScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
     )
     CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "ton mix du jour") {
         trackList(tracks, player, numbered = false, source = "ton mix du jour")
+    }
+}
+
+/** Une des playlists de la semaine. */
+@Composable
+fun ForYouScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
+    val load = rememberLoad("week") { loadWeek() }
+    val w = load.data?.firstOrNull { it.id == id }
+    val no by Dislikes.ids.collectAsState()
+    val tracks = remember(w, no) { w?.tracks.orEmpty().filter { it.id !in no } }
+    val color = w?.image?.takeIf { it.startsWith("drawn:") }?.let { PlaylistColors.parse(it.substringAfterLast(':')) }
+    // « Mix Ninho (21/12) » : deux semaines enregistrées ne se confondent pas.
+    val name = w?.let { "${it.name} (${LocalDate.ofEpochDay(monday()).format(DateTimeFormatter.ofPattern("dd/MM"))})" }
+    val kept = rememberLoad("myPlaylists") { api.myPlaylists() }.data.orEmpty().any { it.name == name }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val info = HeaderInfo(
+        image = w?.image,
+        title = w?.name,
+        subtitle = w?.let { "${tracks.size} titres · nouvelle sélection lundi" } ?: "Playlist pour toi",
+        description = w?.about,
+        header = color?.let { Color(PlaylistColors.header(it)) },
+        action = if (name == null) null else HeaderAction(if (kept) Icons.Filled.Check else Icons.Filled.Add, if (kept) "Enregistrée" else "Enregistrer", enabled = !kept && !saving) {
+            saving = true
+            // Une copie dans tes playlists : elle reste quand la sélection change.
+            scope.launch {
+                runCatching {
+                    val p = api.createPlaylist(name)
+                    check(p.id.isNotEmpty()) { "SB’Music n’a pas créé la playlist" }
+                    api.addToPlaylist(p.id, tracks.map { it.id })
+                }.onSuccess { Toast.makeText(context, "Playlist « $name » créée", Toast.LENGTH_SHORT).show() }
+                    .onFailure {
+                        saving = false
+                        Toast.makeText(context, it.message ?: "Impossible d’enregistrer la playlist", Toast.LENGTH_LONG).show()
+                    }
+                refreshPlaylists()
+            }
+        },
+    )
+    CollectionPage(load, info, onBack, tracks = tracks, player = player, source = w?.name) {
+        if (w == null) item { EmptyText("Cette playlist n’est plus proposée.") }
+        else trackList(tracks, player, numbered = false, source = w.name)
     }
 }
 
@@ -407,20 +461,20 @@ private fun Header(
             IconButton(onClick = { if (tracks.isNotEmpty()) player.playQueue(tracks, 0, source = source, shuffle = true, playlist = info.playlist) }, enabled = tracks.isNotEmpty()) {
                 Icon(Icons.Filled.Shuffle, "Aléatoire", tint = AppColors.OnHeaderMuted)
             }
-            info.onCustomize?.let { open ->
+            info.action?.let { a ->
                 Row(
                     Modifier
                         .padding(start = 4.dp)
                         .height(44.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0x5906090F))
-                        .clickable(role = Role.Button, onClick = open)
+                        .clickable(enabled = a.enabled, role = Role.Button, onClick = a.onClick)
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Outlined.Edit, null, tint = AppColors.Text, modifier = Modifier.size(18.dp))
-                    Text("Personnaliser", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                    Icon(a.icon, null, tint = AppColors.Text, modifier = Modifier.size(18.dp))
+                    Text(a.label, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                 }
             }
             Spacer(Modifier.weight(1f))

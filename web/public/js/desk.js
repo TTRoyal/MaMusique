@@ -5,7 +5,7 @@ import * as find from './find.js';
 import * as likes from './likes.js';
 import * as looks from './playlists.js';
 import * as log from './log.js';
-import { greeting, know, playButton } from './pages.js';
+import { forYouRow, greeting, know, playButton } from './pages.js';
 import { artistLinks, artistRoute, art, avatar, card, chips, empty, html, icon, pcTint, section, seedOf, shelf, time, titles } from './ui.js';
 
 const enc = encodeURIComponent;
@@ -80,6 +80,7 @@ export function home(d, ctx) {
     ${music && picks.length > 0 && html`<div class="mix"><a class="hit" href="#/mix" aria-label="Ouvrir ton mix du jour"></a>
       <span class="fan">${[2, 1, 0].map((i) => art(covers[i]?.thumbnail, covers[i] ? seedOf(covers[i]) : `mix${i}`))}</span>
       <span class="txt"><small>Pour toi</small><b>Ton mix du jour</b><small>${titles(picks.length)} d'après tes écoutes${names.length > 0 && ` · ${names.join(', ')} et plus`}</small></span>${playButton('ton mix du jour', '', 'mix')}</div>`}
+    ${forYouRow((cards) => row(170, cards))}
     ${music && recent.length > 0 && section('Récemment écoutés', row(170, recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}
     ${lists && d.playlists.length > 0 && section('Tes playlists', row(170, d.playlists.map(playlistCard())))}
     ${music && d.artists.length > 0 && section('Tes artistes préférés', row(160, d.artists.map(artistCard)))}

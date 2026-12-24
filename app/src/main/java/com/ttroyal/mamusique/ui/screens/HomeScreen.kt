@@ -106,6 +106,7 @@ fun HomeScreen(
     onLiked: () -> Unit,
     onRecent: () -> Unit,
     onMix: () -> Unit,
+    onForYou: (String) -> Unit,
     onBilan: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -136,6 +137,8 @@ fun HomeScreen(
         data == null -> return
     }
     val mix = data.mix.withoutDisliked()
+    // Une fois l'accueil affiché : elles s'y ajoutent quand elles sont prêtes.
+    val forYou = rememberLoad("week") { loadWeek() }.data.orEmpty()
     // Filtre : 0 = Tout, 1 = Musique, 2 = Playlists
     var filter by rememberSaveable { mutableStateOf(0) }
     var menu by remember { mutableStateOf(false) }
@@ -272,6 +275,14 @@ fun HomeScreen(
                     val mixPlaying = st.source == "ton mix du jour" && st.queue.isNotEmpty() && st.isPlaying
                     MixCard(mix, onOpen = onMix, playing = mixPlaying) {
                         player.playOrToggle("ton mix du jour") { player.playQueue(mix.tracks, 0, source = "ton mix du jour") }
+                    }
+                }
+            }
+            if (forYou.isNotEmpty()) {
+                item { SectionTitle("Playlists pour toi") }
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(forYou, key = { "w-" + it.id }) { w -> CoverCard(w.image, w.name, w.about) { onForYou(w.id) } }
                     }
                 }
             }
