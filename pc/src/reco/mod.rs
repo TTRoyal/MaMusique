@@ -1,5 +1,6 @@
 //! Recommandations : va chercher les candidats (SB'Music, artistes proches, likes, tops, écoutes)
-//! puis laisse `algo::compose` choisir. Sert au mix du jour et à la suite automatique de la file.
+//! puis laisse `algo::compose` choisir. Sert au mix du jour, aux playlists de la semaine
+//! et à la suite automatique de la file.
 //! Même fonctionnement que app/…/reco/Recommender.kt.
 
 pub mod algo;
@@ -8,7 +9,7 @@ pub mod sync;
 
 use crate::api::models::{Artist, Track};
 use crate::api::{Api, dedup_by, disliked};
-use algo::{Profile, Rules, Tastes, candidates, compose, main_artist, noise};
+use algo::{Near, Profile, Rules, Tastes, Weekly, candidates, compose, main_artist, noise, weekly};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -50,6 +51,7 @@ pub fn forget_account() {
     *LIBRARY.lock().unwrap_or_else(|e| e.into_inner()) = None;
     sync::forget();
     let _ = std::fs::remove_file(crate::store::data_dir().join("mix.json"));
+    let _ = std::fs::remove_file(crate::store::data_dir().join("week.json"));
 }
 
 /// Likes, tops et écoutes récentes, relus au plus toutes les 30 min (limite de 40 requêtes / 30 s).
@@ -215,6 +217,115 @@ fn compute(api: &Api, history: &[Track], day: i64, before: &HashMap<String, i64>
     let tracks = compose(&p, cands, &seed, &rules);
     let complete = tracks.len() >= 10 && (!recs.is_empty() || !near.is_empty());
     ((tracks, !recs.is_empty()), complete)
+}
+
+/* ---------- Playlists de la semaine ---------- */
+
+#[derive(Serialize, Deserialize)]
+struct SavedWeek {
+    week: i64,
+    list: Vec<Weekly>,
+    /// Ce sont celles du serveur, les mêmes sur tous tes appareils.
+    shared: bool,
+}
+
+/// Le lundi de cette semaine (le 1er janvier 1970 était un jeudi).
+pub fn monday() -> i64 {
+    let day = today();
+    day - (day + 3) % 7
+}
+
+/// Comme `remote_mix`, pour les playlists de la semaine.
+fn remote_week(api: &Api, method: reqwest::Method, week: i64, body: Option<&Value>) -> Result<Option<Vec<Weekly>>, ()> {
+    let read = |x: &Value| {
+        let text = |k: &str| x[k].as_str().map(str::to_string);
+        let tracks: Vec<Track> = x["tracks"].as_array()?.iter().filter_map(log::track_from).collect();
+        (!tracks.is_empty()).then_some(Weekly { id: text("id")?, name: text("name")?, about: text("about").unwrap_or_default(), image: text("image"), tracks })
+    };
+    match crate::server::call(api, method, &format!("/v1/week/{week}"), body, 5) {
+        Ok(v) => Ok(Some(v["playlists"].as_array().ok_or(())?.iter().filter_map(read).collect::<Vec<_>>()).filter(|l| !l.is_empty())),
+        Err((404, _)) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+fn share_week(api: &Api, week: i64, list: &[Weekly]) -> Option<Vec<Weekly>> {
+    let playlists: Vec<Value> = list
+        .iter()
+        .map(|w| json!({ "id": w.id, "name": w.name, "about": w.about, "image": w.image, "tracks": w.tracks.iter().map(log::track_json).collect::<Vec<_>>() }))
+        .collect();
+    remote_week(api, reqwest::Method::PUT, week, Some(&json!({ "week": week, "playlists": playlists }))).ok().flatten()
+}
+
+/// Playlists proposées, les mêmes toute la semaine et sur tous tes appareils ; de nouvelles chaque lundi.
+pub fn week(api: &Api, history: &[Track]) -> Vec<Weekly> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let week = monday();
+    let keep = |list: Vec<Weekly>, shared: bool| {
+        let s = SavedWeek { week, list, shared };
+        crate::store::write_json("week.json", &s);
+        s.list
+    };
+    let saved: Option<SavedWeek> = crate::store::read_json("week.json");
+    let mut before = HashSet::new();
+    match saved {
+        Some(s) if s.week == week => {
+            return match if s.shared { None } else { share_week(api, week, &s.list) } {
+                Some(common) => keep(common, true),
+                None => s.list,
+            };
+        }
+        Some(s) => before.extend(s.list.iter().filter(|w| w.id == "decouvertes").flat_map(|w| ids(&w.tracks))),
+        None => {}
+    }
+    let remote = remote_week(api, reqwest::Method::GET, week, None);
+    if let Ok(Some(list)) = remote {
+        return keep(list, true);
+    }
+    let (mine, complete) = compute_week(api, history, week, before);
+    // SB'Music injoignable : on ne fige pas ces playlists pour la semaine.
+    if !complete {
+        return mine;
+    }
+    match remote.ok().and_then(|_| share_week(api, week, &mine)) {
+        Some(common) => keep(common, true),
+        None => keep(mine, false),
+    }
+}
+
+fn compute_week(api: &Api, history: &[Track], week: i64, before: HashSet<String>) -> (Vec<Weekly>, bool) {
+    let seed = format!("week:{week}");
+    let lib = library(api, history);
+    let p = profile(&lib);
+    let seeds = ids(&p.seeds(6, &seed, &HashSet::new()));
+    let recs: Vec<Track> = std::thread::scope(|s| {
+        let calls: Vec<_> = seeds.chunks(3).map(|c| s.spawn(|| api.recommendations(c, &[], 30))).collect();
+        calls.into_iter().flat_map(|c| c.join().unwrap_or_default()).collect()
+    });
+    let mut artists: Vec<Artist> = lib.artists.iter().filter(|a| usable(&a.id)).take(10).cloned().collect();
+    by_noise(&mut artists, &seed);
+    // Un artiste à la fois : le reste de l'app garde des requêtes disponibles.
+    let near: Vec<Near> = artists
+        .into_iter()
+        .take(3)
+        .map(|artist| {
+            let own = api.artist_top_tracks(&artist.id).unwrap_or_default();
+            let me = artist.name.to_lowercase();
+            let from: Vec<Track> = p.known.iter().filter(|t| main_artist(t) == me && !p.rejected(t)).chain(&own).take(3).cloned().collect();
+            let id = [artist.id.clone()];
+            let (recs, close) = std::thread::scope(|s| {
+                let r = s.spawn(|| api.recommendations(&ids(&from), &id, 30));
+                let close = near_artists(api, &id, &seed);
+                (r.join().unwrap_or_default(), close)
+            });
+            Near { artist, own, close, recs }
+        })
+        .collect();
+    let found = !recs.is_empty() || near.iter().any(|n| !n.close.is_empty() || !n.recs.is_empty());
+    let list = weekly(&p, &near, &recs, &lib.recent, before, &seed);
+    let complete = list.len() >= 3 && found;
+    (list, complete)
 }
 
 /// La suite d'une file qui se termine. `queue` : ce qui a été joué, le titre en cours en dernier.

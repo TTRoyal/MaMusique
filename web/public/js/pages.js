@@ -12,7 +12,7 @@ import { page as party } from './party-ui.js';
 import * as player from './deck.js';
 import {
   HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, menu, menuItem,
-  pcTint, prompt, section, sheet, sheetItem, shelf, skeleton, tile, titles, toast, trackRow, wide,
+  pcTint, prompt, section, seedOf, sheet, sheetItem, shelf, skeleton, tile, titles, toast, trackRow, wide,
 } from './ui.js';
 import { editPlaylist } from './playlist-editor.js';
 import { splitArtists } from './normalize.js';
@@ -38,9 +38,32 @@ const artistCard = (a) => { know('artist', a); return html`<li class="card perso
 const playlistCard = (p) => { know('playlist', p); return card(`#/playlist/${enc(p.id)}`, playlistLook(p).art('fill', true), p.name, p.count ? titles(p.count) : 'Playlist'); };
 const trackCard = (list) => (t, i) => html`<li class="card" data-track="${t.id}"><button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}<b>${t.title}</b><small>${t.artist}</small></li>`;
 
+/* ---------- Playlists de la semaine ---------- */
+
+let week = [];
+/** Calculées après l'accueil : elles s'y ajoutent quand elles sont prêtes. */
+const loadForYou = () => mix.week().then((list) => { if (list !== week) { week = list; looks.changed(); } }, (e) => console.warn('playlists de la semaine', e.message));
+export const forYouCover = (w) => {
+  const [, motif, glyph, color] = /^drawn:(\w+):(\w+):(#\w+)$/.exec(w.image || '') || [];
+  return color ? (cls) => html`<span class="art ${cls}">${looks.drawing(motif, glyph, color)}</span>` : (cls) => art(w.image, w.id, { cls, big: true });
+};
+const forYouColor = (w) => /#\w{6}$/.exec(w.image?.startsWith('drawn:') ? w.image : '')?.[0];
+
 /* ---------- Accueil ---------- */
 
 export const greeting = () => { const h = new Date().getHours(); return h >= 5 && h < 12 ? 'Bonjour' : h >= 12 && h < 18 ? 'Bon après-midi' : 'Bonsoir'; };
+
+/** « Pour toi » : le mix du jour en carte double, le bilan annoncé, puis `more` (d'autres cartes). '' s'il n'y a rien. */
+export function forYou(picks, announced) {
+  picks ||= [];
+  const covers = [...new Map(picks.filter((t) => t.thumbnail).map((t) => [t.thumbnail, t])).values()].slice(0, 3);
+  const names = [...new Set(picks.map((t) => t.artist).filter(Boolean))].slice(0, 3);
+  const mixCard = picks.length > 0 && html`<li class="card wide"><a class="hit" href="#/mix" aria-label="Ouvrir ton mix du jour"></a>
+    <span class="mix"><span class="fan">${[2, 1, 0].map((i) => art(covers[i]?.thumbnail, covers[i] ? seedOf(covers[i]) : `mix${i}`))}</span><span class="names">${names.map((n) => html`<small>${n}</small>`)}</span></span>
+    ${playButton('ton mix du jour', '', 'mix')}<b>Ton mix du jour</b><small>${titles(picks.length)} d’après tes écoutes</small></li>`;
+  const cards = [mixCard, announced && bilan.homeCard(announced), ...week.map((w) => card(`#/pourtoi/${w.id}`, forYouCover(w)('fill'), w.name, w.about))].filter(Boolean);
+  return cards.length ? html`<div class="foryou">${section('Pour toi', shelf(cards))}</div>` : '';
+}
 
 /** L'historique à jour (ici et sur les autres appareils), puis ce que `loaded` a en plus. */
 const withHistory = (loaded) => api.uniq([...log.history(), ...loaded]);
@@ -57,6 +80,7 @@ const home = {
     if (!me && !playlists.length && !m.tracks.length) await api.me(); // tout a échoué : montrer pourquoi
     const seed = l.artists[0] || null;
     const related = seed ? await none(api.relatedArtists(seed.id)) : [];
+    loadForYou();
     return { me, releases, playlists, artists: l.artists, recent: l.recent, mix: m, bilan: b, seed, related: related.filter((a) => a.id) };
   },
   view(d, ctx) {
@@ -66,22 +90,16 @@ const home = {
     const recent = withHistory(d.recent).slice(0, 12);
     const picks = d.mix.tracks.filter((t) => !log.isDisliked(t.id));
     ctx.lists = { recent: { tracks: recent, source: 'tes écoutes récentes' }, mix: { tracks: picks, source: 'ton mix du jour' } };
-    const covers = [...new Set(picks.map((t) => t.thumbnail).filter(Boolean))].slice(0, 3);
     const quick = [
       ['#/liked', glyphTile('heart', LIKED, 's56'), 'Titres likés'], ['#/recent', glyphTile('history', ALT, 's56'), 'Récemment écoutés'],
-      ...(picks.length ? [['#/mix', art(picks[0].thumbnail, 'mix', { cls: 's56' }), 'Ton mix du jour']] : []),
-      ...d.playlists.slice(0, picks.length ? 5 : 6).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s56'), p.name]; }),
+      ...d.playlists.slice(0, 6).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s56'), p.name]; }),
     ];
     return html`
       <header class="pad top"><h1>${greeting()} ${d.me?.name || ''}</h1><button class="me" data-act="account" aria-label="Ton compte et réglages">${(d.me?.name || '?')[0].toUpperCase()}</button></header>
       ${chips(['Tout', 'Musique', 'Playlists'], f)}
       <ul class="quick">${quick.map(([href, pic, name]) => html`<li><a href="${href}">${pic}<b>${name}</b></a></li>`)}</ul>
-      ${music && bilan.homeCard(d.bilan)}
-      ${music && picks.length > 0 && html`<div class="mix"><a class="hit" href="#/mix" aria-label="Ouvrir ton mix du jour"></a>
-        <span class="fan">${[2, 1, 0].map((i) => art(covers[i], `mix${i}`))}</span>
-        <span class="txt"><small>Pour toi</small><b>Ton mix du jour</b><small>${titles(picks.length)} ${d.mix.fromApi ? 'recommandés pour toi' : 'd’après tes écoutes'}</small></span>${playButton('ton mix du jour', '', 'mix')}</div>`}
+      ${forYou(music && picks, music && d.bilan) || (music && section('Pour toi', empty('Écoute ou aime quelques titres et tes recommandations apparaîtront ici.')))}
       ${music && recent.length > 0 && section('Récemment écoutés', shelf(recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}
-      ${music && section('Pour toi', picks.length ? shelf(picks.slice(0, 15).map(trackCard('mix'))) : empty('Écoute ou aime quelques titres et tes recommandations apparaîtront ici.'), picks.length ? html`<a href="#/mix">Tout voir</a>` : '')}
       ${music && d.artists.length > 0 && section('Tes artistes préférés', shelf(d.artists.map(artistCard)))}
       ${lists && section('Tes playlists', shelf([html`<li class="card"><button class="hit" data-act="newplaylist" aria-label="Nouvelle playlist"></button><span class="art fill new">${icon('add')}</span><b>Nouvelle playlist</b></li>`, ...d.playlists.map(playlistCard)]))}
       ${music && d.related.length > 0 && section(`Parce que tu écoutes ${d.seed.name}`, shelf(d.related.map(artistCard)))}
@@ -200,6 +218,46 @@ const simple = (key, title, source, load, sub, nothing, now = (tracks) => tracks
 const liked = simple('liked', 'Titres likés', 'tes titres likés', likes.tracks, (l) => `Playlist · ${titles(l.length)}`, 'Touche le cœur d’un titre pour le retrouver ici.');
 const recent = simple('recent', 'Récemment écoutés', 'tes écoutes récentes', api.recentlyPlayed, (l) => titles(l.length), 'Tes prochaines écoutes apparaîtront ici.', withHistory);
 const mixPage = simple('mix', 'Ton mix du jour', 'ton mix du jour', async () => (await mix.mix()).tracks, (l) => `${titles(l.length)} · pour toi`, 'Écoute ou aime quelques titres pour avoir ton mix.');
+
+const kept = new Set();
+const pourtoi = (id) => ({
+  key: `pourtoi:${id}`,
+  async load() {
+    const [list, own] = await Promise.all([mix.week(), none(playlists())]);
+    const w = list.find((x) => x.id === id);
+    if (!w) throw new Error('Cette playlist n’est plus proposée.');
+    if (own.some((p) => p.name === savedName(w))) kept.add(savedName(w)); else kept.delete(savedName(w));
+    return w;
+  },
+  color: (w) => { const c = forYouColor(w); return c ? { fixed: looks.header(c) } : w.image; },
+  skeleton: () => { const w = week.find((x) => x.id === id); return waiting({ pic: w ? forYouCover(w)('xl') : art(null, id, { cls: 'xl' }), kind: 'Playlist pour toi', title: w?.name || ' ', tint: pcTint(id) }); },
+  view(w, ctx) {
+    const c = forYouColor(w), tracks = mix.allowed(w.tracks), done = kept.has(savedName(w));
+    const page = { tracks, source: w.name, kind: 'Playlist pour toi', title: w.name, description: w.about, pic: forYouCover(w)('xl'), sub: `${titles(tracks.length)} · nouvelle sélection lundi` };
+    const label = done ? 'Enregistrée dans tes playlists' : 'Enregistrer dans tes playlists', off = done ? html`disabled` : '';
+    if (wide()) return desk.trackPage(ctx, { ...page, tint: c ? looks.header(c) : pcTint(id), after: desk.round('keep', done ? 'check' : 'add', label, off) });
+    return trackPage(ctx, { ...page, color: c ? looks.header(c) : ctx.color, before: html`<button class="custom" data-act="keep" aria-label="${label}" ${off}>${icon(done ? 'check' : 'add')}${done ? 'Enregistrée' : 'Enregistrer'}</button>`, none: empty('Aucun titre.') });
+  },
+  acts: {
+    /** Une copie dans tes playlists : elle reste quand la sélection change. */
+    async keep(ctx) {
+      const name = savedName(ctx.data);
+      if (kept.has(name)) return;
+      kept.add(name);
+      ctx.redraw();
+      try {
+        const p = await api.createPlaylist(name);
+        if (!p.id) throw new Error('SB’Music n’a pas créé la playlist.');
+        await api.addToPlaylist(p.id, mix.allowed(ctx.data.tracks).map((t) => t.id));
+        toast(`Playlist « ${name} » créée`);
+      } catch (e) { kept.delete(name); ctx.redraw(); fail(e, 'Impossible d’enregistrer la playlist'); }
+      await none(playlists(true));
+      ctx.stale('library', 'home');
+    },
+  },
+});
+/** « Mix Ninho (21/12) » : deux semaines enregistrées ne se confondent pas. */
+const savedName = (w) => `${w.name} (${new Date(mix.mondayOf(mix.dayNumber()) * 86_400_000).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' })})`;
 
 const album = (id) => ({
   key: `album:${id}`,
@@ -377,7 +435,7 @@ const artist = (id) => ({
 });
 
 const FIXED = { '': home, search, library, liked, recent, mix: mixPage, party, radios, podcasts, get bilan() { return bilan.page(); } };
-const WITH_ID = { bilan: bilan.page, album, playlist, artist, podcast };
+const WITH_ID = { bilan: bilan.page, album, playlist, pourtoi, artist, podcast };
 export function route(hash) {
   const [name = '', id] = hash.replace(/^#?\/?/, '').split('/');
   let decoded;

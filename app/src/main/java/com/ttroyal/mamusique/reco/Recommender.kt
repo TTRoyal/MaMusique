@@ -26,13 +26,16 @@ class Mix(val tracks: List<Track>, val fromApi: Boolean, val note: String? = nul
 
 /**
  * Va chercher les candidats (recommandations, artistes proches, likes, tops, écoutes) puis
- * laisse [compose] choisir. Sert au mix du jour (accueil, Android Auto) et à la suite automatique.
+ * laisse [compose] choisir. Sert au mix du jour (accueil, Android Auto),
+ * aux playlists de la semaine et à la suite automatique.
  */
 class Recommender(context: Context, private val api: SbApi, private val server: MaServer) {
     private class Library(val liked: List<Track>, val top: List<Track>, val artists: List<Artist>, val recent: List<Track>, val at: Long)
 
     private val store = MixStore(context)
+    private val weekStore = WeekStore(context)
     private val mixLock = Mutex()
+    private val weekLock = Mutex()
     private val libraryLock = Mutex()
     private var library: Library? = null
 
@@ -141,6 +144,67 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
         return mix to (tracks.size >= 10 && (recs.isNotEmpty() || near.isNotEmpty()))
     }
 
+    /** Appel au serveur pour les playlists de la semaine. Null : il ne répond pas ; vide : personne n'en a envoyé. */
+    private suspend fun remoteWeek(method: String, week: Long, body: JSONObject? = null): List<Weekly>? = try {
+        withTimeoutOrNull(5_000) { WeekStore.read(server.call(method, "/v1/week/$week", body)) }
+    } catch (e: ServerException) {
+        if (e.status == 404) emptyList() else null
+    } catch (e: JSONException) {
+        null
+    }
+
+    private suspend fun shareWeek(week: Long, list: List<Weekly>): List<Weekly>? =
+        remoteWeek("PUT", week, WeekStore.write(week, list))?.ifEmpty { null }
+
+    /** Playlists proposées, les mêmes toute la semaine et sur tous tes appareils ; de nouvelles chaque lundi. */
+    suspend fun week(): List<Weekly> = weekLock.withLock {
+        val week = monday()
+        val saved = withContext(Dispatchers.IO) { weekStore.load() }
+        suspend fun keep(list: List<Weekly>, shared: Boolean): List<Weekly> {
+            withContext(Dispatchers.IO) { weekStore.save(WeekStore.Saved(week, list, shared)) }
+            return list
+        }
+        if (saved != null && saved.week == week) {
+            if (!saved.shared) shareWeek(week, saved.list)?.let { return@withLock keep(it, true) }
+            return@withLock saved.list
+        }
+        val remote = remoteWeek("GET", week)
+        if (!remote.isNullOrEmpty()) return@withLock keep(remote, true)
+
+        val before = saved?.list?.firstOrNull { it.id == "decouvertes" }?.tracks.orEmpty().mapTo(HashSet()) { it.id }
+        val (mine, complete) = computeWeek(week, before)
+        // SB'Music injoignable : on ne fige pas ces playlists pour la semaine.
+        if (!complete) return@withLock mine
+        val common = if (remote != null) shareWeek(week, mine) else null
+        keep(common ?: mine, common != null)
+    }
+
+    /** À la déconnexion : le compte suivant ne doit pas hériter de ces playlists. */
+    fun forgetWeek() = weekStore.forget()
+
+    private suspend fun computeWeek(week: Long, before: Set<String>): Pair<List<Weekly>, Boolean> {
+        val seed = "week:$week"
+        val lib = library()
+        val p = profile(lib)
+        suspend fun recs(tracks: List<Track>, artists: List<String> = emptyList()) =
+            runCatching { api.recommendations(tracks.map { it.id }, artists) }.getOrDefault(emptyList())
+
+        val recs = coroutineScope { p.seeds(6, seed).chunked(3).map { async { recs(it) } }.awaitAll().flatten() }
+        // Un artiste à la fois : le reste de l'app garde des requêtes disponibles.
+        val near = lib.artists.filter { usable(it.id) }.take(10).sortedBy { noise(seed, it.id) }.take(3).map { artist ->
+            val own = runCatching { api.artistTopTracks(artist.id) }.getOrDefault(emptyList())
+            val me = artist.name.lowercase()
+            val from = (p.known.values.filter { mainArtist(it) == me && !p.rejected(it) } + own).take(3)
+            coroutineScope {
+                val r = async { recs(from, listOf(artist.id)) }
+                val close = nearArtists(listOf(artist.id), seed)
+                Near(artist, own, close, r.await())
+            }
+        }
+        val list = weekly(p, near, recs, lib.recent, before, seed)
+        return list to (list.size >= 3 && (recs.isNotEmpty() || near.any { it.close.isNotEmpty() || it.recs.isNotEmpty() }))
+    }
+
     /**
      * La suite d'une file qui se termine. [queue] : ce qui a été joué, le titre en cours en dernier.
      * [avoid] : artistes que tu viens de passer ; s'il y en a, on repart de tes goûts plutôt que de la file.
@@ -162,3 +226,6 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
         return compose(p, candidates, RecoConfig.RADIO_SIZE, seed, exclude = exclude, avoidArtists = avoid, previous = queue.lastOrNull()?.let(::mainArtist))
     }
 }
+
+/** Le lundi de cette semaine (le 1er janvier 1970 était un jeudi). */
+fun monday(): Long = LocalDate.now().toEpochDay().let { it - (it + 3) % 7 }

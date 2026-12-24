@@ -1,11 +1,10 @@
 // Les pages sur grand écran : la copie de l'app PC (pc/src/ui/pages.rs). Toute retouche faite là-bas
 // se refait ici, avec les mêmes mesures dans pc.css. Le téléphone garde ses propres gabarits (pages.js).
-import * as bilan from './bilan.js';
 import * as find from './find.js';
 import * as likes from './likes.js';
 import * as looks from './playlists.js';
 import * as log from './log.js';
-import { greeting, know, playButton } from './pages.js';
+import { forYou, greeting, know, playButton } from './pages.js';
 import { artistLinks, artistRoute, art, avatar, card, chips, empty, html, icon, pcTint, section, seedOf, shelf, time, titles } from './ui.js';
 
 const enc = encodeURIComponent;
@@ -66,20 +65,14 @@ export function home(d, ctx) {
   const recent = d.recent.slice(0, 20);
   const picks = d.mix.tracks.filter((t) => !log.isDisliked(t.id));
   ctx.lists = { recent: { tracks: recent, source: 'tes écoutes récentes' }, mix: { tracks: picks, source: 'ton mix du jour' } };
-  const covers = [...new Map(picks.filter((t) => t.thumbnail).map((t) => [t.thumbnail, t])).values()].slice(0, 3);
-  const names = [...new Set(picks.map((t) => t.artist).filter(Boolean))].slice(0, 3);
   const quick = [
     ['#/liked', iconTile('heart', LIKED, 's60'), 'Titres likés'], ['#/recent', iconTile('history', SURFACE2, 's60'), 'Récemment écoutés'],
-    ...(picks.length ? [['#/mix', iconTile('star', 'rgb(90 184 255 / .85)', 's60'), 'Ton mix du jour']] : []),
   ];
   quick.push(...d.playlists.slice(0, 8 - quick.length).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s60'), looks.nameOf(p)]; }));
   return html`
     <header class="hello"><h1>${greeting()}${d.me?.name && ` ${d.me.name}`}</h1>${chips(['Tout', 'Musique', 'Playlists'], f)}</header>
     <ul class="quick">${quick.map(([href, pic, name]) => html`<li><a href="${href}">${pic}<b>${name}</b></a></li>`)}</ul>
-    ${music && bilan.homeCard(d.bilan)}
-    ${music && picks.length > 0 && html`<div class="mix"><a class="hit" href="#/mix" aria-label="Ouvrir ton mix du jour"></a>
-      <span class="fan">${[2, 1, 0].map((i) => art(covers[i]?.thumbnail, covers[i] ? seedOf(covers[i]) : `mix${i}`))}</span>
-      <span class="txt"><small>Pour toi</small><b>Ton mix du jour</b><small>${titles(picks.length)} d'après tes écoutes${names.length > 0 && ` · ${names.join(', ')} et plus`}</small></span>${playButton('ton mix du jour', '', 'mix')}</div>`}
+    ${forYou(music && picks, music && d.bilan)}
     ${music && recent.length > 0 && section('Récemment écoutés', row(170, recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}
     ${lists && d.playlists.length > 0 && section('Tes playlists', row(170, d.playlists.map(playlistCard())))}
     ${music && d.artists.length > 0 && section('Tes artistes préférés', row(160, d.artists.map(artistCard)))}

@@ -8,6 +8,7 @@ use super::widgets::*;
 use crate::api::dedup_by;
 use crate::api::models::*;
 use crate::playlists::{self, Fade};
+use crate::reco::algo::Weekly;
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ph;
 use std::time::Duration;
@@ -44,6 +45,7 @@ impl App {
             Screen::Liked => self.liked_page(ui),
             Screen::Recent => self.recent_page(ui),
             Screen::Mix => self.mix_page(ui),
+            Screen::ForYou(id) => self.for_you_page(ui, &id),
             Screen::Party => self.party_page(ui),
             Screen::Radios => self.radios_page(ui),
             Screen::Podcasts => self.podcasts_page(ui),
@@ -111,7 +113,7 @@ impl App {
         let mut mix_tracks: Vec<Track> = data.as_ref().and_then(|r| r.as_ref().as_ref().ok().map(|d| d.mix.clone())).unwrap_or_default();
         let no = crate::api::disliked();
         mix_tracks.retain(|t| !no.contains(&t.id));
-        self.shortcut_grid(ui, !mix_tracks.is_empty());
+        self.shortcut_grid(ui);
         let Some(data) = data else {
             spinner(ui);
             return;
@@ -134,13 +136,7 @@ impl App {
         }
         let music = self.home_filter != 2;
         let lists = self.home_filter != 1;
-        if music {
-            self.bilan_card(ui);
-        }
-        if music && !mix_tracks.is_empty() {
-            ui.add_space(18.0);
-            self.mix_card(ui, &mix_tracks);
-        }
+        self.for_you_row(ui, if music { &mix_tracks } else { &[] }, music);
         let recent = self.with_history(&d.recent, 20);
         if music && !recent.is_empty() {
             if section_title(ui, "Récemment écoutés", Some("Tout voir")) {
@@ -187,14 +183,11 @@ impl App {
         }
     }
 
-    fn shortcut_grid(&mut self, ui: &mut Ui, has_mix: bool) {
+    fn shortcut_grid(&mut self, ui: &mut Ui) {
         let mut items: Vec<(String, Option<String>, String, Color32, &str, Screen)> = vec![
             ("liked".into(), None, "Titres likés".into(), LIKED, ph::HEART, Screen::Liked),
             ("recent".into(), None, "Récemment écoutés".into(), SURFACE2, ph::CLOCK_COUNTER_CLOCKWISE, Screen::Recent),
         ];
-        if has_mix {
-            items.push(("mix".into(), None, "Ton mix du jour".into(), ACCENT.gamma_multiply(0.85), ph::SPARKLE, Screen::Mix));
-        }
         for p in self.my_playlists().into_iter().take(8 - items.len()) {
             let cover = self.playlist_look(&p.id, p.image.as_deref()).0;
             items.push((p.id.clone(), cover, p.name.clone(), color_for(&p.id), ph::PLAYLIST, Screen::Playlist(p.id.clone(), Some(p.clone()))));
@@ -231,10 +224,47 @@ impl App {
         }
     }
 
+    /// « Pour toi » : le mix du jour en carte double, le bilan annoncé, puis les playlists de la semaine quand elles sont prêtes.
+    fn for_you_row(&mut self, ui: &mut Ui, mix: &[Track], music: bool) {
+        let week = self.for_you().get();
+        let week = week.as_ref().and_then(|r| r.as_ref().as_ref().ok()).map(Vec::as_slice).unwrap_or_default();
+        let bilan = music && self.has_bilan();
+        if mix.is_empty() && week.is_empty() && !bilan {
+            return;
+        }
+        ui.add_space(8.0);
+        section_title(ui, "Pour toi", None);
+        let mut clicked = None;
+        egui::ScrollArea::horizontal().id_salt(("row", "foryou")).auto_shrink([false, true]).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if !mix.is_empty() {
+                    self.mix_card(ui, mix);
+                }
+                if bilan {
+                    self.bilan_card(ui, 170.0);
+                }
+                for w in week {
+                    let it = CardItem { key: w.id.clone(), image: w.image.clone(), title: w.name.clone(), sub: w.about.clone(), round: false };
+                    if self.card(ui, &it, 170.0).clicked() {
+                        clicked = Some(w.id.clone());
+                    }
+                }
+            });
+        });
+        if let Some(id) = clicked {
+            self.open(Screen::ForYou(id));
+        }
+    }
+
+    /// Deux fois la largeur d'une carte : trois pochettes en éventail, les artistes et le bouton Lire.
     fn mix_card(&mut self, ui: &mut Ui, mix: &[Track]) {
-        let w = ui.available_width();
-        let (r, resp) = ui.allocate_exact_size(vec2(w, 196.0), Sense::click());
-        ui.painter().rect_filled(r, CornerRadius::same(24), if resp.hovered() { mix_c(HEADER, 0.05) } else { HEADER });
+        let (r, resp) = ui.allocate_exact_size(vec2(392.0, 246.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(18), SURFACE);
+        }
+        let a = Rect::from_min_size(r.min + vec2(12.0, 12.0), vec2(368.0, 170.0));
+        ui.painter().rect_filled(a, CornerRadius::same(16), if resp.hovered() { mix_c(HEADER, 0.05) } else { HEADER });
         let mut covers: Vec<(String, Option<String>)> = vec![];
         for t in mix {
             if covers.len() >= 3 {
@@ -247,24 +277,22 @@ impl App {
         while covers.len() < 3 {
             covers.push((format!("mix{}", covers.len()), None));
         }
-        for (i, (x, y)) in [(36.0, 0.0), (18.0, 14.0), (0.0, 28.0)].iter().enumerate() {
-            let a = Rect::from_min_size(pos2(r.left() + 28.0 + x, r.top() + 24.0 + y), Vec2s::sq(120.0));
+        for i in 0..3 {
+            let at = a.min + vec2(20.0 + 36.0 - 18.0 * i as f32, 20.0 + 18.0 * i as f32);
             let (k, u) = &covers[2 - i];
-            artwork_at(ui, &self.images, a, u.as_deref(), k, 18.0, false, ph::MUSIC_NOTES);
+            artwork_at(ui, &self.images, Rect::from_min_size(at, Vec2s::sq(94.0)), u.as_deref(), k, 14.0, false, ph::MUSIC_NOTES);
         }
-        let tx = r.left() + 224.0;
-        let tw = r.width() - 224.0 - 110.0;
-        text_at(ui, pos2(tx, r.top() + 58.0), "Pour toi", bold(13.0), ON_HEADER_MUTED, tw);
-        text_at(ui, pos2(tx, r.top() + 78.0), "Ton mix du jour", extrabold(34.0), TEXT, tw);
         let mut artists: Vec<String> = mix.iter().map(|t| t.artist.clone()).filter(|a| !a.is_empty()).collect();
         dedup_by(&mut artists, |a| a.clone());
-        let sub = format!("{} titres d'après tes écoutes{}", mix.len(), if artists.is_empty() { String::new() } else { format!(" · {} et plus", artists.into_iter().take(3).collect::<Vec<_>>().join(", ")) });
-        text_at(ui, pos2(tx, r.top() + 126.0), &sub, regular(14.0), ON_HEADER_MUTED, tw);
-        let play = Rect::from_center_size(pos2(r.right() - 58.0, r.center().y), Vec2s::sq(60.0));
+        for (i, name) in artists.iter().take(3).enumerate() {
+            text_at(ui, pos2(a.left() + 168.0, a.top() + 33.0 + 22.5 * i as f32), name, regular(14.0), ON_HEADER_MUTED, 180.0);
+        }
+        card_text(ui, a, "Ton mix du jour", &format!("{} titre{} d’après tes écoutes", mix.len(), if mix.len() > 1 { "s" } else { "" }));
+        let play = Rect::from_min_size(a.right_bottom() - vec2(62.0, 62.0), Vec2s::sq(50.0));
         let pr = ui.interact(play, ui.id().with("mixplay"), Sense::click());
-        ui.painter().rect_filled(play, CornerRadius::same(20), if pr.hovered() { mix_c(ACCENT, 0.12) } else { ACCENT });
+        ui.painter().rect_filled(play, CornerRadius::same(17), if pr.hovered() { mix_c(ACCENT, 0.12) } else { ACCENT });
         let src = self.player.is_source(mix);
-        icon_char(ui, play.center(), play_icon(src && self.player.is_playing()), 26.0, ON_ACCENT, true);
+        icon_char(ui, play.center(), play_icon(src && self.player.is_playing()), 23.0, ON_ACCENT, true);
         if pr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             if src {
                 self.player.toggle();
@@ -277,6 +305,22 @@ impl App {
         }
     }
 
+    /// Une carte : image, titre, sous-titre.
+    fn card(&self, ui: &mut Ui, it: &CardItem, card_w: f32) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(vec2(card_w + 24.0, card_w + 76.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(18), SURFACE);
+        }
+        let art = Rect::from_min_size(r.min + vec2(12.0, 12.0), Vec2s::sq(card_w));
+        if it.round {
+            avatar_at(ui, &self.images, art, it.image.as_deref(), &it.key, &it.title);
+        } else {
+            artwork_at(ui, &self.images, art, it.image.as_deref(), &it.key, 16.0, false, ph::MUSIC_NOTES);
+        }
+        card_text(ui, art, &it.title, &it.sub);
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+
     /// Rangée horizontale de cartes ; renvoie l'indice cliqué.
     pub(super) fn card_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], card_w: f32) -> Option<usize> {
         let mut clicked = None;
@@ -284,20 +328,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (i, it) in items.iter().enumerate() {
-                    let h = card_w + 24.0 + 52.0;
-                    let (r, resp) = ui.allocate_exact_size(vec2(card_w + 24.0, h), Sense::click());
-                    if resp.hovered() {
-                        ui.painter().rect_filled(r, CornerRadius::same(18), SURFACE);
-                    }
-                    let art = Rect::from_min_size(r.min + vec2(12.0, 12.0), Vec2s::sq(card_w));
-                    if it.round {
-                        avatar_at(ui, &self.images, art, it.image.as_deref(), &it.key, &it.title);
-                    } else {
-                        artwork_at(ui, &self.images, art, it.image.as_deref(), &it.key, 16.0, false, ph::MUSIC_NOTES);
-                    }
-                    let tr = text_at(ui, pos2(art.left(), art.bottom() + 10.0), &it.title, bold(14.0), TEXT, card_w);
-                    text_at(ui, pos2(art.left(), tr.bottom() + 2.0), &it.sub, regular(12.5), MUTED, card_w);
-                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    if self.card(ui, it, card_w).clicked() {
                         clicked = Some(i);
                     }
                 }
@@ -968,6 +999,53 @@ impl App {
         }
     }
 
+    /* ---------- Playlists de la semaine ---------- */
+
+    fn for_you(&mut self) -> Load<Vec<Weekly>> {
+        let week = crate::reco::monday();
+        if let Some((_, l)) = self.week.as_ref().filter(|(w, _)| *w == week) {
+            return l.clone();
+        }
+        let api = self.api.clone();
+        let history = self.player.history();
+        let load = Load::spawn(&self.ctx, move || Ok(crate::reco::week(&api, &history)));
+        self.week = Some((week, load.clone()));
+        load
+    }
+
+    fn for_you_page(&mut self, ui: &mut Ui, id: &str) {
+        let res = self.for_you().get();
+        let Some(list) = res.as_ref().and_then(|r| r.as_ref().as_ref().ok()) else {
+            spinner(ui);
+            return;
+        };
+        let Some(w) = list.iter().find(|w| w.id == id) else {
+            // Rien n'a pu être calculé, ou la semaine a changé.
+            if center_message(ui, "Cette playlist n'est plus proposée.", Some("Réessayer")) {
+                self.week = None;
+            }
+            return;
+        };
+        let no = crate::api::disliked();
+        let tracks: Vec<Track> = w.tracks.iter().filter(|t| !no.contains(&t.id)).cloned().collect();
+        let color = w.image.as_deref().filter(|u| u.starts_with("drawn:")).and_then(|u| playlists::parse_hex(u.rsplit(':').next()?));
+        let sub = format!("{} titres · nouvelle sélection lundi", tracks.len());
+        self.collection_header(ui, id, w.image.as_deref(), "Playlist pour toi", &w.name, &sub, &w.about, color.map(playlists::header), false);
+        // « Mix Ninho (21/12) » : deux semaines enregistrées ne se confondent pas.
+        let monday = chrono::NaiveDate::default() + chrono::Duration::days(crate::reco::monday());
+        let name = format!("{} ({})", w.name, monday.format("%d/%m"));
+        let ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+        self.play_buttons(ui, &tracks, &w.name, move |app, ui| {
+            // Une copie dans tes playlists : elle reste quand la sélection change.
+            let done = app.pending_playlists_reload.is_some() || app.my_playlists().iter().any(|p| p.name == name);
+            let (icon, label) = if done { (ph::CHECK, "Enregistrée dans tes playlists") } else { (ph::PLUS, "Enregistrer dans tes playlists") };
+            if icon_button(ui, icon, 44.0, 20.0, Some(SURFACE), TEXT, false).on_hover_text(label).clicked() && !done {
+                app.create_playlist(name, ids);
+            }
+        });
+        self.track_list(ui, &tracks, &w.name, true, None, true);
+    }
+
     /* ---------- Liste de titres ---------- */
 
     fn track_list(&mut self, ui: &mut Ui, tracks: &[Track], label_src: &str, show_album: bool, playlist_id: Option<&str>, numbered: bool) {
@@ -1195,6 +1273,12 @@ fn album_kind_year(a: &Album) -> String {
 }
 
 /// Icône du gros bouton lecture : pause quand cette liste est en cours de lecture.
+/// Titre et sous-titre sous l'image d'une carte.
+pub(super) fn card_text(ui: &Ui, art: Rect, title: &str, sub: &str) {
+    let tr = text_at(ui, pos2(art.left(), art.bottom() + 10.0), title, bold(14.0), TEXT, art.width());
+    text_at(ui, pos2(art.left(), tr.bottom() + 2.0), sub, regular(12.5), MUTED, art.width());
+}
+
 pub(super) fn play_icon(playing: bool) -> &'static str {
     if playing { egui_phosphor::fill::PAUSE } else { egui_phosphor::fill::PLAY }
 }

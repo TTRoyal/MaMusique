@@ -18,12 +18,19 @@ object RecoConfig {
     const val DISCOVERY_SHARE = 0.30
     const val MIX_SIZE = 30
     const val RADIO_SIZE = 10
+    const val WEEKLY_SIZE = 25
+    /** En dessous, une playlist de la semaine n'est pas proposée. */
+    const val WEEKLY_MIN = 10
     const val MAX_PER_ARTIST = 3
     /** Une écoute compte moitié moins au bout de ce nombre de jours. */
     const val HALF_LIFE_DAYS = 30.0
     /** Une découverte proposée ne revient pas avant ce délai ; une valeur sûre est seulement repoussée. */
     const val DISCOVERY_REST_DAYS = 7
-    const val FAMILIAR_REST_DAYS = 3
+    /** Une valeur sûre déjà proposée, ou un titre déjà écouté, revient peu à peu au bout de ces délais. */
+    const val FAMILIAR_REST_DAYS = 7.0
+    const val HEARD_REST_DAYS = 14.0
+    /** Part du hasard dans la note : assez pour que les titres les mieux notés ne sortent pas à chaque fois. */
+    const val CHANCE = 0.6
     /** Un titre aimé pas entendu depuis ce délai est un « titre oublié » à ressortir. */
     const val FORGOTTEN_DAYS = 21.0
 }
@@ -60,6 +67,9 @@ fun noise(seed: String, id: String): Double {
     h = h xor (h ushr 33)
     return (h ushr 11).toDouble() / (1L shl 53).toDouble()
 }
+
+/** 1 juste après, 0 une fois le délai passé. */
+private fun tired(days: Double, rest: Double) = maxOf(0.0, 1 - maxOf(0.0, days) / rest)
 
 /** Tes goûts, calculés à partir des écoutes, des likes, des tops et des « Je n'aime pas ». */
 class Profile(
@@ -118,16 +128,19 @@ class Profile(
 
     /** Note d'un candidat. [prior] : confiance dans la source (proximité avec le point de départ). */
     fun score(t: Track, prior: Double, seed: String): Double {
-        var s = prior + 0.5 * artistScore(t) + 0.35 * noise(seed, t.id)
+        var s = prior + 0.5 * artistScore(t) + RecoConfig.CHANCE * noise(seed, t.id)
         if (t.id in known) {
             val ts = trackScore(t.id)
             s += ts
             val d = heard[t.id]?.let(::days)
             if (ts > 0.3 && (d == null || d > RecoConfig.FORGOTTEN_DAYS)) s += 0.25
-            if (d != null && d < 1) s -= 0.6 else if (d != null && d < 3) s -= 0.3
+            if (d != null) s -= 1.2 * tired(d, RecoConfig.HEARD_REST_DAYS)
         }
         return s
     }
+
+    /** Aimé et pas entendu depuis longtemps. */
+    fun forgotten(t: Track) = trackScore(t.id) > 0.3 && (heard[t.id]?.let(::days) ?: Double.MAX_VALUE) > RecoConfig.FORGOTTEN_DAYS
 
     /** Titres dont partir pour demander des recommandations : les mieux notés, avec un tirage selon [seed]. */
     fun seeds(n: Int, seed: String, avoid: Set<String> = emptySet()): List<Track> =
@@ -137,6 +150,32 @@ class Profile(
 }
 
 class Candidate(val track: Track, val prior: Double)
+
+private fun wantsNew(i: Int, share: Double) = floor((i + 1) * share + 1e-9) > floor(i * share + 1e-9)
+
+/**
+ * Ordre de lecture des titres choisis : au hasard, pour que la liste ne s'ouvre pas toujours sur les
+ * mieux notés. Les découvertes restent réparties et un artiste ne se suit pas lui-même.
+ */
+private fun arrange(p: Profile, picked: List<Track>, seed: String, share: Double, previous: String?): List<Track> {
+    val rest = picked.sortedWith(compareBy<Track> { noise("$seed:ordre", it.id) }.thenBy { it.id }).toMutableList()
+    val left = HashMap<String, Int>()
+    for (t in rest) left[mainArtist(t)] = (left[mainArtist(t)] ?: 0) + 1
+    val out = ArrayList<Track>()
+    var last = previous
+    while (rest.isNotEmpty()) {
+        val fresh = wantsNew(out.size, share)
+        fun find(ok: (Track) -> Boolean) = rest.firstOrNull { mainArtist(it) != last && ok(it) }
+        // Un artiste qui remplit plus de la moitié du reste passe d'abord, sinon il finirait par se suivre.
+        val t = find { left.getValue(mainArtist(it)) * 2 > rest.size } ?: find { (it.id in p.known) != fresh } ?: find { true } ?: rest.first()
+        rest.remove(t)
+        val artist = mainArtist(t)
+        left[artist] = left.getValue(artist) - 1
+        last = artist
+        out += t
+    }
+    return out
+}
 
 /**
  * Choisit [size] titres : dosage découvertes / valeurs sûres, jamais deux fois de suite le même
@@ -162,8 +201,8 @@ fun compose(
     val ranked = best.values
         .filter { !p.rejected(it.track) && it.track.id !in exclude && mainArtist(it.track) !in avoidArtists }
         .map {
-            val rest = it.track.id in p.known && (proposed[it.track.id] ?: 99) < RecoConfig.FAMILIAR_REST_DAYS
-            Ranked(it.track, mainArtist(it.track), p.score(it.track, it.prior, seed) - if (rest) 1.5 else 0.0)
+            val rest = if (it.track.id in p.known) 1.5 * tired((proposed[it.track.id] ?: 99).toDouble(), RecoConfig.FAMILIAR_REST_DAYS) else 0.0
+            Ranked(it.track, mainArtist(it.track), p.score(it.track, it.prior, seed) - rest)
         }
         .sortedWith(compareByDescending<Ranked> { it.score }.thenBy { it.t.id })
         // Le même morceau existe souvent sous plusieurs ids (single, album…).
@@ -176,9 +215,7 @@ fun compose(
     val count = HashMap<String, Int>()
     var last = previous
     while (out.size < size) {
-        val i = out.size
-        val wantsNew = floor((i + 1) * share + 1e-9) > floor(i * share + 1e-9)
-        val order = if (wantsNew) listOf(discovery, familiar, stale) else listOf(familiar, discovery, stale)
+        val order = if (wantsNew(out.size, share)) listOf(discovery, familiar, stale) else listOf(familiar, discovery, stale)
         fun pick(max: Int, adjacent: Boolean) = order.firstNotNullOfOrNull { l ->
             l.firstOrNull { it.t.id !in used && (adjacent || it.artist != last) && (count[it.artist] ?: 0) < max }
         }
@@ -189,5 +226,52 @@ fun compose(
         last = c.artist
         out += c.t
     }
-    return out
+    return arrange(p, out, seed, share, previous)
+}
+
+/** Ce qu'on a trouvé autour d'un artiste préféré : ses titres phares, ceux d'artistes proches, des recommandations. */
+class Near(val artist: Artist, val own: List<Track>, val close: List<Track>, val recs: List<Track>)
+
+/** Une playlist proposée pour la semaine. [image] : adresse, ou cover dessinée (voir PlaylistCovers). */
+data class Weekly(val id: String, val name: String, val about: String, val image: String?, val tracks: List<Track>)
+
+/**
+ * Les playlists de la semaine. [before] : ids des découvertes de la semaine d'avant.
+ * Celles qui seraient trop courtes sont laissées de côté.
+ */
+fun weekly(p: Profile, near: List<Near>, recs: List<Track>, recent: List<Track>, before: Set<String>, seed: String): List<Weekly> {
+    fun ids(l: List<Track>) = l.mapTo(HashSet()) { it.id }
+    fun make(id: String, candidates: List<Candidate>, share: Double, exclude: Set<String>) =
+        compose(p, candidates, RecoConfig.WEEKLY_SIZE, "$seed:$id", share, exclude = exclude)
+
+    val around = near.flatMap { it.close + it.recs }.map { Candidate(it, 0.35) }
+    val fresh = make("decouvertes", (recs.map { Candidate(it, 0.5) } + around).filter { it.track.id !in p.known }, 1.0, before)
+    val taken = ids(fresh)
+
+    val mixes = near.mapIndexed { i, n ->
+        val id = "artiste-${i + 1}"
+        val me = n.artist.name.lowercase()
+        val names = n.close.mapTo(hashSetOf(me), ::mainArtist)
+        val tracks = make(
+            id,
+            n.own.map { Candidate(it, 1.0) } + p.known.values.filter { mainArtist(it) in names }.map { Candidate(it, 0.8) } +
+                n.close.map { Candidate(it, 0.6) } + n.recs.map { Candidate(it, 0.5) },
+            RecoConfig.DISCOVERY_SHARE, taken,
+        )
+        val others = tracks.filter { mainArtist(it) != me }.distinctBy(::mainArtist).take(2).map { ArtistNames.split(it.artist).first() }
+        Weekly(
+            id, "Mix ${n.artist.name}",
+            if (others.isEmpty()) "Autour de ${n.artist.name}" else "Avec ${others.joinToString(", ")} et d’autres",
+            n.artist.image ?: tracks.firstNotNullOfOrNull { it.thumbnail }, tracks,
+        )
+    }
+
+    val loved = p.known.values.filter { p.trackScore(it.id) > 0.3 }
+    val favorites = make("favoris", loved.map { Candidate(it, 4 * p.trackScore(it.id)) }, 0.0, emptySet())
+    val again = make("redecouvrir", loved.filter(p::forgotten).map { Candidate(it, 0.0) }, 0.0, ids(favorites) + ids(recent))
+    return (
+        listOf(Weekly("decouvertes", "Découvertes", "Des titres nouveaux pour toi", "drawn:bandes:eclair:#2E7D6B", fresh)) + mixes +
+            Weekly("favoris", "Tes favoris du moment", "Ce que tu aimes et écoutes le plus", "drawn:vagues:coeur:#983A3A", favorites) +
+            Weekly("redecouvrir", "À redécouvrir", "Des titres aimés, pas écoutés récemment", "drawn:disque:lune:#4A5A8A", again)
+        ).filter { it.tracks.size >= RecoConfig.WEEKLY_MIN }
 }
