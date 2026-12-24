@@ -113,7 +113,7 @@ impl App {
         let mut mix_tracks: Vec<Track> = data.as_ref().and_then(|r| r.as_ref().as_ref().ok().map(|d| d.mix.clone())).unwrap_or_default();
         let no = crate::api::disliked();
         mix_tracks.retain(|t| !no.contains(&t.id));
-        self.shortcut_grid(ui, !mix_tracks.is_empty());
+        self.shortcut_grid(ui);
         let Some(data) = data else {
             spinner(ui);
             return;
@@ -190,14 +190,11 @@ impl App {
         }
     }
 
-    fn shortcut_grid(&mut self, ui: &mut Ui, has_mix: bool) {
+    fn shortcut_grid(&mut self, ui: &mut Ui) {
         let mut items: Vec<(String, Option<String>, String, Color32, &str, Screen)> = vec![
             ("liked".into(), None, "Titres likés".into(), LIKED, ph::HEART, Screen::Liked),
             ("recent".into(), None, "Récemment écoutés".into(), SURFACE2, ph::CLOCK_COUNTER_CLOCKWISE, Screen::Recent),
         ];
-        if has_mix {
-            items.push(("mix".into(), None, "Ton mix du jour".into(), ACCENT.gamma_multiply(0.85), ph::SPARKLE, Screen::Mix));
-        }
         for p in self.my_playlists().into_iter().take(8 - items.len()) {
             let cover = self.playlist_look(&p.id, p.image.as_deref()).0;
             items.push((p.id.clone(), cover, p.name.clone(), color_for(&p.id), ph::PLAYLIST, Screen::Playlist(p.id.clone(), Some(p.clone()))));
