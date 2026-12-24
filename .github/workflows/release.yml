@@ -106,6 +106,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           BUILD=$((200 + GITHUB_RUN_NUMBER))
+          # Version web : le dossier web/ tel que déployé (sans les tests ni node_modules).
+          zip -qr "MaMusique-web-$BUILD.zip" web -x 'web/test/*' 'web/node_modules/*'
           # Commit de la release précédente du même canal (anciens tags compris).
           if [ "$CHANNEL" = "prod" ]; then OLD='^(build-|pc-rust-)'; else OLD='^(beta-|android-beta-|pc-beta-)'; fi
           PREV=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
@@ -130,27 +132,32 @@ jobs:
           } > notes.md
           cat notes.md
           if [ "$CHANNEL" = "prod" ]; then
-            gh release create "build-$BUILD" "MaMusique-$BUILD.apk" MaMusique.exe \
+            gh release create "build-$BUILD" "MaMusique-$BUILD.apk" MaMusique.exe "MaMusique-web-$BUILD.zip" \
               --target "$GITHUB_SHA" --title "MaMusique $BUILD" --notes-file notes.md --latest
           else
-            gh release create "beta-$BUILD" "MaMusique-$BUILD.apk" MaMusique.exe \
+            gh release create "beta-$BUILD" "MaMusique-$BUILD.apk" MaMusique.exe "MaMusique-web-$BUILD.zip" \
               --target "$GITHUB_SHA" --title "Bêta $BUILD" --notes-file notes.md --prerelease --latest=false
           fi
 
-          # Transition : les apps installées avant la release commune ne cherchent que leurs anciens
-          # tags (android-dev-N / pc-dev-N, puis android-beta-N / pc-beta-N). On publie aussi le build
-          # sous ces noms pour qu'elles l'installent ; ensuite elles lisent n'importe quelle release
-          # (canal décidé par le drapeau pre-release). À retirer une fois les deux appareils à jour.
-          if [ "$CHANNEL" = "dev" ]; then
-            for p in android-dev android-beta; do
-              gh release create "$p-$BUILD" "MaMusique-$BUILD.apk" \
-                --target "$GITHUB_SHA" --title "Bêta $BUILD (passerelle $p)" --notes-file notes.md --prerelease --latest=false
-            done
-            for p in pc-dev pc-beta; do
-              gh release create "$p-$BUILD" MaMusique.exe \
-                --target "$GITHUB_SHA" --title "Bêta $BUILD (passerelle $p)" --notes-file notes.md --prerelease --latest=false
-            done
-          fi
+      # Ménage : on garde toutes les versions Prod (releases normales) et seulement la dernière
+      # bêta (beta-N). Les autres pré-releases (anciennes bêtas, doublons android-/pc-) sont
+      # supprimées avec leur tag. Ce pas tourne après la publication : la nouvelle bêta, avec
+      # ses trois fichiers, existe déjà quand l'ancienne disparaît.
+      - name: Ranger les anciennes releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          : > all.txt
+          for page in 1 2 3 4 5 6 7 8 9 10; do
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100&page=$page" --jq '.[] | "\(.tag_name) \(.prerelease)"' > page.txt
+            [ -s page.txt ] || break
+            cat page.txt >> all.txt
+          done
+          LAST=$(awk '$2 == "true" {print $1}' all.txt | grep -E '^beta-[0-9]+$' | sed 's/^beta-//' | sort -n | tail -1)
+          echo "Dernière bêta gardée : beta-$LAST"
+          awk '$2 == "true" {print $1}' all.txt | grep -vxF "beta-$LAST" | while read -r tag; do
+            gh release delete "$tag" --yes --cleanup-tag || echo "impossible de supprimer $tag"
+          done
 
   # Le site passe à la version qui vient de sortir. Aucun secret : GitHub signe un jeton (id-token)
   # que le site vérifie, voir web/deploy.mjs.
