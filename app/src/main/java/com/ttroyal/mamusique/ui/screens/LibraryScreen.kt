@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.IconButton
@@ -73,6 +74,7 @@ fun LibraryScreen(
     onArtist: (String) -> Unit,
     onLiked: () -> Unit,
     onRecent: () -> Unit,
+    onBilan: () -> Unit,
 ) {
     var creating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -113,6 +115,7 @@ fun LibraryScreen(
                     if (filter == null || filter == 0) {
                         item { LikedRow(onLiked) }
                         item { RecentRow(onRecent) }
+                        item { BilanRow(onBilan) }
                         items(data.playlists, key = { "p-" + it.id }) { p ->
                             LibraryRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
                                 Previews.playlists[p.id] = p; onPlaylist(p.id)
@@ -169,6 +172,24 @@ private fun RecentRow(onClick: () -> Unit) {
         Column {
             Text("Récemment écoutés", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Text("Historique", fontSize = 12.sp, color = AppColors.TextMuted)
+        }
+    }
+}
+
+@Composable
+private fun BilanRow(onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(56.dp).clip(RoundedCornerShape(AppShapes.ArtworkSmall)).background(AppColors.Tiles[3]),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.DonutLarge, null, tint = AppColors.Text) }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text("Bilan", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("Ton mois et ton année en musique", fontSize = 12.sp, color = AppColors.TextMuted)
         }
     }
 }

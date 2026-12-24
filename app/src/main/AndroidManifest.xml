@@ -56,6 +56,17 @@
             android:exported="false"
             android:grantUriPermissions="true" />
 
+        <!-- Carte du bilan envoyée à une autre app. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths" />
+        </provider>
+
         <!-- MaMusique est une appli de musique pour Android Auto. -->
         <meta-data
             android:name="com.google.android.gms.car.application"

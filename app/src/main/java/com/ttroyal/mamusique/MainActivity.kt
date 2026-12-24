@@ -58,6 +58,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import com.ttroyal.mamusique.ui.screens.AlbumScreen
 import com.ttroyal.mamusique.ui.screens.ArtistScreen
+import com.ttroyal.mamusique.ui.screens.Bilan
+import com.ttroyal.mamusique.ui.screens.BilanScreen
 import com.ttroyal.mamusique.ui.screens.HomeScreen
 import com.ttroyal.mamusique.ui.screens.LibraryScreen
 import com.ttroyal.mamusique.ui.screens.LoginScreen
@@ -177,6 +179,7 @@ private fun MainApp(app: MaMusiqueApp) {
     val toLiked: () -> Unit = { push("liked") }
     val toRecent: () -> Unit = { push("recent") }
     val toMix: () -> Unit = { push("mix") }
+    val toBilan: (String) -> Unit = { push("bilan:$it") }
     androidx.activity.compose.BackHandler(pages.any { !it.closing }) { popPage() }
 
     // Lecteur plein écran : panneau par-dessus l'app (pas une page de navigation), pour que
@@ -230,8 +233,8 @@ private fun MainApp(app: MaMusiqueApp) {
         ) {
             composable(Routes.HOME) {
                 TabRoot {
-                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix,
-                        onLogout = { app.party.stopHere(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
+                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onBilan = toBilan,
+                        onLogout = { app.party.stopHere(); Bilan.forget(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
                 }
             }
             composable(Routes.SEARCH) {
@@ -242,7 +245,7 @@ private fun MainApp(app: MaMusiqueApp) {
                     onClosed = { nav.switchTab(Routes.HOME) }, animateIn = false,
                 ) { TabRoot { SearchScreen(api, player, toAlbum, toArtist, toPlaylist) } }
             }
-            composable(Routes.LIBRARY) { TabRoot { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked, onRecent = toRecent) } }
+            composable(Routes.LIBRARY) { TabRoot { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked, onRecent = toRecent, onBilan = { toBilan("") }) } }
             composable(Routes.RADIOS) { TabRoot { RadiosScreen(player) } }
             composable(Routes.PODCASTS) { TabRoot { PodcastsScreen(player, toShow) } }
         }
@@ -261,6 +264,7 @@ private fun MainApp(app: MaMusiqueApp) {
                         r.startsWith("artist:") -> ArtistScreen(r.removePrefix("artist:"), api, player, back, toAlbum, toArtist)
                         r.startsWith("playlist:") -> PlaylistScreen(r.removePrefix("playlist:"), api, player, back)
                         r.startsWith("show:") -> r.removePrefix("show:").let { ShowScreen(it, shows[it], player, back) }
+                        r.startsWith("bilan:") -> BilanScreen(r.removePrefix("bilan:"), player, back, toMix)
                         r == "liked" -> LikedScreen(api, player, back)
                         r == "recent" -> RecentScreen(api, player, back)
                         r == "mix" -> MixScreen(api, player, back)
@@ -284,6 +288,15 @@ private fun MainApp(app: MaMusiqueApp) {
         enter = slideInVertically(tween(260)) { it },
         exit = slideOutVertically(tween(220)) { it },
     ) { com.ttroyal.mamusique.party.PartyScreen(app.party, player, playerState) }
+    val recap by Bilan.recap.collectAsState()
+    androidx.activity.compose.BackHandler(recap != null) { Bilan.recap.value = null }
+    androidx.compose.animation.AnimatedContent(
+        targetState = recap,
+        transitionSpec = {
+            androidx.compose.animation.ContentTransform(slideInVertically(tween(260)) { it }, slideOutVertically(tween(220)) { it }, sizeTransform = null)
+        },
+        label = "recap",
+    ) { d -> if (d != null) com.ttroyal.mamusique.ui.screens.RecapScreen(d, player) }
     val editing by com.ttroyal.mamusique.playlists.PlaylistEditor.current.collectAsState()
     androidx.activity.compose.BackHandler(editing != null) { com.ttroyal.mamusique.playlists.PlaylistEditor.cancel() }
     androidx.compose.animation.AnimatedContent(
