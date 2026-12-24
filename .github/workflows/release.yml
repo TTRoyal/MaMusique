@@ -169,6 +169,14 @@ jobs:
           grep -vxF -f keep.txt tags.txt | while read -r tag; do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" || echo "impossible de supprimer le tag $tag"
           done
+          # Branches de travail (claude/…) déjà entièrement fusionnées dans dev ou main : elles ne
+          # servent plus. Celles qui ont encore du travail non fusionné restent.
+          git fetch -q origin '+refs/heads/*:refs/remotes/origin/*'
+          for b in $(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin/claude/); do
+            if git merge-base --is-ancestor "origin/$b" origin/dev || git merge-base --is-ancestor "origin/$b" origin/main; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$b" && echo "branche supprimée : $b" || echo "impossible de supprimer $b"
+            fi
+          done
 
   # Le site passe à la version qui vient de sortir. Aucun secret : GitHub signe un jeton (id-token)
   # que le site vérifie, voir web/deploy.mjs.
