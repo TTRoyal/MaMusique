@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.reco.trackFrom
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.theme.AppColors
+import com.ttroyal.mamusique.ui.theme.AppShapes
 import com.ttroyal.mamusique.ui.theme.Manrope
 import org.json.JSONArray
 import org.json.JSONObject
@@ -512,19 +513,18 @@ private fun Early(d: JSONObject, act: BilanActions) {
     }
 }
 
-/** L'annonce de l'accueil : récap de l'année ou bilan du mois passé. */
+/** Récap de l'année ou bilan du mois passé, dans « Pour toi ». [isNew] : pas encore ouvert. */
 @Composable
-fun BilanCard(b: JSONObject, onOpen: () -> Unit) {
-    Row(
-        Modifier.padding(start = 18.dp, end = 18.dp, top = 22.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(AppColors.Header)
-            .clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BilanPrint(remember(b) { b.list("print") }, Modifier.width(104.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            T(b.optString("title"), 20.sp, FontWeight.ExtraBold, line = 1.15f)
-            T(b.optString("text"), 13.5.sp, color = AppColors.OnHeaderMuted, line = 1.45f)
+fun BilanCard(b: JSONObject, isNew: Boolean, onOpen: () -> Unit) {
+    Column(Modifier.width(152.dp).clickable(onClick = onOpen)) {
+        Box(Modifier.size(152.dp).clip(RoundedCornerShape(AppShapes.Artwork)).background(AppColors.MiniPlayer)) {
+            BilanPrint(remember(b) { b.list("print") }, Modifier.align(Alignment.Center).padding(top = 15.dp).width(118.dp), hole = AppColors.MiniPlayer)
+            if (isNew) Box(Modifier.padding(10.dp).clip(RoundedCornerShape(9.dp)).background(AppColors.Text).padding(horizontal = 9.dp, vertical = 5.dp)) {
+                T("Nouveau", 12.sp, FontWeight.ExtraBold, AppColors.OnAccent, line = 1.2f)
+            }
         }
+        // Le serveur envoie une phrase entière ; la carte n'en garde que le début.
+        CardText(b.optString("title").removeSuffix(" est prêt"), b.optString("text").substringBefore(','))
     }
 }
 
