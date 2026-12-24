@@ -390,23 +390,30 @@ impl App {
                 self.artists(ui, list(d, "artists"), act);
             }
         });
+        ui.add_space(32.0);
+        let days = |ui: &mut Ui| {
+            section(ui, "Jour par jour");
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 206.0), Sense::hover());
+            bars(ui, r, list(d, "bars"), &BARS);
+        };
+        if d["style"].is_object() {
+            two(ui, |ui, right| {
+                if right {
+                    days(ui);
+                } else {
+                    section(ui, "Ton style musical");
+                    style(ui, &d["style"]);
+                }
+            });
+        } else {
+            days(ui);
+        }
         let m = list(d, "moments");
         if !m.is_empty() {
             ui.add_space(32.0);
             section(ui, "Ce qui n’arrive qu’à toi");
             moments(ui, m);
         }
-        ui.add_space(32.0);
-        two(ui, |ui, right| {
-            if right {
-                section(ui, "Sur quel appareil");
-                devices(ui, list(d, "devices"));
-            } else {
-                section(ui, "Jour par jour");
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 206.0), Sense::hover());
-                bars(ui, r, list(d, "bars"), &BARS);
-            }
-        });
         ui.add_space(32.0);
         note(ui, text(d, "note"));
     }
@@ -694,23 +701,33 @@ fn bars(ui: &Ui, r: Rect, items: &[Value], look: &Bars) {
     }
 }
 
-fn devices(ui: &mut Ui, items: &[Value]) {
+fn style(ui: &mut Ui, d: &Value) {
+    let items = list(d, "styles");
     let w = ui.available_width();
-    let h = 44.0 + 16.0 + 18.0 + items.len() as f32 * 31.0 - 12.0;
+    let title = para(ui, text(d, "title"), extrabold(28.0), TEXT, w - 44.0, 1.15, -0.02, false);
+    let body = para(ui, text(d, "text"), regular(14.0), MUTED, w - 44.0, 1.5, 0.0, false);
+    let row = |d: &Value| if text(d, "text").is_empty() { 19.0 } else { 36.0 };
+    let top = title.size().y + 6.0 + body.size().y + 18.0;
+    let h = 44.0 + top + 16.0 + 18.0 + items.iter().map(|d| row(d) + 12.0).sum::<f32>() - 12.0;
     let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
     ui.painter().rect_filled(r, CornerRadius::same(20), SURFACE);
     let i = r.shrink(22.0);
+    let y = i.top() + put(ui, i.min, title) + 6.0;
+    put(ui, pos2(i.left(), y), body);
     let room = i.width() - 4.0 * (items.len() as f32 - 1.0);
-    let (mut x, mut y) = (i.left(), i.top() + 34.0);
+    let (mut x, mut y) = (i.left(), i.top() + top + 34.0);
     for d in items {
-        let c = color(text(d, "color"));
-        let part = Rect::from_min_size(pos2(x, i.top()), vec2((room * num(d, "v")).max(6.0).min(i.right() - x), 16.0));
+        let (c, h) = (color(text(d, "color")), row(d));
+        let part = Rect::from_min_size(pos2(x, i.top() + top), vec2((room * num(d, "v")).max(6.0).min((i.right() - x).max(0.0)), 16.0));
         ui.painter().rect_filled(part, CornerRadius::same(6), c);
         x = part.right() + 4.0;
-        ui.painter().circle_filled(pos2(i.left() + 5.0, y + 9.5), 5.0, c);
-        text_at(ui, pos2(i.left() + 20.0, y), text(d, "name"), bold(14.0), TEXT, 200.0);
-        ui.painter().text(pos2(i.right(), y), Align2::RIGHT_TOP, text(d, "time"), regular(14.0), TEXT);
-        y += 31.0;
+        ui.painter().circle_filled(pos2(i.left() + 5.0, y + h / 2.0), 5.0, c);
+        let time = galley(ui, text(d, "time"), regular(14.0), TEXT, 120.0);
+        let room = i.width() - 20.0 - time.size().x - 10.0;
+        text_at(ui, pos2(i.left() + 20.0, y), text(d, "name"), bold(14.0), TEXT, room);
+        text_at(ui, pos2(i.left() + 20.0, y + 19.0), text(d, "text"), regular(12.5), MUTED, room);
+        ui.painter().galley(pos2(i.right() - time.size().x, y + (h - time.size().y) / 2.0), time, TEXT);
+        y += h + 12.0;
     }
 }
 
@@ -1003,6 +1020,15 @@ impl App {
             "time" => {
                 let look = Bars { normal: Color32::from_rgb(0x5F, 0xAE, 0x9C), top: TEXT, label: TEXT, value: 17.0, max_w: 400.0, round: 18 };
                 bars(ui, Rect::from_center_size(c, vec2(420.0, 400.0_f32.min(r.height()))), list(s, "bars"), &look);
+            }
+            "styles" => {
+                let items = list(s, "styles");
+                for (v, y) in items.iter().zip(lines(items.len())) {
+                    let time = galley(ui, text(v, "time"), extrabold(16.0), TEXT, 120.0);
+                    text_at(ui, pos2(left, y + 4.0), text(v, "name"), extrabold(16.0), TEXT, right - left - time.size().x - 10.0);
+                    ui.painter().galley(pos2(right - time.size().x, y + 4.0), time, TEXT);
+                    gauge(ui, Rect::from_min_size(pos2(left, y + 34.0), vec2(right - left, 10.0)), num(v, "v"), color(text(v, "color")), None);
+                }
             }
             "titles" => {
                 let items = list(s, "titles");

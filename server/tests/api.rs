@@ -2,7 +2,7 @@
 //! où l'on peut créer des bases (une base neuve par test).
 
 use axum::{http::HeaderMap, routing::get, Json, Router};
-use mamusique_server::{router, Config};
+use mamusique_server::{router, styles::Sources, Config};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -27,6 +27,18 @@ async fn fake_sb() -> String {
     .await
 }
 
+/// Faux MusicBrainz et faux Apple : le titre a une voix de trop peu, Apple tranche.
+async fn fake_directories() -> Sources {
+    let url = serve(
+        Router::new()
+            .route("/recording", get(|| async { Json(json!({ "recordings": [{ "title": "Été", "tags": [{ "name": "rock", "count": 1 }] }] })) }))
+            .route("/artist", get(|| async { Json(json!({ "artists": [] })) }))
+            .route("/search", get(|| async { Json(json!({ "results": [{ "trackName": "ÉTÉ (Radio Edit)", "artistName": "A", "primaryGenreName": "Techno" }] })) })),
+    )
+    .await;
+    Sources { musicbrainz: url.clone(), apple: url, pause: Default::default() }
+}
+
 struct Api {
     url: String,
     http: reqwest::Client,
@@ -40,7 +52,7 @@ impl Api {
         tokio::spawn(conn);
         db.batch_execute(&format!("CREATE DATABASE {name}")).await.unwrap();
         let base = admin.rsplit_once('/').unwrap().0;
-        let cfg = || async { Config { database_url: format!("{base}/{name}"), sb_api: fake_sb().await, max_users: 1 } };
+        let cfg = || async { Config { database_url: format!("{base}/{name}"), sb_api: fake_sb().await, max_users: 1, styles: fake_directories().await } };
         let _ = router(cfg().await).await.unwrap(); // un second démarrage ne rejoue pas les migrations
         Api { url: serve(router(cfg().await).await.unwrap()).await, http: reqwest::Client::new() }
     }
@@ -271,6 +283,17 @@ async fn bilan() {
     assert_eq!((&b["enough"], &b["label"], &b["stats"][0][0]), (&json!(true), &json!("Décembre 2026"), &json!("1\u{a0}h\u{a0}02")));
     assert_eq!((&b["artists"][0]["name"], &b["titles"][0]["plays"]), (&json!("A"), &json!("20\u{a0}écoutes")));
     assert_eq!(b["titles"][0]["track"], listen(1)["track"]);
+    // Le style est cherché en fond, dès que l'écoute arrive.
+    let mut style = Value::Null;
+    for _ in 0..100 {
+        let b: Value = get("?period=2026-12&tz=Europe/Paris").await.unwrap().json().await.unwrap();
+        style = b["style"].clone();
+        if !style.is_null() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!((&style["title"], &style["styles"][0]["text"]), (&json!("Techno"), &json!("A")));
     let b: Value = get("?period=2026-11&tz=Europe/Paris").await.unwrap().json().await.unwrap();
     assert_eq!(b["enough"], false);
     let b: Value = get("?period=2026&name=Zo%C3%A9").await.unwrap().json().await.unwrap();
