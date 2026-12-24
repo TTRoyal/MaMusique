@@ -1,7 +1,7 @@
 //! Mode party de bout en bout : un hôte, des invités, et la fin de la soirée.
 
 use axum::{routing::get, Json, Router};
-use mamusique_server::{router, Config};
+use mamusique_server::{router, styles::Sources, Config};
 use reqwest::Method;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -32,7 +32,7 @@ impl Party {
         tokio::spawn(conn);
         db.batch_execute(&format!("CREATE DATABASE {name}")).await.unwrap();
         let base = admin.rsplit_once('/').unwrap().0;
-        let cfg = Config { database_url: format!("{base}/{name}"), sb_api: sb, max_users: 1 };
+        let cfg = Config { database_url: format!("{base}/{name}"), sb_api: sb, max_users: 1, styles: Sources { musicbrainz: "http://127.0.0.1:1".into(), apple: "http://127.0.0.1:1".into(), pause: Default::default() } };
         let mut p = Party { url: serve(router(cfg).await.unwrap()).await, code: String::new(), token: String::new(), device: String::new(), http: reqwest::Client::new() };
 
         assert_eq!(p.call(Method::POST, "/party", "faux", json!({})).await.0, 401);
