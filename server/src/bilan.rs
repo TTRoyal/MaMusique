@@ -893,7 +893,7 @@ mod tests {
 
     #[test]
     fn phrases_du_mois() {
-        let b = build(&december(), Period::Month(2026, 12), "Mathéo", today());
+        let b = build(&december(), Period::Month(2026, 12), "Camille", today());
         assert_eq!(b["title"], "Le mois Tiësto");
         assert_eq!(b["text"], "Plus d’une minute sur deux avec ce nom-là. Et tu écoutes surtout le soir, entre 18\u{a0}h et 21\u{a0}h.");
         assert_eq!(b["stats"][0][0], "53\u{a0}min");
@@ -911,10 +911,10 @@ mod tests {
 
     #[test]
     fn recap_de_l_annee() {
-        let b = build(&december(), Period::Year(2026), "Mathéo", today());
+        let b = build(&december(), Period::Year(2026), "Camille", today());
         let kinds: Vec<&str> = b["slides"].as_array().unwrap().iter().map(|s| s["kind"].as_str().unwrap()).collect();
         assert_eq!(kinds, ["print", "time", "artist", "titles", "night", "loop", "card"]);
-        assert_eq!(b["slides"][0]["title"], "Mathéo, voilà ton empreinte 2026");
+        assert_eq!(b["slides"][0]["title"], "Camille, voilà ton empreinte 2026");
         assert_eq!(b["recap"]["title"], "Ton récap 2026 est prêt");
         assert_eq!(b["recap"]["text"], "Sept écrans faits de tes écoutes, jusqu’à la carte que tu peux envoyer.");
         let p = b["prints"].as_array().unwrap();

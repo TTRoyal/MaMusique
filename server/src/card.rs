@@ -150,7 +150,7 @@ mod tests {
         for square in [false, true] {
             let mut v = [0.0; 24];
             (14..22).for_each(|h| v[h] = 10.0 + h as f64);
-            let c = Card { title: "L’empreinte de <Mathéo>".into(), when: "2026".into(), text: "6 h 29 de musique, surtout le soir".into(), rows: vec![("A & B".into(), "1 h 35".into()); 3], layers: vec![("#5A73A3", v)], square };
+            let c = Card { title: "L’empreinte de <Camille>".into(), when: "2026".into(), text: "6 h 29 de musique, surtout le soir".into(), rows: vec![("A & B".into(), "1 h 35".into()); 3], layers: vec![("#5A73A3", v)], square };
             let png = render(&c).unwrap();
             assert_eq!(&png[1..4], b"PNG");
             if let Ok(dir) = std::env::var("CARD_DIR") {
