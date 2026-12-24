@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -213,12 +214,13 @@ private fun Pill(icon: ImageVector, label: String?, bg: Color, fg: Color, modifi
 /** Choix entre plusieurs vues : la case active est bleue. */
 @Composable
 fun BilanSegments(labels: List<String>, selected: Int?, modifier: Modifier = Modifier, stretch: Boolean = false, onSelect: (Int) -> Unit) {
+    val side = if (LocalDensity.current.fontScale > 1.15f) 12.dp else 20.dp // écriture agrandie dans les réglages du téléphone
     Row(modifier.clip(RoundedCornerShape(16.dp)).background(AppColors.Surface).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         labels.forEachIndexed { i, l ->
             Box(
                 Modifier.then(if (stretch) Modifier.weight(1f) else Modifier).height(44.dp).clip(RoundedCornerShape(14.dp))
                     .background(if (i == selected) AppColors.Accent else Color.Transparent)
-                    .clickable(role = Role.Tab) { onSelect(i) }.padding(horizontal = 20.dp),
+                    .clickable(role = Role.Tab) { onSelect(i) }.padding(horizontal = side),
                 contentAlignment = Alignment.Center,
             ) { T(l, 14.sp, FontWeight.ExtraBold, if (i == selected) AppColors.OnAccent else AppColors.Text, lines = 1) }
         }
@@ -232,7 +234,7 @@ fun BilanTop(d: JSONObject?, onBack: () -> Unit, go: (String) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = AppColors.Text) }
-        T("Bilan", 24.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+        T("Bilan", 24.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f), lines = 1)
         BilanSegments(listOf("Mois", "Année"), d?.let { if (isYear(it)) 1 else 0 }) { i -> d?.textOrNull(if (i == 0) "month" else "year")?.let(go) }
     }
 }
