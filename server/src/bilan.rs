@@ -2,7 +2,7 @@
 //! phrases aussi, pour que le PC, le téléphone et le site montrent exactement la même chose. Le
 //! journal des appareils ne garde que les dernières semaines ; celui du serveur est complet.
 
-use crate::{auth::User, error::Error, Shared};
+use crate::{auth::User, error::Error, styles::Styles, Shared};
 use axum::extract::{Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::IntoResponse;
@@ -19,6 +19,10 @@ const HEARD: f64 = 30.0;
 /// Couleurs des trois premiers artistes, puis de tous les autres.
 const COLORS: [&str; 4] = ["#5AB8FF", "#E9B44C", "#4FB89B", "#5A73A3"];
 const OTHERS: usize = 3;
+/// Couleurs des quatre premiers styles, puis du reste.
+const STYLE_COLORS: [&str; 5] = ["#5AB8FF", "#E9B44C", "#4FB89B", "#E07F6A", "#5A73A3"];
+/// Part du temps dont le style doit être connu pour en parler.
+const STYLED: f64 = 0.6;
 const MONTHS: [&str; 12] =
     ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 const SHORT_MONTHS: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
@@ -67,7 +71,7 @@ impl Listen {
 /* ---------- Mots ---------- */
 
 /// Mêmes séparateurs que les apps (pc/src/api/mod.rs, `split_artists`).
-fn artists_of(s: &str) -> Vec<(String, String)> {
+pub fn artists_of(s: &str) -> Vec<(String, String)> {
     let mut parts = vec![s.to_string()];
     for sep in [" feat. ", " feat ", " ft. ", " ft ", " featuring ", " & ", ", ", " x ", " X ", " Feat. ", " Feat ", " Ft. ", " Ft ", "(feat. ", "(feat ", " avec "] {
         parts = parts.iter().flat_map(|p| p.split(sep).map(str::to_string).collect::<Vec<_>>()).collect();
@@ -111,6 +115,11 @@ fn of(name: &str) -> String {
     if vowel { format!("d’{name}") } else { format!("de {name}") }
 }
 
+/// Un nom de style au milieu d’une phrase. Les sigles gardent leurs capitales.
+fn lower(style: &str) -> String {
+    if style.chars().nth(1).is_some_and(|c| c.is_lowercase()) && style != "Hi-NRG" { style.to_lowercase() } else { style.into() }
+}
+
 fn at(secs: f64) -> chrono::NaiveDateTime {
     DateTime::from_timestamp(secs as i64, 0).unwrap_or_default().naive_utc()
 }
@@ -127,22 +136,6 @@ fn day_part(h: u32) -> &'static str {
         12..=17 => "l’après-midi",
         18..=22 => "le soir",
         _ => "la nuit",
-    }
-}
-
-fn device_name(kind: &str) -> &'static str {
-    match kind {
-        "android" => "Téléphone",
-        "web" => "Site",
-        _ => "PC",
-    }
-}
-
-fn on_device(kind: &str) -> &'static str {
-    match kind {
-        "android" => "ton téléphone",
-        "web" => "le site",
-        _ => "ton PC",
     }
 }
 
@@ -225,12 +218,19 @@ struct Title {
     plays: u32,
 }
 
+struct Style {
+    name: &'static str,
+    secs: f64,
+    /// Ses artistes, du plus au moins écouté.
+    artists: Vec<String>,
+}
+
 struct Stats<'a> {
     listens: &'a [Listen],
     total: f64,
     artists: Vec<Artist>,
     titles: Vec<Title>,
-    devices: Vec<(&'static str, f64)>,
+    styles: Vec<Style>,
     /// Secondes par jour, dans l'ordre.
     days: Vec<(NaiveDate, f64)>,
     /// Les artistes qui ont leur couleur (rangs dans `artists`), trois au plus.
@@ -282,17 +282,15 @@ fn by_hour(a: f64, b: f64) -> impl Iterator<Item = (f64, f64)> {
     })
 }
 
-fn stats(listens: &[Listen], period: Period) -> Stats<'_> {
+fn stats<'a>(listens: &'a [Listen], known: &Styles, period: Period) -> Stats<'a> {
     let (from, to) = period.bounds();
     let segments = share(listens, from, to);
     let mut titles: HashMap<&str, Title> = HashMap::new();
     let mut heard: HashMap<usize, f64> = HashMap::new();
-    let mut devices: HashMap<&'static str, f64> = HashMap::new();
     let mut days: HashMap<NaiveDate, f64> = HashMap::new();
     let mut slots: HashMap<(NaiveDate, u32), f64> = HashMap::new();
     for &(a, b, i) in &segments {
         *heard.entry(i).or_default() += b - a;
-        *devices.entry(device_name(&listens[i].device)).or_default() += b - a;
         for (t, s) in by_hour(a, b) {
             let t = at(t);
             *days.entry(t.date()).or_default() += s;
@@ -324,6 +322,8 @@ fn stats(listens: &[Listen], period: Period) -> Stats<'_> {
     let mut artists: Vec<Artist> = artists.into_values().collect();
     artists.sort_by(|a, b| b.secs.total_cmp(&a.secs).then_with(|| a.name.cmp(&b.name)));
 
+    let styles = styles_of(listens, &titles, known);
+
     let mut hours = [[0.0; 24]; 4];
     // Un invité toujours présent avec un artiste déjà en couleur n'aurait presque rien à lui sur le dessin.
     let mut leaders: Vec<usize> = vec![];
@@ -341,12 +341,34 @@ fn stats(listens: &[Listen], period: Period) -> Stats<'_> {
             hours[layer..].iter_mut().for_each(|l| l[h] += s);
         }
     }
-    let mut devices: Vec<(&'static str, f64)> = devices.into_iter().collect();
-    devices.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut days: Vec<(NaiveDate, f64)> = days.into_iter().collect();
     days.sort_by_key(|d| d.0);
     let peak = slots.into_iter().max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).map(|((d, h), s)| (d, h, s)).unwrap_or_default();
-    Stats { listens, total: segments.iter().map(|s| s.1 - s.0).sum(), artists, titles, devices, days, leaders, hours, peak, segments }
+    Stats { listens, total: segments.iter().map(|s| s.1 - s.0).sum(), artists, titles, styles, days, leaders, hours, peak, segments }
+}
+
+/// Le temps de chaque style. Un titre qui en a deux partage son temps.
+fn styles_of(listens: &[Listen], titles: &[Title], known: &Styles) -> Vec<Style> {
+    let mut all: HashMap<&'static str, (f64, HashMap<&str, f64>)> = HashMap::new();
+    for t in titles {
+        let l = &listens[t.listen];
+        let names: Vec<&str> = l.names.iter().map(|n| n.1.as_str()).collect();
+        for (style, part) in known.of(&l.title, &names) {
+            let s = all.entry(style).or_default();
+            s.0 += t.secs * part;
+            *s.1.entry(l.names[0].0.as_str()).or_default() += t.secs * part;
+        }
+    }
+    let mut out: Vec<Style> = all
+        .into_iter()
+        .map(|(name, (secs, by))| {
+            let mut by: Vec<_> = by.into_iter().collect();
+            by.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+            Style { name, secs, artists: by.into_iter().map(|a| a.0.to_string()).collect() }
+        })
+        .collect();
+    out.sort_by(|a, b| b.secs.total_cmp(&a.secs).then(a.name.cmp(b.name)));
+    out
 }
 
 struct Night {
@@ -462,11 +484,36 @@ impl Stats<'_> {
         best
     }
 
-    /// Un autre appareil jouait-il pendant ce temps-là ?
-    fn meanwhile(&self, r: &Loop) -> Option<&str> {
-        let device = &self.listens[r.listen].device;
-        let other = |l: &&Listen| l.device != *device && l.end.min(r.end) - l.start.max(r.start) >= 60.0;
-        self.listens.iter().find(other).map(|l| l.device.as_str())
+    /// Les styles, quand on en connaît assez pour en parler.
+    fn style(&self) -> Option<&[Style]> {
+        let known: f64 = self.styles.iter().map(|s| s.secs).sum();
+        (known >= self.total * STYLED && !self.styles.is_empty()).then_some(&self.styles)
+    }
+
+    /// « 38 % de ton temps, surtout avec Tiësto. Juste derrière : hard techno. »
+    fn style_text(&self, styles: &[Style]) -> String {
+        let first = &styles[0];
+        let with = match first.artists.as_slice() {
+            [a, b, ..] => format!("{a} et {b}"),
+            [a] => a.clone(),
+            [] => String::new(),
+        };
+        let part = (first.secs / self.total * 100.0).round();
+        let then = styles.get(1).filter(|s| s.secs >= self.total * 0.1).map_or(String::new(), |s| format!(" Juste derrière\u{a0}: {}.", lower(s.name)));
+        format!("{part}\u{a0}% de ton temps, surtout avec {with}.{then}")
+    }
+
+    /// Les quatre premiers styles, puis le reste.
+    fn styles_json(&self, styles: &[Style]) -> Value {
+        let row = |name: &str, about: String, secs: f64, color: &str| json!({ "name": name, "text": about, "time": duration(secs), "v": (secs / self.total * 1000.0).round() / 1000.0, "color": color });
+        let shown = &styles[..styles.len().min(4)];
+        let mut out: Vec<Value> = shown.iter().zip(STYLE_COLORS).map(|(s, c)| row(s.name, s.artists.iter().take(3).cloned().collect::<Vec<_>>().join(", "), s.secs, c)).collect();
+        let rest = self.total - shown.iter().map(|s| s.secs).sum::<f64>();
+        if rest >= 60.0 {
+            let names: Vec<String> = styles.iter().skip(4).take(3).map(|s| s.name.to_string()).collect();
+            out.push(row("Le reste", names.join(", "), rest, STYLE_COLORS[4]));
+        }
+        Value::Array(out)
     }
 
     /// Le titre le plus lancé en une seule journée.
@@ -492,13 +539,12 @@ impl Stats<'_> {
             };
             let h = at(n.tracks[0].0).hour();
             let when = if h == 0 { "après minuit".into() } else { format!("{} du matin", hour(h)) };
-            add("night", format!("{}, {when}", capital(&day_name(n.date))), format!("{list}. C’était sur {}.", on_device(&self.listens[n.tracks[0].1].device)));
+            add("night", format!("{}, {when}", capital(&day_name(n.date))), format!("{list}."));
         }
         let repeat = self.repeat(bounds);
         if let Some(r) = &repeat {
             let l = &self.listens[r.listen];
-            let other = self.meanwhile(r).map_or(String::new(), |d| format!(", pendant que {} jouait autre chose", on_device(d)));
-            add("loop", format!("{}, {}\u{a0}fois de suite", l.title, r.plays), format!("{}, sur {}{other}.", capital(&day_name(at(r.start).date())), on_device(&l.device)));
+            add("loop", format!("{}, {}\u{a0}fois de suite", l.title, r.plays), format!("{}, pendant {}.", capital(&day_name(at(r.start).date())), duration(r.secs)));
         }
         if let Some((i, n, d)) = self.obsession(bounds).filter(|o| repeat.as_ref().is_none_or(|r| self.listens[r.listen].key != self.listens[o.0].key)) {
             add("heart", self.title(i).into(), format!("{n}\u{a0}écoutes dans la seule journée du {}.", day_name(d)));
@@ -588,6 +634,12 @@ impl Stats<'_> {
             out.push(json!({ "kind": "artist", "bg": "#1D3A66", "title": title, "text": format!("En bleu, sa place dans ton empreinte : {}, {}{p}.", duration(a.secs), count(a.tracks, "titre")), "print": self.print(&[3, 0]) }));
         }
 
+        if let Some(styles) = self.style() {
+            let row = |(s, c): (&Style, &str)| json!({ "name": s.name, "time": duration(s.secs), "v": (s.secs / styles[0].secs * 1000.0).round() / 1000.0, "color": c });
+            let rows: Vec<Value> = styles.iter().zip(STYLE_COLORS).map(row).collect();
+            out.push(json!({ "kind": "styles", "bg": "#3B2A5C", "title": format!("Ton style de l’année\u{a0}: {}", lower(styles[0].name).replace(' ', "\u{a0}")), "text": self.style_text(styles), "styles": rows }));
+        }
+
         let five: Vec<&Listen> = self.titles.iter().take(5).map(|t| &self.listens[t.listen]).collect();
         if let (Some(first), Some(a)) = (self.titles.first(), self.artists.first()) {
             let has = |l: &Listen| l.names.iter().any(|n| n.0.to_lowercase() == a.name.to_lowercase());
@@ -606,12 +658,12 @@ impl Stats<'_> {
             let h = at(n.tracks[0].0).hour();
             let title = if h == 0 { "Et après minuit, il\u{a0}y\u{a0}avait ça".into() } else { format!("Et à {} du matin, il\u{a0}y\u{a0}avait ça", hour(h)) };
             let rows: Vec<Value> = n.tracks.iter().take(3).map(|(t, i)| json!({ "at": format!("{}\u{a0}h\u{a0}{:02}", at(*t).hour(), at(*t).minute()), "track": self.listens[*i].raw_track() })).collect();
-            let text = format!("{}, sur {}. {}\u{a0}minutes en pleine nuit.", capital(&day_name(n.date)), on_device(&self.listens[n.tracks[0].1].device), (n.secs / 60.0).round());
+            let text = format!("{}. {}\u{a0}minutes en pleine nuit.", capital(&day_name(n.date)), (n.secs / 60.0).round());
             out.push(json!({ "kind": "night", "bg": "#06090F", "title": title, "text": text, "tracks": rows }));
         }
         if let Some(r) = self.repeat(period.bounds()) {
             let l = &self.listens[r.listen];
-            let text = format!("{}, sur {}, pendant {}.", capital(&day_name(at(r.start).date())), on_device(&l.device), duration(r.secs));
+            let text = format!("{}, pendant {}.", capital(&day_name(at(r.start).date())), duration(r.secs));
             out.push(json!({ "kind": "loop", "bg": "#3A2C10", "title": format!("{}, {} fois de suite", l.title, word(r.plays as usize)), "text": text, "count": r.plays, "track": l.raw_track() }));
         }
         let next = period.shift(1).id();
@@ -627,13 +679,13 @@ fn day_of_month(d: NaiveDate) -> String {
 }
 
 /// Tes empreintes mois par mois : douze cases, depuis le début du journal ou de l'année.
-fn collection(listens: &[Listen], year: Period, started: NaiveDate, today: NaiveDate) -> Vec<Value> {
+fn collection(listens: &[Listen], known: &Styles, year: Period, started: NaiveDate, today: NaiveDate) -> Vec<Value> {
     let mut m = Period::holding(year.first().max(started));
     let mut out = vec![];
     for _ in 0..12 {
         let mut o = json!({ "period": m.id(), "label": m.label() });
         if m.first() <= today {
-            let s = stats(listens, m);
+            let s = stats(listens, known, m);
             if s.total >= ENOUGH {
                 o["title"] = json!(s.headline(m));
                 o["print"] = s.print(&[3, 2, 1, 0]);
@@ -645,13 +697,13 @@ fn collection(listens: &[Listen], year: Period, started: NaiveDate, today: Naive
     out
 }
 
-fn build(listens: &[Listen], period: Period, name: &str, today: NaiveDate) -> Value {
+fn build(listens: &[Listen], known: &Styles, period: Period, name: &str, today: NaiveDate) -> Value {
     let started = listens.iter().map(|l| l.start).min_by(f64::total_cmp).map_or(today, |t| at(t).date());
     let (first, current) = match period {
         Period::Year(_) => (Period::Year(started.year()), Period::Year(today.year())),
         _ => (Period::holding(started), Period::holding(today)),
     };
-    let s = stats(listens, period);
+    let s = stats(listens, known, period);
     let mut o = json!({
         "period": period.id(), "label": period.label(), "month": Period::holding(today).id(), "year": today.year().to_string(),
         "previous": (period.first() > first.first()).then(|| period.shift(-1).id()),
@@ -659,7 +711,7 @@ fn build(listens: &[Listen], period: Period, name: &str, today: NaiveDate) -> Va
         "enough": s.total >= ENOUGH,
     });
     if matches!(period, Period::Year(_)) {
-        o["prints"] = json!(collection(listens, period, started, today));
+        o["prints"] = json!(collection(listens, known, period, started, today));
     }
     if s.total < ENOUGH {
         let label = match period {
@@ -693,10 +745,10 @@ fn build(listens: &[Listen], period: Period, name: &str, today: NaiveDate) -> Va
         "titles": s.tracks_json(5),
         "moments": s.moments(period),
         "bars": s.bars(period, today),
-        "devices": s.devices.iter().enumerate().map(|(i, (n, t))| json!({ "name": n, "time": duration(*t), "v": (t / s.total * 1000.0).round() / 1000.0, "color": COLORS[i.min(OTHERS)] })).collect::<Vec<_>>(),
+        "style": s.style().map(|l| json!({ "title": l[0].name, "text": s.style_text(l), "styles": s.styles_json(l) })),
         "soundtrack": { "name": format!("ta bande-son {}", match period { Period::Month(_, m) => of(MONTHS[m as usize - 1]), Period::Year(y) => y.to_string() }),
             "tracks": s.titles.iter().filter(|t| t.plays > 0).take(30).map(|t| listens[t.listen].raw_track()).collect::<Vec<_>>() },
-        "note": format!("{since}Une minute compte une seule fois, même si deux appareils jouent ensemble. Les soirées, les radios et les podcasts ne comptent pas."),
+        "note": format!("{since}Une minute compte une seule fois, même quand deux titres jouent en même temps. Les soirées, les radios et les podcasts ne comptent pas.{}", if s.style().is_some() { " Les styles viennent de MusicBrainz et d’Apple Music." } else { "" }),
     });
     o.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
     if matches!(period, Period::Year(_)) {
@@ -723,9 +775,9 @@ fn announced(today: NaiveDate) -> Option<Period> {
     }
 }
 
-fn announce(listens: &[Listen], today: NaiveDate) -> Value {
+fn announce(listens: &[Listen], known: &Styles, today: NaiveDate) -> Value {
     let Some(p) = announced(today) else { return Value::Null };
-    let s = stats(listens, p);
+    let s = stats(listens, known, p);
     if s.total < ENOUGH {
         return Value::Null;
     }
@@ -755,8 +807,8 @@ pub struct Ask {
 
 const BAD_PERIOD: Error = Error(StatusCode::BAD_REQUEST, "Période invalide");
 
-/// Tout le journal des écoutes, à l'heure du fuseau, et la date d'aujourd'hui là-bas.
-async fn read(app: &Shared, user: &User, tz: &str) -> Result<(Vec<Listen>, NaiveDate), Error> {
+/// Tout le journal des écoutes, à l'heure du fuseau, les styles connus et la date d'aujourd'hui là-bas.
+async fn read(app: &Shared, user: &User, tz: &str) -> Result<(Vec<Listen>, Styles, NaiveDate), Error> {
     let db = app.pool.get().await?;
     let tz = if tz.is_empty() { "Europe/Paris" } else { tz };
     let known = db.query_opt("SELECT 1 FROM pg_timezone_names WHERE name = $1", &[&tz]).await?;
@@ -782,7 +834,7 @@ async fn read(app: &Shared, user: &User, tz: &str) -> Result<(Vec<Listen>, Naive
         Listen { start: end - played.clamp(0.0, 86_400.0), end, duration: r.get(2), device: r.get(3), id: r.get(4), title: r.get(5), artist: r.get(6), track: r.get(7), names: vec![], key: String::new() }.named()
     };
     let listens = rows.iter().map(listen).filter(|l| !l.id.is_empty() && l.end > l.start).collect();
-    Ok((listens, at(now).date()))
+    Ok((listens, Styles::read(&db).await?, at(now).date()))
 }
 
 /// Le calcul prend quelques dizaines de millisecondes pour une année : hors des tâches du serveur.
@@ -795,24 +847,24 @@ async fn work<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Resu
 
 pub async fn show(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<Json<Value>, Error> {
     let period = Period::parse(&ask.period).ok_or(BAD_PERIOD)?;
-    let (listens, today) = read(&app, &user, &ask.tz).await?;
+    let (listens, known, today) = read(&app, &user, &ask.tz).await?;
     let name: String = ask.name.trim().chars().take(24).collect();
-    Ok(Json(work(move || build(&listens, period, &name, today)).await?))
+    Ok(Json(work(move || build(&listens, &known, period, &name, today)).await?))
 }
 
 /// L'annonce de l'accueil, ou `null`.
 pub async fn home(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<Json<Value>, Error> {
-    let (listens, today) = read(&app, &user, &ask.tz).await?;
-    Ok(Json(work(move || announce(&listens, today)).await?))
+    let (listens, known, today) = read(&app, &user, &ask.tz).await?;
+    Ok(Json(work(move || announce(&listens, &known, today)).await?))
 }
 
 /// La carte à partager, en PNG.
 pub async fn card(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<impl IntoResponse, Error> {
     let period = Period::parse(&ask.period).ok_or(BAD_PERIOD)?;
-    let (listens, _) = read(&app, &user, &ask.tz).await?;
+    let (listens, known, _) = read(&app, &user, &ask.tz).await?;
     let name: String = ask.name.trim().chars().take(24).collect();
     let png = work(move || {
-        let s = stats(&listens, period);
+        let s = stats(&listens, &known, period);
         if s.total < ENOUGH {
             return None;
         }
@@ -861,31 +913,58 @@ mod tests {
         ]
     }
 
+    fn styles() -> Styles {
+        Styles::test(&[
+            ("titre", "adagio|tiësto", json!({ "trance": 7, "techno": 2 })),
+            ("apple", "rage|onlynumbers", json!({ "techno": 1 })),
+            ("titre", "smalltown boy|bronski beat", json!({ "hi-nrg": 4, "synthpop": 4 })),
+        ])
+    }
+
+    #[test]
+    fn style_du_mois() {
+        let b = build(&december(), &styles(), Period::Month(2026, 12), "", today());
+        assert_eq!((&b["style"]["title"], &b["style"]["text"]), (&json!("Trance"), &json!("56\u{a0}% de ton temps, surtout avec Tiësto. Juste derrière\u{a0}: techno.")));
+        let rows: Vec<String> = b["style"]["styles"].as_array().unwrap().iter().map(|r| format!("{} {} {}", r["name"].as_str().unwrap(), r["time"].as_str().unwrap(), r["text"].as_str().unwrap()).replace('\u{a0}', " ")).collect();
+        assert_eq!(rows, ["Trance 30 min Tiësto", "Techno 10 min Onlynumbers", "Hi-NRG 3 min Bronski Beat", "Synth-pop 3 min Bronski Beat", "Le reste 8 min "]);
+        // Trop peu de titres reconnus : on n'en parle pas.
+        let b = build(&december(), &Styles::default(), Period::Year(2026), "", today());
+        assert_eq!(b["style"], Value::Null);
+        assert!(b["slides"].as_array().unwrap().iter().all(|s| s["kind"] != "styles"));
+    }
+
+    #[test]
+    fn aucun_appareil_nomme() {
+        for p in [Period::Month(2026, 12), Period::Year(2026)] {
+            let b = build(&december(), &styles(), p, "", today()).to_string();
+            assert!(!["téléphone", "ton PC", "le site", "appareil"].iter().any(|w| b.contains(w)), "{b}");
+        }
+    }
+
     #[test]
     fn une_minute_compte_une_fois() {
         let l = december();
-        let s = stats(&l, Period::Month(2026, 12));
+        let s = stats(&l, &styles(), Period::Month(2026, 12));
         assert_eq!(s.total, 200.0 + 600.0 + 2400.0);
         assert_eq!((l[s.titles[0].listen].title.as_str(), s.titles[0].secs, s.titles[0].plays), ("Adagio", 1800.0, 6));
         assert_eq!(s.artists.iter().map(|a| (a.name.as_str(), a.secs)).collect::<Vec<_>>()[..3], [("Tiësto", 1800.0), ("Onlynumbers", 600.0), ("Martin Garrix", 500.0)]);
         assert_eq!(s.hours[OTHERS][20], 2400.0);
         assert_eq!(s.hours[0][20], 1800.0);
-        assert_eq!(s.devices, vec![("PC", 2000.0), ("Téléphone", 1200.0)]);
     }
 
     #[test]
     fn coupe_aux_bords_du_mois() {
         // De 23 h 50 le 30 novembre à 0 h 10 le 1er décembre.
         let l = vec![listen(600.0, 1200.0, 1200.0, "pc", "Long", "A")];
-        assert_eq!(stats(&l, Period::Month(2026, 11)).total, 600.0);
-        assert_eq!(stats(&l, Period::Month(2026, 12)).total, 600.0);
-        assert_eq!(stats(&l, Period::Year(2026)).total, 1200.0);
+        assert_eq!(stats(&l, &styles(), Period::Month(2026, 11)).total, 600.0);
+        assert_eq!(stats(&l, &styles(), Period::Month(2026, 12)).total, 600.0);
+        assert_eq!(stats(&l, &styles(), Period::Year(2026)).total, 1200.0);
     }
 
     #[test]
     fn invite_sans_couleur() {
         let l = vec![listen(h(2, 10, 0), 900.0, 300.0, "pc", "Duo", "A, Invité"), listen(h(2, 11, 0), 600.0, 300.0, "pc", "Solo", "B")];
-        let s = stats(&l, Period::Month(2026, 12));
+        let s = stats(&l, &styles(), Period::Month(2026, 12));
         let colored: Vec<&str> = s.leaders.iter().map(|&i| s.artists[i].name.as_str()).collect();
         assert_eq!(colored, ["A", "B"]);
         assert_eq!(s.print(&[3, 2, 1, 0]).as_array().unwrap().len(), 3);
@@ -893,14 +972,14 @@ mod tests {
 
     #[test]
     fn phrases_du_mois() {
-        let b = build(&december(), Period::Month(2026, 12), "Camille", today());
+        let b = build(&december(), &styles(), Period::Month(2026, 12), "Camille", today());
         assert_eq!(b["title"], "Le mois Tiësto");
         assert_eq!(b["text"], "Plus d’une minute sur deux avec ce nom-là. Et tu écoutes surtout le soir, entre 18\u{a0}h et 21\u{a0}h.");
         assert_eq!(b["stats"][0][0], "53\u{a0}min");
         let m: Vec<String> = b["moments"].as_array().unwrap().iter().map(|m| format!("{} / {}", m["title"].as_str().unwrap(), m["text"].as_str().unwrap()).replace('\u{a0}', " ")).collect();
         assert_eq!(m, [
-            "Mercredi 23 décembre, 3 h du matin / Follow, puis Smalltown Boy. C’était sur ton téléphone.",
-            "Adagio, 6 fois de suite / Mercredi 23 décembre, sur ton PC, pendant que ton téléphone jouait autre chose.",
+            "Mercredi 23 décembre, 3 h du matin / Follow, puis Smalltown Boy.",
+            "Adagio, 6 fois de suite / Mercredi 23 décembre, pendant 40 min.",
             "Ton premier titre noté / Animals, Martin Garrix. Mardi 22 décembre à 15 h 32.",
             "Ta plus grosse journée / Mercredi 23 décembre : 50 min de musique.",
         ]);
@@ -911,12 +990,12 @@ mod tests {
 
     #[test]
     fn recap_de_l_annee() {
-        let b = build(&december(), Period::Year(2026), "Camille", today());
+        let b = build(&december(), &styles(), Period::Year(2026), "Camille", today());
         let kinds: Vec<&str> = b["slides"].as_array().unwrap().iter().map(|s| s["kind"].as_str().unwrap()).collect();
-        assert_eq!(kinds, ["print", "time", "artist", "titles", "night", "loop", "card"]);
+        assert_eq!(kinds, ["print", "time", "artist", "styles", "titles", "night", "loop", "card"]);
         assert_eq!(b["slides"][0]["title"], "Camille, voilà ton empreinte 2026");
         assert_eq!(b["recap"]["title"], "Ton récap 2026 est prêt");
-        assert_eq!(b["recap"]["text"], "Sept écrans faits de tes écoutes, jusqu’à la carte que tu peux envoyer.");
+        assert_eq!(b["recap"]["text"], "Huit écrans faits de tes écoutes, jusqu’à la carte que tu peux envoyer.");
         let p = b["prints"].as_array().unwrap();
         assert_eq!((p.len(), &p[0]["period"], &p[1]["period"], &p[1]["print"]), (12, &json!("2026-12"), &json!("2027-01"), &Value::Null));
         assert_eq!(p[0]["print"], b["print"]);
@@ -924,9 +1003,9 @@ mod tests {
 
     #[test]
     fn pas_assez_d_ecoutes() {
-        let b = build(&december(), Period::Month(2027, 1), "", NaiveDate::from_ymd_opt(2027, 1, 2).unwrap());
+        let b = build(&december(), &styles(), Period::Month(2027, 1), "", NaiveDate::from_ymd_opt(2027, 1, 2).unwrap());
         assert_eq!((&b["enough"], &b["title"], &b["previous"]), (&json!(false), &json!("Janvier commence à peine"), &json!("2026-12")));
-        assert_eq!(build(&[], Period::Year(2026), "", today())["enough"], false);
+        assert_eq!(build(&[], &styles(), Period::Year(2026), "", today())["enough"], false);
     }
 
     #[test]
@@ -937,8 +1016,8 @@ mod tests {
         assert_eq!(d(2027, 1, 16), None);
         assert_eq!(d(2027, 3, 7).as_deref(), Some("2027-02"));
         assert_eq!(d(2027, 3, 8), None);
-        assert_eq!(announce(&december(), today())["title"], "Ton récap 2026 est prêt");
-        assert_eq!(announce(&[], today()), Value::Null);
+        assert_eq!(announce(&december(), &styles(), today())["title"], "Ton récap 2026 est prêt");
+        assert_eq!(announce(&[], &styles(), today()), Value::Null);
     }
 
     /// Une année entière doit rester rapide.
@@ -946,7 +1025,7 @@ mod tests {
     fn annee_pleine() {
         let l: Vec<Listen> = (0..30_000).map(|i| listen(i as f64 * 900.0 - 300.0 * DAY, 200.0, 210.0, "pc", &format!("T{}", i % 700), &format!("A{}", i % 90))).collect();
         let t = std::time::Instant::now();
-        let b = build(&l, Period::Year(2026), "", today());
+        let b = build(&l, &styles(), Period::Year(2026), "", today());
         assert_eq!(b["slides"][1]["bars"].as_array().unwrap().len(), 11);
         assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
     }

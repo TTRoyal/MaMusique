@@ -1225,6 +1225,7 @@ pub fn screen_key(s: &Screen) -> String {
         Screen::Liked => "liked".into(),
         Screen::Recent => "recent".into(),
         Screen::Mix => "mix".into(),
+        Screen::ForYou(id) => format!("pourtoi:{id}"),
         Screen::Party => "party".into(),
         Screen::Radios => "radios".into(),
         Screen::Podcasts => "podcasts".into(),

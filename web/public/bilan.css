@@ -4,7 +4,7 @@
 .print .ring { fill: none; stroke: var(--mini-muted); stroke-opacity: .28; stroke-dasharray: 2 6; }
 .print text { text-anchor: middle; fill: var(--mini-muted); }
 .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; font-size: 13px; font-weight: 600; color: var(--mini-muted); }
-.legend li { display: flex; align-items: center; gap: 8px; } .legend i, .devs li i { width: 10px; height: 10px; border-radius: 50%; }
+.legend li { display: flex; align-items: center; gap: 8px; } .legend i, .bstyle li i { width: 10px; height: 10px; border-radius: 50%; }
 
 .btop { display: flex; align-items: center; gap: 6px; padding: 14px 16px 14px 6px; }
 .btop h1 { flex: 1; font-size: 24px; }
@@ -46,9 +46,9 @@
 .bars i { width: 100%; max-width: 88px; height: calc((100% - 58px) * var(--v)); min-height: 6px; flex: none; border-radius: 12px; background: var(--track); } .bars .top i { background: var(--accent); }
 .bars b { font-size: 14px; font-weight: 800; white-space: nowrap; } .bars small { height: 18px; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .bars.many { gap: 3px; } .bars.many i { border-radius: 5px; } .bars.many b { height: 20px; width: 0; display: flex; justify-content: center; } .bars.many small { width: 0; display: flex; justify-content: center; font-size: 12px; }
-.devs { padding: 20px; border-radius: 20px; background: var(--surface); }
-.devs .share { display: flex; gap: 4px; height: 16px; } .devs .share i { flex: 0 1 0; min-width: 6px; border-radius: 6px; }
-.devs ul { display: grid; gap: 12px; margin-top: 18px; } .devs li { display: flex; align-items: center; gap: 10px; font-size: 14px; } .devs li b { flex: 1; font-weight: 700; }
+.bstyle { padding: 20px; border-radius: 20px; background: var(--surface); } .bstyle h3 { margin: 0; font-size: 28px; font-weight: 800; line-height: 1.15; letter-spacing: -.02em; } .bstyle p { margin: 6px 0 18px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.bstyle .share { display: flex; gap: 4px; height: 16px; } .bstyle .share i { flex: 0 1 0; min-width: 6px; border-radius: 6px; }
+.bstyle ul { display: grid; gap: 12px; margin: 18px 0 0; padding: 0; list-style: none; } .bstyle li { display: flex; align-items: center; gap: 10px; } .bstyle li span { flex: 1; min-width: 0; } .bstyle b { display: block; font-size: 14px; font-weight: 700; } .bstyle small { display: block; overflow: hidden; font-size: 12.5px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; } .bstyle em { font-size: 14px; font-style: normal; }
 .bnote { max-width: 720px; font-size: 13px; line-height: 1.55; color: var(--muted); }
 
 .brecap { --hole: var(--accent); display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 0 12px; padding: 20px; border-radius: 28px; background: var(--accent); color: var(--on-accent); text-align: center; }
@@ -63,8 +63,6 @@
 .bearly svg:not(.i) { width: 250px; } .bearly circle { fill: none; stroke: var(--surface2); stroke-width: 2; stroke-dasharray: 3 9; } .bearly .in { fill: var(--surface); stroke: none; } .bearly svg:not(.i) path { fill: var(--accent); }
 .bearly h2 { font-size: 26px; line-height: 1.2; } .bearly p { max-width: 380px; font-size: 15px; line-height: 1.5; color: var(--muted); } .again { display: grid; place-items: center; min-height: 44px; font-size: 15px; font-weight: 700; }
 
-.bhome { display: flex; align-items: center; gap: 16px; margin: 18px var(--pad) 0; padding: 14px 16px; border-radius: 24px; background: var(--header); }
-.bhome .print { flex: none; width: 104px; } .bhome span { flex: 1; min-width: 0; } .bhome b { display: block; font-size: 20px; line-height: 1.15; font-weight: 800; } .bhome small { display: block; margin-top: 8px; font-size: 13.5px; line-height: 1.45; color: var(--mini-muted); } .bhome .go { display: none; }
 
 /* Partage */
 .bshare header { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 8px var(--pad); } .bshare header h2 { padding: 0; margin: 0; }
@@ -74,6 +72,7 @@
 .ways button { flex: 1; display: grid; justify-items: center; gap: 8px; font-size: 13px; font-weight: 700; } .ways i { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 20px; background: var(--surface2); }
 
 /* Récap */
+.bprint { --hole: var(--mini); background: var(--mini); } .bprint .print { width: 78%; margin-top: 10%; } .bprint i { position: absolute; left: 10px; top: 10px; padding: 5px 9px; border-radius: 9px; background: var(--text); color: var(--on-accent); font: 800 12px/1.2 Manrope, sans-serif; }
 .recap { width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0; background: var(--hole); color: var(--text); overflow: hidden; }
 .recap header { position: absolute; z-index: 3; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 12px; padding: calc(10px + env(safe-area-inset-top)) 8px 0 16px; }
 .recap header div { flex: 1; display: flex; gap: 6px; } .recap header div button { flex: 1; height: 28px; } .recap header i { display: block; height: 4px; border-radius: 2px; background: var(--text); opacity: .35; } .recap .done i { opacity: 1; }
@@ -103,15 +102,13 @@
   .draw { flex: 0 1 400px; min-width: 0; } .draw .print { max-width: 380px; }
   .bhero .does { width: auto; margin-top: 6px; flex-wrap: wrap; } .bhero .bbtn:not(.main) { width: auto; padding: 0 20px; }
   .bbody { gap: 40px; padding: 32px 0 8px; } .two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; }
-  .moments { grid-template-columns: repeat(4, minmax(0, 1fr)); } .bars { height: 206px; } .devs { padding: 22px; }
+  .moments { grid-template-columns: repeat(4, minmax(0, 1fr)); } .bars { height: 206px; } .bstyle { padding: 22px; }
   .brow:hover { background: var(--surface); }
   .brecap { flex-direction: row; gap: 36px; margin: 0; padding: 28px 36px; border-radius: 24px; text-align: left; } .brecap .print { width: 230px; flex: none; } .brecap h2 { font-size: 40px; line-height: 1.1; } .brecap p { margin: 10px 0 20px; font-size: 16px; } .brecap .bbtn { width: auto; padding: 0 22px; }
   .prints { grid-template-columns: repeat(6, minmax(0, 1fr)); } .prints a:hover { background: var(--mini); --hole: var(--mini); }
   @container (max-width: 900px) { .bhero { gap: 28px; padding: 24px; } .say h2 { font-size: 38px; } .draw { flex-basis: 300px; } .moments { grid-template-columns: repeat(2, minmax(0, 1fr)); } .prints { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   @container (max-width: 640px) { .bhero { flex-direction: column-reverse; } .say { width: 100%; } .two { grid-template-columns: minmax(0, 1fr); } .brecap { flex-direction: column; text-align: center; } .prints { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   .bearly { padding-top: 24px; }
-  .bhome { gap: 28px; margin: 28px 0 0; padding: 10px 32px 10px 24px; } .bhome:hover { background: color-mix(in srgb, #fff 5%, var(--header)); --hole: color-mix(in srgb, #fff 5%, var(--header)); }
-  .bhome .print { width: 176px; } .bhome b { font-size: 30px; } .bhome small { font-size: 15px; } .bhome .go { display: grid; width: 60px; height: 60px; border-radius: 20px; background: var(--accent); color: var(--on-accent); }
   .bshare header { padding: 0 0 12px; } .bshare .pic, .bshare .seg2 { margin-inline: 0; } .ways { padding: 0; } .ways i { transition: background-color .15s; } .ways button:hover i { background: var(--track); }
 
   .recap header { padding: 24px 32px; }

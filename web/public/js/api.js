@@ -336,13 +336,16 @@ export async function createPlaylist(name) {
 export const renamePlaylist = (id, name) => call(`/playlists/${enc(id)}`, 'PUT', { name });
 export const removeFromPlaylist = (id, trackId) => call(`/playlists/${enc(id)}/tracks/${enc(trackId)}`, 'DELETE');
 
-/** Le corps attendu n'est pas documenté : on essaie plusieurs formats. */
-export function addToPlaylist(id, trackId) {
-  const add = (body) => () => call(`/playlists/${enc(id)}/tracks`, 'POST', body);
+/** Ajoute un titre ou une liste. Le corps attendu n'est pas documenté : on essaie plusieurs formats. */
+export function addToPlaylist(id, trackIds) {
+  const ids = [trackIds].flat();
+  const add = (body) => call(`/playlists/${enc(id)}/tracks`, 'POST', body);
+  const all = (body) => () => add(body);
+  const each = (body) => async () => { for (const t of ids) await add(body(t)); };
   return firstWorking([
-    { ids: [trackId] }, { trackId }, { track_id: trackId }, { trackIds: [trackId] }, { track_ids: [trackId] },
-    { tracks: [trackId] }, { tracks: [{ id: trackId }] }, { id: trackId },
-  ].map(add));
+    all({ ids }), each((t) => ({ trackId: t })), each((t) => ({ track_id: t })), all({ trackIds: ids }), all({ track_ids: ids }),
+    all({ tracks: ids }), all({ tracks: ids.map((t) => ({ id: t })) }), each((t) => ({ id: t })),
+  ]);
 }
 
 /** Aucune route de suppression n'est documentée. Rend `false` si la playlist est seulement vidée et masquée. */

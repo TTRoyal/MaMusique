@@ -107,14 +107,11 @@
   .quick { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 0; }
   .quick a { height: 60px; gap: 12px; padding-right: 12px; border-radius: 14px; } .quick a:hover { background: var(--surface2); }
   .quick .art { border-radius: 14px 0 0 14px; } .quick b { font-size: 13.5px; line-height: 1.366; }
-  .mix { display: block; height: 196px; margin: 28px 0 0; padding: 0; }
-  .mix:hover { background: color-mix(in srgb, #fff 5%, var(--header)); }
-  .mix .fan { position: absolute; left: 28px; top: 24px; width: 156px; height: 148px; }
-  .fan .art { width: 120px; height: 120px; left: 36px; border-radius: 18px; } .fan .art:nth-child(2) { left: 18px; top: 14px; } .fan .art:nth-child(3) { left: 0; top: 28px; }
-  .mix .txt { position: absolute; left: 224px; right: 110px; top: 58px; }
-  .mix .txt small, .mix .txt b { margin: 0; white-space: nowrap; line-height: 1.366; color: var(--soft); }
-  .mix .txt small:first-child { height: 20px; font-size: 13px; font-weight: 700; } .mix .txt b { height: 48px; font-size: 34px; color: var(--text); } .mix .txt small:last-child { font-size: 14px; }
-  .mix .play { position: absolute; right: 28px; top: 68px; width: 60px; height: 60px; } .mix .play .i { width: 26px; height: 26px; }
+  .foryou { --w: 170px; --wide: 368px; margin-top: 26px; } .foryou .sec { margin-top: 0; } .foryou .card { width: calc(var(--w) + 24px); } .foryou .wide { width: calc(var(--wide) + 24px); }
+  .mix { gap: 18px; padding: 0 20px; border-radius: 16px; } .card:hover .mix { background: color-mix(in srgb, #fff 5%, var(--header)); }
+  .fan { width: 130px; height: 130px; } .fan .art { width: 94px; height: 94px; left: 36px; border-radius: 14px; } .fan .art:nth-child(2) { left: 18px; top: 18px; } .fan .art:nth-child(3) { left: 0; top: 36px; }
+  .names { margin: 0 0 40px; gap: 3px; } .names small:nth-child(3) { display: block; } .names small { font-size: 14px; color: var(--soft); }
+  .foryou .play { right: 24px; top: calc(var(--w) - 50px); width: 50px; height: 50px; border-radius: 17px; } .foryou .play .i { width: 23px; height: 23px; }
   .play:hover { background: color-mix(in srgb, #fff 12%, var(--accent)); }
 
   /* Recherche */

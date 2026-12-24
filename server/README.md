@@ -102,13 +102,18 @@ Le premier appareil qui calcule le mix le fixe pour tous. `day` est le nombre de
 - `PUT` avec le mix (objet JSON, 64 Ko au plus) : rend le mix gardé, celui de l'autre appareil s'il est
   arrivé avant. `400` si `day` est à plus d'un jour de la date du serveur. Gardé 30 jours.
 
+## Playlists de la semaine : `/v1/week/{day}`
+
+Même fonctionnement que le mix du jour, une fois par semaine : `day` est le lundi où elle commence. Le corps
+est `{ "week": …, "playlists": [{ "id", "name", "about", "image", "tracks" }] }`, 128 Ko au plus.
+
 ## Bilan d'écoute : `/v1/bilan`
 
 Le mois ou l'année du compte, calculé d'après tout le journal (`src/bilan.rs`). Les phrases viennent aussi
 d'ici : les apps ne font que mettre en page, donc le PC, le téléphone et le site montrent la même chose.
 
 - `GET /v1/bilan?period=2026-12&tz=Europe/Paris` (ou `period=2026`, et `name=` pour le prénom du récap) :
-  `title`, `text`, `stats`, `print`, `artists`, `titles`, `moments`, `bars`, `devices`, `soundtrack`, `note`,
+  `title`, `text`, `stats`, `print`, `artists`, `titles`, `moments`, `bars`, `style`, `soundtrack`, `note`,
   `previous` et `next` (périodes voisines ou `null`). L’année ajoute `prints` (une case par mois), `recap` et `slides`
   (les écrans du récap). Sous 30 minutes d'écoute, `enough` vaut `false` et seuls `title` et `text` restent.
 - `GET /v1/bilan/home` : l'annonce de l'accueil, ou `null` (récap du 1er décembre au 15 janvier, bilan du mois
@@ -117,8 +122,14 @@ d'ici : les apps ne font que mettre en page, donc le PC, le téléphone et le si
 
 Règles : une minute compte une seule fois (deux appareils en même temps : le titre lancé en dernier) ;
 classement au temps écouté ; une écoute vaut 30 s ou la moitié du titre, une boucle compte ses tours ;
-chaque artiste d'un titre a son temps. Une empreinte (`print`) est une liste de couches à dessiner dans l'ordre,
+chaque artiste d'un titre a son temps. Rien ne dit sur quel appareil la musique a été écoutée. Une empreinte (`print`) est une liste de couches à dessiner dans l'ordre,
 24 valeurs de 0 à 1 chacune.
+
+Style musical (`src/styles.rs`) : SB'Music n'en donne pas. Dès qu'un titre nouveau arrive dans le journal, le
+serveur cherche en fond ses étiquettes sur MusicBrainz (le titre, puis l'artiste) et son genre sur Apple Music, et
+garde la réponse dans la table `styles`. Seuls le titre et l'artiste sont envoyés. Du plus précis au plus large :
+étiquettes du titre (deux voix au moins), genre d'Apple, étiquettes de l'artiste, puis « Dance », « Pop »… `style`
+vaut `null` tant que moins de 60 % du temps d'écoute a un style connu.
 
 ## Cover d'une playlist : `/v1/playlists/{id}/cover`
 

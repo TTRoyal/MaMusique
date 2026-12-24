@@ -44,6 +44,7 @@ import com.ttroyal.mamusique.update.UpdateBanner
 import com.ttroyal.mamusique.ui.components.NavTab
 import com.ttroyal.mamusique.ui.components.PillNavBar
 import com.ttroyal.mamusique.ui.screens.LikedScreen
+import com.ttroyal.mamusique.ui.screens.ForYouScreen
 import com.ttroyal.mamusique.ui.screens.MixScreen
 import com.ttroyal.mamusique.ui.screens.RecentScreen
 import com.ttroyal.mamusique.ui.components.TrackActionsHost
@@ -185,6 +186,7 @@ private fun MainApp(app: MaMusiqueApp) {
     val toLiked: () -> Unit = { push("liked") }
     val toRecent: () -> Unit = { push("recent") }
     val toMix: () -> Unit = { push("mix") }
+    val toForYou: (String) -> Unit = { push("pourtoi:$it") }
     val toBilan: (String) -> Unit = { push("bilan:$it") }
     androidx.activity.compose.BackHandler(pages.any { !it.closing }) { popPage() }
 
@@ -239,8 +241,8 @@ private fun MainApp(app: MaMusiqueApp) {
         ) {
             composable(Routes.HOME) {
                 TabRoot {
-                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onBilan = toBilan,
-                        onLogout = { app.party.stopHere(); Bilan.forget(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
+                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan,
+                        onLogout = { app.party.stopHere(); Bilan.forget(); app.reco.forgetWeek(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
                 }
             }
             composable(Routes.SEARCH) {
@@ -271,6 +273,7 @@ private fun MainApp(app: MaMusiqueApp) {
                         r.startsWith("playlist:") -> PlaylistScreen(r.removePrefix("playlist:"), api, player, back)
                         r.startsWith("show:") -> r.removePrefix("show:").let { ShowScreen(it, shows[it], player, back) }
                         r.startsWith("bilan:") -> BilanScreen(r.removePrefix("bilan:"), player, back, toMix)
+                        r.startsWith("pourtoi:") -> ForYouScreen(r.removePrefix("pourtoi:"), api, player, back)
                         r == "liked" -> LikedScreen(api, player, back)
                         r == "recent" -> RecentScreen(api, player, back)
                         r == "mix" -> MixScreen(api, player, back)

@@ -4,7 +4,7 @@ import * as api from './api.js';
 import * as player from './deck.js';
 import * as log from './log.js';
 import { kv } from './store.js';
-import { $, art, artistRoute, fail, html, icon, section, sheet, toast, wide } from './ui.js';
+import { $, art, artistRoute, card, fail, html, icon, section, sheet, toast, wide } from './ui.js';
 
 export const TAB = ['bilan', 'bilan', 'Bilan'];
 const LIGHT = '#F2F6FF';
@@ -18,12 +18,15 @@ const ask = (path, params, ms = 20_000) => {
 let myName = null;
 const name = async () => (myName ??= (await api.me().catch(() => null))?.name ?? null) || '';
 
+/** Dernier bilan ouvert ici : sa carte de l'accueil n'est plus « Nouveau ». */
+const SEEN = 'bilan-vu';
 /** Le bilan d'une période, ou le dernier gardé ici quand le serveur ne répond pas. */
 async function read(period) {
   const key = `bilan:${period}`;
   try {
     const d = await (await ask('', { period, name: period.length === 4 ? await name() : '' })).json();
     await kv.set(key, d).catch(() => {});
+    try { localStorage.setItem(SEEN, period); } catch { /* stockage refusé */ }
     return d;
   } catch (e) {
     const kept = await kv.get(key).catch(() => null);
@@ -81,7 +84,8 @@ const titles = (list) => html`<ol class="blist">${list.map(({ track: t, time, pl
   <span class="txt"><b>${t.title}</b><small>${t.artist}</small></span><span class="much"><b>${plays}</b><small>${time}</small></span></li>`)}</ol>`;
 const GLYPHS = { night: 'moon', loop: 'repeat', heart: 'heart', first: 'flag', day: 'day' };
 const moments = (list) => html`<ul class="moments">${list.map((m) => html`<li class="k-${m.kind}">${icon(GLYPHS[m.kind] || 'star')}<b>${m.title}</b><p>${m.text}</p></li>`)}</ul>`;
-const devices = (list) => html`<div class="devs"><div class="share">${list.map((d) => html`<i style="flex-grow:${d.v};background:${d.color}"></i>`)}</div><ul>${list.map((d) => html`<li><i style="background:${d.color}"></i><b>${d.name}</b><span>${d.time}</span></li>`)}</ul></div>`;
+const style = (s) => html`<div class="bstyle"><h3>${s.title}</h3><p>${s.text}</p><div class="share">${s.styles.map((d) => html`<i style="flex-grow:${d.v};background:${d.color}"></i>`)}</div>
+  <ul>${s.styles.map((d) => html`<li><i style="background:${d.color}"></i><span><b>${d.name}</b>${d.text && html`<small>${d.text}</small>`}</span><em>${d.time}</em></li>`)}</ul></div>`;
 const stats = (list) => html`<div class="stats">${list.map(([v, l]) => html`<div><b>${v}</b><small>${l}</small></div>`)}</div>`;
 
 const arrow = (id, glyph, label) => (id ? html`<a class="ib" href="#/bilan/${id}" aria-label="${label}">${icon(glyph)}</a>` : html`<span class="ib off" aria-hidden="true">${icon(glyph)}</span>`);
@@ -99,8 +103,8 @@ const month = (d) => html`
     <div class="draw">${print(d.print, { hours: true })}${legend(d.print)}</div></div>
   <div class="bbody">
     <div class="two">${section('Tes artistes', artists(d.artists))}${section('Tes titres', titles(d.titles))}</div>
+    <div class="${d.style ? 'two' : ''}">${d.style && section('Ton style musical', style(d.style))}${section('Jour par jour', bars(d.bars))}</div>
     ${d.moments.length > 0 && section('Ce qui n’arrive qu’à toi', moments(d.moments))}
-    <div class="two">${section('Jour par jour', bars(d.bars))}${section('Sur quel appareil', devices(d.devices))}</div>
     <p class="bnote">${d.note}</p></div>`;
 
 const collection = (list) => html`<ul class="prints">${list.map((m) => (m.print ? html`<li><a href="#/bilan/${m.period}">${print(m.print)}<b>${m.label}</b><small>${m.title}</small></a></li>` : html`<li class="none"><i></i><b>${m.label}</b></li>`))}</ul>`;
@@ -131,7 +135,14 @@ export function page(id) {
   };
 }
 
-export const homeCard = (b) => b && html`<a class="bhome" href="#/bilan/${b.period}">${print(b.print)}<span><b>${b.title}</b><small>${b.text}</small></span><i class="go">${icon('play')}</i></a>`;
+export const homeCard = (b) => {
+  if (!b?.print) return '';
+  let seen = null;
+  try { seen = localStorage.getItem(SEEN); } catch { /* stockage refusé */ }
+  // Le serveur envoie une phrase entière ; la carte n'en garde que le début.
+  const title = b.title.replace(/ est prêt$/, ''), sub = b.text.split(',')[0];
+  return card(`#/bilan/${b.period}`, html`<span class="art fill bprint">${print(b.print)}${seen !== b.period && html`<i>Nouveau</i>`}</span>`, title, sub);
+};
 
 /* ---------- Partage ---------- */
 
@@ -177,6 +188,7 @@ const VISUALS = {
   print: (s) => print(s.print, { hours: true }),
   artist: (s) => print(s.print, { hours: true }),
   time: (s) => bars(s.bars),
+  styles: (s) => html`<ol class="race">${s.styles.map((x) => html`<li><span><span class="line2"><b>${x.name}</b><b>${x.time}</b></span><i style="width:${pct(x.v)};background:${x.color}"></i></span></li>`)}</ol>`,
   titles: (s) => html`<ol class="race">${s.titles.map(({ track: t, time, v }) => html`<li>${art(t.thumbnail, t.id, { cls: 's48' })}<span><span class="line2"><b>${t.title}</b><b>${time}</b></span><i style="width:${pct(v)}"></i></span></li>`)}</ol>`,
   night: (s) => html`<ol class="race hours">${s.tracks.map(({ at, track: t }) => html`<li><em>${at}</em>${art(t.thumbnail, t.id, { cls: 's48' })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span></li>`)}</ol>`,
   loop: (s) => { const n = Math.min(s.count, 6); return html`<div class="pile">${Array.from({ length: n }, (_, i) => html`<i style="--i:${i}">${i === n - 1 ? s.count : i + 1}</i>`)}</div>`; },

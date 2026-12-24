@@ -1,7 +1,7 @@
 //! Lecture partagée entre deux appareils du même compte (voir tests/api.rs pour TEST_DATABASE_URL).
 
 use axum::{routing::get, Json, Router};
-use mamusique_server::{router, Config};
+use mamusique_server::{router, styles::Sources, Config};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -45,7 +45,7 @@ async fn piloter_et_reprendre() {
     db.batch_execute(&format!("CREATE DATABASE {name}")).await.unwrap();
     let sb_api = serve(Router::new().route("/me", get(|| async { Json(json!({ "id": 7 })) }))).await;
     let database_url = format!("{}/{name}", admin.rsplit_once('/').unwrap().0);
-    let url = serve(router(Config { database_url, sb_api, max_users: 1 }).await.unwrap()).await;
+    let url = serve(router(Config { database_url, sb_api, max_users: 1, styles: Sources { musicbrainz: "http://127.0.0.1:1".into(), apple: "http://127.0.0.1:1".into(), pause: Default::default() } }).await.unwrap()).await;
     let (pc, tel) = (Device::login(&url, "pc").await, Device::login(&url, "android").await);
 
     // Le téléphone voit le PC jouer.

@@ -265,7 +265,8 @@ async function onClick(e) {
   const options = list && { source: list.source, playlist: list.playlist };
   switch (b.dataset.act) {
     case 'play': return player.playQueue(list.tracks, i, options);
-    case 'playall': return player.playOrToggle(list.source, () => player.playQueue(list.tracks, 0, { ...options, shuffle: list.playlist ? looks.styleOf(list.playlist)?.shuffle : undefined }));
+    // Aléatoire déjà allumé : le premier titre est tiré au sort aussi.
+    case 'playall': return player.playOrToggle(list.source, () => player.playQueue(list.tracks, 0, { ...options, shuffle: (list.playlist && looks.styleOf(list.playlist)?.shuffle) ?? (player.state.shuffle || undefined) }));
     case 'shuffle': return player.playQueue(list.tracks, 0, { ...options, shuffle: true });
     case 'menu': return pages.trackMenu(list.tracks[i], ctx, list.playlist, b);
     case 'love': {
