@@ -114,7 +114,7 @@ impl View {
         let people = v["people"].as_array().into_iter().flatten().map(person).map(|p| with_waiting(p, &added, current)).collect();
         View {
             phase: Phase::On,
-            url: format!("{}{}", server::BASE, text("path")),
+            url: format!("{}{}", server::SITE, text("path")),
             host: text("host"),
             elapsed: now_ms().saturating_sub(v["since"].as_u64().unwrap_or(u64::MAX)) / 1000,
             guests: v["guests"].as_u64().unwrap_or(0),
@@ -225,7 +225,7 @@ impl Party {
         std::thread::spawn(move || {
             let made = server::call(&me.api, Method::POST, "/party", Some(&json!({})), 20).map_err(|e| e.1);
             let opened = made.and_then(|v| match (v["code"].as_str(), v["token"].as_str(), v["path"].as_str()) {
-                (Some(c), Some(t), Some(p)) => Ok((Session { code: c.into(), token: t.into(), hop: 1 }, format!("{}{p}", server::BASE))),
+                (Some(c), Some(t), Some(p)) => Ok((Session { code: c.into(), token: t.into(), hop: 1 }, format!("{}{p}", server::SITE))),
                 _ => Err("Réponse inattendue du serveur MaMusique.".to_string()),
             });
             match opened {
@@ -272,7 +272,7 @@ impl Party {
         let people: Vec<Value> = i.people.iter().map(|p| json!({ "id": p.id, "name": p.name, "control": p.control, "blocked": p.blocked })).collect();
         let by: serde_json::Map<String, Value> = i.added.iter().map(|(t, (g, n))| (t.clone(), json!([g, n]))).collect();
         Some(json!({
-            "code": s.code, "token": s.token, "hop": s.hop, "path": i.url.strip_prefix(server::BASE), "host": i.host, "since": i.since,
+            "code": s.code, "token": s.token, "hop": s.hop, "path": i.url.strip_prefix(server::SITE), "host": i.host, "since": i.since,
             "control": new_guests_control(), "guests": i.guests, "people": people, "by": by, "filling": i.filling, "offline": i.offline, "error": i.error,
         }))
     }
@@ -288,7 +288,7 @@ impl Party {
                 return;
             }
             i.phase = Phase::Starting;
-            i.url = format!("{}{path}", server::BASE);
+            i.url = format!("{}{path}", server::SITE);
             i.host = info["host"].as_str().unwrap_or("").into();
             i.since = info["since"].as_u64().unwrap_or_else(now_ms);
             crate::shared::receive("party_control", &json!(info["control"] != false));
