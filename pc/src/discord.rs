@@ -26,6 +26,11 @@ const RETRY: Duration = Duration::from_secs(15);
 const DRIFT_MS: u64 = 3_000;
 const MAX_TEXT: usize = 128;
 const MAX_URL: usize = 256;
+const MAX_BUTTON_URL: usize = 512;
+
+const PROJECT: &str = "https://github.com/TTRoyal/MaMusique";
+/// Le logo, dans le coin de la pochette. Lu par Discord sur le dépôt, qui doit rester public.
+const LOGO: &str = "https://raw.githubusercontent.com/TTRoyal/MaMusique/main/pc/assets/icon.png";
 
 pub fn available() -> bool {
     !crate::config::DISCORD_APP_ID.is_empty()
@@ -99,12 +104,29 @@ impl Shown {
         }
         // Sans pochette utilisable, Discord montre l'icône de l'application.
         if let Some(url) = t.thumbnail.as_deref().filter(|u| u.starts_with("https://") && u.len() <= MAX_URL) {
-            a["assets"] = json!({ "large_image": url });
+            a["assets"] = json!({ "large_image": url, "small_image": LOGO, "small_text": "MaMusique" });
             if let Some(s) = t.album.as_deref().and_then(text) {
                 a["assets"]["large_text"] = json!(s);
             }
         }
+        // Visibles par les autres seulement, pas sur ton propre profil ; deux au plus.
+        let discover = json!({ "label": "Découvrir MaMusique", "url": PROJECT });
+        a["buttons"] = match self.listen_url() {
+            Some(url) => json!([{ "label": "Écouter ce titre", "url": url }, discover]),
+            None => json!([discover]),
+        };
         a
+    }
+
+    /// Le morceau sur YouTube, pour l'écouter sans compte SB'Music. Rien pour une radio ou un podcast.
+    fn listen_url(&self) -> Option<String> {
+        let t = &self.track;
+        if t.is_on_air() || t.title.trim().is_empty() {
+            return None;
+        }
+        let words = format!("{} {}", t.artist, t.title);
+        let url = format!("https://www.youtube.com/results?search_query={}", urlencoding::encode(words.trim()));
+        (url.len() <= MAX_BUTTON_URL).then_some(url)
     }
 }
 
@@ -277,7 +299,23 @@ mod tests {
         assert_eq!(a["type"], 2);
         assert_eq!((&a["details"], &a["state"]), (&json!("Titre"), &json!("Artiste")));
         assert_eq!(a["timestamps"], json!({ "start": 990_000, "end": 1_190_000 }));
-        assert_eq!(a["assets"], json!({ "large_image": "https://x.fr/a.jpg", "large_text": "Album" }));
+        assert_eq!(a["assets"], json!({ "large_image": "https://x.fr/a.jpg", "large_text": "Album", "small_image": LOGO, "small_text": "MaMusique" }));
+    }
+
+    #[test]
+    fn buttons_open_the_track_and_the_project() {
+        let buttons = |t: Track| Shown::of(t, 0.0, 200.0, 0).activity()["buttons"].clone();
+        let mut t = track("1");
+        t.title = "Été & moi".into();
+        let b = buttons(t.clone());
+        assert_eq!(b[0]["url"], "https://www.youtube.com/results?search_query=Artiste%20%C3%89t%C3%A9%20%26%20moi");
+        assert_eq!(b[1]["url"], PROJECT);
+        // Discord refuse un texte de plus de 32 caractères ou une adresse trop longue.
+        assert!(b.as_array().unwrap().iter().all(|b| b["label"].as_str().unwrap().chars().count() <= 32));
+        t.title = "é".repeat(200);
+        assert_eq!(buttons(t).as_array().unwrap().len(), 1);
+        assert_eq!(buttons(track("radio:1")).as_array().unwrap().len(), 1);
+        assert_eq!(buttons(track("podcast:1")).as_array().unwrap().len(), 1);
     }
 
     #[test]

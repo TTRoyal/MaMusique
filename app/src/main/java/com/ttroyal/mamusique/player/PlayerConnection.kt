@@ -2,11 +2,13 @@ package com.ttroyal.mamusique.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.devices.Act
 import com.ttroyal.mamusique.devices.Playback
 import com.ttroyal.mamusique.onair.isOnAirId
 import com.ttroyal.mamusique.onair.isRadio
@@ -15,7 +17,6 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.guava.await
@@ -41,6 +42,8 @@ data class PlayerUiState(
     val auto: Set<Int> = emptySet(),
     /** La playlist dont on joue un titre ; plus aucune une fois dans la suite automatique. */
     val playlist: String? = null,
+    /** Minuteur de sommeil. */
+    val sleep: Sleep? = null,
 ) {
     val current: Track? get() = queue.getOrNull(index)
     val next: Track? get() = queue.getOrNull(nextIndex)
@@ -48,8 +51,8 @@ data class PlayerUiState(
 
 /**
  * Côté interface : se connecte au [PlaybackService] via un MediaController et expose
- * l'état du lecteur sous forme de StateFlow pour Compose. Quand on a choisi de contrôler un autre
- * de tes appareils, montre et pilote son lecteur (voir Devices) : comme pc/src/deck.rs.
+ * l'état du lecteur sous forme de StateFlow pour Compose. La musique est la même sur tous tes
+ * appareils : si elle est sur un autre, montre et pilote son lecteur (voir Devices), comme pc/src/deck.rs.
  */
 class PlayerConnection(context: Context) {
     private val scope = MainScope()
@@ -66,12 +69,9 @@ class PlayerConnection(context: Context) {
     /** Le lecteur d'ici seulement. */
     private val _state = MutableStateFlow(PlayerUiState())
 
-    /** Le lecteur montré : celui d'ici, ou celui de l'appareil contrôlé. */
-    val state: StateFlow<PlayerUiState> = combine(_state, devices.shown) { here, d -> if (d == null) here else mirror(d.state ?: Playback.EMPTY) }
+    /** Le lecteur montré : celui d'ici, ou celui de l'appareil qui tient la musique. */
+    val state: StateFlow<PlayerUiState> = combine(_state, devices.shown, SleepTimer.state) { here, d, sleep -> if (d == null) here.copy(sleep = sleep) else mirror(d.state ?: Playback.EMPTY) }
         .stateIn(scope, SharingStarted.Eagerly, _state.value)
-
-    /** Ce qui joue ici, même quand on contrôle un autre appareil. */
-    val here: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private fun mirror(s: Playback) = PlayerUiState(
         queue = s.queue,
@@ -83,6 +83,7 @@ class PlayerConnection(context: Context) {
         nextIndex = if (s.index + 1 < s.queue.size) s.index + 1 else -1,
         source = s.source,
         playlist = s.playingPlaylist,
+        sleep = s.sleep,
         order = s.queue.indices.toList(),
         auto = s.queue.indices.filterTo(HashSet()) { s.queue[it].id in s.auto },
     )
@@ -111,13 +112,15 @@ class PlayerConnection(context: Context) {
 
     /** Le service a pu changer la file de lui-même (suite automatique, Android Auto) : on la relit. */
     private fun followQueue(c: MediaController) {
+        val loaded = devices.takeLoaded()
+        if (loaded) _state.value = _state.value.copy(source = memory.source)
         val n = c.mediaItemCount
         if (n == tracks.size && (0 until n).all { c.getMediaItemAt(it).mediaId == tracks[it].id }) return
         val known = tracks.associateBy { it.id }
         tracks = (0 until n).map { i -> c.getMediaItemAt(i).let { known[it.mediaId] ?: it.toTrack() } }
-        // File entièrement nouvelle (reprise d'un autre appareil) : elle ne vient plus de la page d'avant.
-        if (known.isNotEmpty() && tracks.none { it.id in known }) {
-            memory.source = devices.takeSource()
+        // File entièrement nouvelle (Android Auto) : elle ne vient plus de la page d'avant.
+        if (!loaded && known.isNotEmpty() && tracks.none { it.id in known }) {
+            memory.source = null
             _state.value = _state.value.copy(source = memory.source)
         }
     }
@@ -157,16 +160,18 @@ class PlayerConnection(context: Context) {
     fun playQueue(list: List<Track>, startIndex: Int = 0, source: String? = null, shuffle: Boolean = false, playlist: String? = null) {
         if (if (shuffle) party.play(list.shuffled(), 0) else party.play(list, startIndex)) return
         val start = if (shuffle && list.isNotEmpty()) list.indices.random() else startIndex
-        val d = devices.shown.value
+        if (list.isEmpty()) return
+        val d = devices.remote(Act.START)
         if (d != null) {
-            if (list.isEmpty()) return
             val queue = if (shuffle) listOf(list[start]) + (list.take(start) + list.drop(start + 1)).shuffled() else list
             val i = if (shuffle) 0 else start.coerceIn(list.indices)
             val s = (d.state ?: Playback.EMPTY).movedTo(0.0).copy(playing = true, shuffle = shuffle, track = queue[i], queue = queue, index = i, auto = emptySet(), source = source, playlist = playlist)
-            devices.act("take") { put("state", s.toJson()) }
+            devices.act(Act.START, "take") { put("state", s.toJson()) }
             return
         }
-        devices.usedHere()
+        // La répétition et le minuteur suivent la musique.
+        val from = devices.shown.value?.state
+        devices.soundHere()
         // Le titre en cours s'efface en douceur avant de laisser la place.
         devices.leave {
             tracks = list
@@ -174,9 +179,11 @@ class PlayerConnection(context: Context) {
             memory.source = source
             withController {
                 shuffleModeEnabled = shuffle
+                if (from != null) repeatMode = from.repeat
                 setMediaItems(list.map { it.toMediaItem(playlist = playlist) }, start, 0L)
                 prepare()
                 play()
+                if (from != null) SleepTimer.set(from.sleep)
             }
         }
     }
@@ -184,7 +191,6 @@ class PlayerConnection(context: Context) {
     /** Ajoute un titre juste après celui en cours (ou lance la lecture si rien ne joue). */
     fun playNext(track: Track) {
         if (party.playNext(track)) return
-        if (devices.shown.value?.let { it.state?.track == null } == true) return playQueue(listOf(track))
         if (devices.edit { it.copy(queue = it.queue.toMutableList().apply { add(it.index + 1, track) }) }) return
         val c = controller
         if (c == null || tracks.isEmpty()) return playQueue(listOf(track))
@@ -200,24 +206,24 @@ class PlayerConnection(context: Context) {
     fun playOrToggle(source: String?, start: () -> Unit) { if (isFrom(source) && !party.shown()) toggle() else start() }
 
     fun toggle() {
-        if (devices.act(if (state.value.isPlaying) "pause" else "play")) return
+        if (if (state.value.isPlaying) devices.act(Act.ADJUST, "pause") else devices.act(Act.START, "play")) return
         withController { if (isPlaying) pause() else { if (playbackState == Player.STATE_IDLE) prepare(); play() } }
     }
 
     fun next() {
-        if (!devices.act("next")) devices.leave { withController { if (hasNextMediaItem()) seekToNextMediaItem() } }
+        if (!devices.act(Act.SKIP, "next")) devices.leave { withController { if (hasNextMediaItem()) seekToNextMediaItem() } }
     }
 
     fun previous() {
         // Choisi dans `leave` : deux appuis de suite vont bien au titre d'avant.
-        if (!devices.act("previous")) devices.leave {
+        if (!devices.act(Act.SKIP, "previous")) devices.leave {
             withController { if ((currentPosition > 3000 && !isRadioId(currentMediaItem?.mediaId)) || !hasPreviousMediaItem()) seekTo(0) else seekToPreviousMediaItem() }
         }
     }
 
     fun seekTo(ms: Long) {
         if (state.value.current?.isRadio == true) return
-        if (!devices.act("seek") { put("position", ms / 1000.0) }) withController { seekTo(ms) }
+        if (!devices.act(Act.ADJUST, "seek") { put("position", ms / 1000.0) }) withController { seekTo(ms) }
     }
 
     fun playIndex(i: Int) {
@@ -225,7 +231,7 @@ class PlayerConnection(context: Context) {
             state.value.queue.getOrNull(i)?.let { party.jump(it.id) }
             return
         }
-        if (devices.act("take") { devices.shown.value?.state?.let { put("state", it.at(i).toJson()) } }) return
+        if (devices.act(Act.START, "take") { devices.shown.value?.state?.let { put("state", it.at(i).toJson()) } }) return
         devices.leave { withController { seekTo(i, 0L); play() } }
     }
 
@@ -244,7 +250,12 @@ class PlayerConnection(context: Context) {
 
     fun toggleShuffle() {
         val on = !state.value.shuffle
-        if (!devices.act("shuffle") { put("value", on) }) withController { shuffleModeEnabled = on }
+        if (devices.remote(Act.ADJUST) != null) {
+            devices.act(Act.ADJUST, "shuffle") { put("value", on) }
+        } else {
+            devices.bring()
+            withController { shuffleModeEnabled = on }
+        }
     }
 
     /** Répéter : désactivé → toute la file → le titre en cours → désactivé. */
@@ -254,7 +265,12 @@ class PlayerConnection(context: Context) {
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE to "one"
             else -> Player.REPEAT_MODE_OFF to "off"
         }
-        if (!devices.act("repeat") { put("value", name) }) withController { repeatMode = mode }
+        if (!devices.act(Act.ADJUST, "repeat") { put("value", name) }) withController { repeatMode = mode }
+    }
+
+    /** Minuteur de sommeil, ou null pour l'enlever : il arrête l'appareil d'où sort le son. */
+    fun setSleep(s: Sleep?) {
+        if (!devices.act(Act.ADJUST, "sleep") { putOpt("value", s?.toJson(SystemClock.elapsedRealtime())) }) SleepTimer.set(s)
     }
 
     /** À la déconnexion : on coupe tout et on vide la file. */
@@ -263,6 +279,7 @@ class PlayerConnection(context: Context) {
         _state.value = PlayerUiState()
         memory.clear()
         PlayHistory.clear()
+        SleepTimer.set(null)
         withController { stop(); clearMediaItems() }
     }
 

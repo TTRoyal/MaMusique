@@ -1,20 +1,20 @@
-// Le lecteur d'un appareil tel qu'il circule entre les apps, et le choix de celui qu'on montre. Mêmes
-// règles que `Playback` et `Choice` de pc/src/devices.rs et que devices/Devices.kt : les modifier ensemble.
+// Le lecteur d'un appareil tel qu'il circule entre les apps, quel appareil tient la musique, et ce qui la
+// déplace. Mêmes règles que pc/src/devices.rs, pc/src/deck.rs et devices/Devices.kt : les modifier ensemble.
+
+import * as sleep from './sleep.js';
 
 /** Titres publiés autour du titre en cours, et taille maximale de l'état (le serveur refuse 64 Ko). */
 const AROUND = 200;
 const MAX_BYTES = 60_000;
-/** Tant qu'on n'a rien choisi, un appareil en pause depuis plus longtemps n'est plus contrôlé. */
-const RECENT = 10 * 60_000;
 
 const encoder = new TextEncoder();
 const size = (v) => encoder.encode(JSON.stringify(v)).length + 1;
 const repeats = new Set(['all', 'one']);
 
-export const EMPTY = Object.freeze({ playing: false, position: 0, at: 0, volume: 1, shuffle: false, repeat: 'off', source: null, playlist: null, track: null, queue: [], index: 0, used: 0 });
+export const EMPTY = Object.freeze({ playing: false, position: 0, at: 0, volume: 1, shuffle: false, repeat: 'off', source: null, playlist: null, track: null, queue: [], index: 0, used: 0, sleep: null });
 
 /** État à envoyer. `line` : un titre au format commun (log.trackJson). */
-export function pack({ queue, index, party = null, ...rest }, line) {
+export function pack({ queue, index, party = null, sleep: timer = null, ...rest }, line) {
   const from = Math.max(0, index - 50);
   const lines = queue.slice(from, from + AROUND).map((t) => ({ ...line(t), ...(t.auto ? { auto: true } : {}) }));
   let at = index - from;
@@ -27,7 +27,7 @@ export function pack({ queue, index, party = null, ...rest }, line) {
   }
   const track = queue[index];
   // `multi` : une app d'avant ne le dit pas, le serveur la laisse alors seule à jouer.
-  return { ...rest, multi: true, track: track ? line(track) : null, queue: lines, index: Math.max(0, at), party };
+  return { ...rest, multi: true, track: track ? line(track) : null, queue: lines, index: Math.max(0, at), party, sleep: sleep.write(timer) };
 }
 
 const titled = (t) => ({ ...t, title: t.title || '', artist: t.artist || '' });
@@ -46,7 +46,7 @@ export function parse(v, age = 0, now = Date.now()) {
   return {
     playing: v.playing === true, position: Math.max(0, Number(v.position) || 0), at: now - age,
     volume: Math.min(1, Math.max(0, Number(v.volume ?? 1) || 0)), shuffle: v.shuffle === true, repeat: repeats.has(v.repeat) ? v.repeat : 'off',
-    source: v.source || null, playlist: v.playlist || null, track, queue, index, used: Number(v.used) || 0,
+    source: v.source || null, playlist: v.playlist || null, track, queue, index, used: Number(v.used) || 0, sleep: sleep.read(v.sleep, age, now),
   };
 }
 
@@ -59,32 +59,30 @@ const at = (s, position, now) => ({ ...s, position, at: now });
 const go = (s, index, now) => (s.queue[index] ? { ...at(s, 0, now), track: s.queue[index], index, playing: true } : s);
 const coming = (queue, index, id) => queue.findIndex((t, i) => i > index && t.id === id);
 
-/** Ce que sera le lecteur `s` une fois la commande exécutée : montré sans attendre la réponse. */
+/** Ce que sera le lecteur `s` une fois la commande exécutée : montré, ou joué ici, sans attendre. */
 export function expect(s, cmd, now = Date.now()) {
-  const next = (() => {
-    switch (cmd.action) {
-      case 'play': case 'pause': return { ...at(s, positionOf(s, now), now), playing: cmd.action === 'play' };
-      case 'seek': return at(s, cmd.position || 0, now);
-      case 'next': return s.index + 1 < s.queue.length ? go(s, s.index + 1, now) : s.repeat === 'all' ? go(s, 0, now) : s;
-      case 'previous': return (positionOf(s, now) > 3 && !String(s.track?.id).startsWith('radio:')) || !s.index ? at(s, 0, now) : go(s, s.index - 1, now);
-      case 'take': case 'queue': return parse(cmd.state, 0, now) || s;
-      case 'shuffle': return { ...s, shuffle: cmd.value === true };
-      case 'repeat': return { ...s, repeat: cmd.value };
-      case 'party_remove': { const i = coming(s.queue, s.index, cmd.id); return i < 0 ? s : { ...s, queue: s.queue.toSpliced(i, 1) }; }
-      case 'party_move': {
-        const i = coming(s.queue, s.index, cmd.id);
-        if (i < 0) return s;
-        const queue = s.queue.toSpliced(i, 1);
-        const before = coming(queue, s.index, cmd.before);
-        const to = before < 0 ? queue.length : before;
-        // Une suggestion remontée parmi les titres choisis en devient un.
-        const chosen = to === s.index + 1 || !queue[to - 1]?.auto;
-        return { ...s, queue: queue.toSpliced(to, 0, chosen ? { ...s.queue[i], auto: undefined } : s.queue[i]) };
-      }
-      default: return s;
+  switch (cmd.action) {
+    case 'play': case 'pause': return { ...at(s, positionOf(s, now), now), playing: cmd.action === 'play' };
+    case 'seek': return at(s, cmd.position || 0, now);
+    case 'next': return s.index + 1 < s.queue.length ? go(s, s.index + 1, now) : s.repeat === 'all' ? go(s, 0, now) : s;
+    case 'previous': return (positionOf(s, now) > 3 && !String(s.track?.id).startsWith('radio:')) || !s.index ? at(s, 0, now) : go(s, s.index - 1, now);
+    case 'take': case 'queue': return { ...(parse(cmd.state, 0, now) || s), used: s.used };
+    case 'shuffle': return { ...s, shuffle: cmd.value === true };
+    case 'repeat': return { ...s, repeat: cmd.value };
+    case 'sleep': return { ...s, sleep: sleep.read(cmd.value, 0, now) };
+    case 'party_remove': { const i = coming(s.queue, s.index, cmd.id); return i < 0 ? s : { ...s, queue: s.queue.toSpliced(i, 1) }; }
+    case 'party_move': {
+      const i = coming(s.queue, s.index, cmd.id);
+      if (i < 0) return s;
+      const queue = s.queue.toSpliced(i, 1);
+      const before = coming(queue, s.index, cmd.before);
+      const to = before < 0 ? queue.length : before;
+      // Une suggestion remontée parmi les titres choisis en devient un.
+      const chosen = to === s.index + 1 || !queue[to - 1]?.auto;
+      return { ...s, queue: queue.toSpliced(to, 0, chosen ? { ...s.queue[i], auto: undefined } : s.queue[i]) };
     }
-  })();
-  return { ...next, used: now };
+    default: return s;
+  }
 }
 
 /** Effet attendu d'une commande sur la soirée de l'appareil. */
@@ -101,19 +99,31 @@ export function expectParty(p, cmd) {
 }
 
 export const isPlaying = (d) => d.online && !!d.state?.playing;
+/** Le son sort de cet appareil, ou il tient la soirée. */
+export const isSounding = (d) => d.online && !!(d.state?.playing || d.party);
+/** Entre deux appareils qui jouent, le plus grand garde le son. Une soirée passe avant tout. */
+export const outranks = (a, b) => (!!a.party !== !!b.party ? !!a.party : a.used > b.used);
 
 /**
- * L'autre appareil à contrôler, ou null pour celui-ci. `choice` : null (rien de choisi encore), « here »
- * ou l'id d'un appareil. `playing` et `used` : le lecteur d'ici.
+ * LE choix de ce qui amène le son sur cet appareil quand la musique est sur un autre ; `playing` : elle y
+ * joue. `start` : lancer un titre ou appuyer sur lecture ; `skip` : titre suivant ou précédent ; `adjust` :
+ * pause, déplacement dans le titre, file, aléatoire, répétition.
  */
-export function pick(choice, list, playing, used, now = Date.now()) {
-  if (choice === 'here') return null;
-  const online = list.filter((d) => d.online);
-  // Éteint : on revient sur celui-ci, le temps qu'il réapparaisse.
-  if (choice) return online.find((d) => d.id === choice) || null;
+export const comesHere = (act, playing) => ({
+  start: true,
+  skip: !playing, // en pause, changer de titre relance la lecture
+  adjust: false,
+})[act];
+
+/**
+ * L'autre appareil qui tient la musique, ou null pour celui-ci. Même éteint, le dernier à avoir joué la
+ * garde : on la reprend de là. `playing`, `used` et `empty` (rien dans la file) : le lecteur d'ici.
+ */
+export function pick(list, { playing, used, empty }) {
   if (playing) return null;
   const last = (d) => d.state?.used || 0;
-  const [d] = online.filter((x) => x.state?.track && (x.state.playing || x.party || now - last(x) < RECENT))
+  // La file d'une soirée dont l'hôte est éteint n'est pas ta musique : elle se reprend depuis sa page.
+  const [d] = list.filter((x) => (x.party ? x.online : x.state?.track))
     .sort((a, b) => !!b.party - !!a.party || isPlaying(b) - isPlaying(a) || last(b) - last(a));
-  return d && (d.party || isPlaying(d) || last(d) > used) ? d : null;
+  return d && (empty || isSounding(d) || last(d) > used) ? d : null;
 }

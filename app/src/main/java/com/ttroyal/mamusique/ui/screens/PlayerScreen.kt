@@ -215,7 +215,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 Icon(Icons.Filled.KeyboardArrowDown, "Réduire", tint = AppColors.Text, modifier = Modifier.size(30.dp))
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                val place = away?.name
+                val place = away?.takeIf { it.sounding }?.name
                 if (place != null) {
                     Text("Sur $place", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = AppColors.OnHeaderMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else Text(
@@ -226,7 +226,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                     Text(it.replaceFirstChar { c -> c.uppercase() }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
             }
-            com.ttroyal.mamusique.devices.DevicesButton(devices, accent)
+            com.ttroyal.mamusique.ui.components.SleepButton(state.sleep, track, accent, player::setSleep)
             IconButton(onClick = { showQueue = true }) {
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, "File d’attente", tint = AppColors.Text)
             }

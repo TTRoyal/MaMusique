@@ -112,16 +112,24 @@ Une image JPEG par playlist, réduite par l'app (100 Ko au plus).
 
 ## Lecture partagée : `/v1/player`
 
-Chaque appareil d'un compte a son lecteur, et plusieurs peuvent jouer en même temps. Chaque app montre et
-contrôle le lecteur choisi derrière son bouton « Appareils » : le sien, ou celui d'un autre. Tout est en
-mémoire.
+Une seule musique pour tous les appareils d'un compte : même titre, même file, même endroit. Le son sort d'un
+seul, le dernier où la lecture a été lancée. Tout est en mémoire, et ces règles sont dans les apps :
+
+- La musique est tenue par l'appareil qui joue, sinon par celui dont `used` est le plus grand, même éteint. Les
+  autres montrent son lecteur. Une soirée en ligne passe avant tout.
+- Lancer un titre ou appuyer sur lecture amène le son sur l'appareil où on le fait, avec la file et la position.
+  Changer de titre aussi, si la musique est en pause. Le reste (pause, suivant pendant la lecture, déplacement,
+  file, aléatoire, répétition) est une commande à distance. Ce choix tient dans une fonction par app :
+  `comes_here` (`pc/src/deck.rs`), `comesHere` (`Devices.kt` et `playback.js`).
+- L'appareil où la lecture démarre prend un `used` plus grand que tous les autres et leur envoie `pause`. Si deux
+  jouent quand même, celui au plus petit `used` s'arrête. Ouvrir une app ne change rien.
 
 **Publier** son lecteur, `POST /v1/player` (`204`), à chaque changement (titre, lecture ou pause, saut,
 volume, file) et après chaque reconnexion, mais pas à intervalle régulier :
 
 ```json
 { "playing": true, "position": 83.5, "volume": 0.8, "shuffle": false, "repeat": "off", "source": "ton mix du jour",
-  "used": 1797948000000, "multi": true,
+  "sleep": { "left": 1200 }, "used": 1797948000000, "multi": true,
   "track": { "id": "…", "title": "…", "artist": "…", "duration": 215.0, "thumbnail": "https://…" },
   "queue": [ { "id": "…", "title": "…", "artist": "…" } ], "index": 3 }
 ```
@@ -129,8 +137,9 @@ volume, file) et après chaque reconnexion, mais pas à intervalle régulier :
 Le serveur ne lit que `playing` et `multi`. Sans `multi: true` (apps d'avant le 23/12/2026), un seul appareil
 joue : quand l'un démarre, le serveur envoie `pause` aux autres qui ne l'ont pas non plus. `track` a la forme du journal, les temps sont en secondes, `queue` a
 200 titres au plus autour de `index`, le tout fait 64 Ko au plus. `used` (ms depuis 1970) : dernière fois que
-ce lecteur a joué ou changé. Tant qu'on n'a rien choisi, une app
-montre celui qui joue, sinon celui qui s'est arrêté il y a moins de 10 min. `gone: true` :
+la lecture y a été lancée (les apps d'avant le 24/12/2026 le changent à chaque usage). `sleep` : minuteur de sommeil,
+`{ "left": secondes }` ou `{ "end": true }` (fin du titre), absent ou `null` sans minuteur ; il suit la musique d'un appareil à
+l'autre, et c'est celui qui joue qui l'applique. `gone: true` :
 l'app se ferme, à traiter comme hors ligne. `journal` : dernière position du journal où cet appareil a envoyé des
 événements ; un appareil dont le curseur est plus petit appelle `/v1/sync` tout de suite, sans attendre 5 min.
 
@@ -152,7 +161,8 @@ l'app se ferme, à traiter comme hors ligne. `journal` : dernière position du j
 si l'appareil est hors ligne) :
 
 - `play`, `pause`, `next`, `previous` ; `seek` avec `position` ; `volume` avec `value` (0 à 1) ;
-  `shuffle` et `repeat` avec `value`.
+  `shuffle` et `repeat` avec `value` ; `sleep` avec `value` (même forme que `sleep` plus haut, `null` pour l'enlever).
+- `pause` peut porter `before` : à ignorer si le `used` de l'appareil n'est pas plus petit (relancé entre-temps).
 - `take` avec `state` : jouer cet état (titre lancé depuis un autre appareil).
 - `queue` avec `state` : remplacer la file sans couper le titre en cours.
 - Soirée : `state.party` = `{code, token, path, hop, host, since, control, guests, people, by, filling, offline,

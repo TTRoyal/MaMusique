@@ -174,6 +174,8 @@ struct Play {
     pos: f64,
     playing: bool,
     volume: f32,
+    /// Baisse du minuteur de sommeil (0 à 1), à part du volume choisi.
+    dim: f32,
     overlay: Option<Overlay>,
     ghost: Option<Ghost>,
     /// Trames jouées depuis le changement à la main, et durée de la montée.
@@ -183,7 +185,7 @@ struct Play {
 
 impl Play {
     fn new(volume: f32) -> Self {
-        Play { source: None, pos: 0.0, playing: false, volume, overlay: None, ghost: None, faded: 0.0, rise: 0.0 }
+        Play { source: None, pos: 0.0, playing: false, volume, dim: 1.0, overlay: None, ghost: None, faded: 0.0, rise: 0.0 }
     }
 
     /// Ce qu'on entend s'éteint en douceur (`out`, `rise` : voir [`LEAVE`]). Renvoie l'ancien fantôme, à libérer hors du verrou.
@@ -463,6 +465,10 @@ impl Engine {
 
     pub fn set_volume(&self, v: f32) {
         self.play.lock().unwrap().volume = v.clamp(0.0, 1.0);
+    }
+
+    pub fn set_dim(&self, x: f32) {
+        self.play.lock().unwrap().dim = x;
     }
 
     pub fn position(&self) -> f64 {
@@ -767,7 +773,7 @@ fn soft_clip(x: f32) -> f32 {
 
 /// Remplit `out` : le titre en cours, ou le mix pendant une transition, plus le titre qu'on quitte.
 fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, ended: &AtomicBool) {
-    let vol = p.volume * p.volume; // courbe plus naturelle
+    let vol = p.volume * p.volume * p.dim; // courbe plus naturelle
     let mut rest = &mut *out;
     while p.playing && !rest.is_empty() {
         let n = rest.len() / out_channels;

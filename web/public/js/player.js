@@ -7,6 +7,7 @@ import { hiRes, mainArtist } from './normalize.js';
 import * as onair from './onair.js';
 import { shared as quota } from './quota.js';
 import { earlySkip, weight } from './reco.js';
+import * as sleep from './sleep.js';
 import { settings } from './store.js';
 import { shift } from './party-queue.js';
 
@@ -19,6 +20,8 @@ const MAX_SAVED = 200;
 export const state = {
   queue: [], pos: -1, playing: false, loading: false, error: null,
   shuffle: false, repeat: 'off', source: null, playlist: null, volume: settings.get('volume', 1),
+  /** Minuteur de sommeil (sleep.js), ou null. */
+  sleep: null,
 };
 const listeners = new Set();
 export const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
@@ -40,7 +43,10 @@ const decks = [make(), make()].map((audio) => ({ audio, track: null, url: null, 
 let deck = decks[0];
 let fading = null;
 
-const setVolume = (d) => { d.audio.volume = Math.min(1, Math.max(0, d.gain * state.volume)); };
+/** Baisse du minuteur de sommeil (0 à 1), à part de ton volume. */
+let dim = 1;
+const loudness = () => state.volume * dim;
+const setVolume = (d) => { d.audio.volume = Math.min(1, Math.max(0, d.gain * loudness())); };
 export const position = () => (onair.isRadio(current()) ? 0 : dj.position() ?? (deck.track && deck.track.key === current()?.key ? deck.audio.currentTime || pendingSeek || 0 : pendingSeek || 0));
 export function duration() {
   if (onair.isRadio(current())) return 0;
@@ -392,7 +398,7 @@ function stopFade() {
 function maybeFade() {
   const t = current();
   const next = upNext()[0];
-  if (dj.on()) return;
+  if (dj.on() || state.sleep?.end) return; // rien ne suit : le titre va jusqu'à sa vraie fin
   if (fading || !next || onair.isOnAir(next) || state.repeat === 'one') return;
   const { mode, secs } = transitionFor(t);
   if (mode === 'dj') {
@@ -418,7 +424,7 @@ async function crossfade(next, secs) {
   try { await into.audio.play(); } catch { if (fading === mine) { fading = null; release(into); } return; }
   if (fading !== mine) return;
   // La file a changé pendant le chargement : ce n'est plus lui le suivant.
-  if (upNext()[0]?.key !== next.key) { fading = null; return release(into); }
+  if (upNext()[0]?.key !== next.key || state.sleep?.end) { fading = null; return release(into); }
   endListen('done');
   deck = into;
   state.pos++;
@@ -442,8 +448,8 @@ dj.connect({
   blobOf: keep,
   turn: () => settings.get('dj_turn', 0),
   nextTurn: () => settings.set('dj_turn', settings.get('dj_turn', 0) + 1),
-  volume: () => state.volume,
-  level(d, x) { d.gain = x; dj.loudness(d.audio, x, state.volume); },
+  volume: loudness,
+  level(d, x) { d.gain = x; dj.loudness(d.audio, x, loudness()); },
   load,
   release(d) { d.audio.muted = deck.audio.muted = false; release(d); },
   play,
@@ -491,9 +497,55 @@ function ended() {
   if (fading || dj.on() || deck.track?.key !== current()?.key) return;
   noteEpisode({ settled: true });
   endListen('done');
+  if (state.sleep?.end) return stopHere();
   if (state.repeat === 'one') return start(current());
   if (!hasNext()) { state.playing = false; pendingSeek = 0; return emit(); }
   go(state.pos + 1 < state.queue.length ? state.pos + 1 : 0);
+}
+
+/* ---------- Minuteur de sommeil ---------- */
+
+function setDim(x) {
+  if (x === dim) return;
+  dim = x;
+  decks.forEach(setVolume);
+  dj.sound();
+}
+
+export function setSleep(s) {
+  // Une radio n'a pas de fin.
+  if (s?.end && (!current() || onair.isRadio(current()))) s = null;
+  if (!s && !state.sleep) return;
+  state.sleep = s;
+  // Le mix vers le titre suivant n'aura pas lieu ; si ce titre a déjà pris le dessus, c'est lui le dernier.
+  if (s?.end && !dj.dropped()) dj.cancel();
+  if (!s) setDim(1);
+  emit();
+}
+
+let heardBefore = false;
+setInterval(() => {
+  const before = heardBefore, s = state.sleep;
+  heardBefore = state.playing;
+  if (!s) return;
+  if (s.end) {
+    if (!current() || onair.isRadio(current())) return setSleep(null);
+  } else if (Date.now() >= s.until) {
+    // L'heure est passée pendant une pause : relancer la musique ne doit pas la couper aussitôt.
+    if (state.playing && before) toggle();
+    clearTimeout(back.timer);
+    return setSleep(null);
+  }
+  const total = duration();
+  setDim(sleep.level(s, total > 0 ? total - position() : null));
+}, 100);
+
+/** Fin du titre atteinte : le suivant attend, en pause. */
+function stopHere() {
+  const next = state.repeat === 'one' ? state.pos : state.pos + 1 < state.queue.length ? state.pos + 1 : state.repeat === 'all' ? 0 : -1;
+  if (next >= 0) open(next, 0, false);
+  else { state.playing = false; pendingSeek = 0; }
+  setSleep(null);
 }
 
 /* ---------- Commandes ---------- */
@@ -708,7 +760,8 @@ export function silence() {
   stopFade();
   leaveRadio();
   decks.forEach(release);
-  Object.assign(state, { queue: [], pos: -1, playing: false, loading: false, error: null, source: null, playlist: null });
+  Object.assign(state, { queue: [], pos: -1, playing: false, loading: false, error: null, source: null, playlist: null, sleep: null });
+  setDim(1);
   pendingSeek = 0;
   save();
   emit();
@@ -797,14 +850,4 @@ function media() {
   const d = duration();
   if (onair.isRadio(t)) try { ms.setPositionState(); } catch { /* pas de durée à montrer */ }
   if (d > 0) try { ms.setPositionState({ duration: d, position: Math.min(d, position()), playbackRate: 1 }); } catch { /* durée pas encore sûre */ }
-}
-if (navigator.mediaSession) {
-  const on = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* action inconnue du navigateur */ } };
-  on('play', () => { if (!state.playing) toggle(); });
-  on('pause', () => { if (state.playing) toggle(); });
-  on('nexttrack', next);
-  on('previoustrack', previous);
-  on('seekto', (e) => seek(e.seekTime));
-  on('seekforward', (e) => seek(position() + (e.seekOffset || 10)));
-  on('seekbackward', (e) => seek(position() - (e.seekOffset || 10)));
 }

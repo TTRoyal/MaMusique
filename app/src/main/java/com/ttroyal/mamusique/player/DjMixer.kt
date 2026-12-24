@@ -153,7 +153,23 @@ class DjMixer(
         if (!same || !sink.holds(job)) disarm()
     }
 
+    /**
+     * Minuteur à la fin du titre : rien ne le suivra, le mix prévu est annulé, même commencé. Faux si le
+     * suivant a déjà pris le dessus : c'est lui le dernier, dès que le lecteur y passe.
+     */
+    fun lastTitle(): Boolean {
+        val job = armed
+        val at = job?.let { j -> sink.clock?.takeIf { it.job === j }?.now(playing) }
+        if (job != null && at != null && at >= job.plan.drop) return false
+        // Déjà dans la sortie : se replacer dans le titre l'en retire.
+        val back = if (at != null) ((job.plan.start + at) * 1000).toLong() else main.currentPosition.takeIf { nextCommitted }
+        disarm()
+        if (back != null) main.seekTo(back)
+        return true
+    }
+
     private fun prepare() {
+        if (SleepTimer.state.value == Sleep.End) return
         val (mode, seconds) = transition()
         if (making?.isActive == true || mode == PlaybackSettings.OFF || !main.isPlaying || main.repeatMode == Player.REPEAT_MODE_ONE) return
         val duration = main.duration
@@ -223,6 +239,12 @@ class DjMixer(
 
     /* ---------- Fondu léger quand on passe un titre ---------- */
 
+    /** Volume du fondu, et baisse du minuteur de sommeil (0 à 1). */
+    private var gain = 1f
+        set(v) { field = v; main.volume = v * dim }
+    var dim = 1f
+        set(v) { if (field != v) { field = v; main.volume = gain * v } }
+
     private var leaving: Job? = null
     private var pending: (() -> Unit)? = null
 
@@ -232,14 +254,14 @@ class DjMixer(
         pending?.let { pending = null; it() }
         leaving?.cancel()
         // En pause, son déjà baissé, radio ou podcast : rien à adoucir.
-        if (!main.isPlaying || main.volume < 0.05f || isOnAirId(mediaId(main.currentMediaItemIndex)) || isOnAirId(mediaId(main.nextMediaItemIndex))) {
+        if (!main.isPlaying || gain < 0.05f || isOnAirId(mediaId(main.currentMediaItemIndex)) || isOnAirId(mediaId(main.nextMediaItemIndex))) {
             go()
             leaving = scope.launch { comeBack() }
             return
         }
         pending = go
         leaving = scope.launch {
-            ramp(main.volume, 0f, (LEAVE_MS * main.volume).toLong())
+            ramp(gain, 0f, (LEAVE_MS * gain).toLong())
             pending = null
             go()
             comeBack()
@@ -247,19 +269,19 @@ class DjMixer(
     }
 
     private suspend fun comeBack() {
-        if (main.volume >= 1f) return
+        if (gain >= 1f) return
         // Le nouveau titre met un instant à arriver : on ne remonte qu'à ce moment-là.
         kotlinx.coroutines.delay(60)
         val limit = SystemClock.elapsedRealtime() + 5_000
         while (!main.isPlaying && main.playWhenReady && SystemClock.elapsedRealtime() < limit) kotlinx.coroutines.delay(15)
-        ramp(main.volume, 1f, RISE_MS)
+        ramp(gain, 1f, RISE_MS)
     }
 
     private suspend fun ramp(from: Float, to: Float, ms: Long) {
         val t0 = SystemClock.elapsedRealtime()
         while (true) {
             val x = ((SystemClock.elapsedRealtime() - t0).toFloat() / ms).coerceIn(0f, 1f)
-            main.volume = from + (to - from) * smoothstep(0.0, 1.0, x.toDouble()).toFloat()
+            gain = from + (to - from) * smoothstep(0.0, 1.0, x.toDouble()).toFloat()
             if (x >= 1f) return
             kotlinx.coroutines.delay(12)
         }

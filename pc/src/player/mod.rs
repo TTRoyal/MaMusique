@@ -7,6 +7,7 @@ pub mod dj;
 pub mod history;
 pub mod mixer;
 mod party_queue;
+pub mod sleep;
 mod smart;
 mod stream;
 
@@ -135,7 +136,7 @@ pub struct Player {
     pub queue: Mutex<Queue>,
     pub status: Mutex<Status>,
     volume: Mutex<f32>,
-    /// Dernière fois que ce lecteur a joué ou changé (ms depuis 1970) : le plus récent de tes appareils fait foi.
+    /// Dernière fois que la lecture a été lancée ici (ms depuis 1970) : le son sort du plus récent de tes appareils.
     used: AtomicU64,
     load_gen: AtomicU64,
     /// Le titre en cours de chargement démarrera tout seul.
@@ -145,6 +146,10 @@ pub struct Player {
     beats: Arc<beats::Beats>,
     mix: Mutex<mixer::MixState>,
     smart: Mutex<smart::Smart>,
+    /// Minuteur de sommeil.
+    sleep: Mutex<Option<sleep::Sleep>>,
+    /// La lecture était lancée la dernière fois qu'on a regardé le minuteur.
+    sleep_heard: AtomicBool,
 }
 
 pub fn now_ms() -> u64 {
@@ -184,6 +189,8 @@ impl Player {
             beats: beats::Beats::new(),
             mix: Mutex::new(mixer::MixState::default()),
             smart: Mutex::new(smart::Smart::default()),
+            sleep: Mutex::new(None),
+            sleep_heard: AtomicBool::new(false),
         });
         // Soirée interrompue par la fermeture de l'app : on rend la file d'avant.
         let aside = party_queue::take_aside().map(|a| Saved { queue: a.queue, position: a.position, volume, used: 0 });
@@ -216,8 +223,9 @@ impl Player {
         self.used.load(Ordering::Relaxed)
     }
 
-    pub fn touch(&self) {
-        self.used.store(now_ms(), Ordering::Relaxed);
+    /// La lecture vient d'être lancée ici ; `least` : pour passer après les autres appareils.
+    pub fn touch(&self, least: u64) {
+        self.used.store(now_ms().max(least), Ordering::Relaxed);
     }
 
     /// Joue, ou va jouer dès que le titre est chargé.
@@ -405,6 +413,16 @@ impl Player {
         }
         self.engine.set_playing(on);
         self.save(true);
+    }
+
+    /// Se tait, même si le titre se charge encore ou attend le réseau.
+    pub fn pause(self: &Arc<Self>) {
+        let waiting = !matches!(*self.status.lock().unwrap(), Status::Ready | Status::Idle);
+        if self.is_playing() {
+            self.toggle();
+        } else if waiting && self.autoplay.load(Ordering::Relaxed) {
+            self.load_current(self.position(), false);
+        }
     }
 
     pub fn seek(&self, secs: f64) {
@@ -615,11 +633,12 @@ impl Player {
     /// À appeler à chaque image : enchaîne les titres, signale les erreurs, sauvegarde.
     pub fn tick(self: &Arc<Self>) {
         self.follow_episode();
+        self.sleep_step();
         self.mix_step();
         if self.current().is_some_and(|t| t.is_on_air()) {
             self.stream_step();
         } else if self.engine.take_ended() {
-            self.advance(false);
+            self.title_over();
         } else if let Some(e) = self.engine.source_error() {
             let mut s = self.status.lock().unwrap();
             if *s == Status::Ready {
@@ -631,9 +650,6 @@ impl Player {
             }
         }
         self.smart_step();
-        if self.is_playing() {
-            self.touch();
-        }
         self.save(false);
     }
 
@@ -651,7 +667,7 @@ impl Player {
         }
         match self.engine.source_error() {
             Some(e) => *self.status.lock().unwrap() = Status::Error(e),
-            None => self.advance(false),
+            None => self.title_over(),
         }
     }
 

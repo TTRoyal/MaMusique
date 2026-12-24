@@ -147,6 +147,16 @@ impl Player {
         self.engine.disarm();
     }
 
+    /// Rien ne suivra le titre en cours : le mix prévu n'aura pas lieu. Si le suivant a déjà pris le
+    /// dessus, c'est lui le dernier.
+    pub(super) fn last_title(self: &Arc<Self>) {
+        self.mix_step();
+        let coming = matches!(self.mix.lock().unwrap().phase, Phase::Armed(_) | Phase::Making);
+        if coming {
+            self.cancel_mix();
+        }
+    }
+
     /// Transition et durée du moment : celles de la playlist en cours, sinon celles de l'app.
     fn transition(&self) -> (Transition, f64) {
         use crate::playlists::Fade;
@@ -202,6 +212,10 @@ impl Player {
 
     fn prepare_mix(self: &Arc<Self>) {
         let (mode, secs) = self.transition();
+        // Minuteur à la fin du titre : rien ne suit, il va jusqu'à sa vraie fin.
+        if self.sleep() == Some(super::sleep::Sleep::End) {
+            return;
+        }
         if mode == Transition::Off || !self.engine.is_playing() || *self.status.lock().unwrap() != Status::Ready {
             return;
         }

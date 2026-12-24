@@ -10,6 +10,8 @@ use egui_phosphor::regular as ph;
 use std::sync::Arc;
 
 pub const GAP: f32 = 8.0;
+/// Ce qu'affiche le lecteur quand il est vide.
+const NOTHING_PLAYING: (&str, &str) = ("Rien en lecture", "Choisis un titre.");
 
 impl App {
     pub fn shell(&mut self, ui: &mut Ui) {
@@ -376,7 +378,7 @@ impl App {
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 34.0;
                 let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
-                let title = self.devices.shown().map_or("En cours".to_string(), |d| format!("En cours sur {}", d.name));
+                let title = self.devices.sounding().map_or("En cours".to_string(), |d| format!("En cours sur {}", d.name));
                 text_at(ui, pos2(r.left(), r.center().y - 10.0), &title, extrabold(16.0), TEXT, w);
                 if icon_button(ui, ph::X, 32.0, 14.0, Some(SURFACE), TEXT, false).clicked() {
                     self.show_queue = false;
@@ -390,7 +392,7 @@ impl App {
                     center_message(ui, "La file est vide : ajoute des titres, ou laisse tes invités choisir.", None);
                     ui.vertical_centered(|ui| self.fill_button(ui));
                 } else {
-                    let (title, text) = self.nothing_playing();
+                    let (title, text) = NOTHING_PLAYING;
                     ui.add_space(40.0);
                     ui.vertical_centered(|ui| {
                         ui.label(egui::RichText::new(title).font(extrabold(16.0)));
@@ -512,9 +514,9 @@ impl App {
                 self.toggle_like(&t);
             }
         } else {
-            let (title, text) = self.nothing_playing();
+            let (title, text) = NOTHING_PLAYING;
             let (x, tw) = (rect.left() + 24.0, (rect.width() * 0.25 - 24.0).max(120.0));
-            text_at(ui, pos2(x, rect.center().y - 20.0), &title, bold(14.0), TEXT, tw);
+            text_at(ui, pos2(x, rect.center().y - 20.0), title, bold(14.0), TEXT, tw);
             text_at(ui, pos2(x, rect.center().y + 2.0), text, regular(12.5), ON_HEADER_MUTED, tw);
         }
 
@@ -527,8 +529,8 @@ impl App {
         });
 
         // Droite : file, plein écran, et le volume quand on écoute ici (celui d'un autre appareil se règle sur lui).
-        let here = self.devices.shown().is_none();
-        let rw = 310.0;
+        let here = self.devices.sounding().is_none();
+        let rw = 352.0;
         let right = Rect::from_min_max(pos2(rect.right() - rw - 20.0, rect.top()), pos2(rect.right() - 20.0, rect.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
             if here {
@@ -554,7 +556,12 @@ impl App {
                 self.show_queue = !self.show_queue;
                 crate::store::settings().set("show_queue", self.show_queue);
             }
-            self.devices_button(ui, rect);
+            // Fenêtre étroite : la lune seule, colorée quand il y a un minuteur.
+            let label = rect.width() >= 1240.0;
+            if cur.is_some() {
+                let (r, _) = ui.allocate_exact_size(self.sleep_size(ui, 32.0, label), Sense::hover());
+                self.sleep_button(ui, r, 18.0, self.play_accent, label);
+            }
             // En dernier : les autres boutons ne bougent pas quand un titre n'a pas de paroles.
             if cur.as_ref().is_some_and(|t| self.has_lyrics(t))
                 && icon_button(ui, ph::MICROPHONE_STAGE, 32.0, 18.0, None, TEXT, false).on_hover_text("Paroles").clicked()
@@ -687,8 +694,10 @@ impl App {
         if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Réduire le lecteur (Échap)").clicked() {
             self.full_player = false;
         }
+        let moon = Rect::from_min_size(pos2(down.right() + 8.0, top), self.sleep_size(ui, 44.0, true));
+        self.sleep_button(ui, moon, 20.0, accent, true);
         let label_src = pl.with_queue(|q| q.label.clone());
-        let away = self.devices.shown();
+        let away = self.devices.sounding();
         if let Some(d) = &away {
             let g = galley(ui, &format!("Sur {}", d.name), extrabold(14.0), TEXT, panel.width() * 0.5);
             ui.painter().galley(pos2(panel.center().x - g.size().x / 2.0, top + 22.0 - g.size().y / 2.0), g, TEXT);
