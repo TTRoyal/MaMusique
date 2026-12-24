@@ -1,0 +1,921 @@
+//! Bilan d'écoute : le mois ou l'année d'un compte, d'après son journal. Tout est calculé ici, les
+//! phrases aussi, pour que le PC, le téléphone et le site montrent exactement la même chose. Le
+//! journal des appareils ne garde que les dernières semaines ; celui du serveur est complet.
+
+use crate::{auth::User, error::Error, Shared};
+use axum::extract::{Query, State};
+use axum::http::{header, StatusCode};
+use axum::response::IntoResponse;
+use axum::Json;
+use chrono::{DateTime, Datelike, NaiveDate, Timelike};
+use serde::Deserialize;
+use serde_json::{json, value::RawValue, Value};
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
+/// Sous ce temps d'écoute, un bilan ne veut rien dire.
+const ENOUGH: f64 = 30.0 * 60.0;
+/// Une écoute compte à partir de 30 s, ou de la moitié d'un titre très court.
+const HEARD: f64 = 30.0;
+/// Couleurs des trois premiers artistes, puis de tous les autres.
+const COLORS: [&str; 4] = ["#5AB8FF", "#E9B44C", "#4FB89B", "#5A73A3"];
+const OTHERS: usize = 3;
+const MONTHS: [&str; 12] =
+    ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+const SHORT_MONTHS: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+const WEEKDAYS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+
+/// Une écoute du journal. Les heures sont celles de la montre de l'utilisateur, en secondes depuis 1970.
+#[derive(Clone)]
+pub struct Listen {
+    pub start: f64,
+    pub end: f64,
+    pub duration: f64,
+    pub device: String,
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    /// Le titre complet, tel que l'app l'a écrit.
+    pub track: String,
+    /// Artistes du titre, un par un, avec leur nom en minuscules.
+    names: Vec<(String, String)>,
+    /// Le même morceau existe souvent sous plusieurs identifiants (single, album…).
+    key: String,
+}
+
+impl Listen {
+    fn played(&self) -> f64 {
+        self.end - self.start
+    }
+    /// Nombre d'écoutes : une répétition en boucle est notée en une seule fois, plus longue que le titre.
+    fn plays(&self) -> u32 {
+        let p = self.played();
+        if self.duration > 0.0 && p >= self.duration * 1.5 {
+            return (p / self.duration).round() as u32;
+        }
+        u32::from(p >= HEARD || (self.duration > 0.0 && p >= self.duration / 2.0))
+    }
+    fn named(mut self) -> Self {
+        self.names = artists_of(&self.artist);
+        self.key = format!("{}|{}", self.title.to_lowercase(), self.names.first().map_or("", |n| &n.1));
+        self
+    }
+    fn raw_track(&self) -> Box<RawValue> {
+        RawValue::from_string(self.track.clone()).unwrap_or_else(|_| RawValue::from_string("null".into()).unwrap())
+    }
+}
+
+/* ---------- Mots ---------- */
+
+/// Mêmes séparateurs que les apps (pc/src/api/mod.rs, `split_artists`).
+fn artists_of(s: &str) -> Vec<(String, String)> {
+    let mut parts = vec![s.to_string()];
+    for sep in [" feat. ", " feat ", " ft. ", " ft ", " featuring ", " & ", ", ", " x ", " X ", " Feat. ", " Feat ", " Ft. ", " Ft ", "(feat. ", "(feat ", " avec "] {
+        parts = parts.iter().flat_map(|p| p.split(sep).map(str::to_string).collect::<Vec<_>>()).collect();
+    }
+    let edge = |c: char| c.is_whitespace() || matches!(c, ',' | ';' | '&' | '+' | '/' | '(' | ')' | '·' | '-' | '–');
+    let mut seen = HashSet::new();
+    parts.into_iter().map(|p| p.trim_matches(edge).to_string()).map(|p| (p.to_lowercase(), p)).filter(|p| !p.0.is_empty() && seen.insert(p.0.clone())).map(|(low, p)| (p, low)).collect()
+}
+
+/// « 59 min », « 6 h 29 », « 312 h ».
+fn duration(secs: f64) -> String {
+    let m = (secs / 60.0).round() as i64;
+    match (m / 60, m % 60) {
+        (0, m) => format!("{m}\u{a0}min"),
+        (h, _) if h >= 100 => format!("{h}\u{a0}h"),
+        (h, m) => format!("{h}\u{a0}h\u{a0}{m:02}"),
+    }
+}
+
+fn hour(h: u32) -> String {
+    if h % 24 == 0 { "minuit".into() } else { format!("{}\u{a0}h", h % 24) }
+}
+
+fn count(n: usize, one: &str) -> String {
+    format!("{n}\u{a0}{one}{}", if n > 1 { "s" } else { "" })
+}
+
+fn word(n: usize) -> String {
+    const W: [&str; 11] = ["zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix"];
+    W.get(n).map_or(n.to_string(), |w| w.to_string())
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// « de Tiësto », « d’Onlynumbers ».
+fn of(name: &str) -> String {
+    let vowel = name.chars().next().is_some_and(|c| "aeiouyàâäéèêëîïôöùûü".contains(&c.to_lowercase().to_string()));
+    if vowel { format!("d’{name}") } else { format!("de {name}") }
+}
+
+fn at(secs: f64) -> chrono::NaiveDateTime {
+    DateTime::from_timestamp(secs as i64, 0).unwrap_or_default().naive_utc()
+}
+
+/// « mercredi 23 décembre ».
+fn day_name(d: NaiveDate) -> String {
+    let n = if d.day() == 1 { "1er".into() } else { d.day().to_string() };
+    format!("{} {n} {}", WEEKDAYS[d.weekday().num_days_from_monday() as usize], MONTHS[d.month0() as usize])
+}
+
+fn day_part(h: u32) -> &'static str {
+    match h % 24 {
+        5..=11 => "le matin",
+        12..=17 => "l’après-midi",
+        18..=22 => "le soir",
+        _ => "la nuit",
+    }
+}
+
+fn device_name(kind: &str) -> &'static str {
+    match kind {
+        "android" => "Téléphone",
+        "web" => "Site",
+        _ => "PC",
+    }
+}
+
+fn on_device(kind: &str) -> &'static str {
+    match kind {
+        "android" => "ton téléphone",
+        "web" => "le site",
+        _ => "ton PC",
+    }
+}
+
+/* ---------- Périodes ---------- */
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Period {
+    Month(i32, u32),
+    Year(i32),
+}
+
+impl Period {
+    fn parse(s: &str) -> Option<Period> {
+        let year = |y: &str| y.parse::<i32>().ok().filter(|y| y.to_string().len() == 4);
+        match s.split_once('-') {
+            Some((y, m)) if m.len() == 2 => Some(Period::Month(year(y)?, m.parse().ok().filter(|m| (1..=12).contains(m))?)),
+            None => Some(Period::Year(year(s)?)),
+            _ => None,
+        }
+    }
+    fn holding(d: NaiveDate) -> Period {
+        Period::Month(d.year(), d.month())
+    }
+    fn id(self) -> String {
+        match self {
+            Period::Month(y, m) => format!("{y}-{m:02}"),
+            Period::Year(y) => y.to_string(),
+        }
+    }
+    fn label(self) -> String {
+        match self {
+            Period::Month(y, m) => capital(&format!("{} {y}", MONTHS[m as usize - 1])),
+            Period::Year(y) => y.to_string(),
+        }
+    }
+    fn first(self) -> NaiveDate {
+        let (y, m) = match self {
+            Period::Month(y, m) => (y, m),
+            Period::Year(y) => (y, 1),
+        };
+        NaiveDate::from_ymd_opt(y, m, 1).unwrap_or_default()
+    }
+    fn shift(self, n: i32) -> Period {
+        match self {
+            Period::Month(y, m) => {
+                let k = y * 12 + m as i32 - 1 + n;
+                Period::Month(k.div_euclid(12), k.rem_euclid(12) as u32 + 1)
+            }
+            Period::Year(y) => Period::Year(y + n),
+        }
+    }
+    /// Début compris, fin non comprise.
+    fn bounds(self) -> (f64, f64) {
+        (secs(self.first()), secs(self.shift(1).first()))
+    }
+    /// « le mois », « l’année ».
+    fn noun(self) -> &'static str {
+        if matches!(self, Period::Year(_)) { "L’année" } else { "Le mois" }
+    }
+}
+
+fn secs(d: NaiveDate) -> f64 {
+    d.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc().timestamp() as f64
+}
+
+/* ---------- Calcul ---------- */
+
+struct Artist {
+    name: String,
+    secs: f64,
+    tracks: usize,
+    /// Titre le plus écouté : sa pochette sert quand l'artiste n'a pas de photo.
+    top: usize,
+}
+
+struct Title {
+    /// Une écoute de ce titre.
+    listen: usize,
+    secs: f64,
+    plays: u32,
+}
+
+struct Stats<'a> {
+    listens: &'a [Listen],
+    total: f64,
+    artists: Vec<Artist>,
+    titles: Vec<Title>,
+    devices: Vec<(&'static str, f64)>,
+    /// Secondes par jour, dans l'ordre.
+    days: Vec<(NaiveDate, f64)>,
+    /// Secondes par heure de la journée, en cumulant : l'artiste 1, puis 1 et 2, puis 1 à 3, puis tous.
+    hours: [[f64; 24]; 4],
+    /// L'heure la plus remplie.
+    peak: (NaiveDate, u32, f64),
+    segments: Vec<(f64, f64, usize)>,
+}
+
+/// Partage le temps entre les écoutes : une minute ne compte qu'une fois. Quand deux appareils
+/// jouent ensemble, elle va au titre lancé en dernier.
+fn share(listens: &[Listen], from: f64, to: f64) -> Vec<(f64, f64, usize)> {
+    let mut order: Vec<usize> = (0..listens.len()).filter(|&i| listens[i].end > from && listens[i].start < to).collect();
+    order.sort_by(|&a, &b| listens[a].start.total_cmp(&listens[b].start));
+    let mut edges: Vec<f64> = order.iter().flat_map(|&i| [listens[i].start.max(from), listens[i].end.min(to)]).collect();
+    edges.sort_by(f64::total_cmp);
+    edges.dedup();
+    let (mut out, mut playing, mut next) = (Vec::<(f64, f64, usize)>::new(), BinaryHeap::new(), 0);
+    for w in edges.windows(2) {
+        while next < order.len() && listens[order[next]].start <= w[0] {
+            playing.push((next, order[next]));
+            next += 1;
+        }
+        while playing.peek().is_some_and(|&(_, i)| listens[i].end <= w[0]) {
+            playing.pop();
+        }
+        let Some(&(_, i)) = playing.peek() else { continue };
+        match out.last_mut() {
+            Some(last) if last.2 == i && last.1 == w[0] => last.1 = w[1],
+            _ => out.push((w[0], w[1], i)),
+        }
+    }
+    out
+}
+
+/// Coupe un morceau de temps à chaque heure pile.
+fn by_hour(a: f64, b: f64) -> impl Iterator<Item = (f64, f64)> {
+    let mut t = a;
+    std::iter::from_fn(move || {
+        if t >= b {
+            return None;
+        }
+        let end = ((t / 3600.0).floor() * 3600.0 + 3600.0).min(b);
+        let part = (t, end - t);
+        t = end;
+        Some(part)
+    })
+}
+
+fn stats(listens: &[Listen], period: Period) -> Stats<'_> {
+    let (from, to) = period.bounds();
+    let segments = share(listens, from, to);
+    let mut titles: HashMap<&str, Title> = HashMap::new();
+    let mut heard: HashMap<usize, f64> = HashMap::new();
+    let mut devices: HashMap<&'static str, f64> = HashMap::new();
+    let mut days: HashMap<NaiveDate, f64> = HashMap::new();
+    let mut slots: HashMap<(NaiveDate, u32), f64> = HashMap::new();
+    for &(a, b, i) in &segments {
+        *heard.entry(i).or_default() += b - a;
+        *devices.entry(device_name(&listens[i].device)).or_default() += b - a;
+        for (t, s) in by_hour(a, b) {
+            let t = at(t);
+            *days.entry(t.date()).or_default() += s;
+            *slots.entry((t.date(), t.hour())).or_default() += s;
+        }
+    }
+    for (i, l) in listens.iter().enumerate().filter(|(_, l)| l.end > from && l.end <= to) {
+        let secs = heard.get(&i).copied().unwrap_or(0.0);
+        if secs > 0.0 || l.plays() > 0 {
+            let t = titles.entry(l.key.as_str()).or_insert(Title { listen: i, secs: 0.0, plays: 0 });
+            t.secs += secs;
+            t.plays += l.plays();
+            t.listen = i; // la version la plus récente du titre
+        }
+    }
+    let mut titles: Vec<Title> = titles.into_values().collect();
+    let name = |t: &Title| &listens[t.listen].key;
+    titles.sort_by(|a, b| b.secs.total_cmp(&a.secs).then(b.plays.cmp(&a.plays)).then_with(|| name(a).cmp(name(b))));
+
+    let mut artists: HashMap<&str, Artist> = HashMap::new();
+    for t in &titles {
+        for (n, low) in &listens[t.listen].names {
+            // Les titres vont du plus au moins écouté : le premier vu est le plus écouté.
+            let a = artists.entry(low.as_str()).or_insert(Artist { name: n.clone(), secs: 0.0, tracks: 0, top: t.listen });
+            a.secs += t.secs;
+            a.tracks += 1;
+        }
+    }
+    let mut artists: Vec<Artist> = artists.into_values().collect();
+    artists.sort_by(|a, b| b.secs.total_cmp(&a.secs).then_with(|| a.name.cmp(&b.name)));
+
+    let mut hours = [[0.0; 24]; 4];
+    let leaders: Vec<String> = artists.iter().take(OTHERS).map(|a| a.name.to_lowercase()).collect();
+    for &(a, b, i) in &segments {
+        let layer = leaders.iter().position(|l| listens[i].names.iter().any(|n| n.1 == *l)).unwrap_or(OTHERS);
+        for (t, s) in by_hour(a, b) {
+            let h = at(t).hour() as usize;
+            hours[layer..].iter_mut().for_each(|l| l[h] += s);
+        }
+    }
+    let mut devices: Vec<(&'static str, f64)> = devices.into_iter().collect();
+    devices.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut days: Vec<(NaiveDate, f64)> = days.into_iter().collect();
+    days.sort_by_key(|d| d.0);
+    let peak = slots.into_iter().max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).map(|((d, h), s)| (d, h, s)).unwrap_or_default();
+    Stats { listens, total: segments.iter().map(|s| s.1 - s.0).sum(), artists, titles, devices, days, hours, peak, segments }
+}
+
+struct Night {
+    date: NaiveDate,
+    secs: f64,
+    /// (heure de début, écoute)
+    tracks: Vec<(f64, usize)>,
+}
+
+struct Loop {
+    listen: usize,
+    plays: u32,
+    secs: f64,
+    start: f64,
+    end: f64,
+}
+
+impl Stats<'_> {
+    fn title(&self, i: usize) -> &str {
+        &self.listens[i].title
+    }
+
+    /// L'empreinte : 24 h autour d'un cercle, une couche par artiste, de la plus large à la plus
+    /// étroite. L'heure la plus écoutée vaut 1.
+    fn print(&self, layers: &[usize]) -> Value {
+        let max = self.hours[OTHERS].iter().copied().fold(1.0, f64::max);
+        let layer = |&l: &usize| {
+            let name = if l == OTHERS { "Les autres" } else { self.artists.get(l)?.name.as_str() };
+            let v: Vec<f64> = self.hours[l].iter().map(|s| (s / max * 1000.0).round() / 1000.0).collect();
+            Some(json!({ "name": name, "color": COLORS[l], "v": v }))
+        };
+        Value::Array(layers.iter().filter_map(layer).collect())
+    }
+
+    /// Les trois heures de suite les plus écoutées.
+    fn window(&self) -> u32 {
+        let sum = |h: usize| (h..h + 3).map(|h| self.hours[OTHERS][h % 24]).sum::<f64>();
+        (0..24).max_by(|&a, &b| sum(a).total_cmp(&sum(b)).then(b.cmp(&a))).unwrap_or(0) as u32
+    }
+
+    fn share_of_top(&self) -> f64 {
+        self.artists.first().map_or(0.0, |a| a.secs / self.total)
+    }
+
+    fn headline(&self, period: Period) -> String {
+        match self.artists.first() {
+            Some(a) if self.share_of_top() >= 0.15 => format!("{} {}", period.noun(), a.name),
+            _ => format!("{} aux {} artistes", period.noun(), self.artists.len()),
+        }
+    }
+
+    /// « une minute sur quatre »
+    fn proportion(&self) -> Option<String> {
+        match self.share_of_top() {
+            s if s >= 0.55 => Some("plus d’une minute sur deux".into()),
+            s if s >= 0.095 => Some(format!("une minute sur {}", word((1.0 / s).round() as usize))),
+            _ => None,
+        }
+    }
+
+    fn lede(&self) -> String {
+        let h = self.window();
+        let when = format!("tu écoutes surtout {}, entre {} et {}.", day_part(h + 1), hour(h), hour(h + 3));
+        match self.proportion().filter(|_| self.share_of_top() >= 0.15) {
+            Some(p) => format!("{} avec ce nom-là. Et {when}", capital(&p)),
+            None => capital(&when),
+        }
+    }
+
+    /// La nuit, entre minuit et 5 h, où tu as le plus écouté.
+    fn night(&self) -> Option<Night> {
+        let mut nights: HashMap<NaiveDate, Night> = HashMap::new();
+        for &(a, b, i) in &self.segments {
+            for (t, s) in by_hour(a, b).filter(|(t, _)| at(*t).hour() < 5) {
+                let date = at(t).date();
+                let n = nights.entry(date).or_insert(Night { date, secs: 0.0, tracks: vec![] });
+                n.secs += s;
+                if self.listens[i].plays() > 0 && n.tracks.iter().all(|x| self.listens[x.1].key != self.listens[i].key) {
+                    n.tracks.push((t, i));
+                }
+            }
+        }
+        nights.into_values().filter(|n| n.secs >= 600.0 && !n.tracks.is_empty()).max_by(|a, b| a.secs.total_cmp(&b.secs).then(b.date.cmp(&a.date)))
+    }
+
+    /// Le titre remis le plus de fois d'affilée sur un même appareil.
+    fn repeat(&self, (from, to): (f64, f64)) -> Option<Loop> {
+        let mut last: HashMap<&str, Loop> = HashMap::new();
+        let mut best: Option<Loop> = None;
+        let mut order: Vec<usize> = (0..self.listens.len()).filter(|&i| self.listens[i].end > from && self.listens[i].end <= to).collect();
+        order.sort_by(|&a, &b| self.listens[a].start.total_cmp(&self.listens[b].start));
+        for i in order {
+            let l = &self.listens[i];
+            if l.plays() == 0 {
+                continue;
+            }
+            let run = match last.remove(l.device.as_str()) {
+                // Une demi-heure sans rien : ce n'est plus la même envie.
+                Some(r) if self.listens[r.listen].key == l.key && l.start - r.end < 1800.0 => {
+                    Loop { listen: i, plays: r.plays + l.plays(), secs: r.secs + l.played(), start: r.start, end: l.end }
+                }
+                _ => Loop { listen: i, plays: l.plays(), secs: l.played(), start: l.start, end: l.end },
+            };
+            if run.plays >= 3 && best.as_ref().is_none_or(|b| run.plays > b.plays) {
+                best = Some(Loop { ..run });
+            }
+            last.insert(&l.device, run);
+        }
+        best
+    }
+
+    /// Un autre appareil jouait-il pendant ce temps-là ?
+    fn meanwhile(&self, r: &Loop) -> Option<&str> {
+        let device = &self.listens[r.listen].device;
+        let other = |l: &&Listen| l.device != *device && l.end.min(r.end) - l.start.max(r.start) >= 60.0;
+        self.listens.iter().find(other).map(|l| l.device.as_str())
+    }
+
+    /// Le titre le plus lancé en une seule journée.
+    fn obsession(&self, (from, to): (f64, f64)) -> Option<(usize, u32, NaiveDate)> {
+        let mut n: HashMap<(NaiveDate, &str), (usize, u32)> = HashMap::new();
+        for (i, l) in self.listens.iter().enumerate().filter(|(_, l)| l.end > from && l.end <= to && l.plays() > 0) {
+            let e = n.entry((at(l.start).date(), l.key.as_str())).or_insert((i, 0));
+            e.1 += l.plays();
+        }
+        n.into_iter().filter(|(_, v)| v.1 >= 4).max_by(|a, b| a.1 .1.cmp(&b.1 .1).then_with(|| b.0.cmp(&a.0))).map(|((d, _), (i, c))| (i, c, d))
+    }
+
+    fn moments(&self, period: Period) -> Vec<Value> {
+        let bounds = period.bounds();
+        let mut out = vec![];
+        let mut add = |kind: &str, title: String, text: String| out.push(json!({ "kind": kind, "title": title, "text": text }));
+        if let Some(n) = self.night() {
+            let names: Vec<&str> = n.tracks.iter().take(3).map(|t| self.title(t.1)).collect();
+            let list = match names.as_slice() {
+                [a, b, c] => format!("{a}, {b}, puis {c}"),
+                [a, b] => format!("{a}, puis {b}"),
+                l => l.join(""),
+            };
+            let h = at(n.tracks[0].0).hour();
+            let when = if h == 0 { "après minuit".into() } else { format!("{} du matin", hour(h)) };
+            add("night", format!("{}, {when}", capital(&day_name(n.date))), format!("{list}. C’était sur {}.", on_device(&self.listens[n.tracks[0].1].device)));
+        }
+        let repeat = self.repeat(bounds);
+        if let Some(r) = &repeat {
+            let l = &self.listens[r.listen];
+            let other = self.meanwhile(r).map_or(String::new(), |d| format!(", pendant que {} jouait autre chose", on_device(d)));
+            add("loop", format!("{}, {}\u{a0}fois de suite", l.title, r.plays), format!("{}, sur {}{other}.", capital(&day_name(at(r.start).date())), on_device(&l.device)));
+        }
+        if let Some((i, n, d)) = self.obsession(bounds).filter(|o| repeat.as_ref().is_none_or(|r| self.listens[r.listen].key != self.listens[o.0].key)) {
+            add("heart", self.title(i).into(), format!("{n}\u{a0}écoutes dans la seule journée du {}.", day_name(d)));
+        }
+        // Le tout premier titre du journal, le mois et l'année où il a commencé.
+        if let Some(l) = self.listens.iter().filter(|l| l.plays() > 0).min_by(|a, b| a.start.total_cmp(&b.start)).filter(|l| l.start >= bounds.0 && l.start < bounds.1) {
+            let t = at(l.start);
+            add("first", "Ton premier titre noté".into(), format!("{}, {}. {} à {}\u{a0}h\u{a0}{:02}.", l.title, l.artist, capital(&day_name(t.date())), t.hour(), t.minute()));
+        }
+        if let Some((d, s)) = self.days.iter().max_by(|a, b| a.1.total_cmp(&b.1)).filter(|_| self.days.len() > 1) {
+            add("day", "Ta plus grosse journée".into(), format!("{} : {} de musique.", capital(&day_name(*d)), duration(*s)));
+        }
+        out.truncate(4);
+        out
+    }
+
+    /// Barres du temps d'écoute : par jour, ou par mois quand l'année est assez remplie. Au-delà
+    /// de sept barres, seules quelques-unes portent un texte.
+    fn bars(&self, period: Period, today: NaiveDate) -> Value {
+        let (Some(first), Some(last)) = (self.days.first(), self.days.last()) else { return json!([]) };
+        let span = (last.0 - first.0).num_days();
+        let mut rows: Vec<(String, f64)> = vec![];
+        if matches!(period, Period::Year(_)) && span > 13 {
+            let end = Period::holding(last.0);
+            let mut m = Period::holding(first.0);
+            loop {
+                let s = self.days.iter().filter(|d| Period::holding(d.0) == m).map(|d| d.1).sum();
+                rows.push((SHORT_MONTHS[m.first().month0() as usize].into(), s));
+                if m == end {
+                    break;
+                }
+                m = m.shift(1);
+            }
+        } else {
+            let end = today.min(period.shift(1).first().pred_opt().unwrap_or(today)).max(last.0);
+            let of: HashMap<NaiveDate, f64> = self.days.iter().copied().collect();
+            for d in first.0.iter_days().take_while(|d| *d <= end) {
+                let name = &WEEKDAYS[d.weekday().num_days_from_monday() as usize][..3];
+                rows.push((format!("{name}.\u{a0}{}", d.day()), of.get(&d).copied().unwrap_or(0.0)));
+            }
+        }
+        let max = rows.iter().map(|r| r.1).fold(1.0, f64::max);
+        let few = rows.len() <= 7;
+        let months = matches!(period, Period::Year(_)) && span > 13;
+        let bar = |(i, (label, s)): (usize, &(String, f64))| {
+            let top = *s == max;
+            let label = if few || months { label.as_str() } else if i % 5 == 0 { label.rsplit('\u{a0}').next().unwrap_or("") } else { "" };
+            json!({ "label": label, "time": if few || top { duration(*s) } else { String::new() }, "v": (s / max * 1000.0).round() / 1000.0, "top": top })
+        };
+        Value::Array(rows.iter().enumerate().map(bar).collect())
+    }
+
+    fn tracks_json(&self, n: usize) -> Vec<Value> {
+        let max = self.titles.first().map_or(1.0, |t| t.secs.max(1.0));
+        let row = |t: &Title| {
+            json!({ "track": self.listens[t.listen].raw_track(), "time": duration(t.secs), "plays": count(t.plays.max(1) as usize, "écoute"), "v": (t.secs / max * 1000.0).round() / 1000.0 })
+        };
+        self.titles.iter().take(n).map(row).collect()
+    }
+
+    /// Les écrans du récap de l'année. Un écran sans matière n'est pas montré.
+    fn slides(&self, period: Period, name: &str, started: NaiveDate, today: NaiveDate) -> Vec<Value> {
+        let year = period.id();
+        let mut out = vec![];
+        let hello = if name.is_empty() { format!("Voilà ton empreinte {year}") } else { format!("{name}, voilà ton empreinte {year}") };
+        let young = if started >= period.first() && (period.shift(1).first() - started).num_days() < 60 {
+            format!(" Tes écoutes sont notées depuis le {}, alors ce premier dessin est tout jeune.", day_of_month(started))
+        } else {
+            String::new()
+        };
+        out.push(json!({ "kind": "print", "bg": "#14284A", "title": hello, "text": format!("Chaque pic est une heure de ta journée, chaque couleur un artiste.{young}"), "print": self.print(&[3, 2, 1, 0]) }));
+
+        let n = self.days.len();
+        let long = if n == 1 { "une journée".into() } else if n <= 10 { format!("{} jours", word(n)) } else { format!("{n}\u{a0}jours") };
+        let (d, h, s) = self.peak;
+        let text = if s >= 50.0 * 60.0 {
+            format!("{}, tu n’as presque pas arrêté : {}\u{a0}minutes sur\u{a0}60 entre {} et {}.", capital(&day_name(d)), (s / 60.0).round(), hour(h), hour(h + 1))
+        } else {
+            let (d, s) = self.days.iter().max_by(|a, b| a.1.total_cmp(&b.1)).copied().unwrap_or_default();
+            format!("Ta plus grosse journée : {}, avec {}.", day_name(d), duration(s))
+        };
+        out.push(json!({ "kind": "time", "bg": "#10453C", "title": format!("{} de musique en {long}", duration(self.total)), "text": text, "bars": self.bars(period, today) }));
+
+        if let Some(a) = self.artists.first() {
+            let title = if self.share_of_top() >= 0.15 { format!("{} est partout chez toi", a.name) } else { format!("Ton artiste de l’année : {}", a.name) };
+            let p = self.proportion().map_or(String::new(), |p| format!(", {p}"));
+            out.push(json!({ "kind": "artist", "bg": "#1D3A66", "title": title, "text": format!("En bleu, sa place dans ton empreinte : {}, {}{p}.", duration(a.secs), count(a.tracks, "titre")), "print": self.print(&[3, 0]) }));
+        }
+
+        let five: Vec<&Listen> = self.titles.iter().take(5).map(|t| &self.listens[t.listen]).collect();
+        if let (Some(first), Some(a)) = (self.titles.first(), self.artists.first()) {
+            let has = |l: &Listen| l.names.iter().any(|n| n.0.to_lowercase() == a.name.to_lowercase());
+            let k = five.iter().filter(|l| has(l)).count();
+            let text = if k >= 2 {
+                let lead = five[0].names.first().map_or("", |n| &n.0);
+                let twist = if has(five[0]) { String::new() } else { format!(" Mais c’est {lead} qui prend la tête.") };
+                format!("{} sont {}.{twist}", capital(&word(k)), of(&a.name))
+            } else {
+                format!("Le premier, {}, tu l’as écouté {}\u{a0}fois.", five[0].title, first.plays.max(1))
+            };
+            let title = if five.len() == 1 { "Ton titre de l’année".into() } else { format!("Tes {} titres de l’année", word(five.len())) };
+            out.push(json!({ "kind": "titles", "bg": "#14284A", "title": title, "text": text, "titles": self.tracks_json(5) }));
+        }
+        if let Some(n) = self.night() {
+            let h = at(n.tracks[0].0).hour();
+            let title = if h == 0 { "Et après minuit, il y avait ça".into() } else { format!("Et à {} du matin, il y avait ça", hour(h)) };
+            let rows: Vec<Value> = n.tracks.iter().take(3).map(|(t, i)| json!({ "at": format!("{}\u{a0}h\u{a0}{:02}", at(*t).hour(), at(*t).minute()), "track": self.listens[*i].raw_track() })).collect();
+            let text = format!("{}, sur {}. {}\u{a0}minutes en pleine nuit.", capital(&day_name(n.date)), on_device(&self.listens[n.tracks[0].1].device), (n.secs / 60.0).round());
+            out.push(json!({ "kind": "night", "bg": "#06090F", "title": title, "text": text, "tracks": rows }));
+        }
+        if let Some(r) = self.repeat(period.bounds()) {
+            let l = &self.listens[r.listen];
+            let text = format!("{}, sur {}, pendant {}.", capital(&day_name(at(r.start).date())), on_device(&l.device), duration(r.secs));
+            out.push(json!({ "kind": "loop", "bg": "#3A2C10", "title": format!("{}, {} fois de suite", l.title, word(r.plays as usize)), "text": text, "count": r.plays, "track": l.raw_track() }));
+        }
+        let next = period.shift(1).id();
+        let bye = if young.is_empty() { format!("Ton empreinte {next} commence le 1er\u{a0}janvier.") } else { format!("En {next}, ton empreinte aura douze mois pour grandir.") };
+        out.push(json!({ "kind": "card", "bg": "#0B1018", "title": "Rendez-vous l’an prochain", "text": bye }));
+        out
+    }
+}
+
+/// « 22 décembre »
+fn day_of_month(d: NaiveDate) -> String {
+    day_name(d).split_once(' ').map(|x| x.1.to_string()).unwrap_or_default()
+}
+
+/// Tes empreintes mois par mois : douze cases, depuis le début du journal ou de l'année.
+fn collection(listens: &[Listen], year: Period, started: NaiveDate, today: NaiveDate) -> Vec<Value> {
+    let mut m = Period::holding(year.first().max(started));
+    let mut out = vec![];
+    for _ in 0..12 {
+        let mut o = json!({ "period": m.id(), "label": m.label() });
+        if m.first() <= today {
+            let s = stats(listens, m);
+            if s.total >= ENOUGH {
+                o["title"] = json!(s.headline(m));
+                o["print"] = s.print(&[3, 2, 1, 0]);
+            }
+        }
+        out.push(o);
+        m = m.shift(1);
+    }
+    out
+}
+
+fn build(listens: &[Listen], period: Period, name: &str, today: NaiveDate) -> Value {
+    let started = listens.iter().map(|l| l.start).min_by(f64::total_cmp).map_or(today, |t| at(t).date());
+    let (first, current) = match period {
+        Period::Year(_) => (Period::Year(started.year()), Period::Year(today.year())),
+        _ => (Period::holding(started), Period::holding(today)),
+    };
+    let s = stats(listens, period);
+    let mut o = json!({
+        "period": period.id(), "label": period.label(), "month": Period::holding(today).id(), "year": today.year().to_string(),
+        "previous": (period.first() > first.first()).then(|| period.shift(-1).id()),
+        "next": (period.first() < current.first()).then(|| period.shift(1).id()),
+        "enough": s.total >= ENOUGH,
+    });
+    if matches!(period, Period::Year(_)) {
+        o["prints"] = json!(collection(listens, period, started, today));
+    }
+    if s.total < ENOUGH {
+        let label = match period {
+            Period::Month(_, m) => capital(MONTHS[m as usize - 1]),
+            Period::Year(y) => y.to_string(),
+        };
+        let (title, text) = if period == current {
+            (format!("{label} commence à peine"), "Ton empreinte se dessine à partir de 30\u{a0}minutes de musique. Reviens après quelques titres.")
+        } else {
+            (format!("{label} est resté silencieux"), "Il faut au moins 30\u{a0}minutes de musique pour dessiner une empreinte.")
+        };
+        o["title"] = json!(title);
+        o["text"] = json!(text);
+        return o;
+    }
+    let since = if started >= period.first() && started > period.first() {
+        format!("Calculé avec tes écoutes depuis le {}, le premier jour noté. ", day_of_month(started))
+    } else {
+        String::new()
+    };
+    let max = s.artists.first().map_or(1.0, |a| a.secs);
+    let artist = |(i, a): (usize, &Artist)| {
+        let top = &listens[a.top];
+        json!({ "name": a.name, "time": duration(a.secs), "tracks": count(a.tracks, "titre"), "v": (a.secs / max * 1000.0).round() / 1000.0, "color": COLORS[i.min(OTHERS)], "track": top.raw_track() })
+    };
+    let more = json!({
+        "title": s.headline(period), "text": s.lede(),
+        "stats": [[duration(s.total), "d’écoute"], [s.titles.len().to_string(), if s.titles.len() > 1 { "titres" } else { "titre" }], [s.artists.len().to_string(), if s.artists.len() > 1 { "artistes" } else { "artiste" }], [count(s.days.len(), "jour"), "avec de la musique"]],
+        "print": s.print(&[3, 2, 1, 0]),
+        "artists": s.artists.iter().take(5).enumerate().map(artist).collect::<Vec<_>>(),
+        "titles": s.tracks_json(5),
+        "moments": s.moments(period),
+        "bars": s.bars(period, today),
+        "devices": s.devices.iter().enumerate().map(|(i, (n, t))| json!({ "name": n, "time": duration(*t), "v": (t / s.total * 1000.0).round() / 1000.0, "color": COLORS[i.min(OTHERS)] })).collect::<Vec<_>>(),
+        "soundtrack": { "name": format!("ta bande-son {}", match period { Period::Month(_, m) => of(MONTHS[m as usize - 1]), Period::Year(y) => y.to_string() }),
+            "tracks": s.titles.iter().filter(|t| t.plays > 0).take(30).map(|t| listens[t.listen].raw_track()).collect::<Vec<_>>() },
+        "note": format!("{since}Une minute compte une seule fois, même si deux appareils jouent ensemble. Les soirées, les radios et les podcasts ne comptent pas."),
+    });
+    o.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
+    if matches!(period, Period::Year(_)) {
+        o["slides"] = json!(s.slides(period, name, started, today));
+    }
+    o
+}
+
+/// Ce que l'accueil annonce : le récap de l'année du 1er décembre au 15 janvier, sinon le bilan du
+/// mois passé pendant sept jours.
+fn announced(today: NaiveDate) -> Option<Period> {
+    match (today.month(), today.day()) {
+        (12, _) => Some(Period::Year(today.year())),
+        (1, ..=15) => Some(Period::Year(today.year() - 1)),
+        (_, ..=7) => Some(Period::holding(today).shift(-1)),
+        _ => None,
+    }
+}
+
+fn announce(listens: &[Listen], today: NaiveDate) -> Value {
+    let Some(p) = announced(today) else { return Value::Null };
+    let s = stats(listens, p);
+    if s.total < ENOUGH {
+        return Value::Null;
+    }
+    let title = match p {
+        Period::Year(y) => format!("Ton récap {y} est prêt"),
+        Period::Month(_, m) => format!("Ton bilan {} est prêt", of(MONTHS[m as usize - 1])),
+    };
+    json!({ "period": p.id(), "title": title, "text": format!("{} de musique, et une empreinte qui n’est qu’à toi.", duration(s.total)), "print": s.print(&[3, 2, 1, 0]) })
+}
+
+/* ---------- Routes ---------- */
+
+#[derive(Deserialize)]
+pub struct Ask {
+    /// `2026-12` ou `2026`.
+    #[serde(default)]
+    period: String,
+    /// Fuseau de l'appareil, par exemple `Europe/Paris`.
+    #[serde(default)]
+    tz: String,
+    #[serde(default)]
+    name: String,
+    /// Carte : `story` ou `square`.
+    #[serde(default)]
+    format: String,
+}
+
+const BAD_PERIOD: Error = Error(StatusCode::BAD_REQUEST, "Période invalide");
+
+/// Tout le journal des écoutes, à l'heure du fuseau, et la date d'aujourd'hui là-bas.
+async fn read(app: &Shared, user: &User, tz: &str) -> Result<(Vec<Listen>, NaiveDate), Error> {
+    let db = app.pool.get().await?;
+    let tz = if tz.is_empty() { "Europe/Paris" } else { tz };
+    let known = db.query_opt("SELECT 1 FROM pg_timezone_names WHERE name = $1", &[&tz]).await?;
+    let tz = if known.is_some() { tz } else { "Europe/Paris" };
+    let now: f64 = db.query_one("SELECT extract(epoch FROM now() AT TIME ZONE $1::text)::float8", &[&tz]).await?.get(0);
+    // Un champ d'un type inattendu ne doit pas faire échouer toute la requête.
+    let rows = db
+        .query(
+            "SELECT extract(epoch FROM to_timestamp((data->>'at')::float8 / 1000) AT TIME ZONE $2::text)::float8, (data->>'played')::float8,
+                CASE WHEN jsonb_typeof(data->'duration') = 'number' THEN (data->>'duration')::float8 ELSE 0 END,
+                coalesce(data->>'device', ''), coalesce(data->'track'->>'id', ''), coalesce(data->'track'->>'title', ''),
+                coalesce(data->'track'->>'artist', ''), (data->'track')::text
+             FROM events
+             WHERE user_id = $1 AND data->>'type' = 'listen' AND jsonb_typeof(data->'at') = 'number'
+                AND jsonb_typeof(data->'played') = 'number' AND jsonb_typeof(data->'track') = 'object'
+                AND (data->>'at')::float8 BETWEEN 1e12 AND 4e12
+             ORDER BY seq",
+            &[&user.id, &tz],
+        )
+        .await?;
+    let listen = |r: &tokio_postgres::Row| {
+        let (end, played): (f64, f64) = (r.get(0), r.get(1));
+        Listen { start: end - played.clamp(0.0, 86_400.0), end, duration: r.get(2), device: r.get(3), id: r.get(4), title: r.get(5), artist: r.get(6), track: r.get(7), names: vec![], key: String::new() }.named()
+    };
+    let listens = rows.iter().map(listen).filter(|l| !l.id.is_empty() && l.end > l.start).collect();
+    Ok((listens, at(now).date()))
+}
+
+/// Le calcul prend quelques dizaines de millisecondes pour une année : hors des tâches du serveur.
+async fn work<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, Error> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| {
+        tracing::error!("bilan : {e}");
+        Error(StatusCode::INTERNAL_SERVER_ERROR, "Bilan impossible à calculer")
+    })
+}
+
+pub async fn show(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<Json<Value>, Error> {
+    let period = Period::parse(&ask.period).ok_or(BAD_PERIOD)?;
+    let (listens, today) = read(&app, &user, &ask.tz).await?;
+    let name: String = ask.name.trim().chars().take(24).collect();
+    Ok(Json(work(move || build(&listens, period, &name, today)).await?))
+}
+
+/// L'annonce de l'accueil, ou `null`.
+pub async fn home(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<Json<Value>, Error> {
+    let (listens, today) = read(&app, &user, &ask.tz).await?;
+    Ok(Json(work(move || announce(&listens, today)).await?))
+}
+
+/// La carte à partager, en PNG.
+pub async fn card(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<impl IntoResponse, Error> {
+    let period = Period::parse(&ask.period).ok_or(BAD_PERIOD)?;
+    let (listens, _) = read(&app, &user, &ask.tz).await?;
+    let name: String = ask.name.trim().chars().take(24).collect();
+    let png = work(move || {
+        let s = stats(&listens, period);
+        if s.total < ENOUGH {
+            return None;
+        }
+        let h = s.window();
+        let layers = [3, 2, 1, 0].into_iter().filter(|&l| l == OTHERS || l < s.artists.len()).map(|l| (COLORS[l], s.hours[l])).collect();
+        crate::card::render(&crate::card::Card {
+            title: if name.is_empty() { "Mon empreinte".into() } else { format!("L’empreinte {}", of(&name)) },
+            when: period.label(),
+            text: format!("{} de musique, surtout {}", duration(s.total), day_part(h + 1)),
+            rows: s.artists.iter().take(3).map(|a| (a.name.clone(), duration(a.secs))).collect(),
+            layers,
+            square: ask.format == "square",
+        })
+    })
+    .await?
+    .ok_or(Error(StatusCode::NOT_FOUND, "Pas assez d'écoutes pour cette période"))?;
+    Ok(([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-store")], png))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: f64 = 86_400.0;
+
+    /// Écoute finie `end` secondes après le 1er décembre 2026 à minuit.
+    fn listen(end: f64, played: f64, duration: f64, device: &str, title: &str, artist: &str) -> Listen {
+        let end = secs(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()) + end;
+        let track = json!({ "id": title, "title": title, "artist": artist }).to_string();
+        Listen { start: end - played, end, duration, device: device.into(), id: title.into(), title: title.into(), artist: artist.into(), track, names: vec![], key: String::new() }.named()
+    }
+    fn h(day: u32, hour: u32, min: u32) -> f64 {
+        (day - 1) as f64 * DAY + (hour * 3600 + min * 60) as f64
+    }
+    fn today() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 12, 24).unwrap()
+    }
+    fn december() -> Vec<Listen> {
+        vec![
+            listen(h(22, 15, 36), 200.0, 200.0, "pc", "Animals", "Martin Garrix"),
+            listen(h(23, 3, 6), 300.0, 300.0, "android", "Follow", "Martin Garrix & Zedd"),
+            listen(h(23, 3, 11), 300.0, 300.0, "android", "Smalltown Boy", "Bronski Beat"),
+            // En boucle sur le PC de 20 h 10 à 20 h 50, le téléphone joue 10 min au milieu.
+            listen(h(23, 20, 50), 2400.0, 400.0, "pc", "Adagio", "Tiësto"),
+            listen(h(23, 20, 30), 600.0, 600.0, "android", "Rage", "Onlynumbers"),
+        ]
+    }
+
+    #[test]
+    fn une_minute_compte_une_fois() {
+        let l = december();
+        let s = stats(&l, Period::Month(2026, 12));
+        assert_eq!(s.total, 200.0 + 600.0 + 2400.0);
+        assert_eq!((l[s.titles[0].listen].title.as_str(), s.titles[0].secs, s.titles[0].plays), ("Adagio", 1800.0, 6));
+        assert_eq!(s.artists.iter().map(|a| (a.name.as_str(), a.secs)).collect::<Vec<_>>()[..3], [("Tiësto", 1800.0), ("Onlynumbers", 600.0), ("Martin Garrix", 500.0)]);
+        assert_eq!(s.hours[OTHERS][20], 2400.0);
+        assert_eq!(s.hours[0][20], 1800.0);
+        assert_eq!(s.devices, vec![("PC", 2000.0), ("Téléphone", 1200.0)]);
+    }
+
+    #[test]
+    fn coupe_aux_bords_du_mois() {
+        // De 23 h 50 le 30 novembre à 0 h 10 le 1er décembre.
+        let l = vec![listen(600.0, 1200.0, 1200.0, "pc", "Long", "A")];
+        assert_eq!(stats(&l, Period::Month(2026, 11)).total, 600.0);
+        assert_eq!(stats(&l, Period::Month(2026, 12)).total, 600.0);
+        assert_eq!(stats(&l, Period::Year(2026)).total, 1200.0);
+    }
+
+    #[test]
+    fn phrases_du_mois() {
+        let b = build(&december(), Period::Month(2026, 12), "Mathéo", today());
+        assert_eq!(b["title"], "Le mois Tiësto");
+        assert_eq!(b["text"], "Plus d’une minute sur deux avec ce nom-là. Et tu écoutes surtout le soir, entre 18\u{a0}h et 21\u{a0}h.");
+        assert_eq!(b["stats"][0][0], "53\u{a0}min");
+        let m: Vec<String> = b["moments"].as_array().unwrap().iter().map(|m| format!("{} / {}", m["title"].as_str().unwrap(), m["text"].as_str().unwrap()).replace('\u{a0}', " ")).collect();
+        assert_eq!(m, [
+            "Mercredi 23 décembre, 3 h du matin / Follow, puis Smalltown Boy. C’était sur ton téléphone.",
+            "Adagio, 6 fois de suite / Mercredi 23 décembre, sur ton PC, pendant que ton téléphone jouait autre chose.",
+            "Ton premier titre noté / Animals, Martin Garrix. Mardi 22 décembre à 15 h 32.",
+            "Ta plus grosse journée / Mercredi 23 décembre : 50 min de musique.",
+        ]);
+        assert_eq!((&b["previous"], &b["next"]), (&Value::Null, &Value::Null));
+        assert_eq!(b["bars"].as_array().unwrap().len(), 3);
+        assert_eq!(b["soundtrack"]["name"], "ta bande-son de décembre");
+    }
+
+    #[test]
+    fn recap_de_l_annee() {
+        let b = build(&december(), Period::Year(2026), "Mathéo", today());
+        let kinds: Vec<&str> = b["slides"].as_array().unwrap().iter().map(|s| s["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["print", "time", "artist", "titles", "night", "loop", "card"]);
+        assert_eq!(b["slides"][0]["title"], "Mathéo, voilà ton empreinte 2026");
+        let p = b["prints"].as_array().unwrap();
+        assert_eq!((p.len(), &p[0]["period"], &p[1]["period"], &p[1]["print"]), (12, &json!("2026-12"), &json!("2027-01"), &Value::Null));
+        assert_eq!(p[0]["print"], b["print"]);
+    }
+
+    #[test]
+    fn pas_assez_d_ecoutes() {
+        let b = build(&december(), Period::Month(2027, 1), "", NaiveDate::from_ymd_opt(2027, 1, 2).unwrap());
+        assert_eq!((&b["enough"], &b["title"], &b["previous"]), (&json!(false), &json!("Janvier commence à peine"), &json!("2026-12")));
+        assert_eq!(build(&[], Period::Year(2026), "", today())["enough"], false);
+    }
+
+    #[test]
+    fn annonce_de_l_accueil() {
+        let d = |y, m, d| announced(NaiveDate::from_ymd_opt(y, m, d).unwrap()).map(Period::id);
+        assert_eq!(d(2026, 12, 24).as_deref(), Some("2026"));
+        assert_eq!(d(2027, 1, 15).as_deref(), Some("2026"));
+        assert_eq!(d(2027, 1, 16), None);
+        assert_eq!(d(2027, 3, 7).as_deref(), Some("2027-02"));
+        assert_eq!(d(2027, 3, 8), None);
+        assert_eq!(announce(&december(), today())["title"], "Ton récap 2026 est prêt");
+        assert_eq!(announce(&[], today()), Value::Null);
+    }
+
+    /// Une année entière doit rester rapide.
+    #[test]
+    fn annee_pleine() {
+        let l: Vec<Listen> = (0..30_000).map(|i| listen(i as f64 * 900.0 - 300.0 * DAY, 200.0, 210.0, "pc", &format!("T{}", i % 700), &format!("A{}", i % 90))).collect();
+        let t = std::time::Instant::now();
+        let b = build(&l, Period::Year(2026), "", today());
+        assert_eq!(b["slides"][1]["bars"].as_array().unwrap().len(), 11);
+        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+    }
+}

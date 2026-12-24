@@ -225,3 +225,34 @@ async fn pagination_complete() {
     }
     assert_eq!((total, calls), (2500, 3));
 }
+
+#[tokio::test]
+async fn bilan() {
+    let api = Api::start().await;
+    let pc = api.device().await;
+    let get = |path: &str| api.http.get(format!("{}/v1/bilan{path}", api.url)).bearer_auth(&pc).send();
+    let day = 86_400_000;
+    // 1er décembre 2026 à 0 h 30, heure de Paris : encore en novembre pour l'heure universelle.
+    let start = 1_796_081_400_000_i64;
+    let events: Vec<_> = (0..20).map(|i| listen(start + i * 200_000)).collect();
+    api.sync(&pc, json!({ "events": events })).await;
+    // Un champ illisible n'empêche pas le reste.
+    let mut bad = listen(start + day);
+    bad["played"] = "beaucoup".into();
+    api.sync(&pc, json!({ "events": [bad] })).await;
+
+    let b: Value = get("?period=2026-12&tz=Europe/Paris").await.unwrap().json().await.unwrap();
+    assert_eq!((&b["enough"], &b["label"], &b["stats"][0][0]), (&json!(true), &json!("Décembre 2026"), &json!("1\u{a0}h\u{a0}02")));
+    assert_eq!((&b["artists"][0]["name"], &b["titles"][0]["plays"]), (&json!("A"), &json!("20\u{a0}écoutes")));
+    assert_eq!(b["titles"][0]["track"], listen(1)["track"]);
+    let b: Value = get("?period=2026-11&tz=Europe/Paris").await.unwrap().json().await.unwrap();
+    assert_eq!(b["enough"], false);
+    let b: Value = get("?period=2026&name=Zo%C3%A9").await.unwrap().json().await.unwrap();
+    assert_eq!(b["slides"][0]["title"], "Zoé, voilà ton empreinte 2026");
+    assert_eq!(get("/home").await.unwrap().status(), 200);
+    let png = get("/card?period=2026&format=square").await.unwrap();
+    assert_eq!((png.status().as_u16(), png.headers()["content-type"].to_str().unwrap()), (200, "image/png"));
+    assert_eq!(get("/card?period=2025").await.unwrap().status(), 404);
+    assert_eq!(get("?period=hier").await.unwrap().status(), 400);
+    assert_eq!(api.http.get(format!("{}/v1/bilan?period=2026", api.url)).send().await.unwrap().status(), 401);
+}

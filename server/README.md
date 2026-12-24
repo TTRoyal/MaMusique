@@ -102,6 +102,24 @@ Le premier appareil qui calcule le mix le fixe pour tous. `day` est le nombre de
 - `PUT` avec le mix (objet JSON, 64 Ko au plus) : rend le mix gardé, celui de l'autre appareil s'il est
   arrivé avant. `400` si `day` est à plus d'un jour de la date du serveur. Gardé 30 jours.
 
+## Bilan d'écoute : `/v1/bilan`
+
+Le mois ou l'année du compte, calculé d'après tout le journal (`src/bilan.rs`). Les phrases viennent aussi
+d'ici : les apps ne font que mettre en page, donc le PC, le téléphone et le site montrent la même chose.
+
+- `GET /v1/bilan?period=2026-12&tz=Europe/Paris` (ou `period=2026`, et `name=` pour le prénom du récap) :
+  `title`, `text`, `stats`, `print`, `artists`, `titles`, `moments`, `bars`, `devices`, `soundtrack`, `note`,
+  `previous` et `next` (périodes voisines ou `null`). L'année ajoute `prints` (une case par mois) et `slides`
+  (les écrans du récap). Sous 30 minutes d'écoute, `enough` vaut `false` et seuls `title` et `text` restent.
+- `GET /v1/bilan/home` : l'annonce de l'accueil, ou `null` (récap du 1er décembre au 15 janvier, bilan du mois
+  passé pendant sept jours).
+- `GET /v1/bilan/card?period=…&format=story|square&name=…` : la carte à partager, en PNG.
+
+Règles : une minute compte une seule fois (deux appareils en même temps : le titre lancé en dernier) ;
+classement au temps écouté ; une écoute vaut 30 s ou la moitié du titre, une boucle compte ses tours ;
+chaque artiste d'un titre a son temps. Une empreinte (`print`) est une liste de couches à dessiner dans l'ordre,
+24 valeurs de 0 à 1 chacune.
+
 ## Cover d'une playlist : `/v1/playlists/{id}/cover`
 
 Une image JPEG par playlist, réduite par l'app (100 Ko au plus).
