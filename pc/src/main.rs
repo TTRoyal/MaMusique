@@ -82,6 +82,9 @@ impl eframe::App for MainApp {
                         egui::Key::ArrowRight if modifiers.alt => app.go_forward_later = true,
                         egui::Key::ArrowLeft if modifiers.alt => app.go_back_later = true,
                         egui::Key::F if modifiers.ctrl => app.search_later = true,
+                        egui::Key::Escape if app.bilan.escape() => {}
+                        egui::Key::ArrowRight if app.bilan.recap_on() => app.bilan.step(1),
+                        egui::Key::ArrowLeft if app.bilan.recap_on() => app.bilan.step(-1),
                         egui::Key::Escape => {
                             app.full_player = false;
                             app.party_tv = false;
@@ -112,6 +115,10 @@ impl eframe::App for MainApp {
             app.login_screen(ui);
         } else if app.party_tv {
             app.party_tv_ui(ui);
+        } else if app.bilan.recap_on() {
+            app.recap_ui(ui);
+            app.bilan_share_dialog(&ctx);
+            app.player_bar_overlay_toast(ui);
         } else {
             // Lecteur plein écran : monte du bas en fondu à l'ouverture, redescend à la fermeture.
             let t = ui.ctx().animate_bool_with_time(egui::Id::new("full_player_anim"), app.full_player, 0.32);

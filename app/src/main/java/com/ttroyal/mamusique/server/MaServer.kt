@@ -76,6 +76,20 @@ class MaServer(context: Context, http: OkHttpClient, private val tokens: TokenSt
         bytes
     }
 
+    /** Une image PNG (la carte à partager du bilan). */
+    suspend fun image(path: String): ByteArray = signed { token ->
+        val req = Request.Builder().url(BASE + path).header("Authorization", "Bearer $token").build()
+        val (code, bytes) = try {
+            runInterruptible(Dispatchers.IO) { http.newCall(req).execute().use { it.code to it.body.bytes() } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            throw ServerException(0, "Serveur MaMusique injoignable. Vérifie ta connexion.")
+        }
+        if (code !in 200..299) throw ServerException(code, "Le serveur MaMusique a répondu $code.")
+        bytes
+    }
+
     private suspend fun <T> signed(block: suspend (token: String) -> T): T {
         val old = prefs.getString(TOKEN)
         old?.let { t ->

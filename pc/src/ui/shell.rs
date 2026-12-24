@@ -51,25 +51,26 @@ impl App {
         }
         self.player_bar(ui, bar);
         self.dialogs(ui);
+        self.bilan_share_dialog(ui.ctx());
         self.toast_ui(ui);
     }
 
     /* ---------- Barre latérale ---------- */
 
     fn sidebar(&mut self, ui: &mut Ui, rect: Rect) {
-        let nav = Rect::from_min_size(rect.min, vec2(rect.width(), 306.0));
+        let nav = Rect::from_min_size(rect.min, vec2(rect.width(), 352.0));
         ui.painter().rect_filled(nav, CornerRadius::same(24), BG);
         let p = ui.painter().clone();
         // Logo
         let logo = Rect::from_min_size(nav.min + vec2(24.0, 20.0), vec2(32.0, 32.0));
         app_logo_at(&p, logo);
         text_at(ui, pos2(logo.right() + 10.0, logo.top() + 4.0), "MaMusique", extrabold(18.0), TEXT, 200.0);
-        let items = [(ph::HOUSE, "Accueil", Screen::Home), (ph::MAGNIFYING_GLASS, "Recherche", Screen::Search), (ph::RADIO, "Radios", Screen::Radios), (ph::MICROPHONE, "Podcasts", Screen::Podcasts), (ph::USERS_THREE, "Soirée", Screen::Party)];
+        let items = [(ph::HOUSE, "Accueil", Screen::Home), (ph::MAGNIFYING_GLASS, "Recherche", Screen::Search), (ph::RADIO, "Radios", Screen::Radios), (ph::MICROPHONE, "Podcasts", Screen::Podcasts), (ph::USERS_THREE, "Soirée", Screen::Party), (ph::CHART_POLAR, "Bilan", Screen::Bilan(String::new()))];
         let guests = self.party_guests_count();
         for (i, (icon, name, target)) in items.into_iter().enumerate() {
             let r = Rect::from_min_size(nav.min + vec2(16.0, 70.0 + i as f32 * 46.0), vec2(nav.width() - 32.0, 42.0));
             let resp = ui.interact(r, ui.id().with(("nav", i)), Sense::click());
-            let active = self.screen == target || (target == Screen::Podcasts && matches!(self.screen, Screen::Show(..)));
+            let active = self.screen == target || (target == Screen::Podcasts && matches!(self.screen, Screen::Show(..))) || matches!((&target, &self.screen), (Screen::Bilan(_), Screen::Bilan(_)));
             if active || resp.hovered() {
                 p.rect_filled(r, CornerRadius::same(14), if active { SURFACE2 } else { SURFACE });
             }
@@ -1213,6 +1214,7 @@ pub fn screen_key(s: &Screen) -> String {
         Screen::Radios => "radios".into(),
         Screen::Podcasts => "podcasts".into(),
         Screen::Show(id, _) => format!("show:{id}"),
+        Screen::Bilan(p) => format!("bilan:{p}"),
     }
 }
 

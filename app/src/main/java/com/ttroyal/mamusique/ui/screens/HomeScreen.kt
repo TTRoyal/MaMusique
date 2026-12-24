@@ -85,6 +85,7 @@ private class HomeData(
     val playlists: List<Playlist>,
     val topArtists: List<Artist>,
     val mix: Mix,
+    val bilan: org.json.JSONObject?,
     val relatedTo: Artist?,
     val related: List<Artist>,
 )
@@ -105,6 +106,7 @@ fun HomeScreen(
     onLiked: () -> Unit,
     onRecent: () -> Unit,
     onMix: () -> Unit,
+    onBilan: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
     val state by player.state.collectAsState()
@@ -117,12 +119,14 @@ fun HomeScreen(
             val topArtists = async { runCatching { api.topArtists() }.getOrDefault(emptyList()) }
             val artists = topArtists.await()
             val mix = async { loadMix() }
+            // L'accueil n'attend pas longtemps cette annonce.
+            val bilan = async { kotlinx.coroutines.withTimeoutOrNull(4_000) { runCatching { Bilan.announced() }.getOrNull() } }
             // « Parce que tu écoutes X » : artistes proches de ton artiste n°1 (ou du dernier écouté).
             val seed = artists.firstOrNull() ?: recent.await().firstOrNull()?.let { t ->
                 t.artistId?.let { Artist(it, t.artist) }
             }
             val related = async { seed?.let { s -> runCatching { api.relatedArtists(s.id) }.getOrDefault(emptyList()) }.orEmpty() }
-            HomeData(me.await()?.name, releases.await(), recent.await(), playlists.await(), artists, mix.await(), seed, related.await())
+            HomeData(me.await()?.name, releases.await(), recent.await(), playlists.await(), artists, mix.await(), bilan.await(), seed, related.await())
         }
     }
     val data = load.data
@@ -261,6 +265,7 @@ fun HomeScreen(
                     onPlaylist(p.id)
                 })
             }
+            if (music && data.bilan != null) item { BilanCard(data.bilan) { onBilan(data.bilan.optString("period")) } }
             if (music && mix.tracks.isNotEmpty()) {
                 item {
                     val st by player.state.collectAsState()

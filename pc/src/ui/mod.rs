@@ -1,4 +1,5 @@
 pub mod app;
+mod bilan;
 pub mod load;
 pub mod login;
 mod lyrics;

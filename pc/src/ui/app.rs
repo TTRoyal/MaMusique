@@ -28,6 +28,8 @@ pub enum Screen {
     Radios,
     Podcasts,
     Show(String, Option<Show>),
+    /// Bilan d'écoute : « 2026-12 », « 2026 », ou vide pour le mois en cours.
+    Bilan(String),
 }
 
 pub struct HomeData {
@@ -106,6 +108,7 @@ pub struct App {
     pub focus_search: bool,
 
     pub on_air: super::onair::OnAirPages,
+    pub bilan: super::bilan::Bilan,
 
     pub home_filter: usize,
     pub lib_tab: usize,
@@ -194,6 +197,7 @@ impl App {
             search_filter: 0,
             focus_search: false,
             on_air: Default::default(),
+            bilan: Default::default(),
             home_filter: 0,
             lib_tab: 0,
             show_queue,
@@ -695,6 +699,7 @@ impl App {
         self.albums.clear();
         self.artists.clear();
         self.playlist_pages.clear();
+        self.bilan.forget();
         self.user = None;
         self.playlists = None;
         self.liked.lock().unwrap().clear();

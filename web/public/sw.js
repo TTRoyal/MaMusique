@@ -3,8 +3,8 @@
 // et main.js passe dessus au lancement. La musique et l'API ne passent jamais par ici.
 const VERSION = '__VERSION__'; // empreinte de tous les fichiers, mise par server.mjs
 const CACHE = `app-${VERSION}`;
-const FILES = ['/', '/app.css', '/playlists.css', '/pc.css', '/party.css', '/app.webmanifest', '/radios/logos.txt', '/manrope.woff2', '/manrope-ext.woff2', '/icons/192.png', '/icons/logo.svg',
-  ...['api', 'auth', 'deck', 'decks', 'desk', 'devices', 'dj', 'dj-mix', 'dj-worker', 'find', 'icons', 'icons-pc', 'likes', 'log', 'lyrics', 'lyricsview', 'main', 'mix', 'normalize', 'onair', 'onair-pages', 'pages', 'party', 'party-queue', 'party-ui', 'playback', 'player', 'playlist-editor', 'playlists', 'qr', 'quota', 'reco', 'shared', 'shell', 'sleep', 'sleep-ui', 'store', 'ui', 'wave'].map((n) => `/js/${n}.js`)];
+const FILES = ['/', '/app.css', '/playlists.css', '/pc.css', '/party.css', '/bilan.css', '/app.webmanifest', '/radios/logos.txt', '/manrope.woff2', '/manrope-ext.woff2', '/icons/192.png', '/icons/logo.svg',
+  ...['api', 'auth', 'bilan', 'deck', 'decks', 'desk', 'devices', 'dj', 'dj-mix', 'dj-worker', 'find', 'icons', 'icons-pc', 'likes', 'log', 'lyrics', 'lyricsview', 'main', 'mix', 'normalize', 'onair', 'onair-pages', 'pages', 'party', 'party-queue', 'party-ui', 'playback', 'player', 'playlist-editor', 'playlists', 'qr', 'quota', 'reco', 'shared', 'shell', 'sleep', 'sleep-ui', 'store', 'ui', 'wave'].map((n) => `/js/${n}.js`)];
 
 self.addEventListener('install', (e) => e.waitUntil((async () => {
   const cache = await caches.open(CACHE);

@@ -48,6 +48,7 @@ impl App {
             Screen::Radios => self.radios_page(ui),
             Screen::Podcasts => self.podcasts_page(ui),
             Screen::Show(id, s) => self.show_page(ui, &id, s),
+            Screen::Bilan(p) => self.bilan_page(ui, &p),
         }
     }
 
@@ -60,6 +61,7 @@ impl App {
             return;
         }
         self.home_day = day;
+        self.load_bilan_card();
         self.mix = None;
         let api = self.api.clone();
         let history = self.player.history();
@@ -132,6 +134,9 @@ impl App {
         }
         let music = self.home_filter != 2;
         let lists = self.home_filter != 1;
+        if music {
+            self.bilan_card(ui);
+        }
         if music && !mix_tracks.is_empty() {
             ui.add_space(18.0);
             self.mix_card(ui, &mix_tracks);
@@ -1166,7 +1171,7 @@ fn tag(ui: &Ui, pos: egui::Pos2, text: &str) {
     ui.painter().galley(r.min + vec2(10.0, 6.0), g, TEXT);
 }
 
-fn mix_c(c: Color32, t: f32) -> Color32 {
+pub(super) fn mix_c(c: Color32, t: f32) -> Color32 {
     mix(c, Color32::WHITE, t)
 }
 

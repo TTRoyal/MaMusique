@@ -1,8 +1,10 @@
 //! Serveur de synchronisation MaMusique : il garde le journal des écoutes et des « Je n'aime
-//! pas » d'un compte SB'Music et le redonne à ses autres appareils. Rien n'est calculé ici :
-//! les recommandations et la lecture restent dans les apps.
+//! pas » d'un compte SB'Music et le redonne à ses autres appareils. Seul le bilan d'écoute est
+//! calculé ici : les recommandations et la lecture restent dans les apps.
 
 mod auth;
+mod bilan;
+mod card;
 mod cover;
 mod error;
 mod mix;
@@ -67,6 +69,9 @@ pub async fn router(cfg: Config) -> Result<Router, BoxError> {
         .route("/v1/session", post(auth::login).delete(auth::logout))
         .route("/v1/sync", post(sync::sync))
         .route("/v1/mix/{day}", get(mix::read).put(mix::publish))
+        .route("/v1/bilan", get(bilan::show))
+        .route("/v1/bilan/home", get(bilan::home))
+        .route("/v1/bilan/card", get(bilan::card))
         .route("/v1/playlists/{id}/cover", get(cover::read).put(cover::publish).delete(cover::remove))
         .route("/v1/player", get(player::poll).post(player::publish))
         .route("/v1/player/cmd", post(player::command))

@@ -1,5 +1,6 @@
 // Les pages sur grand écran : la copie de l'app PC (pc/src/ui/pages.rs). Toute retouche faite là-bas
 // se refait ici, avec les mêmes mesures dans pc.css. Le téléphone garde ses propres gabarits (pages.js).
+import * as bilan from './bilan.js';
 import * as find from './find.js';
 import * as likes from './likes.js';
 import * as looks from './playlists.js';
@@ -75,6 +76,7 @@ export function home(d, ctx) {
   return html`
     <header class="hello"><h1>${greeting()}${d.me?.name && ` ${d.me.name}`}</h1>${chips(['Tout', 'Musique', 'Playlists'], f)}</header>
     <ul class="quick">${quick.map(([href, pic, name]) => html`<li><a href="${href}">${pic}<b>${name}</b></a></li>`)}</ul>
+    ${music && bilan.homeCard(d.bilan)}
     ${music && picks.length > 0 && html`<div class="mix"><a class="hit" href="#/mix" aria-label="Ouvrir ton mix du jour"></a>
       <span class="fan">${[2, 1, 0].map((i) => art(covers[i]?.thumbnail, covers[i] ? seedOf(covers[i]) : `mix${i}`))}</span>
       <span class="txt"><small>Pour toi</small><b>Ton mix du jour</b><small>${titles(picks.length)} d'après tes écoutes${names.length > 0 && ` · ${names.join(', ')} et plus`}</small></span>${playButton('ton mix du jour', '', 'mix')}</div>`}
