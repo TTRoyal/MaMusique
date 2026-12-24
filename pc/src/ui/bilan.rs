@@ -3,7 +3,7 @@
 
 use super::app::{App, Screen};
 use super::load::Load;
-use super::pages::mix_c;
+use super::pages::{card_text, mix_c};
 use super::theme::*;
 use super::widgets::*;
 use crate::api::models::Track;
@@ -16,6 +16,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const FILE: &str = "bilans.json";
+/// Réglage : dernier bilan ouvert depuis l'accueil.
+const SEEN: &str = "bilan_seen";
 const FRESH: Duration = Duration::from_secs(60);
 const GOLD: Color32 = Color32::from_rgb(0xE9, 0xB4, 0x4C);
 const GOLD_DARK: Color32 = Color32::from_rgb(0xB8, 0x86, 0x2E);
@@ -453,29 +455,40 @@ impl App {
         }
     }
 
-    /// L'annonce de l'accueil : récap de l'année ou bilan du mois passé.
-    pub fn bilan_card(&mut self, ui: &mut Ui) {
-        let Some(res) = self.bilan.home.as_ref().and_then(|l| l.get()) else { return };
+    /// Ce que le serveur annonce sur l'accueil : récap de l'année ou bilan du mois passé.
+    fn announced(&self) -> Option<Arc<Result<Value, String>>> {
+        self.bilan.home.as_ref()?.get().filter(|r| r.as_ref().as_ref().is_ok_and(|d| d["print"].is_array()))
+    }
+
+    pub fn has_bilan(&self) -> bool {
+        self.announced().is_some()
+    }
+
+    /// Sa carte dans « Pour toi », « Nouveau » tant qu'elle n'a pas été ouverte.
+    pub fn bilan_card(&mut self, ui: &mut Ui, w: f32) {
+        let Some(res) = self.announced() else { return };
         let Ok(d) = res.as_ref() else { return };
-        if !d["print"].is_array() {
-            return;
+        let period = text(d, "period");
+        let (r, resp) = ui.allocate_exact_size(vec2(w + 24.0, w + 76.0), Sense::click());
+        if resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(18), SURFACE);
         }
-        ui.add_space(18.0);
-        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 196.0), Sense::click());
-        let bg = if resp.hovered() { mix_c(HEADER, 0.05) } else { HEADER };
-        ui.painter().rect_filled(r, CornerRadius::same(24), bg);
-        print(ui, Rect::from_min_size(r.min + vec2(24.0, 10.0), Vec2::splat(176.0)), list(d, "print"), bg, Look { hours: false, on_accent: false });
-        let (x, w) = (r.left() + 228.0, r.width() - 228.0 - 120.0);
-        let g = wrapped(ui, text(d, "title"), extrabold(30.0), TEXT, w, 2);
-        let s = wrapped(ui, text(d, "text"), regular(15.0), ON_HEADER_MUTED, w, 2);
-        let y = r.center().y - (g.size().y + 6.0 + s.size().y) / 2.0;
-        let h = put(ui, pos2(x, y), g);
-        put(ui, pos2(x, y + h + 6.0), s);
-        let go = Rect::from_center_size(pos2(r.right() - 62.0, r.center().y), Vec2::splat(60.0));
-        ui.painter().rect_filled(go, CornerRadius::same(20), ACCENT);
-        icon_char(ui, go.center(), fill::PLAY, 26.0, ON_ACCENT, true);
+        let art = Rect::from_min_size(r.min + vec2(12.0, 12.0), Vec2::splat(w));
+        ui.painter().rect_filled(art, CornerRadius::same(16), MINI);
+        print(ui, Rect::from_center_size(art.center() + vec2(0.0, w * 0.05), Vec2::splat(w * 0.78)), list(d, "print"), MINI, Look { hours: false, on_accent: false });
+        let seen = crate::store::settings().get_str(SEEN);
+        if seen.as_deref() != Some(period) {
+            let g = galley(ui, "Nouveau", extrabold(12.0), ON_ACCENT, w);
+            let tag = Rect::from_min_size(art.min + vec2(10.0, 10.0), vec2(g.size().x + 18.0, 24.0));
+            ui.painter().rect_filled(tag, CornerRadius::same(9), TEXT);
+            ui.painter().galley(tag.center() - g.size() / 2.0, g, ON_ACCENT);
+        }
+        // Le serveur envoie une phrase entière ; la carte n'en garde que le début.
+        let (title, sub) = (text(d, "title"), text(d, "text"));
+        card_text(ui, art, title.strip_suffix(" est prêt").unwrap_or(title), sub.split(',').next().unwrap_or(sub));
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.open(Screen::Bilan(text(d, "period").into()));
+            crate::store::settings().set(SEEN, period);
+            self.open(Screen::Bilan(period.into()));
         }
     }
 }
