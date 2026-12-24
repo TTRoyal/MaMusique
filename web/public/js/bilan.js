@@ -74,7 +74,7 @@ const legend = (layers) => html`<ul class="legend">${layers.toReversed().map((l)
 /* ---------- Morceaux ---------- */
 
 const pct = (v) => `${Math.max(1, v * 100)}%`;
-const bars = (list) => html`<div class="bars ${list.length > 7 ? 'many' : ''}">${list.map((b) => html`<div class="${b.top ? 'top' : ''}"><b>${b.time}</b><i style="height:${pct(b.v)}"></i><small>${b.label}</small></div>`)}</div>`;
+const bars = (list) => html`<div class="bars ${list.length > 7 ? 'many' : ''}">${list.map((b) => html`<div class="${b.top ? 'top' : ''}"><b>${b.time}</b><i style="--v:${b.v}"></i><small>${b.label}</small></div>`)}</div>`;
 const artists = (list) => html`<ol class="blist">${list.map((a, i) => html`<li class="brow"><a class="hit" href="${artistRoute(null, a.name)}" aria-label="${a.name}"></a><span class="n">${i + 1}</span>${art(a.track?.thumbnail, `name:${a.name}`, { cls: 'round s48', glyph: 'person' })}
   <span class="grow"><span class="line2"><b>${a.name}</b><b>${a.time}</b></span><span class="gauge"><i style="width:${pct(a.v)};background:${a.color}"></i></span><small>${a.tracks}</small></span></li>`)}</ol>`;
 const titles = (list) => html`<ol class="blist">${list.map(({ track: t, time, plays }, i) => html`<li class="brow track" data-track="${t.id}"><button class="hit" data-act="play" data-l="top" data-i="${i}" aria-label="Lire ${t.title}"></button><span class="n">${i + 1}</span>${art(t.thumbnail, t.id, { cls: 's48' })}

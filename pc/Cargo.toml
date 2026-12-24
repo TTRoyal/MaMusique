@@ -30,6 +30,7 @@ self-replace = "1"
 urlencoding = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 kurbo = "0.13"
+iana-time-zone = "0.1"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 qrcode = { version = "0.14", default-features = false }
 

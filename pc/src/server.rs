@@ -66,6 +66,19 @@ pub fn cover(api: &Api, method: reqwest::Method, playlist: &str, jpeg: Option<Ve
     })
 }
 
+/// La carte à partager du bilan, en PNG.
+pub fn image(api: &Api, path: &str) -> Result<Vec<u8>, (u16, String)> {
+    with_token(api, |t| {
+        let lost = |_| (0, "Serveur MaMusique injoignable. Vérifie ta connexion.".to_string());
+        let res = api.http.get(format!("{BASE}{path}")).timeout(Duration::from_secs(30)).bearer_auth(t).send().map_err(lost)?;
+        let status = res.status();
+        if !status.is_success() {
+            return Err((status.as_u16(), format!("Le serveur MaMusique a répondu {}.", status.as_u16())));
+        }
+        res.bytes().map(|b| b.to_vec()).map_err(lost)
+    })
+}
+
 /// Remplace le jeton refusé `old`, sauf si un autre appel vient de le faire.
 pub fn renew<E>(old: Option<String>, login: impl FnOnce() -> Result<String, E>) -> Result<String, E> {
     let _one = LOGIN.lock().unwrap_or_else(|e| e.into_inner());
