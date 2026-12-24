@@ -657,6 +657,7 @@ async function switchChannel(to) {
   document.cookie = `mm_channel=${to}; Path=/; SameSite=Strict; Max-Age=34560000${location.protocol === 'https:' ? '; Secure' : ''}`;
   // Les fichiers gardés pour le hors ligne sont ceux de l'autre version.
   for (const k of await caches.keys()) if (k.startsWith('app-')) await caches.delete(k);
+  await (await navigator.serviceWorker?.getRegistration())?.unregister();
   location.reload();
 }
 

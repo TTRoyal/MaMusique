@@ -36,6 +36,8 @@ const SECURITY = {
   'X-Content-Type-Options': 'nosniff',
 };
 
+const digest = (v) => crypto.createHash('sha256').update(v).digest('hex').slice(0, 20);
+
 /** Fichiers servis, lus une fois. `no-cache` + ETag : une mise à jour est vue au lancement suivant. */
 function load(dir) {
   const files = new Map();
@@ -47,8 +49,16 @@ function load(dir) {
     files.set('/' + path.relative(dir, full).split(path.sep).join('/'), {
       body, type,
       gzip: /text|manifest/.test(type) ? zlib.gzipSync(body) : null,
-      etag: '"' + crypto.createHash('sha256').update(body).digest('hex').slice(0, 20) + '"',
+      etag: `"${digest(body)}"`,
     });
+  }
+  // Le service worker change dès qu'un fichier change (pas le seul numéro) : il garde ainsi chaque version en entier.
+  const sw = files.get('/sw.js');
+  if (sw) {
+    const version = digest([...files].filter(([name]) => name !== '/version.txt').map(([name, f]) => name + f.etag).sort().join());
+    sw.body = Buffer.from(String(sw.body).replace('__VERSION__', version));
+    sw.gzip = zlib.gzipSync(sw.body);
+    sw.etag = `"${version}"`;
   }
   return files;
 }

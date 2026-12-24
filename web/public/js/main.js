@@ -84,5 +84,20 @@ async function start() {
   navigator.storage?.persist?.();
 }
 
-start().catch((e) => { console.error(e); login(e.message); });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch((e) => console.warn(e));
+await start().catch((e) => { console.error(e); login(e.message); });
+if ('serviceWorker' in navigator) update().catch((e) => console.warn(e));
+
+/** Nouvelle version prête : on passe dessus tout de suite si personne n'a encore touché à l'app, sinon au prochain lancement. */
+async function update() {
+  const sw = navigator.serviceWorker;
+  const reg = await sw.register('/sw.js');
+  const offer = () => {
+    if (!reg.waiting || navigator.userActivation?.hasBeenActive || player.state.playing || player.state.loading) return;
+    sw.addEventListener('controllerchange', () => location.reload(), { once: true });
+    reg.waiting.postMessage('switch');
+  };
+  const watch = () => reg.installing?.addEventListener('statechange', offer);
+  reg.addEventListener('updatefound', watch);
+  watch();
+  offer();
+}
