@@ -4,6 +4,7 @@
 use axum::{http::HeaderMap, routing::get, Json, Router};
 use mamusique_server::{router, styles::Sources, Config};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use uuid::Uuid;
 
 async fn serve(app: Router) -> String {
@@ -29,9 +30,19 @@ async fn fake_sb() -> String {
 
 /// Faux MusicBrainz et faux Apple : le titre a une voix de trop peu, Apple tranche.
 async fn fake_directories() -> Sources {
+    let asked: &AtomicUsize = Box::leak(Box::default());
     let url = serve(
         Router::new()
-            .route("/recording", get(|| async { Json(json!({ "recordings": [{ "title": "Été", "tags": [{ "name": "rock", "count": 1 }] }] })) }))
+            // Occupé aux deux premières demandes, comme le vrai.
+            .route(
+                "/recording",
+                get(move || async move {
+                    if asked.fetch_add(1, Ordering::Relaxed) < 2 {
+                        return Err(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+                    }
+                    Ok(Json(json!({ "recordings": [{ "title": "Été", "tags": [{ "name": "rock", "count": 1 }] }] })))
+                }),
+            )
             .route("/artist", get(|| async { Json(json!({ "artists": [] })) }))
             .route("/search", get(|| async { Json(json!({ "results": [{ "trackName": "ÉTÉ (Radio Edit)", "artistName": "A", "primaryGenreName": "Techno" }] })) })),
     )

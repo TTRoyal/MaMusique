@@ -245,11 +245,17 @@ async fn ask(app: &Shared, source: &str, title: &str, artist: &str) -> Result<Va
         ARTIST => (format!("{}/artist", s.musicbrainz), vec![("fmt", "json".into()), ("limit", "3".into()), ("query", format!("artist:\"{}\"", quoted(artist)))], s.pause.0),
         _ => (format!("{}/search", s.apple), vec![("entity", "song".into()), ("country", "FR".into()), ("lang", "en_us".into()), ("limit", "10".into()), ("term", format!("{artist} {title}"))], s.pause.1),
     };
-    tokio::time::sleep(pause).await;
-    let res = app.http.get(url).query(&query).header("user-agent", "music-listening-stats/1.0").send().await.map_err(|e| e.without_url().to_string())?;
-    if !res.status().is_success() {
-        return Err(format!("{source}, réponse {}", res.status()));
-    }
+    let mut tries = 1;
+    let res = loop {
+        tokio::time::sleep(pause * tries).await;
+        let res = app.http.get(&url).query(&query).header("user-agent", "music-listening-stats/1.0").send().await.map_err(|e| e.without_url().to_string())?;
+        // MusicBrainz répond souvent « occupé, réessaie dans une seconde » : on insiste, de moins en moins vite.
+        match res.status() {
+            s if s.is_success() => break res,
+            reqwest::StatusCode::SERVICE_UNAVAILABLE | reqwest::StatusCode::TOO_MANY_REQUESTS if tries < 6 => tries += 1,
+            s => return Err(format!("{source}, réponse {s}")),
+        }
+    };
     let v: Value = res.json().await.map_err(|e| e.without_url().to_string())?;
     Ok(match source {
         TITLE => added(v["recordings"].as_array().into_iter().flatten().filter(|r| r["title"].as_str().is_some_and(|t| plain(t) == title))),
