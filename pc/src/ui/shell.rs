@@ -1122,6 +1122,15 @@ impl App {
                 if ui.checkbox(&mut q, "Afficher la qualité audio (ex. Opus · 48 kHz · 140 kb/s)").changed() {
                     crate::store::settings().set("show_audio_quality", q);
                 }
+                if crate::discord::available() {
+                    ui.add_space(12.0);
+                    ui.label(egui::RichText::new("Discord").font(bold(14.0)));
+                    let mut on = crate::discord::enabled();
+                    if ui.checkbox(&mut on, "Afficher ce que j'écoute sur mon profil Discord").changed() {
+                        crate::discord::set_enabled(on);
+                    }
+                    ui.label(egui::RichText::new("Quand Discord est ouvert sur ce PC. Rien ne s'affiche en pause.").color(MUTED).font(regular(12.0)));
+                }
                 ui.add_space(12.0);
                 ui.label(egui::RichText::new("Mises à jour automatiques").font(bold(14.0)));
                 ui.label(egui::RichText::new(self.updater.status_text()).color(MUTED).font(regular(13.0)));

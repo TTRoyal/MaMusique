@@ -5,6 +5,7 @@ mod auth;
 mod config;
 mod deck;
 mod devices;
+mod discord;
 mod fullscreen;
 mod images;
 mod installer;
@@ -203,6 +204,8 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_millis(40));
         });
     }
+
+    discord::start(player.clone());
 
     let s = store::settings();
     let w = s.get_f64("width").unwrap_or(1440.0) as f32;
