@@ -38,7 +38,7 @@
 .much { text-align: right; white-space: nowrap; } .much b { font-size: 14px; }
 .moments { display: grid; gap: 12px; }
 .moments li { display: grid; align-content: start; gap: 10px; padding: 18px; border-radius: 20px; background: var(--surface2); }
-.moments .k-night { background: var(--header); } .moments .k-loop { background: #3A2C10; } .moments .k-heart { background: #103A33; }
+.moments .k-night { background: var(--header); } .moments .k-loop { background: #3A2C10; } .moments .k-heart { background: #103A33; } .moments .k-car { background: #143F52; }
 .moments b { font-size: 16px; font-weight: 800; line-height: 1.25; } .moments p { font-size: 13.5px; line-height: 1.5; color: var(--mini-muted); }
 .bars { display: flex; align-items: stretch; gap: 14px; height: 176px; width: 100%; }
 .bars div { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 8px; }

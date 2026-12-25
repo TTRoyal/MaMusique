@@ -82,7 +82,7 @@ const artists = (list) => html`<ol class="blist">${list.map((a, i) => html`<li c
   <span class="grow"><span class="bpair"><b>${a.name}</b><b>${a.time}</b></span><span class="gauge"><i style="width:${pct(a.v)};background:${a.color}"></i></span><small>${a.tracks}</small></span></li>`)}</ol>`;
 const titles = (list) => html`<ol class="blist">${list.map(({ track: t, time, plays }, i) => html`<li class="brow track" data-track="${t.id}"><button class="hit" data-act="play" data-l="top" data-i="${i}" aria-label="Lire ${t.title}"></button><span class="n">${i + 1}</span>${art(t.thumbnail, t.id, { cls: 's48' })}
   <span class="txt"><b>${t.title}</b><small>${t.artist}</small></span><span class="much"><b>${plays}</b><small>${time}</small></span></li>`)}</ol>`;
-const GLYPHS = { night: 'moon', loop: 'repeat', heart: 'heart', first: 'flag', day: 'day' };
+const GLYPHS = { night: 'moon', loop: 'repeat', heart: 'heart', first: 'flag', day: 'day', car: 'route' };
 const moments = (list) => html`<ul class="moments">${list.map((m) => html`<li class="k-${m.kind}">${icon(GLYPHS[m.kind] || 'star')}<b>${m.title}</b><p>${m.text}</p></li>`)}</ul>`;
 const style = (s) => html`<div class="bstyle"><h3>${s.title}</h3><p>${s.text}</p><div class="share">${s.styles.map((d) => html`<i style="flex-grow:${d.v};background:${d.color}"></i>`)}</div>
   <ul>${s.styles.map((d) => html`<li><i style="background:${d.color}"></i><span><b>${d.name}</b>${d.text && html`<small>${d.text}</small>`}</span><em>${d.time}</em></li>`)}</ul></div>`;
@@ -210,7 +210,7 @@ function recap(data) {
     const s = slides[i];
     d.style.setProperty('--hole', s.bg);
     $('section', d).className = `k-${s.kind}`;
-    $('section', d).innerHTML = html`<div class="see">${VISUALS[s.kind]?.(s)}</div><div class="tell">${s.kind === 'night' && icon('moon')}<h2>${s.title}</h2><p>${s.text}</p>
+    $('section', d).innerHTML = html`<div class="see">${VISUALS[s.kind]?.(s)}</div><div class="tell">${s.kind === 'night' && icon('moon')}${s.icon === 'car' && icon('route')}<h2>${s.title}</h2><p>${s.text}</p>
       ${s.kind === 'card' && html`<div class="does"><button class="bbtn main" data-go="share">${icon('share')}<span>Partager</span></button><button class="bbtn" data-go="play">${icon('play')}<span>Ta bande-son</span></button></div>`}</div>`;
     d.querySelectorAll('header div button').forEach((b, n) => b.classList.toggle('done', n <= i));
     $('.prev', d).disabled = !i;
