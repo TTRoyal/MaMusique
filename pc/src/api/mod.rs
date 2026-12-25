@@ -66,8 +66,12 @@ impl Api {
                 None => req.header("Content-Length", "0"),
             };
         }
-        let res = req.send().map_err(|e| ApiError { status: 0, message: format!("Erreur réseau : {e}") })?;
+        let res = req.send().map_err(|e| {
+            crate::outage::report();
+            ApiError { status: 0, message: format!("Erreur réseau : {e}") }
+        })?;
         let code = res.status().as_u16();
+        crate::outage::seen(code);
         let retry_after = res.headers().get("Retry-After").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok());
         let text = res.text().unwrap_or_default();
         if code == 401 && retry && self.auth.refresh(&token).is_some() {

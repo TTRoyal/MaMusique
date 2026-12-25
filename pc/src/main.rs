@@ -12,6 +12,7 @@ mod images;
 mod installer;
 mod login_window;
 mod onair;
+mod outage;
 mod party;
 mod player;
 mod playlists;

@@ -10,6 +10,8 @@ import * as log from './log.js';
 import * as lyrics from './lyricsview.js';
 import * as mix from './mix.js';
 import * as onair from './onair.js';
+import { outage } from './outage.js';
+import { cover, outagePage, tick } from './outage-ui.js';
 import * as pages from './pages.js';
 import * as party from './party-ui.js';
 import * as player from './deck.js';
@@ -118,6 +120,12 @@ export function mount(root) {
   looks.onLook(() => { redraw(); sideLibrary(); tint(player.current()); });
   likes.onLikes(() => { marks(); sideLibrary(); });
   onWide(() => { drawnTrack = drawnQueue = undefined; cache.clear(); $('#page').innerHTML = ''; show(); sideLibrary(); render(); });
+  outage.onChange((back) => {
+    cover(player.state.playing);
+    if (back.length) refreshAll(); else if (!outage.trying) redraw();
+    tick();
+  });
+  setInterval(() => { if (outage.any()) { cover(player.state.playing); tick(); } }, 1000);
   document.fonts?.ready.then(fit);
   topFace();
   show();
@@ -150,7 +158,24 @@ function profileChanged() {
   if (page?.key === 'home') redraw();
 }
 
+/** Pages faites avec SB'Music. Radios, podcasts, soirée, bilan et réglages vivent sans lui. */
+const NEEDS_SB = /^(home|search|library|liked|recent|mix|(pourtoi|style|album|playlist|artist):.*)$/;
+const blocked = () => outage.isDown('sb') && NEEDS_SB.test(page?.key);
+function drawOutage() {
+  const el = $('#page'), text = String(outagePage('sb'));
+  // Déjà à l'écran : on garde le bouton sélectionné au clavier.
+  if (el.firstElementChild?.old !== text) { el.innerHTML = text; el.firstElementChild.old = text; }
+  tick();
+}
+/** Un service remarche : tout ce qui a été lu pendant la panne est à relire. */
+function refreshAll() {
+  for (const c of cache.values()) c.at = 0;
+  sideLibrary(true);
+  show();
+}
+
 function redraw() {
+  if (blocked()) return drawOutage();
   if (!ctx || ctx.data === undefined) return;
   const el = $('#page');
   const top = el.scrollTop;
@@ -203,7 +228,8 @@ async function show() {
   const known = cache.get(page.key);
   ctx = known?.ctx || { stale, redraw, reload: () => load(true) };
   const el = $('#page');
-  if (ctx.data !== undefined) el.innerHTML = page.view(ctx.data, ctx);
+  if (blocked()) drawOutage();
+  else if (ctx.data !== undefined) el.innerHTML = page.view(ctx.data, ctx);
   else el.innerHTML = page.skeleton?.() || skeleton();
   el.scrollTop = scrolls.get(shownHash) || 0;
   const top = $('#topq');
@@ -212,6 +238,7 @@ async function show() {
   if (page.key === 'search') { if (wide()) top.focus(); } else if (document.activeElement === top) top.blur();
   marks();
   fit();
+  if (blocked()) return;
   pages.openEditor(ctx);
   await load(false);
 }
@@ -227,6 +254,7 @@ async function load(force) {
     cache.set(key, { ctx: c, at: Date.now() });
     if (page.key !== key) return;
     page = mine;
+    if (blocked()) return;
     if (mine.live && first) { $('#page').innerHTML = mine.view(data, c); if (matchMedia('(hover: hover)').matches && !wide()) $('#q')?.focus(); } else if (!mine.live) redraw();
     if (first) $('#page').scrollTop = scrolls.get(shownHash) || 0;
     if (data?.me) { me = data.me; topFace(); }
@@ -237,7 +265,8 @@ async function load(force) {
     if (color !== c.color) { c.color = color; if (page.key === key) $('.head')?.style.setProperty('--head', color); }
   } catch (e) {
     console.warn(e);
-    if (page.key !== key) return;
+    await outage.settled();
+    if (page.key !== key || blocked()) return;
     if (first) $('#page').innerHTML = html`${mine.broken?.()}<div class="broken">${!mine.broken && html`<button class="ib back" data-act="back" aria-label="Retour">${icon('back')}</button>`}<p>${e.message || 'Erreur'}</p><button class="line" data-act="retry">Réessayer</button></div>`;
   }
 }
@@ -260,8 +289,8 @@ async function sideRows(fresh) {
   likes.learn();
   const tileOf = (name, color) => html`<span class="art s48 sign" style="background:${color}">${icon(name)}</span>`;
   const n = likes.count();
-  return [linkRow('#/liked', tileOf('heart', '#3D78C2'), 'Titres likés', n === null ? 'Playlist' : titles(n)), linkRow('#/recent', tileOf('history', '#22304A'), 'Récemment écoutés', 'Historique'),
-    ...(await pages.playlists(fresh)).map((p) => { pages.know('playlist', p); return linkRow(`#/playlist/${encodeURIComponent(p.id)}`, looks.playlistLook(p).art('s48'), looks.nameOf(p), p.count ? `Playlist · ${titles(p.count)}` : 'Playlist'); })];
+  return [linkRow('#/liked', html`${tileOf('heart', '#3D78C2')}${pages.pickButton('Titres likés', '', 'liked')}`, 'Titres likés', n === null ? 'Playlist' : titles(n)), linkRow('#/recent', tileOf('history', '#22304A'), 'Récemment écoutés', 'Historique'),
+    ...(await pages.playlists(fresh)).map((p) => { pages.know('playlist', p); return linkRow(`#/playlist/${encodeURIComponent(p.id)}`, html`${looks.playlistLook(p).art('s48')}${pages.pickButton(looks.nameOf(p), p.id)}`, looks.nameOf(p), p.count ? `Playlist · ${titles(p.count)}` : 'Playlist'); })];
 }
 async function sideLibrary(fresh) {
   if (fresh) lists.albums = lists.artists = null;
@@ -277,6 +306,44 @@ async function sideLibrary(fresh) {
   if (mine !== shelf) return;
   $('.rows', el).innerHTML = Array.isArray(rows) ? html`${rows}` : html`<li class="nothing">${rows}</li>`;
   el.querySelectorAll('.rows a').forEach(here);
+  markPicks();
+}
+
+/* ---------- Lire une playlist depuis sa pochette ---------- */
+
+/** Le bouton dont on attend les titres. */
+let starting = null;
+const pickKey = (b) => `${b.dataset.from}:${b.dataset.id}`;
+/** Est-ce cette liste qui est dans le lecteur ? */
+const isPicked = ({ from, id, name }) => !!player.current() && (from === 'playlist' ? player.state.playlist === id : !player.state.playlist && player.state.source === (from === 'liked' ? pages.LIKED_SOURCE : name));
+
+async function pick(b) {
+  if (isPicked(b.dataset)) return player.toggle();
+  const mine = pickKey(b), { source, playlist } = player.state;
+  if (starting === mine) return;
+  starting = mine;
+  markPicks();
+  try {
+    const { tracks, ...options } = await pages.picked(b.dataset);
+    // Une autre lecture a été demandée entre-temps.
+    if (starting !== mine || player.state.source !== source || player.state.playlist !== playlist) return;
+    if (!tracks.length) return toast('Cette playlist est vide');
+    await playList(tracks, options);
+  } catch (e) { fail(e, 'Impossible de lire cette playlist'); } finally {
+    if (starting === mine) starting = null;
+    markPicks();
+  }
+}
+/** Une liste depuis le début, ou mélangée si la playlist ou le lecteur est réglé ainsi. */
+const playList = (tracks, options) => player.playQueue(tracks, 0, { ...options, shuffle: (options.playlist && looks.styleOf(options.playlist)?.shuffle) ?? (player.state.shuffle || undefined) });
+
+function markPicks() {
+  document.querySelectorAll('.pick').forEach((b) => {
+    const on = player.state.playing && isPicked(b.dataset);
+    b.classList.toggle('on', on);
+    b.classList.toggle('busy', starting === pickKey(b));
+    b.setAttribute('aria-label', `${on ? 'Mettre en pause' : 'Lire'} ${b.dataset.name}`);
+  });
 }
 
 /* ---------- Clics ---------- */
@@ -294,7 +361,8 @@ async function onClick(e) {
     case 'play': return player.playQueue(list.tracks, i, options);
     // Aléatoire déjà allumé : le premier titre est tiré au sort aussi.
     case 'toggle': return player.toggle();
-    case 'playall': return player.playOrToggle(list.source, () => player.playQueue(list.tracks, 0, { ...options, shuffle: (list.playlist && looks.styleOf(list.playlist)?.shuffle) ?? (player.state.shuffle || undefined) }));
+    case 'playall': return player.playOrToggle(list.source, () => playList(list.tracks, options));
+    case 'pick': return pick(b);
     case 'shuffle': return player.playQueue(list.tracks, 0, { ...options, shuffle: true });
     case 'menu': return pages.trackMenu(list.tracks[i], ctx, list.playlist, b);
     case 'love': {
@@ -312,6 +380,8 @@ async function onClick(e) {
       return redraw();
     case 'back': return history.length > 1 ? history.back() : (location.hash = '#/');
     case 'retry': $('#page').innerHTML = skeleton(); return load(true);
+    case 'again': return outage.check();
+    case 'hidenote': outage.hidden = true; return redraw();
     case 'quota': return wide() ? quotaUi.detail(b) : account();
     case 'account': return accountMenu(b, { me, leave, onProfile: profileChanged, onQuality: () => quality(player.current()) });
     case 'newplaylist':
@@ -405,7 +475,7 @@ function onInput(e) {
   Object.assign(c, { query: t.value, found: null, error: null });
   redraw();
   clearTimeout(typing);
-  if (q.length < 2) return;
+  if (q.length < 2 || blocked()) return;
   // On attend la fin de la frappe : SB'Music limite à 40 requêtes toutes les 30 s.
   typing = setTimeout(async () => {
     let found = null, error = null;
@@ -588,6 +658,7 @@ devices.onFail(toast);
 
 /** Titre en cours et bouton « Pause » dans la page affichée. */
 function marks() {
+  markPicks();
   const s = player.state, id = player.current()?.id;
   document.querySelectorAll('#page [data-track]').forEach((el) => {
     el.classList.toggle('on', el.dataset.track === id);

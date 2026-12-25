@@ -37,6 +37,9 @@ enum RowAction {
 
 impl App {
     pub fn page(&mut self, ui: &mut Ui) {
+        if let Some(kind) = self.outage_kind() {
+            return self.outage_page(ui, kind);
+        }
         match self.screen.clone() {
             Screen::Home => self.home_page(ui),
             Screen::Search => self.search_page(ui),
@@ -96,6 +99,7 @@ impl App {
         let name = self.user_name();
         let title = if name.is_empty() { greet.to_string() } else { format!("{greet} {name}") };
         self.update_banner(ui);
+        self.outage_notice(ui);
         ui.horizontal(|ui| {
             let w = ui.available_width() - 290.0;
             let (r, _) = ui.allocate_exact_size(vec2(w.max(100.0), 44.0), Sense::hover());
@@ -152,7 +156,7 @@ impl App {
         if lists && !playlists.is_empty() {
             section_title(ui, "Tes playlists", None);
             let items: Vec<CardItem> = playlists.iter().map(|p| CardItem { key: p.id.clone(), image: self.playlist_look(&p.id, p.image.as_deref()).0, title: p.name.clone(), sub: p.count.map(|c| titles(c as usize)).unwrap_or("Playlist".into()), round: false }).collect();
-            if let Some(i) = self.card_row(ui, "pl", &items, 170.0) {
+            if let Some(i) = self.playlist_row(ui, "pl", &items, &playlists, 170.0) {
                 let p = playlists[i].clone();
                 self.open(Screen::Playlist(p.id.clone(), Some(p)));
             }
@@ -203,7 +207,8 @@ impl App {
             for (i, (key, img, name, color, icon, target)) in row.iter().enumerate() {
                 let r = Rect::from_min_size(pos2(rr.left() + i as f32 * (cw + 10.0), rr.top()), vec2(cw, 60.0));
                 let resp = ui.interact(r, ui.id().with(("sc", key)), Sense::click());
-                ui.painter().rect_filled(r, CornerRadius::same(14), if resp.hovered() { SURFACE2 } else { SURFACE });
+                let over = resp.contains_pointer();
+                ui.painter().rect_filled(r, CornerRadius::same(14), if over { SURFACE2 } else { SURFACE });
                 let art = Rect::from_min_size(r.min, Vec2s::sq(60.0));
                 // Coins gauches arrondis comme la tuile.
                 let corners = CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 };
@@ -215,6 +220,10 @@ impl App {
                 }
                 let g = wrapped(ui, name, bold(13.5), TEXT, cw - 84.0, 2);
                 ui.painter().galley(pos2(art.right() + 12.0, r.center().y - g.size().y / 2.0), g, TEXT);
+                if *target != Screen::Recent {
+                    let what = if let Screen::Playlist(id, _) = target { Screen::Playlist(id.clone(), None) } else { target.clone() };
+                    self.pick_button(ui, art, &what, over, Some(corners));
+                }
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     open = Some(target.clone());
                 }
@@ -248,7 +257,9 @@ impl App {
                 }
                 for w in week {
                     let it = CardItem { key: w.id.clone(), image: w.image.clone(), title: w.name.clone(), sub: w.about.clone(), round: false };
-                    if self.card(ui, &it, 170.0).clicked() {
+                    let card = self.card(ui, &it, 170.0);
+                    self.pick_button(ui, card_art(card.rect, 170.0), &Screen::ForYou(w.id.clone()), card.contains_pointer(), None);
+                    if card.clicked() {
                         clicked = Some(w.id.clone());
                     }
                 }
@@ -310,10 +321,10 @@ impl App {
     /// Une carte : image, titre, sous-titre.
     fn card(&self, ui: &mut Ui, it: &CardItem, card_w: f32) -> egui::Response {
         let (r, resp) = ui.allocate_exact_size(vec2(card_w + 24.0, card_w + 76.0), Sense::click());
-        if resp.hovered() {
+        if resp.contains_pointer() {
             ui.painter().rect_filled(r, CornerRadius::same(18), SURFACE);
         }
-        let art = Rect::from_min_size(r.min + vec2(12.0, 12.0), Vec2s::sq(card_w));
+        let art = card_art(r, card_w);
         if it.round {
             avatar_at(ui, &self.images, art, it.image.as_deref(), &it.key, &it.title);
         } else {
@@ -325,12 +336,21 @@ impl App {
 
     /// Rangée horizontale de cartes ; renvoie l'indice cliqué.
     pub(super) fn card_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], card_w: f32) -> Option<usize> {
+        self.playlist_row(ui, id, items, &[], card_w)
+    }
+
+    /// Comme `card_row`, avec un bouton lecture au survol des cartes de `playlists`.
+    fn playlist_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], playlists: &[Playlist], card_w: f32) -> Option<usize> {
         let mut clicked = None;
         egui::ScrollArea::horizontal().id_salt(("row", id)).auto_shrink([false, true]).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (i, it) in items.iter().enumerate() {
-                    if self.card(ui, it, card_w).clicked() {
+                    let card = self.card(ui, it, card_w);
+                    if let Some(p) = playlists.get(i) {
+                        self.pick_button(ui, card_art(card.rect, card_w), &Screen::Playlist(p.id.clone(), None), card.contains_pointer(), None);
+                    }
+                    if card.clicked() {
                         clicked = Some(i);
                     }
                 }
@@ -451,7 +471,7 @@ impl App {
         if (f == 0 || f == 4) && !d.playlists.is_empty() {
             section_title(ui, "Playlists", None);
             let items: Vec<CardItem> = d.playlists.iter().map(|p| CardItem { key: p.id.clone(), image: self.playlist_look(&p.id, p.image.as_deref()).0, title: p.name.clone(), sub: "Playlist".into(), round: false }).collect();
-            if let Some(i) = self.card_row(ui, "spl", &items, 150.0) {
+            if let Some(i) = self.playlist_row(ui, "spl", &items, &d.playlists, 150.0) {
                 let p = d.playlists[i].clone();
                 genres::remember(&Found::Playlist { id: p.id.clone(), name: p.name.clone(), image: p.image.clone() });
                 self.open(Screen::Playlist(p.id.clone(), Some(p)));
@@ -529,6 +549,9 @@ impl App {
                         Found::Track(t) => CardItem { key: t.album_id.clone().unwrap_or_else(|| t.id.clone()), image: t.thumbnail.clone(), title: t.title.clone(), sub: with("Titre", Some(&t.artist)), round: false },
                     };
                     let card = self.card(ui, &item, 140.0);
+                    if let Found::Playlist { id, .. } = f {
+                        self.pick_button(ui, card_art(card.rect, 140.0), &Screen::Playlist(id.clone(), None), card.contains_pointer(), None);
+                    }
                     let x = Rect::from_center_size(card.rect.right_top() + vec2(-34.0, 34.0), Vec2s::sq(32.0));
                     let xr = ui.interact(x, ui.id().with(("retirer", f.key())), Sense::click());
                     if card.contains_pointer() {
@@ -681,8 +704,6 @@ impl App {
         ui.add_space(16.0);
         let accent = self.page_accent;
         let playlist = self.open_playlist();
-        // « Toujours en aléatoire » : le bouton Lire mélange.
-        let mixed = playlist.as_ref().and_then(|id| self.playlist_style(id)).is_some_and(|s| s.shuffle);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(56.0), Sense::click());
@@ -692,11 +713,7 @@ impl App {
             if src && resp.clicked() {
                 self.player.toggle();
             } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !tracks.is_empty() {
-                if self.player.shuffle() != mixed {
-                    self.player.toggle_shuffle();
-                }
-                let start = if mixed { (crate::auth::now() as usize) % tracks.len() } else { 0 };
-                self.play_playlist(tracks.to_vec(), start, label_src, playlist.clone());
+                self.start_list(tracks.to_vec(), label_src, playlist.clone());
             }
             if icon_button(ui, ph::SHUFFLE, 44.0, 20.0, Some(SURFACE), TEXT, false).on_hover_text("Lecture aléatoire").clicked() && !tracks.is_empty() {
                 if !self.player.shuffle() {
@@ -1100,7 +1117,7 @@ impl App {
         if self.liked_tracks.is_none() {
             self.reload_liked();
         }
-        if self.simple_list_page(ui, "Titres likés", LIKED, ph::HEART, self.liked_tracks.clone(), "tes titres likés") {
+        if self.simple_list_page(ui, "Titres likés", LIKED, ph::HEART, self.liked_tracks.clone(), super::pick::LIKED_LABEL) {
             self.reload_liked();
         }
     }
@@ -1473,13 +1490,18 @@ fn album_kind_year(a: &Album) -> String {
     }
 }
 
-/// Icône du gros bouton lecture : pause quand cette liste est en cours de lecture.
+/// Place de la pochette dans une carte.
+fn card_art(card: Rect, card_w: f32) -> Rect {
+    Rect::from_min_size(card.min + vec2(12.0, 12.0), Vec2s::sq(card_w))
+}
+
 /// Titre et sous-titre sous l'image d'une carte.
 pub(super) fn card_text(ui: &Ui, art: Rect, title: &str, sub: &str) {
     let tr = text_at(ui, pos2(art.left(), art.bottom() + 10.0), title, bold(14.0), TEXT, art.width());
     text_at(ui, pos2(art.left(), tr.bottom() + 2.0), sub, regular(12.5), MUTED, art.width());
 }
 
+/// Icône du gros bouton lecture : pause quand cette liste est en cours de lecture.
 pub(super) fn play_icon(playing: bool) -> &'static str {
     if playing { egui_phosphor::fill::PAUSE } else { egui_phosphor::fill::PLAY }
 }

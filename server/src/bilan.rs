@@ -23,6 +23,8 @@ const OTHERS: usize = 3;
 const STYLE_COLORS: [&str; 5] = ["#5AB8FF", "#E9B44C", "#4FB89B", "#E07F6A", "#5A73A3"];
 /// Part du temps dont le style doit être connu pour en parler.
 const STYLED: f64 = 0.6;
+/// Sous ce temps, un trajet ne mérite pas d'être cité.
+const ROAD: f64 = 60.0;
 const MONTHS: [&str; 12] =
     ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 const SHORT_MONTHS: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
@@ -35,6 +37,8 @@ pub struct Listen {
     pub end: f64,
     pub duration: f64,
     pub device: String,
+    /// Le téléphone était relié à Android Auto. Noté seulement depuis fin décembre 2026.
+    pub car: bool,
     pub id: String,
     pub title: String,
     pub artist: String,
@@ -397,6 +401,22 @@ struct Night {
     tracks: Vec<(f64, usize)>,
 }
 
+/// Le temps d'écoute en voiture.
+struct Road {
+    secs: f64,
+    days: usize,
+    /// L'artiste le plus écouté en route.
+    artist: String,
+    /// (secondes, une écoute du titre), du plus au moins écouté.
+    titles: Vec<(f64, usize)>,
+}
+
+impl Road {
+    fn text(&self) -> String {
+        format!("{} de route, surtout avec {}.", capital(&days(self.days)), self.artist)
+    }
+}
+
 struct Loop {
     listen: usize,
     plays: u32,
@@ -475,6 +495,25 @@ impl Stats<'_> {
             }
         }
         nights.into_values().filter(|n| n.secs >= 600.0 && !n.tracks.is_empty()).max_by(|a, b| a.secs.total_cmp(&b.secs).then(b.date.cmp(&a.date)))
+    }
+
+    fn road(&self) -> Option<Road> {
+        let (mut secs, mut on) = (0.0, HashSet::new());
+        let mut titles: HashMap<&str, (f64, usize)> = HashMap::new();
+        let mut artists: HashMap<&str, f64> = HashMap::new();
+        for &(a, b, i) in self.segments.iter().filter(|s| self.listens[s.2].car) {
+            let l = &self.listens[i];
+            secs += b - a;
+            on.extend(by_hour(a, b).map(|(t, _)| at(t).date()));
+            titles.entry(l.key.as_str()).or_insert((0.0, i)).0 += b - a;
+            if let Some(n) = l.names.first() {
+                *artists.entry(n.0.as_str()).or_default() += b - a;
+            }
+        }
+        let artist = artists.into_iter().max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(a.0)))?.0.to_string();
+        let mut titles: Vec<_> = titles.into_values().collect();
+        titles.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        (secs >= ROAD).then_some(Road { secs, days: on.len(), artist, titles })
     }
 
     /// Le titre remis le plus de fois d'affilée sur un même appareil.
@@ -565,6 +604,9 @@ impl Stats<'_> {
             let l = &self.listens[r.listen];
             add("loop", format!("{}, {}\u{a0}fois de suite", l.title, r.plays), format!("{}, pendant {}.", capital(&day_name(at(r.start).date())), duration(r.secs)));
         }
+        if let Some(r) = self.road() {
+            add("car", format!("{} en voiture", duration(r.secs)), r.text());
+        }
         if let Some((i, n, d)) = self.obsession(bounds).filter(|o| repeat.as_ref().is_none_or(|r| self.listens[r.listen].key != self.listens[o.0].key)) {
             add("heart", self.title(i).into(), format!("{n}\u{a0}écoutes dans la seule journée du {}.", day_name(d)));
         }
@@ -636,8 +678,7 @@ impl Stats<'_> {
         };
         out.push(json!({ "kind": "print", "bg": "#14284A", "title": hello, "text": format!("Chaque pic est une heure de ta journée, chaque couleur un artiste.{young}"), "print": self.print(&[3, 2, 1, 0]) }));
 
-        let n = self.days.len();
-        let long = if n == 1 { "une journée".into() } else if n <= 10 { format!("{} jours", word(n)) } else { format!("{n}\u{a0}jours") };
+        let long = days(self.days.len());
         let (d, h, s) = self.peak;
         let text = if s >= 50.0 * 60.0 {
             format!("{}, tu n’as presque pas arrêté : {}\u{a0}minutes sur\u{a0}60 entre {} et {}.", capital(&day_name(d)), (s / 60.0).round(), hour(h), hour(h + 1))
@@ -673,6 +714,15 @@ impl Stats<'_> {
             let title = if five.len() == 1 { "Ton titre de l’année".into() } else { format!("Tes {} titres de l’année", word(five.len())) };
             out.push(json!({ "kind": "titles", "bg": "#14284A", "title": title, "text": text, "titles": self.tracks_json(5) }));
         }
+        if let Some(r) = self.road() {
+            // Les trajets d'avant cette marque sont dans le journal, mais rien ne les distingue.
+            let first = self.listens.iter().filter(|l| l.car).map(|l| l.start).min_by(f64::total_cmp).filter(|&s| s >= period.bounds().0);
+            let since = first.map_or(String::new(), |s| format!(" Tes trajets sont comptés depuis le {}.", day_of_month(at(s).date())));
+            let max = r.titles[0].0;
+            let rows: Vec<Value> = r.titles.iter().take(4).map(|&(s, i)| json!({ "track": self.listens[i].raw_track(), "time": duration(s), "v": (s / max * 1000.0).round() / 1000.0 })).collect();
+            // Même dessin que les titres de l'année : les apps déjà installées savent le montrer.
+            out.push(json!({ "kind": "titles", "icon": "car", "bg": "#143F52", "title": format!("{} en\u{a0}voiture", duration(r.secs)), "text": format!("{}{since}", r.text()), "titles": rows }));
+        }
         if let Some(n) = self.night() {
             let h = at(n.tracks[0].0).hour();
             let title = if h == 0 { "Et après minuit, il\u{a0}y\u{a0}avait ça".into() } else { format!("Et à {} du matin, il\u{a0}y\u{a0}avait ça", hour(h)) };
@@ -689,6 +739,15 @@ impl Stats<'_> {
         let bye = if young.is_empty() { format!("Ton empreinte {next} commence le 1er\u{a0}janvier.") } else { format!("En {next}, ton empreinte aura douze mois pour grandir.") };
         out.push(json!({ "kind": "card", "bg": "#0B1018", "title": "Rendez-vous l’an prochain", "text": bye }));
         out
+    }
+}
+
+/// « une journée », « trois jours », « 24 jours ».
+fn days(n: usize) -> String {
+    match n {
+        1 => "une journée".into(),
+        2..=10 => format!("{} jours", word(n)),
+        _ => format!("{n}\u{a0}jours"),
     }
 }
 
@@ -839,7 +898,8 @@ async fn read(app: &Shared, user: &User, tz: &str) -> Result<(Vec<Listen>, Style
             "SELECT extract(epoch FROM to_timestamp((data->>'at')::float8 / 1000) AT TIME ZONE $2::text)::float8, (data->>'played')::float8,
                 CASE WHEN jsonb_typeof(data->'duration') = 'number' THEN (data->>'duration')::float8 ELSE 0 END,
                 coalesce(data->>'device', ''), coalesce(data->'track'->>'id', ''), coalesce(data->'track'->>'title', ''),
-                coalesce(data->'track'->>'artist', ''), (data->'track')::text
+                coalesce(data->'track'->>'artist', ''), (data->'track')::text,
+                coalesce(data->'car' = 'true'::jsonb, false)
              FROM events
              WHERE user_id = $1 AND data->>'type' = 'listen' AND jsonb_typeof(data->'at') = 'number'
                 AND jsonb_typeof(data->'played') = 'number' AND jsonb_typeof(data->'track') = 'object'
@@ -850,7 +910,7 @@ async fn read(app: &Shared, user: &User, tz: &str) -> Result<(Vec<Listen>, Style
         .await?;
     let listen = |r: &tokio_postgres::Row| {
         let (end, played): (f64, f64) = (r.get(0), r.get(1));
-        Listen { start: end - played.clamp(0.0, 86_400.0), end, duration: r.get(2), device: r.get(3), id: r.get(4), title: r.get(5), artist: r.get(6), track: r.get(7), names: vec![], key: String::new() }.named()
+        Listen { start: end - played.clamp(0.0, 86_400.0), end, duration: r.get(2), device: r.get(3), id: r.get(4), title: r.get(5), artist: r.get(6), track: r.get(7), car: r.get(8), names: vec![], key: String::new() }.named()
     };
     let listens = rows.iter().map(listen).filter(|l| !l.id.is_empty() && l.end > l.start).collect();
     Ok((listens, Styles::read(&db).await?, at(now).date()))
@@ -919,7 +979,7 @@ mod tests {
     fn listen(end: f64, played: f64, duration: f64, device: &str, title: &str, artist: &str) -> Listen {
         let end = secs(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()) + end;
         let track = json!({ "id": title, "title": title, "artist": artist }).to_string();
-        Listen { start: end - played, end, duration, device: device.into(), id: title.into(), title: title.into(), artist: artist.into(), track, names: vec![], key: String::new() }.named()
+        Listen { start: end - played, end, duration, device: device.into(), car: false, id: title.into(), title: title.into(), artist: artist.into(), track, names: vec![], key: String::new() }.named()
     }
     fn h(day: u32, hour: u32, min: u32) -> f64 {
         (day - 1) as f64 * DAY + (hour * 3600 + min * 60) as f64
@@ -1034,6 +1094,26 @@ mod tests {
         let p = b["prints"].as_array().unwrap();
         assert_eq!((p.len(), &p[0]["period"], &p[1]["period"], &p[1]["print"]), (12, &json!("2026-12"), &json!("2027-01"), &Value::Null));
         assert_eq!(p[0]["print"], b["print"]);
+    }
+
+    #[test]
+    fn temps_en_voiture() {
+        let slides = |l: &[Listen]| build(l, &styles(), Period::Year(2026), "", today())["slides"].as_array().unwrap().clone();
+        // Sans trajet noté, rien n'en parle.
+        assert!(slides(&december()).iter().all(|s| s["icon"] != "car"));
+        let mut l = december();
+        (l[1].car, l[4].car) = (true, true);
+        // « Rage » a joué 10 min en voiture, « Follow » 5 min.
+        let all = slides(&l);
+        let i = all.iter().position(|s| s["icon"] == "car").unwrap();
+        assert_eq!((&all[i - 1]["kind"], &all[i + 1]["kind"]), (&json!("titles"), &json!("night")));
+        assert_eq!(all[i]["title"], "15\u{a0}min en\u{a0}voiture");
+        assert_eq!(all[i]["text"], "Une journée de route, surtout avec Onlynumbers. Tes trajets sont comptés depuis le 23 décembre.");
+        let rows: Vec<_> = all[i]["titles"].as_array().unwrap().iter().map(|t| (t["track"]["title"].as_str().unwrap(), t["v"].as_f64().unwrap())).collect();
+        assert_eq!(rows, [("Rage", 1.0), ("Follow", 0.5)]);
+        let b = build(&l, &styles(), Period::Month(2026, 12), "", today());
+        let m = b["moments"].as_array().unwrap().iter().find(|m| m["kind"] == "car").unwrap();
+        assert_eq!((&m["title"], &m["text"]), (&json!("15\u{a0}min en voiture"), &json!("Une journée de route, surtout avec Onlynumbers.")));
     }
 
     #[test]

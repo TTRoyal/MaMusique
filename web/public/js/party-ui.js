@@ -2,6 +2,8 @@
 import * as devices from './devices.js';
 import * as party from './party.js';
 import { isRadio } from './onair.js';
+import { outage } from './outage.js';
+import { outagePage, tick } from './outage-ui.js';
 import * as player from './player.js';
 import { qrSvg } from './qr.js';
 import * as shared from './shared.js';
@@ -129,7 +131,7 @@ function paint() {
   wasOn = on;
   if (root.dataset.on !== String(on)) { root.dataset.on = String(on); root.innerHTML = on ? live : ''; root.old = null; }
   root.dataset.tab = tab;
-  if (!on) return put(root, launch(v));
+  if (!on) return put(root, v.phase === 'off' && outage.isDown('ma') ? outagePage('party') : launch(v)), tick();
   const l = lecteur(v);
   artColor(l.cur?.thumbnail).then((c) => { if (c !== tint) { tint = c; paint(); } });
   root.querySelectorAll('[data-s]').forEach((el) => put(el, html`${SECTIONS[el.dataset.s](v, l)}`));

@@ -33,12 +33,12 @@
 .brow { position: relative; display: flex; align-items: center; gap: 14px; padding: 8px; border-radius: 14px; }
 .brow .n { width: 18px; text-align: center; font-size: 14px; font-weight: 800; color: var(--muted); } .brow .grow { min-width: 0; }
 .brow b { font-size: 15px; font-weight: 700; } .brow small { display: block; font-size: 12.5px; color: var(--muted); }
-.line2 { display: flex; justify-content: space-between; gap: 10px; } .line2 b { white-space: nowrap; } .line2 b:first-child { overflow: hidden; text-overflow: ellipsis; }
+.bpair { display: flex; justify-content: space-between; gap: 10px; } .bpair b { white-space: nowrap; } .bpair b:first-child { overflow: hidden; text-overflow: ellipsis; }
 .gauge { display: block; height: 6px; margin: 6px 0 4px; border-radius: 3px; background: var(--surface2); } .gauge i { display: block; height: 6px; border-radius: 3px; }
 .much { text-align: right; white-space: nowrap; } .much b { font-size: 14px; }
 .moments { display: grid; gap: 12px; }
 .moments li { display: grid; align-content: start; gap: 10px; padding: 18px; border-radius: 20px; background: var(--surface2); }
-.moments .k-night { background: var(--header); } .moments .k-loop { background: #3A2C10; } .moments .k-heart { background: #103A33; }
+.moments .k-night { background: var(--header); } .moments .k-loop { background: #3A2C10; } .moments .k-heart { background: #103A33; } .moments .k-car { background: #143F52; }
 .moments b { font-size: 16px; font-weight: 800; line-height: 1.25; } .moments p { font-size: 13.5px; line-height: 1.5; color: var(--mini-muted); }
 .bars { display: flex; align-items: stretch; gap: 14px; height: 176px; width: 100%; }
 .bars div { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 8px; }

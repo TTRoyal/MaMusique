@@ -80,10 +80,10 @@ const legend = (layers) => html`<ul class="legend">${layers.toReversed().map((l)
 const pct = (v) => `${Math.max(1, v * 100)}%`;
 const bars = (list) => html`<div class="bars ${list.length > 7 ? 'many' : ''}">${list.map((b) => html`<div class="${b.top ? 'top' : ''}"><b>${b.time}</b><i style="--v:${b.v}"></i><small>${b.label}</small></div>`)}</div>`;
 const artists = (list) => html`<ol class="blist">${list.map((a, i) => html`<li class="brow"><a class="hit" href="${artistRoute(null, a.name)}" aria-label="${a.name}"></a><span class="n">${i + 1}</span>${art(a.track?.thumbnail, `name:${a.name}`, { cls: 'round s48', glyph: 'person' })}
-  <span class="grow"><span class="line2"><b>${a.name}</b><b>${a.time}</b></span><span class="gauge"><i style="width:${pct(a.v)};background:${a.color}"></i></span><small>${a.tracks}</small></span></li>`)}</ol>`;
+  <span class="grow"><span class="bpair"><b>${a.name}</b><b>${a.time}</b></span><span class="gauge"><i style="width:${pct(a.v)};background:${a.color}"></i></span><small>${a.tracks}</small></span></li>`)}</ol>`;
 const titles = (list) => html`<ol class="blist">${list.map(({ track: t, time, plays }, i) => html`<li class="brow track" data-track="${t.id}"><button class="hit" data-act="play" data-l="top" data-i="${i}" aria-label="Lire ${t.title}"></button><span class="n">${i + 1}</span>${art(t.thumbnail, t.id, { cls: 's48' })}
   <span class="txt"><b>${t.title}</b><small>${t.artist}</small></span><span class="much"><b>${plays}</b><small>${time}</small></span></li>`)}</ol>`;
-const GLYPHS = { night: 'moon', loop: 'repeat', heart: 'heart', first: 'flag', day: 'day' };
+const GLYPHS = { night: 'moon', loop: 'repeat', heart: 'heart', first: 'flag', day: 'day', car: 'route' };
 const moments = (list) => html`<ul class="moments">${list.map((m) => html`<li class="k-${m.kind}">${icon(GLYPHS[m.kind] || 'star')}<b>${m.title}</b><p>${m.text}</p></li>`)}</ul>`;
 const style = (s) => html`<div class="bstyle"><h3>${s.title}</h3><p>${s.text}</p><div class="share">${s.styles.map((d) => html`<i style="flex-grow:${d.v};background:${d.color}"></i>`)}</div>
   <ul>${s.styles.map((d) => html`<li><i style="background:${d.color}"></i><span><b>${d.name}</b>${d.text && html`<small>${d.text}</small>`}</span><em>${d.time}</em></li>`)}</ul></div>`;
@@ -189,8 +189,8 @@ const VISUALS = {
   print: (s) => print(s.print, { hours: true }),
   artist: (s) => print(s.print, { hours: true }),
   time: (s) => bars(s.bars),
-  styles: (s) => html`<ol class="race">${s.styles.map((x) => html`<li><span><span class="line2"><b>${x.name}</b><b>${x.time}</b></span><i style="width:${pct(x.v)};background:${x.color}"></i></span></li>`)}</ol>`,
-  titles: (s) => html`<ol class="race">${s.titles.map(({ track: t, time, v }) => html`<li>${art(t.thumbnail, t.id, { cls: 's48' })}<span><span class="line2"><b>${t.title}</b><b>${time}</b></span><i style="width:${pct(v)}"></i></span></li>`)}</ol>`,
+  styles: (s) => html`<ol class="race">${s.styles.map((x) => html`<li><span><span class="bpair"><b>${x.name}</b><b>${x.time}</b></span><i style="width:${pct(x.v)};background:${x.color}"></i></span></li>`)}</ol>`,
+  titles: (s) => html`<ol class="race">${s.titles.map(({ track: t, time, v }) => html`<li>${art(t.thumbnail, t.id, { cls: 's48' })}<span><span class="bpair"><b>${t.title}</b><b>${time}</b></span><i style="width:${pct(v)}"></i></span></li>`)}</ol>`,
   night: (s) => html`<ol class="race hours">${s.tracks.map(({ at, track: t }) => html`<li><em>${at}</em>${art(t.thumbnail, t.id, { cls: 's48' })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span></li>`)}</ol>`,
   loop: (s) => { const n = Math.min(s.count, 6); return html`<div class="pile">${Array.from({ length: n }, (_, i) => html`<i style="--i:${i}">${i === n - 1 ? s.count : i + 1}</i>`)}</div>`; },
   card: () => html`<div class="pic" data-c><i class="spin"></i></div>`,
@@ -211,7 +211,7 @@ function recap(data) {
     const s = slides[i];
     d.style.setProperty('--hole', s.bg);
     $('section', d).className = `k-${s.kind}`;
-    $('section', d).innerHTML = html`<div class="see">${VISUALS[s.kind]?.(s)}</div><div class="tell">${s.kind === 'night' && icon('moon')}<h2>${s.title}</h2><p>${s.text}</p>
+    $('section', d).innerHTML = html`<div class="see">${VISUALS[s.kind]?.(s)}</div><div class="tell">${s.kind === 'night' && icon('moon')}${s.icon === 'car' && icon('route')}<h2>${s.title}</h2><p>${s.text}</p>
       ${s.kind === 'card' && html`<div class="does"><button class="bbtn main" data-go="share">${icon('share')}<span>Partager</span></button><button class="bbtn" data-go="play">${icon('play')}<span>Ta bande-son</span></button></div>`}</div>`;
     d.querySelectorAll('header div button').forEach((b, n) => b.classList.toggle('done', n <= i));
     $('.prev', d).disabled = !i;

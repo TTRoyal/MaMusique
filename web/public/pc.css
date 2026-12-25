@@ -125,6 +125,8 @@
   .names { margin: 0 0 40px; gap: 3px; } .names small:nth-child(3) { display: block; } .names small { font-size: 14px; color: var(--soft); }
   .foryou .play { right: 24px; top: calc(var(--w) - 50px); width: 50px; height: 50px; border-radius: 17px; } .foryou .play .i { width: 23px; height: 23px; }
   .play:hover { background: color-mix(in srgb, #fff 12%, var(--accent)); }
+  .card > .pick { right: 22px; top: calc(var(--w) - 46px); width: 48px; height: 48px; border-radius: 16px; }
+  .row > .pick { left: 6px; top: 6px; border-radius: 10px; } .quick li > .pick { width: 60px; border-radius: 14px 0 0 14px; } .quick li:hover a { background: var(--surface2); }
 
   /* Recherche */
   .first { display: grid; grid-template-columns: min(42%, 420px) minmax(0, 1fr); gap: 28px; padding-top: 12px; }

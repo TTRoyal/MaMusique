@@ -21,8 +21,12 @@ pub fn send(api: &Api, method: reqwest::Method, path: &str, token: Option<&str>,
     if let Some(b) = body {
         r = r.json(b);
     }
-    let res = r.send().map_err(|_| (0, "Serveur MaMusique injoignable. Vérifie ta connexion.".to_string()))?;
+    let res = r.send().map_err(|_| {
+        crate::outage::report();
+        (0, "Serveur MaMusique injoignable. Vérifie ta connexion.".to_string())
+    })?;
     let status = res.status();
+    crate::outage::seen(status.as_u16());
     let v: Value = res.json().unwrap_or(Value::Null);
     if status.is_success() {
         return Ok(v);

@@ -675,6 +675,7 @@ fn moments(ui: &mut Ui, items: &[Value]) {
                 "night" => (ph::MOON, HEADER),
                 "loop" => (ph::REPEAT, Color32::from_rgb(0x3A, 0x2C, 0x10)),
                 "heart" => (ph::HEART, Color32::from_rgb(0x10, 0x3A, 0x33)),
+                "car" => (ph::CAR, Color32::from_rgb(0x14, 0x3F, 0x52)),
                 "first" => (ph::FLAG, SURFACE2),
                 _ => (ph::CALENDAR_BLANK, SURFACE2),
             };
@@ -976,11 +977,16 @@ impl App {
         };
         let title = headline(ui, text(s, "title"), (full.width() * 0.053).clamp(44.0, 76.0), TEXT, tw, 1.04, -0.03);
         let body = para(ui, text(s, "text"), semibold(20.0), soft, tw.min(600.0), 1.45, 0.0, false);
-        let (moon, end) = (kind == "night", kind == "card");
-        let h = title.size().y + 24.0 + body.size().y + if moon { 68.0 } else { 0.0 } + if end { 72.0 } else { 0.0 };
+        let glyph = match kind {
+            "night" => Some(ph::MOON),
+            _ if text(s, "icon") == "car" => Some(ph::CAR),
+            _ => None,
+        };
+        let end = kind == "card";
+        let h = title.size().y + 24.0 + body.size().y + if glyph.is_some() { 68.0 } else { 0.0 } + if end { 72.0 } else { 0.0 };
         let mut y = area.center().y - h / 2.0;
-        if moon {
-            icon_char(ui, pos2(left + 22.0, y + 22.0), ph::MOON, 44.0, GOLD, false);
+        if let Some(glyph) = glyph {
+            icon_char(ui, pos2(left + 22.0, y + 22.0), glyph, 44.0, GOLD, false);
             y += 68.0;
         }
         y += put(ui, pos2(left, y), title) + 24.0;
