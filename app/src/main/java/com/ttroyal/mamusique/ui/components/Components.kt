@@ -46,8 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
@@ -399,10 +399,22 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onOpen: () -> Uni
             }
         }
         // Fine barre de progression en bas de la carte.
-        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(2.dp).background(if (look.playerBar != null) AppColors.Text.copy(alpha = 0.2f) else AppColors.ProgressTrack)) {
-            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(2.dp).background(AppColors.Text))
-        }
-        Spacer(Modifier.height(6.dp))
+        ProgressLine(
+            progress,
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+            height = 3.dp,
+            color = AppColors.Text,
+            track = if (look.playerBar != null) AppColors.Text.copy(alpha = 0.2f) else AppColors.ProgressTrack,
+        )
+        Spacer(Modifier.height(5.dp))
+    }
+}
+
+/** Fine barre d'avancement : la piste et la partie jouée ont toutes les deux les bouts ronds. */
+@Composable
+fun ProgressLine(fraction: Float, modifier: Modifier = Modifier, height: Dp = 4.dp, color: Color = AppColors.Accent, track: Color = AppColors.ProgressTrack) {
+    Box(modifier.height(height).clip(CircleShape).background(track)) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(height).clip(CircleShape).background(color))
     }
 }
 

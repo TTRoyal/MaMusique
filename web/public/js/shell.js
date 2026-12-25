@@ -63,7 +63,7 @@ export function mount(root) {
         <div class="mid"><div class="ctl">${controls}</div><div class="line"><span data-f="pos"></span><input type="range" min="0" max="1000" value="0" data-f="range" aria-label="Position dans le titre"><span data-f="dur"></span></div></div>
         <div class="end"><button class="ib gone" data-p="openlyrics" aria-label="Paroles" title="Paroles">${icon('lyrics')}</button>${sleepButton}<button class="ib" data-p="panel" title="File d’attente" aria-label="File d’attente">${icon('queue')}</button><button class="ib" data-p="expand" title="Lecteur plein écran" aria-label="Lecteur plein écran">${icon('expand')}</button>
           <button class="ib" data-p="mute" title="Couper le son" aria-label="Couper le son">${volumeIcons}</button><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"></div>
-        <i class="thin" data-f="thin"></i>
+        <span class="thin"><i data-f="thin"></i></span>
       </footer>
       ${nav('tabs')}
     </div>
@@ -590,7 +590,7 @@ function clock() {
   text('dur', onair.isRadio(player.current()) ? 'En direct' : time(d));
   if (wide() && onair.isRadio(player.current())) $('#bar [data-f="dur"]').textContent = 'Direct';
   const share = wide() && onair.isRadio(player.current()) ? 1 : d ? Math.min(1, p / d) : 0;
-  fields('thin').forEach((el) => { el.style.transform = `scaleX(${share})`; });
+  fields('thin').forEach((el) => { el.style.transform = `translateX(${(share - 1) * 100}%)`; });
   fields('range').forEach((el) => { if (scrub === null) el.value = share * 1000; el.style.setProperty('--v', `${share * 100}%`); el.setAttribute('aria-valuetext', `${time(p)} sur ${time(d)}`); });
 }
 

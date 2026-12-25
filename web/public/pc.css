@@ -221,10 +221,14 @@
   [data-p="mute"].on { color: var(--text) !important; }
 
   /* Barres fines : 4 px, 6 px au survol avec un pouce de 12 px */
-  input[type="range"] { --h: 4px; --ink: var(--text); height: 16px; }
+  /* Partie jouée au bout rond, comme l'app PC : un trait droit fini par un demi-cercle. */
+  input[type="range"] {
+    --h: 4px; --ink: var(--text); --cap: calc(var(--v, 0%) - var(--h) / 2); height: 16px;
+    --fill: radial-gradient(circle at var(--cap) 50%, var(--ink) calc(var(--h) / 2 - .25px), transparent calc(var(--h) / 2 + .25px)), linear-gradient(to right, var(--ink) var(--cap), var(--track) var(--cap));
+  }
   input[type="range"]:hover, input[type="range"]:active, input[type="range"]:focus-visible { --h: 6px; --ink: var(--accent); }
-  input[type="range"]::-webkit-slider-runnable-track { height: var(--h); border-radius: 3px; background: linear-gradient(to right, var(--ink) var(--v, 0%), var(--track) var(--v, 0%)); }
-  input[type="range"]::-moz-range-track { height: var(--h); border-radius: 3px; background: linear-gradient(to right, var(--ink) var(--v, 0%), var(--track) var(--v, 0%)); }
+  input[type="range"]::-webkit-slider-runnable-track { height: var(--h); border-radius: 3px; background: var(--fill); }
+  input[type="range"]::-moz-range-track { height: var(--h); border-radius: 3px; background: var(--fill); }
   input[type="range"]::-webkit-slider-thumb { width: 1px; height: 1px; margin-top: calc(var(--h) / 2 - .5px); background: none; }
   input[type="range"]::-moz-range-thumb { width: 1px; height: 1px; }
   input[type="range"]:hover::-webkit-slider-thumb, input[type="range"]:active::-webkit-slider-thumb, input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 5.5px var(--text); }

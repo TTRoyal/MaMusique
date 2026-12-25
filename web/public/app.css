@@ -50,7 +50,7 @@ main:focus { outline: none; }
 .tabs a { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border-radius: 99px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .tabs a:not([aria-current]) span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .tabs [aria-current] { background: var(--surface2); color: var(--text); }
-.bar { position: relative; display: flex; align-items: center; gap: 10px; margin: 0 10px 4px; padding: 8px 8px 10px; border-radius: 24px; background: var(--mini); overflow: hidden; }
+.bar { position: relative; display: flex; align-items: center; gap: 10px; margin: 0 10px 4px; padding: 8px 8px 16px; border-radius: 24px; background: var(--mini); overflow: hidden; }
 .cur { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
 .cur .hit { border-radius: 24px; }
 .cur .txt small { color: var(--mini-muted); }
@@ -62,7 +62,9 @@ main:focus { outline: none; }
 .busy .i { visibility: hidden; }
 .busy .spin { display: block; }
 @keyframes turn { to { transform: rotate(1turn); } }
-.thin { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--text); transform: scaleX(0); transform-origin: left; }
+.thin { position: absolute; left: 14px; right: 14px; bottom: 5px; height: 3px; border-radius: 2px; background: var(--track); overflow: hidden; }
+.thin i { display: block; height: 100%; border-radius: inherit; background: var(--text); transform: translateX(-100%); }
+.bar[style*="--accent"] .thin { background: rgb(242 246 255 / .2); }
 
 /* Pochettes */
 .art { position: relative; display: grid; place-items: center; flex: none; overflow: hidden; border-radius: 9px; color: var(--text); }
@@ -257,7 +259,7 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bo
 .on > .thumb .over { display: grid; } .on.playing .over .q { display: block; } .on.playing .over .p { display: none; }
 .shelf.resume { grid-auto-columns: min(290px, 82%); }
 .resume .row { min-height: 80px; padding: 10px 14px 10px 10px; border-radius: 18px; background: var(--surface); scroll-snap-align: start; }
-.prog { display: inline-block; vertical-align: middle; width: 72px; height: 4px; margin-left: 10px; border-radius: 2px; background: var(--track); overflow: hidden; } .prog i { display: block; height: 100%; background: var(--accent); }
+.prog { display: inline-block; vertical-align: middle; width: 72px; height: 4px; margin-left: 10px; border-radius: 2px; background: var(--track); overflow: hidden; } .prog i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .episode .prog { flex: 0 1 72px; } .resume .prog { width: 100%; margin: 8px 0 0; }
 .episode { min-height: 84px; align-items: flex-start; padding-block: 12px; }
 .episode .txt b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } .episode .info { display: flex; align-items: center; color: var(--on-header); font-weight: 600; margin-top: 2px; }
