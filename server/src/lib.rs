@@ -2,6 +2,7 @@
 //! pas » d'un compte SB'Music et le redonne à ses autres appareils. Seuls le bilan d'écoute
 //! et les goûts par style sont calculés ici : le choix des titres et la lecture restent dans les apps.
 
+mod aurora;
 mod auth;
 mod bilan;
 mod card;

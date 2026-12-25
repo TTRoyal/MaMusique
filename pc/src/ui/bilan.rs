@@ -12,7 +12,7 @@ use egui::{Align2, Color32, CornerRadius, FontId, Galley, Pos2, Rect, Response, 
 use egui_phosphor::{fill, regular as ph};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 const FILE: &str = "bilans.json";
@@ -232,88 +232,125 @@ fn section(ui: &mut Ui, title: &str) {
     ui.painter().galley(r.min, g, TEXT);
 }
 
-/* ---------- L'empreinte ---------- */
+/* ---------- L'aurore ---------- */
 
-struct Look {
-    /// Repères d'heures autour du dessin.
-    hours: bool,
-    /// Posé sur le bleu clair de la DA.
-    on_accent: bool,
+/// Fond des cases qui montrent une aurore.
+const NIGHT: Color32 = Color32::from_rgb(0x0A, 0x13, 0x30);
+/// Sous le graphique, la ligne des heures.
+const PLOT_LABELS: f32 = 26.0;
+
+type Layers = Vec<([u8; 3], [f64; 24])>;
+/// Couleur et valeurs cumulées de chaque couche, de la plus large à la plus étroite.
+fn values(layers: &[Value]) -> Layers {
+    layers.iter().map(|l| (crate::aurora::rgb(text(l, "color")), std::array::from_fn(|h| list(l, "v").get(h).and_then(Value::as_f64).unwrap_or(0.0)))).collect()
+}
+/// Durée, en secondes, de l'heure la plus écoutée : absente d'un serveur pas encore à jour.
+fn peak(layers: &[Value]) -> f64 {
+    layers.first().and_then(|l| l["max"].as_f64()).unwrap_or(0.0)
 }
 
-/// Contour d'une couche dans un carré de 400 : même tracé que server/src/card.rs.
-fn outline(v: &[Value]) -> Vec<Vec2> {
-    let p: Vec<Vec2> = (0..24)
-        .map(|h| {
-            let x = v.get(h).and_then(Value::as_f64).unwrap_or(0.0) as f32;
-            Vec2::angled(((h as f32 + 0.5) * 15.0 - 90.0).to_radians()) * (58.0 + 105.0 * x)
-        })
-        .collect();
-    const T: f32 = 0.17;
-    const STEPS: usize = 10;
-    let mut out = Vec::with_capacity(24 * STEPS);
-    for i in 0..24 {
-        let (a, b, c, e) = (p[(i + 23) % 24], p[i], p[(i + 1) % 24], p[(i + 2) % 24]);
-        let (q1, q2) = (b + (c - a) * T, c - (e - b) * T);
-        for s in 0..STEPS {
-            let t = s as f32 / STEPS as f32;
-            let u = 1.0 - t;
-            out.push(b * (u * u * u) + q1 * (3.0 * u * u * t) + q2 * (3.0 * u * t * t) + c * (t * t * t));
-        }
+static KEPT: LazyLock<Mutex<HashMap<egui::Id, egui::TextureHandle>>> = LazyLock::new(Default::default);
+
+/// L'image de l'aurore pour cette case, gardée tant que rien ne change.
+fn aurora_tex(ui: &Ui, layers: &[Value], size: Vec2, bg: Color32) -> egui::TextureHandle {
+    let k = ui.ctx().pixels_per_point().min(2.0);
+    let (w, h) = ((size.x * k).round().max(1.0) as usize, (size.y * k).round().max(1.0) as usize);
+    let key = egui::Id::new(("aurora", layers.iter().map(Value::to_string).collect::<Vec<_>>(), w, h, bg));
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.len() > 48 && !kept.contains_key(&key) {
+        kept.clear();
     }
-    out
+    let make = || {
+        let img = crate::aurora::aurora(&values(layers), w, h, f64::from(k), [bg.r(), bg.g(), bg.b()]);
+        ui.ctx().load_texture("aurora", egui::ColorImage::from_rgba_unmultiplied([w, h], &img), egui::TextureOptions::LINEAR)
+    };
+    kept.entry(key).or_insert_with(make).clone()
 }
 
-/// `rect` est un carré ; `hole` la couleur du fond.
-fn print(ui: &Ui, rect: Rect, layers: &[Value], hole: Color32, look: Look) {
-    let (c, k) = (rect.center(), rect.width() / if look.hours { 412.0 } else { 336.0 });
+/// Une première lueur, pour la page d'un bilan qui n'a pas encore assez d'écoutes.
+fn first_light() -> Value {
+    let mut v = [0.0; 24];
+    (v[19], v[20], v[21]) = (0.4, 1.0, 0.5);
+    serde_json::json!({ "color": "#4A8FE0", "v": v })
+}
+
+/// L'aurore seule, dans une case arrondie.
+fn aurora_tile(ui: &Ui, rect: Rect, layers: &[Value], radius: u8) {
+    let t = aurora_tex(ui, layers, rect.size(), NIGHT);
+    egui::Image::new((t.id(), rect.size())).corner_radius(CornerRadius::same(radius)).paint_at(ui, rect);
+}
+
+/// « 1 h 24 », « 38 min ».
+fn span(secs: f64) -> String {
+    let m = (secs / 60.0).round() as u64;
+    match (m / 60, m % 60) {
+        (0, m) => format!("{m}\u{a0}min"),
+        (h, 0) => format!("{h}\u{a0}h"),
+        (h, m) => format!("{h}\u{a0}h\u{a0}{m:02}"),
+    }
+}
+
+/// Les repères de l'échelle, en secondes : deux ou trois lignes rondes sous l'heure la plus écoutée.
+fn ticks(max: f64) -> Vec<f64> {
+    let size = [5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 180.0, 360.0, 720.0, 1440.0, 2880.0].into_iter().map(|m| m * 60.0).find(|s| max / s < 3.5).unwrap_or(5760.0 * 60.0);
+    (1..).map(|i| size * f64::from(i)).take_while(|s| *s <= max).collect()
+}
+
+/// Secondes d'une couche à une heure, ou sur toute la période. Les couches sont cumulées.
+fn part(v: &Layers, max: f64, i: usize, hour: Option<usize>) -> f64 {
+    let at = |h: usize| (v[i].1[h] - v.get(i + 1).map_or(0.0, |l| l.1[h])) * max;
+    hour.map_or_else(|| (0..24).map(at).sum(), at)
+}
+
+/// Le graphique : l'aurore, son échelle, les heures, et l'heure sous la souris, qu'il rend.
+/// `rect` compte la ligne des heures. Mêmes mesures que `mm-aurora` (bilan.js) et `AuroraChart` (BilanViews.kt).
+fn aurora_chart(ui: &Ui, rect: Rect, layers: &[Value], bg: Color32, id: &str) -> Option<usize> {
+    let v = values(layers);
+    let total = v.first()?.1;
+    let plot = Rect::from_min_max(rect.min, rect.max - vec2(0.0, PLOT_LABELS));
+    let tex = aurora_tex(ui, layers, plot.size(), bg);
     let p = ui.painter();
-    if look.hours {
-        for r in [110.5, 163.0] {
-            let ring: Vec<Pos2> = (0..=180).map(|i| c + Vec2::angled((i as f32 * 2.0).to_radians()) * r * k).collect();
-            p.extend(Shape::dashed_line(&ring, Stroke::new(1.0, ON_HEADER_MUTED.gamma_multiply(0.16)), 2.0 * k, 6.0 * k));
-        }
+    p.image(tex.id(), plot, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    let resp = ui.interact(rect, ui.id().with(("aurora", id)), Sense::hover());
+    let hour = resp.hover_pos().map(|q| (((q.x - plot.left()) / plot.width() * 24.0).floor() as isize).clamp(0, 23) as usize);
+    let (max, soft) = (peak(layers), ON_HEADER_MUTED);
+    let y = |v: f64| plot.bottom() - plot.height() * (v * crate::aurora::PEAK) as f32;
+    let col = |h: usize| plot.left() + h as f32 / 24.0 * plot.width();
+    for s in ticks(max) {
+        let line = y(s / max);
+        p.extend(Shape::dashed_line(&[pos2(plot.left(), line), pos2(plot.right(), line)], Stroke::new(1.0, soft.gamma_multiply(0.26)), 2.0, 6.0));
+        p.text(pos2(plot.left(), line - 5.0), Align2::LEFT_BOTTOM, span(s), semibold(12.5), soft);
     }
-    let feather = 0.5 / ui.ctx().pixels_per_point();
-    for (i, l) in layers.iter().enumerate() {
-        let col = match look.on_accent {
-            true if i + 1 == layers.len() => TEXT,
-            true if i == 0 => MINI,
-            _ => color(text(l, "color")),
-        };
-        let pts = outline(list(l, "v"));
-        let n = pts.len() as u32;
-        // La forme est vue en entier depuis son centre : un éventail de triangles, et un bord fondu.
-        let mut m = egui::Mesh::default();
-        m.colored_vertex(c, col);
-        for (j, q) in pts.iter().enumerate() {
-            let side = pts[(j + 1) % pts.len()] - pts[(j + pts.len() - 1) % pts.len()];
-            let normal = vec2(side.y, -side.x).normalized() * feather;
-            m.colored_vertex(c + *q * k - normal, col);
-            m.colored_vertex(c + *q * k + normal, Color32::TRANSPARENT);
-        }
-        for j in 0..n {
-            let (a, b) = (1 + j * 2, 1 + (j + 1) % n * 2);
-            m.add_triangle(0, a, b);
-            m.add_triangle(a, a + 1, b);
-            m.add_triangle(b, a + 1, b + 1);
-        }
-        p.add(Shape::mesh(m));
+    let at = hour.unwrap_or_else(|| (0..24).fold(0, |b, h| if total[h] > total[b] { h } else { b }));
+    let (x, top) = (col(at) + plot.width() / 48.0, y(total[at]));
+    if hour.is_some() {
+        let dim = bg.gamma_multiply(0.5);
+        p.rect_filled(Rect::from_min_max(plot.min, pos2(col(at), plot.bottom())), 0, dim);
+        p.rect_filled(Rect::from_min_max(pos2(col(at + 1), plot.top()), plot.max), 0, dim);
+        p.line_segment([pos2(x, top), pos2(x, plot.bottom())], Stroke::new(1.5, TEXT.gamma_multiply(0.8)));
+        p.circle(pos2(x, top), 5.0, TEXT, Stroke::new(2.0, bg));
     }
-    p.circle_filled(c, 54.0 * k, hole);
-    if look.hours {
-        for (h, x, y) in [("0", 0.0, -181.0), ("6", 185.0, 0.0), ("12", 0.0, 185.0), ("18", -185.0, 0.0)] {
-            p.text(c + vec2(x, y) * k, Align2::CENTER_CENTER, format!("{h}\u{a0}h"), bold(14.0 * k), ON_HEADER_MUTED);
-        }
+    p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0, soft.gamma_multiply(0.45)));
+    let label: Vec<String> = [hour.map(|h| format!("{h}\u{a0}h")), (max > 0.0).then(|| span(total[at] * max))].into_iter().flatten().collect();
+    if !label.is_empty() {
+        p.text(pos2(x.clamp(plot.left() + 44.0, plot.right() - 44.0), (top - 8.0).max(plot.top() + 18.0)), Align2::CENTER_BOTTOM, label.join(" · "), extrabold(15.0), TEXT);
     }
+    for h in (0..24).step_by(if plot.width() < 420.0 { 6 } else { 3 }) {
+        p.text(pos2(col(h) + plot.width() / 48.0, rect.bottom() - 4.0), Align2::CENTER_BOTTOM, format!("{h}\u{a0}h"), semibold(12.5), soft);
+    }
+    hour
 }
 
-/// Légende centrée, sur autant de lignes qu'il faut ; rend sa hauteur. Sans `draw`, mesure seulement.
-fn legend(ui: &Ui, at: Pos2, w: f32, layers: &[Value], draw: bool) -> f32 {
-    let items: Vec<(Color32, Arc<Galley>)> = layers.iter().rev().map(|l| (color(text(l, "color")), galley(ui, text(l, "name"), semibold(13.0), ON_HEADER_MUTED, w - 20.0))).collect();
-    let mut rows: Vec<(f32, Vec<(Color32, Arc<Galley>)>)> = vec![];
-    for it in items {
-        let iw = it.1.size().x + 18.0;
+/// Légende centrée, sur autant de lignes qu'il faut, avec le temps de chaque artiste (à l'heure
+/// pointée, sinon sur la période) ; rend sa hauteur. Sans `draw`, mesure seulement.
+fn legend(ui: &Ui, at: Pos2, w: f32, layers: &[Value], hour: Option<usize>, draw: bool) -> f32 {
+    let (v, max) = (values(layers), peak(layers));
+    // La place du temps est fixe : la légende ne bouge pas quand la souris change d'heure.
+    let slot = if max > 0.0 { 60.0 } else { 0.0 };
+    let item = |(i, l): (usize, &Value)| (color(text(l, "color")), galley(ui, text(l, "name"), semibold(13.0), ON_HEADER_MUTED, w - 20.0 - slot), (max > 0.0).then(|| span(part(&v, max, i, hour))));
+    let mut rows: Vec<(f32, Vec<(Color32, Arc<Galley>, Option<String>)>)> = vec![];
+    for it in layers.iter().enumerate().rev().map(item) {
+        let iw = it.1.size().x + 18.0 + slot;
         match rows.last_mut() {
             Some((x, r)) if *x + 18.0 + iw <= w => {
                 *x += 18.0 + iw;
@@ -325,11 +362,14 @@ fn legend(ui: &Ui, at: Pos2, w: f32, layers: &[Value], draw: bool) -> f32 {
     let n = rows.len() as f32;
     for (y, (rw, row)) in rows.into_iter().enumerate().filter(|_| draw) {
         let (mut x, y) = (at.x + (w - rw) / 2.0, at.y + y as f32 * 26.0);
-        for (c, g) in row {
+        for (c, g, time) in row {
             ui.painter().circle_filled(pos2(x + 5.0, y + 9.0), 5.0, c);
             let gw = g.size().x;
             ui.painter().galley(pos2(x + 18.0, y + 9.0 - g.size().y / 2.0), g, TEXT);
-            x += gw + 36.0;
+            if let Some(t) = time {
+                ui.painter().text(pos2(x + 18.0 + gw + 8.0, y + 9.0), Align2::LEFT_CENTER, t, extrabold(13.0), TEXT);
+            }
+            x += gw + 36.0 + slot;
         }
     }
     n * 26.0 - 8.0
@@ -493,8 +533,7 @@ impl App {
             ui.painter().rect_filled(r, CornerRadius::same(18), SURFACE);
         }
         let art = Rect::from_min_size(r.min + vec2(12.0, 12.0), Vec2::splat(w));
-        ui.painter().rect_filled(art, CornerRadius::same(16), MINI);
-        print(ui, Rect::from_center_size(art.center() + vec2(0.0, w * 0.05), Vec2::splat(w * 0.78)), list(d, "print"), MINI, Look { hours: false, on_accent: false });
+        aurora_tile(ui, art, list(d, "print"), 16);
         let seen = crate::store::settings().get_str(SEEN);
         if seen.as_deref() != Some(period) {
             let g = galley(ui, "Nouveau", extrabold(12.0), ON_ACCENT, w);
@@ -619,7 +658,8 @@ fn hero(ui: &mut Ui, d: &Value, playing: bool, act: &mut Option<Do>) {
     let (px, py, gap, size) = if w > 900.0 { (36.0, 28.0, 48.0, 50.0) } else { (24.0, 24.0, 28.0, 38.0) };
     let stacked = w <= 640.0;
     let inner = w - px * 2.0;
-    let draw_w = if stacked { inner } else if w > 900.0 { 400.0 } else { 300.0 };
+    let draw_w = if stacked { inner } else { (inner - gap) / 2.0 };
+    let plot_h = if stacked { 270.0 } else { 330.0 };
     let say_w = if stacked { inner } else { inner - draw_w - gap };
     let layers = list(d, "print");
 
@@ -629,19 +669,18 @@ fn hero(ui: &mut Ui, d: &Value, playing: bool, act: &mut Option<Do>) {
     let needed = galley(ui, play, extrabold(15.0), TEXT, 400.0).size().x + galley(ui, "Partager", extrabold(15.0), TEXT, 400.0).size().x + 150.0;
     let buttons = if needed > say_w { 106.0 } else { 48.0 };
     let say_h = 44.0 + 18.0 + title.size().y + 18.0 + body.size().y + 18.0 + STATS_H + 24.0 + buttons;
-    let side = draw_w.min(380.0);
-    let draw_h = side * 400.0 / 412.0 + 16.0 + legend(ui, Pos2::ZERO, draw_w, layers, false);
+    let draw_h = plot_h + 14.0 + legend(ui, Pos2::ZERO, draw_w, layers, None, false);
     let h = if stacked { say_h + 16.0 + draw_h } else { say_h.max(draw_h) } + py * 2.0;
 
     let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::same(24), HEADER);
+    ui.painter().rect_filled(r, CornerRadius::same(24), NIGHT);
     let (say, draw) = if stacked {
         (pos2(r.left() + px, r.top() + py + draw_h + 16.0), pos2(r.left() + px, r.top() + py))
     } else {
         (pos2(r.left() + px, r.center().y - say_h / 2.0), pos2(r.right() - px - draw_w, r.center().y - draw_h / 2.0))
     };
-    print(ui, Rect::from_center_size(pos2(draw.x + draw_w / 2.0, draw.y + side * 200.0 / 412.0), Vec2::splat(side)), layers, HEADER, Look { hours: true, on_accent: false });
-    legend(ui, pos2(draw.x, draw.y + side * 400.0 / 412.0 + 16.0), draw_w, layers, true);
+    let hour = aurora_chart(ui, Rect::from_min_size(draw, vec2(draw_w, plot_h)), layers, NIGHT, "hero");
+    legend(ui, pos2(draw.x, draw.y + plot_h + 14.0), draw_w, layers, hour, true);
 
     when(ui, say - vec2(12.0, 0.0), d, act);
     let mut y = say.y + 62.0;
@@ -759,7 +798,7 @@ fn year(ui: &mut Ui, d: &Value, act: &mut Option<Do>) {
     let th = title.size().y + 10.0 + body.size().y + 20.0 + 48.0;
     let (r, _) = ui.allocate_exact_size(vec2(w, th.max(side) + 56.0), Sense::hover());
     ui.painter().rect_filled(r, CornerRadius::same(24), ACCENT);
-    print(ui, Rect::from_min_size(pos2(r.left() + 36.0, r.center().y - side / 2.0), Vec2::splat(side)), list(d, "print"), ACCENT, Look { hours: false, on_accent: true });
+    aurora_tile(ui, Rect::from_min_size(pos2(r.left() + 36.0, r.center().y - side / 2.0), Vec2::splat(side)), list(d, "print"), 18);
     let (x, mut y) = (r.left() + 36.0 + side + gap, r.center().y - th / 2.0);
     y += put(ui, pos2(x, y), title) + 10.0;
     y += put(ui, pos2(x, y), body) + 20.0;
@@ -805,7 +844,7 @@ fn collection(ui: &mut Ui, items: &[Value], act: &mut Option<Do>) {
             let resp = ui.interact(r, ui.id().with(("print", text(m, "period"))), Sense::click());
             let bg = if resp.hovered() { MINI } else { HEADER };
             ui.painter().rect_filled(r, CornerRadius::same(20), bg);
-            print(ui, Rect::from_center_size(pos2(c, r.top() + 14.0 + side / 2.0), Vec2::splat(side)), list(m, "print"), bg, Look { hours: false, on_accent: false });
+            aurora_tile(ui, Rect::from_center_size(pos2(c, r.top() + 14.0 + side / 2.0), Vec2::splat(side)), list(m, "print"), 18);
             ui.painter().text(pos2(c, r.top() + side + 22.0), Align2::CENTER_TOP, text(m, "label"), extrabold(14.0), TEXT);
             let g = galley(ui, text(m, "title"), regular(12.5), ON_HEADER_MUTED, cw - 20.0);
             put(ui, pos2(c - g.size().x / 2.0, r.top() + side + 46.0), g);
@@ -830,20 +869,7 @@ fn early(ui: &mut Ui, d: &Value, act: &mut Option<Do>) {
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 520.0), Sense::hover());
     let c = pos2(r.center().x, r.top() + 24.0 + 125.0);
-    let k = 250.0 / 400.0;
-    for radius in [170.0, 110.0] {
-        ui.painter().extend(dashes(Rect::from_center_size(c, Vec2::splat(radius * 2.0 * k)), radius * k, SURFACE2));
-    }
-    // Un premier pic, à une heure du matin.
-    let mut first = vec![Value::from(0.0); 24];
-    first[1] = Value::from(0.35);
-    let pts: Vec<Pos2> = outline(&first).into_iter().take(21).map(|q| c + q * k).collect();
-    let mut m = egui::Mesh::default();
-    m.colored_vertex(c, ACCENT);
-    pts.iter().for_each(|p| m.colored_vertex(*p, ACCENT));
-    (1..pts.len() as u32).for_each(|i| m.add_triangle(0, i, i + 1));
-    ui.painter().add(Shape::mesh(m));
-    ui.painter().circle_filled(c, 58.0 * k, SURFACE);
+    aurora_tile(ui, Rect::from_center_size(c, Vec2::splat(220.0)), &[first_light()], 28);
 
     let mid = |y: f32, g: Arc<Galley>| ui.painter().galley(pos2(c.x, y), g, TEXT);
     let title = para(ui, text(d, "title"), extrabold(26.0), TEXT, w, 1.2, 0.0, true);
@@ -1086,7 +1112,13 @@ impl App {
                     ui.put(Rect::from_center_size(c, Vec2::splat(28.0)), egui::Spinner::new().size(28.0).color(ACCENT));
                 }
             },
-            _ => print(ui, Rect::from_center_size(c, Vec2::splat(480.0_f32.min(r.height()))), list(s, "print"), color(text(s, "bg")), Look { hours: true, on_accent: false }),
+            _ => {
+                // Comme sur le site : le graphique, puis sa légende.
+                let (layers, bg, h) = (list(s, "print"), color(text(s, "bg")), 380.0_f32.min(r.height() - 80.0));
+                let plot = Rect::from_center_size(c - vec2(0.0, 30.0), vec2(520.0, h));
+                let hour = aurora_chart(ui, plot, layers, bg, "recap");
+                legend(ui, pos2(plot.left(), plot.bottom() + 14.0), plot.width(), layers, hour, true);
+            }
         }
     }
 }

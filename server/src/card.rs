@@ -1,6 +1,7 @@
 //! La carte à partager du bilan, dessinée en PNG. Elle est faite ici pour être la même partout.
 
 use resvg::{tiny_skia, usvg};
+use crate::aurora;
 use std::fmt::Write;
 use std::sync::{Arc, LazyLock};
 
@@ -9,7 +10,7 @@ pub struct Card {
     pub when: String,
     pub text: String,
     pub rows: Vec<(String, String)>,
-    /// Couches de l'empreinte, de la plus large à la plus étroite.
+    /// Couches de l'aurore (couleur, secondes cumulées par heure), de la plus large à la plus étroite.
     pub layers: Vec<(&'static str, [f64; 24])>,
     pub square: bool,
 }
@@ -35,30 +36,13 @@ fn escape(s: &str) -> String {
     })
 }
 
-/// Contour d'une couche, dans un carré de 400 : même tracé que les apps (`print` dans bilan.js).
-fn outline(v: &[f64; 24], max: f64) -> String {
-    let p: Vec<(f64, f64)> = (0..24)
-        .map(|h| {
-            let (a, r) = (((h as f64 + 0.5) * 15.0 - 90.0).to_radians(), 58.0 + 105.0 * v[h] / max);
-            (200.0 + r * a.cos(), 200.0 + r * a.sin())
-        })
-        .collect();
-    let mut d = format!("M{:.1} {:.1}", p[0].0, p[0].1);
-    for i in 0..24 {
-        let (a, b, c, e) = (p[(i + 23) % 24], p[i], p[(i + 1) % 24], p[(i + 2) % 24]);
-        const T: f64 = 0.17;
-        let _ = write!(d, "C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}", b.0 + (c.0 - a.0) * T, b.1 + (c.1 - a.1) * T, c.0 - (e.0 - b.0) * T, c.1 - (e.1 - b.1) * T, c.0, c.1);
-    }
-    d + "Z"
-}
-
 fn text(x: f64, y: f64, size: f64, weight: u32, color: &str, anchor: &str, s: &str) -> String {
     format!(r#"<text x="{x}" y="{y}" font-family="Manrope" font-weight="{weight}" font-size="{size}" fill="{color}" text-anchor="{anchor}">{}</text>"#, escape(s))
 }
 
 const LIGHT: &str = "#F2F6FF";
 const SOFT: &str = "#C3D3EE";
-const BG: &str = "#14284A";
+const BG: &str = "#0A1330";
 
 /// Coupe un texte trop long (largeur moyenne d'une lettre : 0,56 fois sa taille).
 fn fit(s: &str, size: f64, width: f64) -> String {
@@ -84,6 +68,11 @@ fn lines(s: &str, max: usize) -> Vec<String> {
     out
 }
 
+/// Case de l'aurore : (x, y, largeur, hauteur).
+fn place(square: bool) -> (u32, u32, u32, u32) {
+    if square { (72, 250, 450, 470) } else { (84, 330, 912, 720) }
+}
+
 fn svg(c: &Card) -> (String, u32, u32) {
     let (h, margin) = if c.square { (1080.0, 72.0) } else { (1920.0, 84.0) };
     let mut s = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="{h}"><rect width="1080" height="{h}" fill="{BG}"/>"##);
@@ -93,22 +82,14 @@ fn svg(c: &Card) -> (String, u32, u32) {
     s += &text(margin + 82.0, top + 46.0, 38.0, 800, LIGHT, "start", "MaMusique");
     s += &text(1080.0 - margin, top + 46.0, 38.0, 700, SOFT, "end", &c.when);
 
-    let max = c.layers.first().map_or(1.0, |l| l.1.iter().copied().fold(1.0, f64::max));
-    // Case de l'empreinte : (x, y, échelle).
-    let (x, y, k) = if c.square { (20.0, 200.0, 1.35) } else { (110.0, 250.0, 2.15) };
-    let _ = write!(s, r#"<g transform="translate({x} {y}) scale({k})">"#);
+    // Sous l'aurore, posée par `render` : la ligne de base et, en story, les heures.
+    let (x, y, w, tall) = place(c.square);
+    let _ = write!(s, r#"<rect x="{x}" y="{}" width="{w}" height="2" fill="{SOFT}" fill-opacity=".45"/>"#, y + tall);
     if !c.square {
-        for r in [110.5, 163.0] {
-            let _ = write!(s, r#"<circle cx="200" cy="200" r="{r}" fill="none" stroke="{SOFT}" stroke-opacity=".35" stroke-dasharray="2 6"/>"#);
-        }
-        for (t, x, y) in [("0\u{a0}h", 200.0, 24.0), ("6\u{a0}h", 385.0, 205.0), ("12\u{a0}h", 200.0, 390.0), ("18\u{a0}h", 15.0, 205.0)] {
-            s += &text(x, y, 14.0, 700, SOFT, "middle", t);
+        for hour in [0, 6, 12, 18] {
+            s += &text(f64::from(x) + (f64::from(hour) + 0.5) / 24.0 * f64::from(w), f64::from(y + tall) + 50.0, 30.0, 700, SOFT, "middle", &format!("{hour}\u{a0}h"));
         }
     }
-    for (color, v) in &c.layers {
-        let _ = write!(s, r#"<path d="{}" fill="{color}"/>"#, outline(v, max));
-    }
-    let _ = write!(s, r#"<circle cx="200" cy="200" r="54" fill="{BG}"/></g>"#);
 
     if c.square {
         let t = lines(&c.title, 13);
@@ -138,6 +119,15 @@ pub fn render(c: &Card) -> Option<Vec<u8>> {
     let tree = usvg::Tree::from_str(&svg, &opt).map_err(|e| tracing::error!("carte : {e}")).ok()?;
     let mut map = tiny_skia::Pixmap::new(w, h)?;
     resvg::render(&tree, tiny_skia::Transform::identity(), &mut map.as_mut());
+    let max = c.layers.first().map_or(1.0, |l| l.1.iter().copied().fold(1.0, f64::max));
+    let layers: Vec<_> = c.layers.iter().map(|(color, v)| (aurora::rgb(color), v.map(|s| s / max))).collect();
+    let (x, y, aw, ah) = place(c.square);
+    let img = aurora::aurora(&layers, aw as usize, ah as usize, f64::from(aw) / 380.0, aurora::rgb(BG));
+    let row = aw as usize * 4;
+    for (j, line) in img.chunks_exact(row).enumerate() {
+        let at = ((y as usize + j) * w as usize + x as usize) * 4;
+        map.data_mut()[at..at + row].copy_from_slice(line);
+    }
     map.encode_png().ok()
 }
 
@@ -150,7 +140,7 @@ mod tests {
         for square in [false, true] {
             let mut v = [0.0; 24];
             (14..22).for_each(|h| v[h] = 10.0 + h as f64);
-            let c = Card { title: "L’empreinte de <Camille>".into(), when: "2026".into(), text: "6 h 29 de musique, surtout le soir".into(), rows: vec![("A & B".into(), "1 h 35".into()); 3], layers: vec![("#5A73A3", v)], square };
+            let c = Card { title: "L’empreinte de <Camille>".into(), when: "2026".into(), text: "6 h 29 de musique, surtout le soir".into(), rows: vec![("A & B".into(), "1 h 35".into()); 3], layers: vec![("#4A8FE0", v), ("#1FAF8A", v.map(|s| s * 0.4))], square };
             let png = render(&c).unwrap();
             assert_eq!(&png[1..4], b"PNG");
             if let Ok(dir) = std::env::var("CARD_DIR") {
