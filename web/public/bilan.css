@@ -33,7 +33,7 @@
 .brow { position: relative; display: flex; align-items: center; gap: 14px; padding: 8px; border-radius: 14px; }
 .brow .n { width: 18px; text-align: center; font-size: 14px; font-weight: 800; color: var(--muted); } .brow .grow { min-width: 0; }
 .brow b { font-size: 15px; font-weight: 700; } .brow small { display: block; font-size: 12.5px; color: var(--muted); }
-.line2 { display: flex; justify-content: space-between; gap: 10px; } .line2 b { white-space: nowrap; } .line2 b:first-child { overflow: hidden; text-overflow: ellipsis; }
+.bpair { display: flex; justify-content: space-between; gap: 10px; } .bpair b { white-space: nowrap; } .bpair b:first-child { overflow: hidden; text-overflow: ellipsis; }
 .gauge { display: block; height: 6px; margin: 6px 0 4px; border-radius: 3px; background: var(--surface2); } .gauge i { display: block; height: 6px; border-radius: 3px; }
 .much { text-align: right; white-space: nowrap; } .much b { font-size: 14px; }
 .moments { display: grid; gap: 12px; }
