@@ -17,25 +17,27 @@ pub struct Genre {
     pub motif: &'static str,
     /// Ce qu'on cherche sur Deezer.
     pub query: &'static str,
+    /// Joués quand Deezer ne répond pas.
+    pub usual: &'static [&'static str],
 }
 
-const fn g(id: &'static str, name: &'static str, color: &'static str, motif: &'static str, query: &'static str) -> Genre {
-    Genre { id, name, color, motif, query }
+const fn g(id: &'static str, name: &'static str, color: &'static str, motif: &'static str, query: &'static str, usual: &'static [&'static str]) -> Genre {
+    Genre { id, name, color, motif, query, usual }
 }
 
 pub const GENRES: [Genre; 12] = [
-    g("hard-techno", "Hard techno", "#3D78C2", "barres", "hard techno"),
-    g("techno", "Techno", "#2E7D6B", "disque", "techno"),
-    g("house", "House", "#B5562B", "vagues", "house"),
-    g("trance", "Trance", "#3F5F9E", "bandes", "trance"),
-    g("rap", "Rap", "#983A3A", "damier", "rap français"),
-    g("hardstyle", "Hardstyle", "#8A6420", "sommets", "hardstyle"),
-    g("synth-pop", "Synth-pop", "#35708F", "disque", "synthpop"),
-    g("variete-francaise", "Variété française", "#4A628F", "vagues", "variété française"),
-    g("drum-and-bass", "Drum and bass", "#7A4A2C", "bandes", "drum and bass"),
-    g("disco", "Disco", "#2F6B4F", "damier", "disco"),
-    g("afro", "Afro", "#9A5B1E", "sommets", "afro"),
-    g("rock", "Rock", "#4B566B", "barres", "rock"),
+    g("hard-techno", "Hard techno", "#3D78C2", "barres", "hard techno", &["Sara Landry", "Nico Moreno", "Klangkuenstler", "Kobosil", "I Hate Models", "999999999", "Trym", "Charlie Sparks"]),
+    g("techno", "Techno", "#2E7D6B", "disque", "techno", &["Charlotte de Witte", "Adam Beyer", "Amelie Lens", "Enrico Sangiuliano", "Carl Cox", "Jeff Mills", "Ben Klock", "Nina Kraviz"]),
+    g("house", "House", "#B5562B", "vagues", "house", &["Fisher", "Chris Lake", "MK", "Purple Disco Machine", "Kerri Chandler", "Frankie Knuckles", "Gorgon City", "Dom Dolla"]),
+    g("trance", "Trance", "#3F5F9E", "bandes", "trance", &["Armin van Buuren", "Above & Beyond", "Paul van Dyk", "Ferry Corsten", "ATB", "Aly & Fila", "Cosmic Gate", "Gareth Emery"]),
+    g("rap", "Rap", "#983A3A", "damier", "rap français", &["Ninho", "PNL", "Nekfeu", "Damso", "SCH", "Booba", "Vald", "Orelsan"]),
+    g("hardstyle", "Hardstyle", "#8A6420", "sommets", "hardstyle", &["Headhunterz", "Brennan Heart", "Wildstylez", "Sub Zero Project", "Coone", "Da Tweekaz", "Sound Rush", "Noisecontrollers"]),
+    g("synth-pop", "Synth-pop", "#35708F", "disque", "synthpop", &["Depeche Mode", "New Order", "Pet Shop Boys", "CHVRCHES", "M83", "The Human League", "Eurythmics", "a-ha"]),
+    g("variete-francaise", "Variété française", "#4A628F", "vagues", "variété française", &["Jean-Jacques Goldman", "Francis Cabrel", "Céline Dion", "Michel Sardou", "Zaz", "Vianney", "Indochine", "Mylène Farmer"]),
+    g("drum-and-bass", "Drum and bass", "#7A4A2C", "bandes", "drum and bass", &["Pendulum", "Chase & Status", "Sub Focus", "Netsky", "Noisia", "Andy C", "Wilkinson", "Dimension"]),
+    g("disco", "Disco", "#2F6B4F", "damier", "disco", &["Chic", "Donna Summer", "Boney M.", "Gloria Gaynor", "Sister Sledge", "Village People", "Cerrone", "Bee Gees"]),
+    g("afro", "Afro", "#9A5B1E", "sommets", "afro", &["Burna Boy", "Wizkid", "Davido", "Rema", "Tems", "Asake", "Black Coffee", "Ayra Starr"]),
+    g("rock", "Rock", "#4B566B", "barres", "rock", &["Queen", "AC/DC", "Foo Fighters", "Arctic Monkeys", "Nirvana", "Red Hot Chili Peppers", "The Rolling Stones", "Muse"]),
 ];
 
 pub fn genre(id: &str) -> Option<&'static Genre> {
@@ -289,6 +291,7 @@ mod tests {
     #[test]
     fn styles_have_a_cover() {
         for g in &GENRES {
+            assert_eq!(g.usual.iter().collect::<HashSet<_>>().len(), 8, "{}", g.id);
             let base = crate::playlists::parse_hex(g.color).unwrap();
             let img = crate::playlists::draw(&format!("drawn:{}::{}", g.motif, g.color), 64).unwrap();
             assert!(img.pixels().iter().any(|p| *p == base) && img.pixels().iter().any(|p| *p != base), "{}", g.id);

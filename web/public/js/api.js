@@ -242,6 +242,24 @@ async function popularTitles(name) {
   return (v?.data || []).filter((t) => t.title).sort((x, y) => (y.rank || 0) - (x.rank || 0)).map((t) => t.title);
 }
 
+/** Deezer signale ses erreurs (trop de demandes…) par une réponse 200 sans « data » : on redemande une fois. */
+async function deezerList(path) {
+  const v = await deezer(path);
+  if (Array.isArray(v?.data)) return v;
+  await new Promise((r) => setTimeout(r, 1500));
+  return deezer(path);
+}
+
+/**
+ * Titres trouvés pour ce nom. `type=track,artist,album` est la seule forme documentée : avec un seul
+ * type, SB'Music peut répondre `{}`.
+ */
+async function tracksNamed(name) {
+  const base = `/search?q=${enc(name)}&limit=50`;
+  const { tracks } = n.searchResults(await call(`${base}&type=track,artist,album`));
+  return tracks.length ? tracks : n.searchResults(await call(`${base}&type=track`)).tracks;
+}
+
 const styles = new Map();
 /** Page d'un style : ses artistes du jour et leurs titres. Gardée jusqu'au lendemain (une recherche par artiste). */
 export function style(g, day) {
@@ -250,20 +268,21 @@ export function style(g, day) {
   return styles.get(key);
 }
 async function readStyle(g, day) {
-  const ids = genres.listsFor(await deezer(`/style-lists?q=${enc(g.query)}`), g.query);
-  const lists = (await Promise.all(ids.map((id) => deezer(`/style-songs?id=${id}`)))).map(genres.songsIn);
+  const ids = genres.listsFor(await deezerList(`/style-lists?q=${enc(g.query)}`), g.query);
+  const lists = (await Promise.all(ids.map((id) => deezerList(`/style-songs?id=${id}`)))).map(genres.songsIn);
   const known = lists.flat().map((t) => t.title);
+  const today = genres.artistsOf(lists, day);
   let error;
-  const found = await Promise.all(genres.artistsOf(lists, day).map(async (raw) => {
+  const found = await Promise.all((today.length ? today : g.usual).map(async (raw) => {
     const name = n.cleanName(raw);
     const [songs, image] = await Promise.all([
-      call(`/search?q=${enc(name)}&type=track&limit=50`).then((v) => find.songsOf(name, n.searchResults(v).tracks), (e) => { error = e; return []; }),
+      tracksNamed(name).then((l) => find.songsOf(name, l), (e) => { error = e; return []; }),
       artistPhoto(name),
     ]);
     return { artist: { id: `name:${name}`, name, image }, songs: find.byPopularity(songs, known) };
   }));
   const kept = found.filter((x) => x.songs.length);
-  if (!kept.length) throw error || new Error('Ce style ne répond pas pour le moment. Réessaie plus tard.');
+  if (!kept.length) throw error || new Error('SB’Music n’a trouvé aucun titre pour ce style. Réessaie plus tard.');
   return { artists: kept.map((x) => x.artist), tracks: genres.mixOf(kept.map((x) => x.songs)) };
 }
 

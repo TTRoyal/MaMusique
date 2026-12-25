@@ -10,9 +10,10 @@ import java.io.IOException
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 
-/** Un style à parcourir. [query] : ce qu'on cherche sur Deezer. */
-class Genre(val id: String, val name: String, val color: String, val motif: String, val query: String) {
+/** Un style à parcourir. [query] : ce qu'on cherche sur Deezer ; [artists] : joués quand Deezer ne répond pas. */
+class Genre(val id: String, val name: String, val color: String, val motif: String, val query: String, artists: String) {
     val cover get() = "drawn:$motif::$color"
+    val usual = artists.split('|')
 }
 
 /** Page d'un style : ses artistes du jour et leurs titres. */
@@ -28,18 +29,18 @@ class PublicList(val id: String, val title: String, val count: Int)
  */
 object Genres {
     val ALL = listOf(
-        Genre("hard-techno", "Hard techno", "#3D78C2", "barres", "hard techno"),
-        Genre("techno", "Techno", "#2E7D6B", "disque", "techno"),
-        Genre("house", "House", "#B5562B", "vagues", "house"),
-        Genre("trance", "Trance", "#3F5F9E", "bandes", "trance"),
-        Genre("rap", "Rap", "#983A3A", "damier", "rap français"),
-        Genre("hardstyle", "Hardstyle", "#8A6420", "sommets", "hardstyle"),
-        Genre("synth-pop", "Synth-pop", "#35708F", "disque", "synthpop"),
-        Genre("variete-francaise", "Variété française", "#4A628F", "vagues", "variété française"),
-        Genre("drum-and-bass", "Drum and bass", "#7A4A2C", "bandes", "drum and bass"),
-        Genre("disco", "Disco", "#2F6B4F", "damier", "disco"),
-        Genre("afro", "Afro", "#9A5B1E", "sommets", "afro"),
-        Genre("rock", "Rock", "#4B566B", "barres", "rock"),
+        Genre("hard-techno", "Hard techno", "#3D78C2", "barres", "hard techno", "Sara Landry|Nico Moreno|Klangkuenstler|Kobosil|I Hate Models|999999999|Trym|Charlie Sparks"),
+        Genre("techno", "Techno", "#2E7D6B", "disque", "techno", "Charlotte de Witte|Adam Beyer|Amelie Lens|Enrico Sangiuliano|Carl Cox|Jeff Mills|Ben Klock|Nina Kraviz"),
+        Genre("house", "House", "#B5562B", "vagues", "house", "Fisher|Chris Lake|MK|Purple Disco Machine|Kerri Chandler|Frankie Knuckles|Gorgon City|Dom Dolla"),
+        Genre("trance", "Trance", "#3F5F9E", "bandes", "trance", "Armin van Buuren|Above & Beyond|Paul van Dyk|Ferry Corsten|ATB|Aly & Fila|Cosmic Gate|Gareth Emery"),
+        Genre("rap", "Rap", "#983A3A", "damier", "rap français", "Ninho|PNL|Nekfeu|Damso|SCH|Booba|Vald|Orelsan"),
+        Genre("hardstyle", "Hardstyle", "#8A6420", "sommets", "hardstyle", "Headhunterz|Brennan Heart|Wildstylez|Sub Zero Project|Coone|Da Tweekaz|Sound Rush|Noisecontrollers"),
+        Genre("synth-pop", "Synth-pop", "#35708F", "disque", "synthpop", "Depeche Mode|New Order|Pet Shop Boys|CHVRCHES|M83|The Human League|Eurythmics|a-ha"),
+        Genre("variete-francaise", "Variété française", "#4A628F", "vagues", "variété française", "Jean-Jacques Goldman|Francis Cabrel|Céline Dion|Michel Sardou|Zaz|Vianney|Indochine|Mylène Farmer"),
+        Genre("drum-and-bass", "Drum and bass", "#7A4A2C", "bandes", "drum and bass", "Pendulum|Chase & Status|Sub Focus|Netsky|Noisia|Andy C|Wilkinson|Dimension"),
+        Genre("disco", "Disco", "#2F6B4F", "damier", "disco", "Chic|Donna Summer|Boney M.|Gloria Gaynor|Sister Sledge|Village People|Cerrone|Bee Gees"),
+        Genre("afro", "Afro", "#9A5B1E", "sommets", "afro", "Burna Boy|Wizkid|Davido|Rema|Tems|Asake|Black Coffee|Ayra Starr"),
+        Genre("rock", "Rock", "#4B566B", "barres", "rock", "Queen|AC/DC|Foo Fighters|Arctic Monkeys|Nirvana|Red Hot Chili Peppers|The Rolling Stones|Muse"),
     )
 
     private const val LISTS = 3
@@ -96,7 +97,7 @@ object Genres {
         val key = "${g.id}:$day"
         pages[key]?.let { return it }
         val page = api.genre(g, day)
-        if (page.tracks.isEmpty()) throw IOException("Ce style ne répond pas pour le moment. Réessaie plus tard.")
+        if (page.tracks.isEmpty()) throw IOException("SB’Music n’a trouvé aucun titre pour ce style. Réessaie plus tard.")
         return page.also { pages[key] = it }
     }
 }

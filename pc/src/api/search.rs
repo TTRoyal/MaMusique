@@ -257,9 +257,28 @@ impl Api {
         top.map(|v| ranked_titles(&v)).unwrap_or_default()
     }
 
+    /// Titres trouvés pour ce nom. `type=track,artist,album` est la seule forme documentée : avec un
+    /// seul type, SB'Music peut répondre `{}`.
+    fn tracks_named(&self, name: &str) -> R<Vec<Track>> {
+        let base = format!("/search?q={}&limit=50", enc(name));
+        let tracks = n::search_results(&self.get(&format!("{base}&type=track,artist,album"))?).tracks;
+        if !tracks.is_empty() {
+            return Ok(tracks);
+        }
+        Ok(n::search_results(&self.get(&format!("{base}&type=track"))?).tracks)
+    }
+
     /// Page d'un style : ses artistes du jour et leurs titres (une recherche SB'Music par artiste).
     pub fn genre(&self, g: &Genre, day: i64) -> R<GenrePage> {
-        let get = |url: String| -> Option<Value> { self.http.get(url).timeout(Duration::from_secs(6)).send().ok()?.json().ok() };
+        // Deezer signale ses erreurs (trop de demandes…) par une réponse 200 sans « data » : on redemande une fois.
+        let get = |url: String| -> Option<Value> {
+            let ask = || self.http.get(&url).timeout(Duration::from_secs(6)).send().ok()?.json::<Value>().ok().filter(|v| v["data"].is_array());
+            ask().or_else(|| {
+                std::thread::sleep(Duration::from_millis(1500));
+                ask()
+            })
+        };
+        let get = &get;
         let found = get(format!("https://api.deezer.com/search/playlist?q={}&limit=25", enc(g.query))).unwrap_or_default();
         let ids = genres::lists_for(&found, g.query);
         let lists: Vec<_> = std::thread::scope(|s| {
@@ -267,14 +286,17 @@ impl Api {
             jobs.into_iter().filter_map(|j| j.join().ok().flatten()).map(|v| genres::songs_in(&v)).collect()
         });
         let known: Vec<String> = lists.iter().flatten().map(|s| s.0.clone()).collect();
-        let names = genres::artists_of(&lists, day);
+        let mut names = genres::artists_of(&lists, day);
+        if names.is_empty() {
+            names = g.usual.iter().map(|a| a.to_string()).collect();
+        }
         let read = |raw: &str| -> R<(Artist, Vec<Track>)> {
             let name = clean_artist_name(raw);
             let (v, image) = std::thread::scope(|s| {
                 let photo = s.spawn(|| self.artist_photo_by_name(&name));
-                (self.get(&format!("/search?q={}&type=track&limit=50", enc(&name))), photo.join().ok().flatten())
+                (self.tracks_named(&name), photo.join().ok().flatten())
             });
-            let songs = by_popularity(songs_of(&name, &n::search_results(&v?).tracks), &known);
+            let songs = by_popularity(songs_of(&name, &v?), &known);
             Ok((Artist { id: format!("name:{name}"), name, image }, songs))
         };
         let read = &read;
