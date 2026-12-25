@@ -262,9 +262,22 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     private fun JsonObject.field(k: String) = (this[k] as? JsonPrimitive)?.content
 
+    /**
+     * Titres trouvés pour ce nom. `type=track,artist,album` est la seule forme documentée : avec un
+     * seul type, SB'Music peut répondre `{}`.
+     */
+    private suspend fun tracksNamed(name: String): List<Track> {
+        val base = "/search?q=${enc(name)}&limit=50"
+        return N.searchResults(call("$base&type=track,artist,album")).tracks.ifEmpty { N.searchResults(call("$base&type=track")).tracks }
+    }
+
     /** Page d'un style : ses artistes du jour et leurs titres (une recherche SB'Music par artiste). */
     suspend fun genre(g: Genre, day: Long): GenrePage = coroutineScope {
-        suspend fun data(url: String) = withContext(Dispatchers.IO) { runCatching { publicData(url, 6) }.getOrDefault(emptyList()) }
+        // Deezer signale ses erreurs (trop de demandes…) par une réponse 200 sans « data » : on redemande une fois.
+        suspend fun data(url: String): List<JsonObject> {
+            suspend fun ask() = withContext(Dispatchers.IO) { runCatching { publicData(url, 6) }.getOrDefault(emptyList()) }
+            return ask().ifEmpty { delay(1500); ask() }
+        }
         val found = data("https://api.deezer.com/search/playlist?q=${enc(g.query)}&limit=25").mapNotNull { p ->
             PublicList(p.field("id") ?: return@mapNotNull null, p.field("title").orEmpty(), p.field("nb_tracks")?.toIntOrNull() ?: 0)
         }
@@ -276,12 +289,12 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             }
         }
         val known = lists.flatten().map { it.first }
-        val read = Genres.artistsOf(lists, day).map { raw ->
+        val read = Genres.artistsOf(lists, day).ifEmpty { g.usual }.map { raw ->
             async {
                 val name = ArtistNames.clean(raw)
                 val photo = async { deezerPhoto(name) }
                 try {
-                    val songs = SearchExtras.byPopularity(SearchExtras.songsOf(name, N.searchResults(call("/search?q=${enc(name)}&type=track&limit=50")).tracks), known)
+                    val songs = SearchExtras.byPopularity(SearchExtras.songsOf(name, tracksNamed(name)), known)
                     Result.success(Artist(ArtistNames.id(name), name, photo.await()) to songs)
                 } catch (e: IOException) {
                     Result.failure(e)

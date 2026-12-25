@@ -3,21 +3,21 @@
 // jouer. Mêmes styles et mêmes règles que pc/src/genres.rs et api/Genres.kt : les modifier ensemble.
 import { fold, matches } from './find.js';
 
-/** [adresse, nom, couleur, motif de la cover, ce qu'on cherche sur Deezer] */
+/** [adresse, nom, couleur, motif de la cover, ce qu'on cherche sur Deezer, artistes joués quand Deezer ne répond pas] */
 export const GENRES = [
-  ['hard-techno', 'Hard techno', '#3D78C2', 'barres', 'hard techno'],
-  ['techno', 'Techno', '#2E7D6B', 'disque', 'techno'],
-  ['house', 'House', '#B5562B', 'vagues', 'house'],
-  ['trance', 'Trance', '#3F5F9E', 'bandes', 'trance'],
-  ['rap', 'Rap', '#983A3A', 'damier', 'rap français'],
-  ['hardstyle', 'Hardstyle', '#8A6420', 'sommets', 'hardstyle'],
-  ['synth-pop', 'Synth-pop', '#35708F', 'disque', 'synthpop'],
-  ['variete-francaise', 'Variété française', '#4A628F', 'vagues', 'variété française'],
-  ['drum-and-bass', 'Drum and bass', '#7A4A2C', 'bandes', 'drum and bass'],
-  ['disco', 'Disco', '#2F6B4F', 'damier', 'disco'],
-  ['afro', 'Afro', '#9A5B1E', 'sommets', 'afro'],
-  ['rock', 'Rock', '#4B566B', 'barres', 'rock'],
-].map(([id, name, color, motif, query]) => ({ id, name, color, motif, query }));
+  ['hard-techno', 'Hard techno', '#3D78C2', 'barres', 'hard techno', 'Sara Landry|Nico Moreno|Klangkuenstler|Kobosil|I Hate Models|999999999|Trym|Charlie Sparks'],
+  ['techno', 'Techno', '#2E7D6B', 'disque', 'techno', 'Charlotte de Witte|Adam Beyer|Amelie Lens|Enrico Sangiuliano|Carl Cox|Jeff Mills|Ben Klock|Nina Kraviz'],
+  ['house', 'House', '#B5562B', 'vagues', 'house', 'Fisher|Chris Lake|MK|Purple Disco Machine|Kerri Chandler|Frankie Knuckles|Gorgon City|Dom Dolla'],
+  ['trance', 'Trance', '#3F5F9E', 'bandes', 'trance', 'Armin van Buuren|Above & Beyond|Paul van Dyk|Ferry Corsten|ATB|Aly & Fila|Cosmic Gate|Gareth Emery'],
+  ['rap', 'Rap', '#983A3A', 'damier', 'rap français', 'Ninho|PNL|Nekfeu|Damso|SCH|Booba|Vald|Orelsan'],
+  ['hardstyle', 'Hardstyle', '#8A6420', 'sommets', 'hardstyle', 'Headhunterz|Brennan Heart|Wildstylez|Sub Zero Project|Coone|Da Tweekaz|Sound Rush|Noisecontrollers'],
+  ['synth-pop', 'Synth-pop', '#35708F', 'disque', 'synthpop', 'Depeche Mode|New Order|Pet Shop Boys|CHVRCHES|M83|The Human League|Eurythmics|a-ha'],
+  ['variete-francaise', 'Variété française', '#4A628F', 'vagues', 'variété française', 'Jean-Jacques Goldman|Francis Cabrel|Céline Dion|Michel Sardou|Zaz|Vianney|Indochine|Mylène Farmer'],
+  ['drum-and-bass', 'Drum and bass', '#7A4A2C', 'bandes', 'drum and bass', 'Pendulum|Chase & Status|Sub Focus|Netsky|Noisia|Andy C|Wilkinson|Dimension'],
+  ['disco', 'Disco', '#2F6B4F', 'damier', 'disco', 'Chic|Donna Summer|Boney M.|Gloria Gaynor|Sister Sledge|Village People|Cerrone|Bee Gees'],
+  ['afro', 'Afro', '#9A5B1E', 'sommets', 'afro', 'Burna Boy|Wizkid|Davido|Rema|Tems|Asake|Black Coffee|Ayra Starr'],
+  ['rock', 'Rock', '#4B566B', 'barres', 'rock', 'Queen|AC/DC|Foo Fighters|Arctic Monkeys|Nirvana|Red Hot Chili Peppers|The Rolling Stones|Muse'],
+].map(([id, name, color, motif, query, usual]) => ({ id, name, color, motif, query, usual: usual.split('|') }));
 export const genre = (id) => GENRES.find((g) => g.id === id);
 
 const LISTS = 3;
