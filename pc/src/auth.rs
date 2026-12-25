@@ -91,9 +91,13 @@ pub enum TokenResult {
 fn token_request(http: &reqwest::blocking::Client, form: &[(&str, &str)], previous_refresh: Option<&str>) -> TokenResult {
     let res = match http.post(config::TOKEN_URL).header("Accept", "application/json").form(form).send() {
         Ok(r) => r,
-        Err(e) => return TokenResult::Failed(e.to_string()),
+        Err(e) => {
+            crate::outage::report();
+            return TokenResult::Failed(e.to_string());
+        }
     };
     let status = res.status().as_u16();
+    crate::outage::seen(status);
     let text = res.text().unwrap_or_default();
     if (400..500).contains(&status) {
         return TokenResult::Rejected;

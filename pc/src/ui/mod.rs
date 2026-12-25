@@ -5,6 +5,7 @@ pub mod load;
 pub mod login;
 mod lyrics;
 mod onair;
+mod outage;
 pub mod pages;
 pub mod playlist_editor;
 pub mod decks;
