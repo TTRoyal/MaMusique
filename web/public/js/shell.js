@@ -5,6 +5,7 @@ import * as auth from './auth.js';
 import * as bilan from './bilan.js';
 import * as decks from './decks.js';
 import * as devices from './devices.js';
+import * as homerows from './homerows-ui.js';
 import * as likes from './likes.js';
 import * as log from './log.js';
 import * as lyrics from './lyricsview.js';
@@ -757,6 +758,7 @@ export async function leave() {
   onair.forget();
   await log.forget().catch(() => {});
   mix.forget();
+  homerows.forget();
   await auth.logout();
   location.replace('/');
 }

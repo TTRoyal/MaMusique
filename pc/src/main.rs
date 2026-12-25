@@ -8,6 +8,7 @@ mod devices;
 mod discord;
 mod fullscreen;
 mod genres;
+mod home_rows;
 mod images;
 mod installer;
 mod login_window;

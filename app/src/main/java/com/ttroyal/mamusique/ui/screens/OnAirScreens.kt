@@ -93,13 +93,13 @@ import kotlin.math.roundToInt
 
 /* Pages Radios, Podcasts et page d'un podcast. Comme pc/src/ui/onair.rs. */
 
-private fun minutes(secs: Double): String {
+internal fun minutes(secs: Double): String {
     val m = (secs / 60).roundToInt().coerceAtLeast(1)
     return if (m < 60) "$m min" else "%d h %02d".format(m / 60, m % 60)
 }
 
 /** Joue [tracks] dans l'ordre affiché, ou met en pause celui qui joue déjà. */
-private fun PlayerConnection.playOnAir(tracks: List<Track>, index: Int, source: String) {
+internal fun PlayerConnection.playOnAir(tracks: List<Track>, index: Int, source: String) {
     if (state.value.current?.id == tracks[index].id) toggle() else playQueue(tracks, index, source = source)
 }
 

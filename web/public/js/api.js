@@ -2,6 +2,7 @@
 import * as auth from './auth.js';
 import * as find from './find.js';
 import * as genres from './genres.js';
+import * as homerows from './homerows.js';
 import * as log from './log.js';
 import * as n from './normalize.js';
 import { isOutage, outage } from './outage.js';
@@ -18,11 +19,11 @@ export class ApiError extends Error {
 }
 
 /** Appel authentifié. 401 : rafraîchit puis réessaie ; 429 : attend Retry-After puis réessaie. */
-export async function call(path, method = 'GET', body, retry = true) {
+export async function call(path, method = 'GET', body, retry = true, urgent = method !== 'GET') {
   const token = await auth.token();
   if (!token) throw new ApiError(401, 'Non connecté');
   // Un appui (aimer, ajouter…) n'attend pas derrière les pages.
-  await quota.wait(method !== 'GET');
+  await quota.wait(urgent);
   let res;
   try {
     res = await fetch('/sb/api' + path, {
@@ -30,10 +31,10 @@ export async function call(path, method = 'GET', body, retry = true) {
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     });
   } catch { outage.report(); throw new ApiError(0, navigator.onLine ? 'Connexion impossible, réessaie.' : 'Tu es hors ligne.'); }
-  if (res.status === 401 && retry && (await auth.refresh(token))) return call(path, method, body, false);
+  if (res.status === 401 && retry && (await auth.refresh(token))) return call(path, method, body, false, urgent);
   if (res.status === 429 && retry) {
     quota.refused(res.headers.get('Retry-After'));
-    return call(path, method, body, false);
+    return call(path, method, body, false, urgent);
   }
   const text = await res.text();
   let v = null;
@@ -145,6 +146,8 @@ async function albumById(id) {
 
 /** Page album ; si l'id est en fait celui d'un titre (404), ouvre son album ou le titre seul. */
 export async function album(id) {
+  const wanted = homerows.releaseOf(id);
+  if (wanted) return releaseAlbum(wanted);
   try { return await albumById(id); } catch (e) {
     if (e.status !== 404) throw e;
     const v = await quiet(call(`/tracks/${enc(id)}`), null);
@@ -153,6 +156,13 @@ export async function album(id) {
     if (t.albumId && t.albumId !== id) { const p = await quiet(albumById(t.albumId), null); if (p) return p; }
     return { album: { id, title: t.album || t.title, artist: t.artist, image: t.thumbnail }, tracks: await albumTracksByName(t) };
   }
+}
+
+/** Page d'une sortie vue sur l'accueil, connue par son artiste et son titre. */
+async function releaseAlbum(wanted) {
+  const found = homerows.findRelease(wanted, await search(`${wanted.title} ${wanted.artist}`, 50));
+  if (!found) throw new Error(`SB’Music n’a pas encore « ${wanted.title} » de ${wanted.artist}.`);
+  return album(found.album?.id || found.track.albumId || found.track.id);
 }
 
 /** Titres du même album que `t`, trouvés par la recherche (au moins `t`). */
@@ -303,6 +313,32 @@ async function readStyle(g, day) {
   }
   return { artists: kept.map((x) => x.artist), tracks: genres.mixOf(kept.map((x) => x.songs)) };
 }
+
+/** Dernières sorties de ces artistes (noms), d'après Deezer. */
+export async function releases(names, day) {
+  const lists = await Promise.all(names.map(async (raw) => {
+    const artist = n.cleanName(raw), known = await deezerArtist(artist);
+    return { artist, albums: (known && (await deezer(`/artist-albums?id=${known.id}`))?.data) || [] };
+  }));
+  return homerows.releasesOf(lists, day);
+}
+
+export const topSongs = async () => homerows.topSongs(await deezerList(`/style-songs?id=${homerows.TOP_LIST}`));
+const topFound = new Map();
+/** Les titres du top à partir de `i`, trouvés sur SB'Music (null si absent). Le premier passe devant les pages, et son erreur est rendue. */
+export function findTop(songs, i) {
+  return Promise.all(songs.slice(i, i + homerows.topCount(quota.free())).map(async (s, k) => {
+    const key = `${s.title}|${s.artist}`;
+    if (!topFound.has(key)) {
+      try {
+        const { tracks } = n.searchResults(await call(`/search?q=${enc(`${s.short} ${s.artist}`)}&limit=20&type=track,artist,album`, 'GET', undefined, true, !k));
+        topFound.set(key, homerows.findSong(s, tracks));
+      } catch (e) { if (!k) throw e; return null; }
+    }
+    return topFound.get(key);
+  }));
+}
+export const topId = (s) => topFound.get(`${s.title}|${s.artist}`)?.id || null;
 
 export const newReleases = async () => n.items(await call('/browse/new-releases'), ['albums']).map(n.album).filter((a) => a.id);
 export const relatedArtists = async (id) => n.items(await call(`/artists/${enc(id)}/related-artists`), ['artists']).map(n.artist);

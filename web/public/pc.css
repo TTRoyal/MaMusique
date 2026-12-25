@@ -128,6 +128,13 @@
   .card > .pick { right: 22px; top: calc(var(--w) - 46px); width: 48px; height: 48px; border-radius: 16px; }
   .row > .pick { left: 6px; top: 6px; border-radius: 10px; } .quick li > .pick { width: 60px; border-radius: 14px 0 0 14px; } .quick li:hover a { background: var(--surface2); }
 
+  .shelf.goon { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: row; gap: 14px; }
+  .goon .row { height: 88px; min-height: 0; } .goon .row:hover { background: var(--surface2); } .goon .on-air .txt { align-self: center; padding: 0; } .goon .s64 { border-radius: 14px; } .goon .txt small { height: 19px; }
+  .fresh { --card: 170px; --w: 170px; } .fresh .shelf { grid-auto-columns: calc(var(--w) + 24px); }
+  .ranking { grid-auto-columns: minmax(0, 1fr); column-gap: 14px; }
+  .ranking .row { height: 62px; min-height: 0; padding: 0 12px 0 6px; border-radius: 14px; } .ranking .row:hover { background: var(--surface); }
+  section > .genres, .before .genres { padding: 0; }
+
   /* Recherche */
   .first { display: grid; grid-template-columns: min(42%, 420px) minmax(0, 1fr); gap: 28px; padding-top: 12px; }
   .best { display: block; height: 270px; margin: 0; padding: 22px; background: var(--header); }

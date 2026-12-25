@@ -8,6 +8,7 @@ use super::models::*;
 use super::{Api, ApiError, R, clean_artist_name, dedup_by, enc, split_artists};
 use super::normalize as n;
 use crate::genres::{self, Genre, GenrePage};
+use crate::home_rows::{self, FoundRelease, Release, Song};
 use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -142,9 +143,13 @@ pub fn albums_for(q: &str, api: &[Album], tracks: &[Track]) -> Vec<Album> {
 
 /// Les titres où joue l'artiste `name` (seul ou avec d'autres).
 fn songs_of(name: &str, tracks: &[Track]) -> Vec<Track> {
+    tracks.iter().filter(|t| !t.id.is_empty() && plays(&t.artist, name)).cloned().collect()
+}
+
+/// L'artiste `name` joue-t-il dans un titre signé `artists` ?
+pub fn plays(artists: &str, name: &str) -> bool {
     let me = fold(name);
-    let mine = |t: &&Track| fold(&t.artist) == me || split_artists(&t.artist).iter().any(|a| fold(a) == me);
-    tracks.iter().filter(|t| !t.id.is_empty()).filter(mine).cloned().collect()
+    fold(artists) == me || split_artists(artists).iter().any(|a| fold(a) == me)
 }
 
 /// Artiste à mettre en « Meilleur résultat » : nom exact, ou début du nom de l'artiste du
@@ -350,6 +355,56 @@ impl Api {
         Ok(GenrePage { artists, tracks: genres::mix_of(songs) })
     }
 
+    fn deezer(&self, path: &str) -> Option<Value> {
+        self.http.get(format!("https://api.deezer.com{path}")).timeout(Duration::from_secs(6)).send().ok()?.json().ok()
+    }
+
+    /// Dernières sorties de ces artistes, d'après Deezer.
+    pub fn releases(&self, names: &[String], day: i64) -> Vec<Release> {
+        let lists: Vec<_> = std::thread::scope(|s| {
+            let jobs: Vec<_> = names
+                .iter()
+                .map(|raw| {
+                    s.spawn(move || {
+                        let name = clean_artist_name(raw);
+                        let id = public_id(&self.deezer(&format!("/search/artist?q={}&limit=10", enc(&name)))?, &name)?;
+                        Some((name, self.deezer(&format!("/artist/{id}/albums?limit=100"))?))
+                    })
+                })
+                .collect();
+            jobs.into_iter().filter_map(|j| j.join().ok().flatten()).collect()
+        });
+        home_rows::releases_of(&lists, day)
+    }
+
+    /// Page d'une sortie vue sur l'accueil, connue par son artiste et son titre.
+    pub(super) fn release_album(&self, artist: &str, title: &str) -> R<AlbumPage> {
+        let found = home_rows::find_release(artist, title, &self.search(&format!("{title} {artist}"), 50)?);
+        let id = match found {
+            Some(FoundRelease::Album(a)) => a.id,
+            Some(FoundRelease::Track(t)) => t.album_id.filter(|a| !a.is_empty()).unwrap_or(t.id),
+            None => return Err(ApiError { status: 0, message: format!("SB’Music n’a pas encore « {title} » de {artist}.") }),
+        };
+        self.album(&id)
+    }
+
+    pub fn top_songs(&self) -> Vec<Song> {
+        let ask = || self.deezer(&format!("/playlist/{}/tracks?limit=100", home_rows::TOP_LIST)).map(|v| home_rows::top_songs(&v)).filter(|l| !l.is_empty());
+        ask()
+            .or_else(|| {
+                std::thread::sleep(Duration::from_millis(1500));
+                ask()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Ce titre du top sur SB'Music. `urgent` : celui qu'on vient de toucher passe devant les pages.
+    pub fn find_song(&self, s: &Song, urgent: bool) -> R<Option<Track>> {
+        let path = format!("/search?q={}&limit=20&type=track,artist,album", enc(&format!("{} {}", s.short, s.artist)));
+        let v = self.call_inner(&path, "GET", None, true, urgent)?;
+        Ok(home_rows::find_song(s, &n::search_results(&v).tracks))
+    }
+
     /// Titres du même album que `t`, trouvés par la recherche (au moins `t`).
     pub(super) fn album_tracks_by_name(&self, t: &Track) -> Vec<Track> {
         let Some(album) = t.album.as_deref().filter(|s| !s.trim().is_empty()) else { return vec![t.clone()] };
@@ -388,7 +443,7 @@ fn ranked_titles(v: &Value) -> Vec<String> {
 }
 
 /// Titre sans la mention des invités, écrite différemment selon les catalogues.
-fn song_key(title: &str) -> String {
+pub fn song_key(title: &str) -> String {
     let lower = title.to_lowercase();
     let cut = ["(feat", "[feat", "(ft", "[ft", "(avec ", "(with ", " feat. ", " feat ", " ft. ", " ft "].iter().filter_map(|m| lower.find(m).map(|i| (i, *m))).min_by_key(|x| x.0);
     let Some((start, mark)) = cut else { return fold(title) };

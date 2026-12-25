@@ -101,7 +101,7 @@ object SearchExtras {
     private val GUESTS = Regex("\\((feat|ft|avec |with )[^)]*\\)?|\\[(feat|ft)[^\\]]*\\]?|\\s(feat|ft)\\.?\\s.*")
 
     /** Titre sans la mention des invités, écrite différemment selon les catalogues. */
-    private fun songKey(title: String) = fold(title.lowercase().replace(GUESTS, " "))
+    fun songKey(title: String) = fold(title.lowercase().replace(GUESTS, " "))
 
     /** Les titres classés d'abord, du plus au moins populaire ; les autres gardent leur ordre à la suite. */
     fun byPopularity(tracks: List<Track>, popular: List<String>): List<Track> {
@@ -110,11 +110,14 @@ object SearchExtras {
         return tracks.sortedBy { place[songKey(it.title)] ?: Int.MAX_VALUE }
     }
 
-    /** Les titres où joue l'artiste [name] (seul ou avec d'autres). */
-    fun songsOf(name: String, tracks: List<Track>): List<Track> {
+    /** L'artiste [name] est-il parmi ceux de [artists] (« A, B feat. C ») ? */
+    fun plays(artists: String, name: String): Boolean {
         val me = fold(name)
-        return tracks.filter { t -> t.id.isNotBlank() && (fold(t.artist) == me || ArtistNames.split(t.artist).any { fold(it) == me }) }
+        return fold(artists) == me || ArtistNames.split(artists).any { fold(it) == me }
     }
+
+    /** Les titres où joue l'artiste [name] (seul ou avec d'autres). */
+    fun songsOf(name: String, tracks: List<Track>): List<Track> = tracks.filter { it.id.isNotBlank() && plays(it.artist, name) }
 
     /**
      * Artiste à mettre en « Meilleur résultat » : nom exact, ou début du nom de l'artiste du

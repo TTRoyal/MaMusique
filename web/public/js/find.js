@@ -25,7 +25,7 @@ function rank(name, q) {
   return n === f ? 0 : n.startsWith(f) ? 1 : matches(name, q) ? 2 : 3;
 }
 
-const plays = (t, name) => fold(t.artist) === fold(name) || splitArtists(t.artist).some((a) => fold(a) === fold(name));
+export const plays = (t, name) => fold(t.artist) === fold(name) || splitArtists(t.artist).some((a) => fold(a) === fold(name));
 
 /** Réponse Deezer → [{ id, name, image, fans }]. */
 export const publicArtists = (v) => (v?.data || []).filter((a) => a?.name).map((a) => ({
@@ -70,7 +70,7 @@ export function bestArtist(q, { tracks, artists }) {
 export const songsOf = (name, tracks) => tracks.filter((t) => t.id && plays(t, name));
 
 /** Titre sans la mention des invités, écrite différemment selon les catalogues. */
-const songKey = (title) => fold(title.toLowerCase().replace(/\((feat|ft|avec |with )[^)]*\)?|\[(feat|ft)[^\]]*\]?|\s(feat|ft)\.?\s.*/g, ' '));
+export const songKey = (title) => fold(title.toLowerCase().replace(/\((feat|ft|avec |with )[^)]*\)?|\[(feat|ft)[^\]]*\]?|\s(feat|ft)\.?\s.*/g, ' '));
 
 /** Les titres classés d'abord, du plus au moins populaire ; les autres gardent leur ordre à la suite. */
 export function byPopularity(tracks, popular) {
