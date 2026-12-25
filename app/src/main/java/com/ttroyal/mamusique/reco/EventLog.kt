@@ -89,6 +89,7 @@ object EventLog {
         put("duration", Math.round(l.duration * 10) / 10.0)
         put("end", l.end.name.lowercase())
         if (l.car) put("car", true)
+        l.playlist?.let { put("playlist", JSONObject().put("id", it)) }
     })
 
     fun dislike(t: Track, on: Boolean) = append(dislikeJson(t, on, System.currentTimeMillis()))
@@ -287,7 +288,7 @@ object EventLog {
     private fun snapshot(lines: List<String>): Snapshot {
         val listens = lines.mapNotNull(::parse).filter { it.optString("type") == "listen" }.mapNotNull { o ->
             runCatching {
-                Listen(trackFrom(o.getJSONObject("track")), o.getLong("at"), o.getDouble("played"), o.getDouble("duration"), End.valueOf(o.getString("end").uppercase()))
+                Listen(trackFrom(o.getJSONObject("track")), o.getLong("at"), o.getDouble("played"), o.getDouble("duration"), End.valueOf(o.getString("end").uppercase()), playlist = o.optJSONObject("playlist")?.optString("id")?.ifEmpty { null })
             }.getOrNull()
         }
         val disliked = choices(lines).filter { (c, o) -> c.type == "dislike" && o.optBoolean("on") }.values

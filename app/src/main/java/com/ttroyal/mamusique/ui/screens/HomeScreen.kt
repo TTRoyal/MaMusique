@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.api.Album
+import com.ttroyal.mamusique.api.HomeRows
 import com.ttroyal.mamusique.api.Playlist
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
@@ -121,6 +122,8 @@ fun HomeScreen(
             val topArtists = async { runCatching { api.topArtists() }.getOrDefault(emptyList()) }
             val artists = topArtists.await()
             val mix = async { loadMix() }
+            // Avant d'afficher : les raccourcis ne bougent pas sous le doigt.
+            runCatching { HomeRowsData.readHeard() }
             // L'accueil n'attend pas longtemps cette annonce.
             val bilan = async { kotlinx.coroutines.withTimeoutOrNull(4_000) { runCatching { Bilan.announced() }.getOrNull() } }
             // « Parce que tu écoutes X » : artistes proches de ton artiste n°1 (ou du dernier écouté).
@@ -187,7 +190,7 @@ fun HomeScreen(
                 ChipRow(listOf("Tout", "Musique", "Playlists"), filter, { filter = it ?: 0 }, allowNone = false)
             }
             item {
-                ShortcutGrid(data.playlists, onLiked = onLiked, onRecent = onRecent, onPlaylist = { p ->
+                ShortcutGrid(HomeRows.heardFirst(data.playlists, HomeRowsData.heard, state.playlist), onLiked = onLiked, onPlaylist = { p ->
                     Previews.playlists[p.id] = p
                     onPlaylist(p.id)
                 })
@@ -283,18 +286,16 @@ fun HomeScreen(
     }
 }
 
-/** Grille 2 colonnes de raccourcis : Titres likés, Récemment écoutés, puis tes playlists. */
+/** Grille 2 colonnes de raccourcis : Titres likés, puis tes dernières playlists écoutées. */
 @Composable
 private fun ShortcutGrid(
     playlists: List<Playlist>,
     onLiked: () -> Unit,
-    onRecent: () -> Unit,
     onPlaylist: (Playlist) -> Unit,
 ) {
     class Tile(val name: String, val image: String?, val icon: androidx.compose.ui.graphics.vector.ImageVector?, val seed: String? = null, val playlist: Playlist? = null, val onClick: () -> Unit)
     val tiles = buildList {
         add(Tile("Titres likés", null, Icons.Filled.Favorite, onClick = onLiked))
-        add(Tile("Récemment écoutés", null, Icons.Filled.History, onClick = onRecent))
         playlists.take(8 - size).forEach { p -> add(Tile(p.name, p.image, null, p.id, p) { onPlaylist(p) }) }
     }
     Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -311,7 +312,7 @@ private fun ShortcutGrid(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (t.icon != null) {
-                            Box(Modifier.size(56.dp).background(if (t.icon == Icons.Filled.Favorite) AppColors.Liked else AppColors.SurfaceAlt), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(56.dp).background(AppColors.Liked), contentAlignment = Alignment.Center) {
                                 Icon(t.icon, null, tint = AppColors.Text, modifier = Modifier.size(22.dp))
                             }
                         } else {

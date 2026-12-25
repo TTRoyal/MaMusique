@@ -1,7 +1,7 @@
 // Mêmes cas que les tests de pc/src/home_rows.rs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { artistsToWatch, dayOf, findRelease, findSong, lastOfAlbum, nextIn, releaseId, releaseOf, releasesOf, resumeOrder, topCount, topSongs, when } from '../public/js/homerows.js';
+import { artistsToWatch, dayOf, findRelease, findSong, heardFirst, heardPlaylists, lastOfAlbum, nextIn, releaseId, releaseOf, releasesOf, resumeOrder, topCount, topSongs, when } from '../public/js/homerows.js';
 
 const T = (id, title = id, artist = 'X', album = '', albumId = '') => ({ id, title, artist, album, albumId });
 const DAY = 86_400_000;
@@ -14,6 +14,14 @@ test('album à reprendre : deux titres de suite du même album', () => {
   assert.equal(lastOfAlbum([e('1', 'a', 50), e('9', 'b', 45, 5), e('2', 'a', 40), e('3', 'a', 30, 10)], now).id, '2');
   assert.equal(lastOfAlbum([e('1', 'a', 11_000), e('2', 'a', 10_990)], now), null);
   assert.equal(lastOfAlbum([e('1', '', 50), e('2', '', 40)], now), null);
+});
+
+test('raccourcis : dernières playlists écoutées d’abord', () => {
+  const e = (at, id, played = 200) => ({ at, played, ...(id ? { playlist: { id } } : {}) });
+  const heard = heardPlaylists([e(1, 'a'), e(4, 'b'), e(3, 'a'), e(5, 'c', 10), e(6)], null);
+  assert.deepEqual(heard, ['b', 'a']);
+  assert.deepEqual(heardPlaylists([e(1, 'a'), e(4, 'b')], 'a'), ['a', 'b']);
+  assert.deepEqual(heardFirst(['x', 'a', 'y', 'b'].map((id) => ({ id })), heard).map((p) => p.id), ['b', 'a', 'x', 'y']);
 });
 
 test('titre suivant de l’album, sauf s’il est fini', () => {

@@ -295,7 +295,7 @@ function tick() {
     if (now - savedAt > 5000) save();
     return;
   }
-  if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0 }; log.started(t); }
+  if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0, playlist: t.auto ? null : state.playlist }; log.started(t); }
   listening.played += step;
   listening.duration = duration();
   if (now - savedAt > 5000) save();
@@ -311,7 +311,7 @@ function endListen(end) {
   // « Suivant » tout à la fin, ou un fondu : c'est une écoute complète.
   if (end === 'skip' && l.duration > 0 && l.played >= l.duration * 0.8) end = 'done';
   const round = (x) => Math.round(x * 10) / 10;
-  const e = { track: log.trackJson(l.track), played: round(l.played), duration: round(l.duration), end };
+  const e = { track: log.trackJson(l.track), played: round(l.played), duration: round(l.duration), end, ...(l.playlist ? { playlist: { id: l.playlist } } : {}) };
   if (earlySkip(e) && l.track.auto) skipped.push(mainArtist(l.track));
   else if (weight(e) > 0) skipped = [];
   log.add('listen', e).catch((x) => console.warn('écoute non notée', x));

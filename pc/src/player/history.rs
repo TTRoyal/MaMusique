@@ -84,7 +84,7 @@ mod tests {
         Track { id: id.into(), title: id.into(), ..Default::default() }
     }
     fn heard(id: &str, end: i64, played: f64) -> Listen {
-        Listen { track: t(id), at: end, played, duration: 200.0, end: End::Done }
+        Listen { track: t(id), at: end, played, duration: 200.0, end: End::Done, playlist: None }
     }
     fn ids(v: Vec<Track>) -> Vec<String> {
         v.into_iter().map(|t| t.id).collect()

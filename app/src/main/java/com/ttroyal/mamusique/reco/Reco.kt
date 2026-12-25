@@ -44,8 +44,8 @@ object RecoConfig {
 /** done : écouté jusqu'au bout ; skip : bouton suivant ; stop : autre titre ou autre liste choisie. */
 enum class End { DONE, SKIP, STOP }
 
-/** [car] : écouté en voiture, par Android Auto. */
-class Listen(val track: Track, val at: Long, val played: Double, val duration: Double, val end: End, val car: Boolean = false) {
+/** [car] : écouté en voiture, par Android Auto. [playlist] : celle d'où vient le titre. */
+class Listen(val track: Track, val at: Long, val played: Double, val duration: Double, val end: End, val car: Boolean = false, val playlist: String? = null) {
     private val ratio get() = if (duration > 0) (played / duration).coerceIn(0.0, 1.0) else if (end == End.DONE) 1.0 else 0.0
 
     /** Passé dans les 30 premières secondes. */

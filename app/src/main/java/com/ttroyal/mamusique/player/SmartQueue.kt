@@ -69,7 +69,7 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         if (t == null || t.id.isEmpty() || t.isOnAir || secs < 0.5) return
         val duration = if (durationMs > 0) durationMs / 1000.0 else t.duration ?: 0.0
         // La fin d'une transition DJ passe au titre suivant un peu avant la fin : c'est une écoute complète.
-        val l = Listen(t, System.currentTimeMillis(), secs, duration, if (end == End.SKIP && duration > 0 && secs >= duration * 0.8) End.DONE else end, car)
+        val l = Listen(t, System.currentTimeMillis(), secs, duration, if (end == End.SKIP && duration > 0 && secs >= duration * 0.8) End.DONE else end, car, item?.playlistId)
         // Pendant une soirée, ce sont aussi les goûts des invités.
         if (!MaMusiqueApp.instance.party.active) EventLog.listen(l)
         if (l.earlySkip && added) skipped += mainArtist(t) else if (l.weight > 0) skipped.clear()

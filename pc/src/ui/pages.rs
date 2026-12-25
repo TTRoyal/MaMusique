@@ -196,11 +196,9 @@ impl App {
     }
 
     fn shortcut_grid(&mut self, ui: &mut Ui) {
-        let mut items: Vec<(String, Option<String>, String, Color32, &str, Screen)> = vec![
-            ("liked".into(), None, "Titres likés".into(), LIKED, ph::HEART, Screen::Liked),
-            ("recent".into(), None, "Récemment écoutés".into(), SURFACE2, ph::CLOCK_COUNTER_CLOCKWISE, Screen::Recent),
-        ];
-        for p in self.my_playlists().into_iter().take(8 - items.len()) {
+        let mut items: Vec<(String, Option<String>, String, Color32, &str, Screen)> =
+            vec![("liked".into(), None, "Titres likés".into(), LIKED, ph::HEART, Screen::Liked)];
+        for p in self.shortcut_lists() {
             let cover = self.playlist_look(&p.id, p.image.as_deref()).0;
             items.push((p.id.clone(), cover, p.name.clone(), color_for(&p.id), ph::PLAYLIST, Screen::Playlist(p.id.clone(), Some(p.clone()))));
         }
@@ -226,10 +224,8 @@ impl App {
                 }
                 let g = wrapped(ui, name, bold(13.5), TEXT, cw - 84.0, 2);
                 ui.painter().galley(pos2(art.right() + 12.0, r.center().y - g.size().y / 2.0), g, TEXT);
-                if *target != Screen::Recent {
-                    let what = if let Screen::Playlist(id, _) = target { Screen::Playlist(id.clone(), None) } else { target.clone() };
-                    self.pick_button(ui, art, &what, over, Some(corners));
-                }
+                let what = if let Screen::Playlist(id, _) = target { Screen::Playlist(id.clone(), None) } else { target.clone() };
+                self.pick_button(ui, art, &what, over, Some(corners));
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     open = Some(target.clone());
                 }

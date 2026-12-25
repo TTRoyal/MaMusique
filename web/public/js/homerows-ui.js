@@ -3,7 +3,7 @@
 import * as api from './api.js';
 import * as player from './deck.js';
 import { byTaste } from './genres.js';
-import { artistsToWatch, lastOfAlbum, nextIn, releaseId, resumeOrder, when } from './homerows.js';
+import { artistsToWatch, heardFirst, heardPlaylists, lastOfAlbum, nextIn, releaseId, resumeOrder, when } from './homerows.js';
 import * as log from './log.js';
 import { dayNumber } from './mix.js';
 import * as onair from './onair.js';
@@ -36,6 +36,9 @@ export function load(favorites) {
   if (topDay !== day) api.topSongs().then((list) => { if (list.length) { top = list; topDay = day; changed(); } });
 }
 export function forget() { settings.set('releases', null); releases = []; albums.clear(); }
+
+/** Les playlists des raccourcis, après « Titres likés ». */
+export const shortcuts = (playlists) => heardFirst(playlists, heardPlaylists(log.tastes().listens, player.state.playlist)).slice(0, 7);
 
 /* ---------- Reprendre ---------- */
 

@@ -32,7 +32,11 @@ impl Player {
         }
         // Une transition DJ ou « suivant » tout à la fin : c'est une écoute complète.
         let end = if end == End::Skip && duration > 0.0 && played >= duration * 0.8 { End::Done } else { end };
-        let l = Listen { track, at: reco::log::now_ms(), played, duration, end };
+        let playlist = {
+            let q = self.queue.lock().unwrap();
+            q.playlist.clone().filter(|_| !q.auto.contains(&track.id))
+        };
+        let l = Listen { track, at: reco::log::now_ms(), played, duration, end, playlist };
         if l.early_skip() && self.queue.lock().unwrap().auto.contains(&l.track.id) {
             s.skipped.push(main_artist(&l.track));
         } else if l.weight() > 0.0 {

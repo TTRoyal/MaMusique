@@ -63,6 +63,7 @@ import com.ttroyal.mamusique.onair.started
 import com.ttroyal.mamusique.player.PlayHistory
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.reco.EventLog
+import com.ttroyal.mamusique.reco.Listen
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.Previews
@@ -92,6 +93,9 @@ object HomeRowsData {
     internal var top by mutableStateOf<Pair<Long, List<Song>>?>(null)
     internal var started by mutableStateOf<StartedAlbum?>(null)
 
+    /** Playlists écoutées, la dernière d'abord. */
+    internal var heard by mutableStateOf(emptyList<String>())
+
     /** Titres du top déjà cherchés sur SB'Music, null s'il n'y est pas. */
     internal val found = mutableStateMapOf<Song, Track?>()
 
@@ -102,7 +106,11 @@ object HomeRowsData {
     private val scope = MainScope()
 
     /** À la déconnexion. */
-    fun forget() { news = null; started = null }
+    fun forget() { news = null; started = null; heard = emptyList() }
+
+    /** Lit le journal, et rend les écoutes. */
+    internal suspend fun readHeard(): List<Listen> =
+        withContext(Dispatchers.IO) { EventLog.read().listens }.also { heard = HomeRows.heardPlaylists(it) }
 
     /** Le top vient de Deezer : ce titre et les suivants sont cherchés sur SB'Music au moment de les jouer. */
     internal fun playTop(songs: List<Song>, i: Int, api: SbApi, player: PlayerConnection, onError: (String) -> Unit) {
@@ -164,7 +172,7 @@ internal fun rememberHomeRows(api: SbApi, player: PlayerConnection, favorites: L
 }
 
 private suspend fun startedAlbum(api: SbApi): StartedAlbum? {
-    val last = withContext(Dispatchers.IO) { HomeRows.lastOfAlbum(EventLog.read().listens, System.currentTimeMillis()) } ?: return null
+    val last = HomeRows.lastOfAlbum(HomeRowsData.readHeard(), System.currentTimeMillis()) ?: return null
     val key = "album:${last.albumId}"
     val page = PageCache.get<AlbumPage>(key) ?: api.album(last.albumId!!).also { PageCache.put(key, it) }
     val at = HomeRows.nextIn(page.tracks, last.id)
