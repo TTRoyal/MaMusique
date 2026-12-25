@@ -5,10 +5,10 @@ import * as player from './deck.js';
 import * as log from './log.js';
 import { nameOf } from './profile.js';
 import { kv } from './store.js';
+import { NIGHT, PEAK, aurora, best, share as part, span, ticks } from './aurora.js';
 import { $, art, artistRoute, card, fail, html, icon, section, sheet, toast, wide } from './ui.js';
 
 export const TAB = ['bilan', 'bilan', 'Bilan'];
-const LIGHT = '#F2F6FF';
 
 /* ---------- Données ---------- */
 
@@ -52,28 +52,58 @@ function cardOf(period, format) {
   return cards.get(key);
 }
 
-/* ---------- L'empreinte ---------- */
+/* ---------- L'aurore ---------- */
 
-/** Contour d'une couche, dans un carré de 400 (même tracé que server/src/card.rs). */
-function outline(v) {
-  const p = v.map((x, h) => { const a = ((h + 0.5) * 15 - 90) * Math.PI / 180, r = 58 + 105 * x; return [200 + r * Math.cos(a), 200 + r * Math.sin(a)]; });
-  const T = 0.17, f = (n) => n.toFixed(1);
-  let d = `M${f(p[0][0])} ${f(p[0][1])}`;
-  for (let i = 0; i < 24; i++) {
-    const [a, b, c, e] = [p[(i + 23) % 24], p[i], p[(i + 1) % 24], p[(i + 2) % 24]];
-    d += `C${f(b[0] + (c[0] - a[0]) * T)} ${f(b[1] + (c[1] - a[1]) * T)} ${f(c[0] - (e[0] - b[0]) * T)} ${f(c[1] - (e[1] - b[1]) * T)} ${f(c[0])} ${f(c[1])}`;
+/**
+ * `<mm-aurora>` : l'image seule dans une case ; avec `chart`, le graphique entier (échelle, heures,
+ * heure pointée, légende chiffrée). Mêmes mesures que `aurora_chart` (pc/src/ui/bilan.rs) et `AuroraChart` (BilanViews.kt).
+ */
+class Aurora extends HTMLElement {
+  connectedCallback() {
+    this.layers = JSON.parse(this.dataset.l);
+    this.chart = this.hasAttribute('chart');
+    this.hour = null;
+    const label = 'Aurore : temps écouté heure par heure, une couleur par artiste';
+    this.innerHTML = this.chart ? html`<div class="plot" tabindex="0" role="group" aria-label="${label}. Flèches gauche et droite pour lire une heure."><canvas></canvas><svg aria-hidden="true"></svg></div><ul class="legend" aria-live="polite"></ul>` : html`<canvas role="img" aria-label="${label}"></canvas>`;
+    const box = this.chart ? $('.plot', this) : this;
+    this.watch = new ResizeObserver(() => this.draw());
+    this.watch.observe(box);
+    if (!this.chart) return;
+    const point = (e) => { const r = box.getBoundingClientRect(); this.pick(Math.max(0, Math.min(23, Math.floor((e.clientX - r.left) / r.width * 24)))); };
+    box.addEventListener('pointermove', point);
+    box.addEventListener('pointerdown', point);
+    box.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && this.pick(null));
+    box.addEventListener('blur', () => this.pick(null));
+    box.addEventListener('keydown', (e) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (step) { e.preventDefault(); e.stopPropagation(); this.pick(this.hour === null ? best(this.layers) : (this.hour + step + 24) % 24); } else if (e.key === 'Escape' && this.hour !== null) { e.stopPropagation(); this.pick(null); }
+    });
   }
-  return `${d}Z`;
+  disconnectedCallback() { this.watch?.disconnect(); }
+  pick(hour) { if (hour !== this.hour) { this.hour = hour; this.mark(); } }
+  draw() {
+    const c = $('canvas', this), w = c.clientWidth, h = c.clientHeight, k = Math.min(2, devicePixelRatio || 1);
+    if (!w || !h) return;
+    c.width = Math.round(w * k); c.height = Math.round(h * k);
+    c.getContext('2d').putImageData(new ImageData(aurora(this.layers, c.width, c.height, k, this.dataset.bg || NIGHT), c.width, c.height), 0, 0);
+    if (this.chart) this.mark();
+  }
+  mark() {
+    const l = this.layers, c = $('canvas', this), w = c.clientWidth, h = c.clientHeight, max = l[0].max, at = this.hour ?? best(l), bg = this.dataset.bg || NIGHT;
+    const y = (v) => h * (1 - v * PEAK), x = (at + 0.5) / 24 * w, top = y(l[0].v[at]), text = [this.hour !== null && `${at} h`, max && span(l[0].v[at] * max)].filter(Boolean).join(' · ');
+    $('svg', this).innerHTML = html`${max && ticks(max).map((s) => html`<line class="tick" x2="${w}" y1="${y(s / max)}" y2="${y(s / max)}"/><text y="${y(s / max) - 6}">${span(s)}</text>`)}
+      ${this.hour !== null && html`<rect width="${at / 24 * w}" height="${h}" fill="${bg}" opacity=".5"/><rect x="${(at + 1) / 24 * w}" width="${w - (at + 1) / 24 * w}" height="${h}" fill="${bg}" opacity=".5"/><line class="head" x1="${x}" x2="${x}" y1="${top}" y2="${h}"/><circle cx="${x}" cy="${top}" r="5" stroke="${bg}"/>`}
+      <line class="base" x2="${w}" y1="${h}" y2="${h}"/>${text && html`<text class="val" stroke="${bg}" x="${Math.min(w - 44, Math.max(44, x))}" y="${Math.max(14, top - 12)}">${text}</text>`}
+      ${Array.from({ length: w < 420 ? 4 : 8 }, (_, i) => i * (w < 420 ? 6 : 3)).map((n) => html`<text class="hr" x="${(n + 0.5) / 24 * w}" y="${h + 18}">${n} h</text>`)}`;
+    $('.legend', this).innerHTML = html`${l.map((layer, i) => html`<li><i style="background:${layer.color}"></i><span>${layer.name}</span>${max && html`<b>${span(part(l, i, this.hour))}</b>`}</li>`).reverse()}`;
+  }
 }
-/** `hours` : repères d'heures. `on` : couleurs lisibles sur le bleu clair. */
-const print = (layers, { hours = false, on = false } = {}) => {
-  const color = (l, i) => (!on ? l.color : i === layers.length - 1 ? LIGHT : i === 0 ? '#1D3A66' : l.color);
-  return html`<svg class="print" viewBox="${hours ? '-6 0 412 400' : '32 32 336 336'}" role="img" aria-label="Empreinte : temps écouté heure par heure, une couleur par artiste">
-    ${hours && [110.5, 163].map((r) => html`<circle class="ring" cx="200" cy="200" r="${r}"/>`)}
-    ${layers.map((l, i) => html`<path d="${outline(l.v)}" fill="${color(l, i)}"/>`)}<circle class="hole" cx="200" cy="200" r="54"/>
-    ${hours && [[0, 200, 24], [6, 385, 205], [12, 200, 390], [18, 15, 205]].map(([h, x, y]) => html`<text x="${x}" y="${y}">${h}\u00a0h</text>`)}</svg>`;
-};
-const legend = (layers) => html`<ul class="legend">${layers.toReversed().map((l) => html`<li><i style="background:${l.color}"></i>${l.name}</li>`)}</ul>`;
+if (globalThis.customElements && !customElements.get('mm-aurora')) customElements.define('mm-aurora', Aurora);
+
+/** Une première lueur, pour la page d'un bilan qui n'a pas encore assez d'écoutes. */
+const FIRST_LIGHT = { color: '#4A8FE0', v: Array.from({ length: 24 }, (_, h) => ({ 19: 0.4, 20: 1, 21: 0.5 })[h] ?? 0) };
+/** `chart` : le graphique entier. `bg` : fond sur lequel l'aurore est posée. */
+const print = (layers, { chart = false, bg = '' } = {}) => html`<mm-aurora ${chart ? html`chart` : ''} data-l="${JSON.stringify(layers)}" data-bg="${bg}"></mm-aurora>`;
 
 /* ---------- Morceaux ---------- */
 
@@ -101,7 +131,7 @@ const month = (d) => html`
   <div class="bhero">
     <div class="say">${when(d)}<h2>${d.title}</h2><p>${d.text}</p>${stats(d.stats.slice(0, 3))}
       <div class="does"><button class="bbtn main" data-act="playall">${icon('play')}<span><i class="w">Écouter t</i><i class="p">T</i>a bande-son</span></button><button class="bbtn" data-act="share" aria-label="Partager">${icon('share')}<span class="w">Partager</span></button></div></div>
-    <div class="draw">${print(d.print, { hours: true })}${legend(d.print)}</div></div>
+    <div class="draw">${print(d.print, { chart: true })}</div></div>
   <div class="bbody">
     <div class="two">${section('Tes artistes', artists(d.artists))}${section('Tes titres', titles(d.titles))}</div>
     <div class="${d.style ? 'two' : ''}">${d.style && section('Ton style musical', style(d.style))}${section('Jour par jour', bars(d.bars))}</div>
@@ -111,12 +141,12 @@ const month = (d) => html`
 const collection = (list) => html`<ul class="prints">${list.map((m) => (m.print ? html`<li><a href="#/bilan/${m.period}">${print(m.print)}<b>${m.label}</b><small>${m.title}</small></a></li>` : html`<li class="none"><i></i><b>${m.label}</b></li>`))}</ul>`;
 
 const year = (d) => html`
-  <div class="brecap">${print(d.print, { on: true })}<div><h2>${d.recap.title}</h2><p>${d.recap.text}</p><button class="bbtn dark" data-act="recap">${icon('play')}<span>Lancer le récap</span></button></div></div>
+  <div class="brecap">${print(d.print)}<div><h2>${d.recap.title}</h2><p>${d.recap.text}</p><button class="bbtn dark" data-act="recap">${icon('play')}<span>Lancer le récap</span></button></div></div>
   <div class="bbody">${(d.previous || d.next) && when(d)}${stats(d.stats)}
     ${section('Ta collection d’empreintes', html`<p class="under">Une par mois. Chacune prend la forme de tes heures et la couleur de tes artistes.</p>${collection(d.prints)}`)}
     <p class="bnote">${d.note}</p></div>`;
 
-const early = (d) => html`<div class="bearly"><svg viewBox="0 0 400 400" aria-hidden="true"><circle cx="200" cy="200" r="170"/><circle cx="200" cy="200" r="110"/><circle class="in" cx="200" cy="200" r="58"/><path d="M200 142q30 -46 46 12a58 58 0 0 0 -46 -12z"/></svg>
+const early = (d) => html`<div class="bearly">${print([FIRST_LIGHT])}
   <h2>${d.title}</h2><p>${d.text}</p><a class="bbtn main" href="#/mix">${icon('play')}<span>Ouvrir ton mix du jour</span></a>${d.previous && html`<a class="again" href="#/bilan/${d.previous}">${isYear(d) ? 'Revoir l’année précédente' : 'Revoir le mois précédent'}</a>`}</div>`;
 
 export function page(id) {
@@ -186,8 +216,8 @@ function share(period) {
 /* ---------- Récap ---------- */
 
 const VISUALS = {
-  print: (s) => print(s.print, { hours: true }),
-  artist: (s) => print(s.print, { hours: true }),
+  print: (s) => print(s.print, { chart: true, bg: s.bg }),
+  artist: (s) => print(s.print, { chart: true, bg: s.bg }),
   time: (s) => bars(s.bars),
   styles: (s) => html`<ol class="race">${s.styles.map((x) => html`<li><span><span class="bpair"><b>${x.name}</b><b>${x.time}</b></span><i style="width:${pct(x.v)};background:${x.color}"></i></span></li>`)}</ol>`,
   titles: (s) => html`<ol class="race">${s.titles.map(({ track: t, time, v }) => html`<li>${art(t.thumbnail, t.id, { cls: 's48' })}<span><span class="bpair"><b>${t.title}</b><b>${time}</b></span><i style="width:${pct(v)}"></i></span></li>`)}</ol>`,
