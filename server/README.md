@@ -89,7 +89,7 @@ Le plus grand `at` gagne pour une même cible ; `on: false` annule. Le détail e
 | `follow` | `artist.name` | artiste suivi par son nom, faute d'identifiant SB'Music |
 | `playlist` | `playlist.id` | tous les réglages d'une playlist, dans `settings` |
 | `station` | `station.id` | radio gardée |
-| `setting` | `setting.id` | réglage commun, dans `value` : `transition`, `transition_secs`, `party_control` |
+| `setting` | `setting.id` | réglage commun, dans `value` : `transition`, `transition_secs`, `party_control`, `show_audio_quality`, `show_quota`, `discord_status`, `party_tv_qr` |
 | `show` | `show.id` | podcast suivi |
 | `episode` | `track.id` | où tu en es dans un épisode de podcast : `position` et `duration` en secondes, sans `on` |
 

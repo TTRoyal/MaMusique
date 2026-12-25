@@ -68,7 +68,7 @@ function follow(d, draw, onQuality) {
     // Curseur lâché : la durée part vers les autres appareils.
     if (t.type === 'range') return shared.set('transition_secs', Number(t.value));
     if (!t.dataset.set) return;
-    settings.set(t.dataset.set, t.checked);
+    shared.set(t.dataset.set, t.checked);
     if (t.dataset.set === 'show_quota') quotaUi.refresh(); else onQuality();
   });
   const off = shared.onReceive(draw);

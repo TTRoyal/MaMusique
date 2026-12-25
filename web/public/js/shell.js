@@ -16,6 +16,7 @@ import * as player from './deck.js';
 import * as looks from './playlists.js';
 import { markSleep, sleepButton, sleepMenu } from './sleep-ui.js';
 import * as quotaUi from './quota-ui.js';
+import * as shared from './shared.js';
 import { settings } from './store.js';
 import {
   $, HEADER, art, artColor, artistLinks, artistRoute, avatar, empty, fail, fitText, html, icon, linkRow, menu, menuItem, onWide, pcTint, seedOf,
@@ -107,6 +108,10 @@ export function mount(root) {
     if (type === 'search' && page?.key === 'search') redraw();
     if (type === 'playlist') looks.changed();
     render();
+  });
+  shared.onReceive((key) => {
+    if (key === 'show_quota') quotaUi.refresh();
+    if (key === 'show_audio_quality') quality(player.current());
   });
   looks.onLook(() => { redraw(); sideLibrary(); tint(player.current()); });
   likes.onLikes(() => { marks(); sideLibrary(); });

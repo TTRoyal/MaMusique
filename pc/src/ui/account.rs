@@ -324,12 +324,12 @@ impl App {
 fn view(ui: &mut Ui) {
     let on = show_audio_quality();
     if switch(ui, "Qualité audio", "Opus · 48 kHz · 140 kb/s", on) {
-        crate::store::settings().set("show_audio_quality", !on);
+        crate::shared::set("show_audio_quality", !on);
     }
     if super::quota::available() {
         let on = super::quota::shown();
         if switch(ui, "Compteur de requêtes", "En Bêta, à côté de l'avatar", on) {
-            crate::store::settings().set("show_quota", !on);
+            crate::shared::set("show_quota", !on);
         }
     }
     if crate::discord::available() {

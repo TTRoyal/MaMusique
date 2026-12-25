@@ -123,8 +123,8 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
         SettingsGroup("Transitions") { Transitions(explain = true) }
         SettingsGroup("Affichage") {
-            SwitchRow("Qualité audio", "Opus · 48 kHz · 140 kb/s", AudioQuality.shown(context)) { AudioQuality.show(context, it) }
-            if (QuotaDisplay.available) SwitchRow("Compteur de requêtes", quotaSummary(), QuotaDisplay.shown(context)) { QuotaDisplay.set(context, it) }
+            SwitchRow("Qualité audio", "Opus · 48 kHz · 140 kb/s", AudioQuality.shown) { AudioQuality.show(it) }
+            if (QuotaDisplay.available) SwitchRow("Compteur de requêtes", quotaSummary(), QuotaDisplay.shown) { QuotaDisplay.set(it) }
         }
         SettingsGroup("Mises à jour") { Updates(context) }
     }

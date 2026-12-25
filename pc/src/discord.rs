@@ -41,7 +41,7 @@ pub fn enabled() -> bool {
 }
 
 pub fn set_enabled(on: bool) {
-    crate::store::settings().set("discord_status", on);
+    crate::shared::set("discord_status", on);
 }
 
 /// Suit le lecteur de ce PC, même fenêtre cachée.

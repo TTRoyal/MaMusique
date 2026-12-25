@@ -3,10 +3,15 @@
 import * as log from './log.js';
 import { settings } from './store.js';
 
+const flag = (v) => (typeof v === 'boolean' ? v : null);
 const VALID = {
   transition: (v) => (['dj', 'fade', 'off'].includes(v) ? v : null),
   transition_secs: (v) => (Number.isFinite(v) ? Math.round(Math.min(20, Math.max(2, v))) : null),
-  party_control: (v) => (typeof v === 'boolean' ? v : null),
+  party_control: flag,
+  show_audio_quality: flag,
+  show_quota: flag,
+  party_tv_qr: flag,
+  discord_status: flag,
 };
 export const valid = (key, value) => VALID[key]?.(value) ?? null;
 
@@ -32,12 +37,13 @@ function receive() {
 export async function init() {
   receive();
   log.onChange((type) => { if (type === 'setting') receive(); });
-  if (settings.get('settings_shared')) return;
+  if (settings.get('settings_shared_2')) return;
   // Une seule fois : les réglages d'avant leur partage, sans date (`at` à 1), donc un choix daté gagne.
+  // `settings_shared_2` : à renommer quand VALID grandit, pour réunir aussi les nouveaux.
   const known = new Map(log.sharedSettings());
   for (const key of Object.keys(VALID)) {
     const value = valid(key, settings.get(key));
     if (value !== null && !known.has(key)) await log.add('setting', { setting: { id: key }, value, at: 1 });
   }
-  settings.set('settings_shared', true);
+  settings.set('settings_shared_2', true);
 }
