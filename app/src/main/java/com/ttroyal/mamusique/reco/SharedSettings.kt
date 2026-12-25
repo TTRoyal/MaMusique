@@ -2,6 +2,7 @@ package com.ttroyal.mamusique.reco
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.mutableStateMapOf
 import com.ttroyal.mamusique.player.PlaybackSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,13 @@ object SharedSettings {
     const val TRANSITION_SECS = "transition_secs"
     const val PARTY_CONTROL = "party_control"
 
+    const val AUDIO_QUALITY = "show_audio_quality"
+    const val QUOTA = "show_quota"
+
+    /** Interrupteurs de l'écran Réglages, activés par défaut ; lus par l'interface, donc suivis par Compose. */
+    private val FLAGS = listOf(AUDIO_QUALITY, QUOTA)
+    private val flags = mutableStateMapOf<String, Boolean>()
+
     private val MODES = mapOf("dj" to PlaybackSettings.DJ, "fade" to PlaybackSettings.FADE, "off" to PlaybackSettings.OFF)
     private lateinit var prefs: SharedPreferences
 
@@ -27,6 +35,13 @@ object SharedSettings {
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        // Le compteur de requêtes était rangé ailleurs avant d'être partagé.
+        val home = context.getSharedPreferences("home", Context.MODE_PRIVATE)
+        if (home.contains(QUOTA)) {
+            if (!prefs.contains(QUOTA)) prefs.edit().putBoolean(QUOTA, home.getBoolean(QUOTA, true)).apply()
+            home.edit().remove(QUOTA).apply()
+        }
+        for (id in FLAGS) if (prefs.contains(id)) flags[id] = prefs.getBoolean(id, true)
     }
 
     val partyControl: Boolean get() = prefs.getBoolean("partyControl", true)
@@ -47,15 +62,29 @@ object SharedSettings {
         EventLog.setting(PARTY_CONTROL, on)
     }
 
+    fun flag(id: String): Boolean = flags[id] ?: true
+
+    fun setFlag(id: String, on: Boolean) {
+        keep(id, on)
+        EventLog.setting(id, on)
+    }
+
+    private fun keep(id: String, on: Boolean) {
+        flags[id] = on
+        prefs.edit().putBoolean(id, on).apply()
+    }
+
     /** Ceux qui ont été choisis sur ce téléphone. */
     fun chosen(): Map<String, Any> = buildMap {
         if (prefs.contains("transition")) MODES.entries.find { it.value == prefs.getInt("transition", 0) }?.let { put(TRANSITION, it.key) }
         if (prefs.contains("transitionSec")) put(TRANSITION_SECS, prefs.getInt("transitionSec", 0))
         if (prefs.contains("partyControl")) put(PARTY_CONTROL, partyControl)
+        for (id in FLAGS) if (prefs.contains(id)) put(id, prefs.getBoolean(id, true))
     }
 
     /** Réglage changé sur un autre appareil. */
     fun receive(id: String, value: Any?) {
+        if (id in FLAGS) return keep(id, value as? Boolean ?: return)
         val e = prefs.edit()
         when (id) {
             TRANSITION -> e.putInt("transition", MODES[value] ?: return)

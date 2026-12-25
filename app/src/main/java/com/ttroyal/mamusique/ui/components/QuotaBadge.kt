@@ -1,6 +1,5 @@
 package com.ttroyal.mamusique.ui.components
 
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -18,12 +17,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.api.ApiQuota
+import com.ttroyal.mamusique.reco.SharedSettings
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.update.UpdateChannel
 import kotlinx.coroutines.delay
@@ -31,14 +30,10 @@ import kotlinx.coroutines.delay
 /** Compteur discret des requêtes SB'Music, version Bêta seulement. Même règle que quota.rs (PC) et quota-ui.js (web). */
 internal object QuotaDisplay {
     val available = UpdateChannel.built == UpdateChannel.DEV || BuildConfig.DEBUG
-    private var on by mutableStateOf<Boolean?>(null)
 
-    private fun prefs(context: Context) = context.getSharedPreferences("home", Context.MODE_PRIVATE)
-    fun shown(context: Context): Boolean = available && (on ?: prefs(context).getBoolean("show_quota", true))
-    fun set(context: Context, value: Boolean) {
-        on = value
-        prefs(context).edit().putBoolean("show_quota", value).apply()
-    }
+    /** Réglage commun à tous les appareils. */
+    val shown: Boolean get() = available && SharedSettings.flag(SharedSettings.QUOTA)
+    fun set(value: Boolean) = SharedSettings.setFlag(SharedSettings.QUOTA, value)
 }
 
 /** Requêtes des 30 dernières secondes et pause restante, relues deux fois par seconde. */
@@ -59,7 +54,7 @@ private fun pauseSeconds(ms: Long) = (ms + 999) / 1000
 /** Petit badge posé sur le bord de l'avatar, sans lui prendre de place ([modifier] : la taille de l'avatar) : ambre quand les pages attendent, corail quand SB'Music demande une pause. */
 @Composable
 fun QuotaBadge(modifier: Modifier = Modifier) {
-    if (!QuotaDisplay.shown(LocalContext.current)) return
+    if (!QuotaDisplay.shown) return
     val (count, pause) = quotaUsed()
     Box(modifier, contentAlignment = Alignment.BottomCenter) {
         Text(

@@ -1,12 +1,9 @@
 package com.ttroyal.mamusique.player
 
-import android.content.Context
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.reco.SharedSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -14,16 +11,12 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** « Opus · 48 kHz · 140 kb/s » sous l'artiste dans le lecteur, comme sur PC et sur le site (player.js). */
 object AudioQuality {
-    private var on by mutableStateOf<Boolean?>(null)
     private val known = ConcurrentHashMap<String, String>()
     private val http by lazy { MaMusiqueApp.instance.run { http.newBuilder().addInterceptor(MusicRequests(tokenStore)).build() } }
 
-    private fun prefs(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    fun shown(c: Context): Boolean = on ?: prefs(c).getBoolean("show_audio_quality", true)
-    fun show(c: Context, value: Boolean) {
-        on = value
-        prefs(c).edit().putBoolean("show_audio_quality", value).apply()
-    }
+    /** Réglage commun à tous les appareils. */
+    val shown: Boolean get() = SharedSettings.flag(SharedSettings.AUDIO_QUALITY)
+    fun show(value: Boolean) = SharedSettings.setFlag(SharedSettings.AUDIO_QUALITY, value)
 
     fun known(track: Track): String? = known[track.id]
 

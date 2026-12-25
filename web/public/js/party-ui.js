@@ -4,6 +4,7 @@ import * as party from './party.js';
 import { isRadio } from './onair.js';
 import * as player from './player.js';
 import { qrSvg } from './qr.js';
+import * as shared from './shared.js';
 import { settings } from './store.js';
 import { $, HEADER, art, artColor, avatar, confirm, html, icon, menu, menuItem, sheet, sheetItem, time, toast, wide } from './ui.js';
 import { waveBar } from './wave.js';
@@ -305,7 +306,7 @@ function openTv() {
     const what = e.target.closest('[data-tv]')?.dataset.tv;
     open(!what && menu.hidden && arrow.contains(e.target));
     if (what === 'quit') closeTv();
-    if (what === 'qr') { settings.set('party_tv_qr', !settings.get('party_tv_qr', true)); paintTv(); }
+    if (what === 'qr') { shared.set('party_tv_qr', !settings.get('party_tv_qr', true)); paintTv(); }
   });
   tv.onKey = (e) => { if (e.key !== 'Escape') return; if (menu.hidden) closeTv(); else open(false); };
   tv.onFull = () => { if (!document.fullscreenElement) closeTv(); };
@@ -333,6 +334,8 @@ function closeTv() {
   $('.shell').inert = false;
   $('.ptvbtn')?.focus({ preventScroll: true });
 }
+
+shared.onReceive((key) => { if (key === 'party_tv_qr') paintTv(); });
 
 function paintTv() {
   if (!tv) return;

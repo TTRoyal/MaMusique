@@ -286,7 +286,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                     modifier = Modifier.padding(top = 4.dp).then(show?.let { s -> Modifier.clickable(role = Role.Button, onClickLabel = "Voir le podcast") { openShow?.invoke(s) } } ?: Modifier),
                     onOpen = { id, name -> onArtist(id, name, track.id) },
                 )
-                if (AudioQuality.shown(context) && !track.isOnAir && away?.sounding != true) {
+                if (AudioQuality.shown && !track.isOnAir && away?.sounding != true) {
                     var quality by remember(track.id) { mutableStateOf(AudioQuality.known(track)) }
                     LaunchedEffect(track.id) {
                         delay(1_500) // les titres passés vite ne coûtent pas de requête

@@ -568,7 +568,7 @@ impl App {
             ui.style_mut().override_font_id = Some(bold(16.0));
             ui.spacing_mut().button_padding = vec2(14.0, 11.0);
             if ui.button(format!("{}  {}", ph::QR_CODE, if code { "Masquer le QR code" } else { "Afficher le QR code" })).clicked() {
-                crate::store::settings().set("party_tv_qr", !code);
+                crate::shared::set("party_tv_qr", !code);
             }
             if ui.button(format!("{}  Quitter", ph::CORNERS_IN)).clicked() {
                 self.party_tv = false;
