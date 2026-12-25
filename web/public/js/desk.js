@@ -44,9 +44,9 @@ export const head = ({ pic, kind = 'Playlist', title, sub, description, buttons,
 export const round = (act, glyph, label, attrs = '') => html`<button class="disc" data-act="${act}" title="${label}" aria-label="${label}" ${attrs}>${icon(glyph)}</button>`;
 
 /** Page d'une liste : `source` relie le bouton lecture à ce qui joue. */
-export function trackPage(ctx, { tracks, source, playlist = null, after, none, album = true, ...h }) {
+export function trackPage(ctx, { tracks, source, playlist = null, lead, after, none, album = true, ...h }) {
   ctx.lists = { main: { tracks, source, playlist } };
-  return html`${head({ ...h, buttons: html`${playButton(source)}${round('shuffle', 'shuffle', 'Lecture aléatoire')}${after}` })}${tracks.length ? rows(tracks, { album }) : empty(none || 'Rien ici pour l’instant.')}`;
+  return html`${head({ ...h, buttons: html`${playButton(source)}${round('shuffle', 'shuffle', 'Lecture aléatoire')}${after}` })}${lead}${tracks.length ? rows(tracks, { album }) : empty(none || 'Rien ici pour l’instant.')}`;
 }
 
 const SIMPLE = { liked: ['heart', LIKED], recent: ['history', SURFACE2], mix: ['star', '#458DC9'] };
@@ -87,7 +87,6 @@ const NONE = [null, 'Aucun titre trouvé.', 'Aucun artiste trouvé.', 'Aucun alb
 
 export function results(ctx) {
   const q = (ctx.query || '').trim(), r = ctx.found, f = ctx.kind || 0;
-  if (q.length < 2) return html`<div class="ask-first">${empty('Cherche un titre, un artiste, un album ou une de tes playlists.')}</div>`;
   const bar = html`<div class="chips">${KINDS.map((l, i) => html`<button data-act="kind" data-i="${i}" aria-pressed="${String(f === i)}">${l}</button>`)}</div>`;
   if (ctx.error) return html`${bar}${empty(ctx.error)}`;
   if (!r) return html`${bar}<p class="wait"><i class="spin"></i></p>`;

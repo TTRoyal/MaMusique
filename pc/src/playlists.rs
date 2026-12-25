@@ -314,6 +314,13 @@ pub const MOTIFS: [(&str, &str, &str, &str); 4] = [
     ("bandes", "Bandes", "M-20 110L110 -20H160L-20 160z", "M40 200L200 40V90L90 200z"),
 ];
 
+/// Motifs réservés aux covers de l'app (styles de la page Recherche).
+const EXTRA: [(&str, &str, &str, &str); 3] = [
+    ("barres", "", "M20 200V120H52V200zM116 200V60H148V200z", "M68 200V90H100V200zM164 200V100H196V200z"),
+    ("sommets", "", "M0 200L70 70L140 200z", "M80 200L145 100L210 200z"),
+    ("damier", "", "M0 0H100V100H0zM100 100H200V200H100z", "M100 50a50 50 0 1 0 0 100a50 50 0 0 0 0-100z"),
+];
+
 /// Icônes au trait (repère 24 × 24) : clé, nom, tracé.
 pub const ICONS: [(&str, &str, &str); 8] = [
     ("note", "Note", "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"),
@@ -343,7 +350,7 @@ pub fn draw(url: &str, size: u32) -> Option<egui::ColorImage> {
     let k = size as f32 / 200.0;
     if let Some(base) = parse_hex(color) {
         map.fill(tiny_skia::Color::from_rgba8(base.r(), base.g(), base.b(), 255));
-        let shapes = MOTIFS.iter().find(|m| m.0 == motif).unwrap_or(&MOTIFS[0]);
+        let shapes = MOTIFS.iter().chain(&EXTRA).find(|m| m.0 == motif).unwrap_or(&MOTIFS[0]);
         for (d, dark) in [(shapes.2, 0.22), (shapes.3, 0.42)] {
             if let Some(p) = path(d) {
                 map.fill_path(&p, &paint(crate::ui::theme::mix(base, DARK, dark)), FillRule::EvenOdd, Transform::from_scale(k, k), None);
@@ -356,6 +363,31 @@ pub fn draw(url: &str, size: u32) -> Option<egui::ColorImage> {
         let t = if color == "none" { Transform::from_scale(size as f32 / 24.0, size as f32 / 24.0) } else { Transform::from_row(3.5 * k, 0.0, 0.0, 3.5 * k, 58.0 * k, 58.0 * k) };
         map.stroke_path(&p, &paint(Color32::WHITE), &stroke, t, None);
     }
+    Some(egui::ColorImage::from_rgba_premultiplied([size as usize; 2], map.data()))
+}
+
+/// Coin droit d'une tuile de style (`tile:<motif>:<couleur>`), carré de la hauteur de la tuile :
+/// la cover penchée, coupée par les coins arrondis. `round` : arrondi de la tuile, en part du côté.
+pub fn draw_tile(url: &str, size: u32, round: f32) -> Option<egui::ColorImage> {
+    use tiny_skia::{FillRule, FilterQuality, Mask, Paint, Pattern, Pixmap, SpreadMode, Transform};
+    let (motif, color) = url.strip_prefix("tile:")?.split_once(':')?;
+    let h = size as f32;
+    let side = h * 0.86;
+    let cover = draw(&format!("drawn:{motif}::{color}"), side.round() as u32)?;
+    let raw: Vec<u8> = cover.pixels().iter().flat_map(|p| p.to_array()).collect();
+    let cover = Pixmap::from_vec(raw, tiny_skia::IntSize::from_wh(cover.width() as u32, cover.height() as u32)?)?;
+    let rounded = |x: f32, y: f32, w: f32, h: f32, r: f32| {
+        use kurbo::Shape;
+        path(&kurbo::RoundedRect::new(x as f64, y as f64, (x + w) as f64, (y + h) as f64, r as f64).to_path(0.05).to_svg())
+    };
+    // À gauche, la tuile continue : seuls les coins de droite sont arrondis.
+    let mut mask = Mask::new(size, size)?;
+    mask.fill_path(&rounded(-h, 0.0, 2.0 * h, h, round * h)?, FillRule::Winding, true, Transform::identity());
+    let mut map = Pixmap::new(size, size)?;
+    let paint = Paint { anti_alias: true, shader: Pattern::new(cover.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1.0, Transform::identity()), ..Default::default() };
+    let start = h - side * 0.8; // dépasse de 20 % à droite et en bas
+    let turn = Transform::from_rotate_at(-16.0, side / 2.0, side / 2.0).post_translate(start, start);
+    map.fill_path(&rounded(0.0, 0.0, side, side, 0.156 * side)?, &paint, FillRule::Winding, turn, Some(&mask));
     Some(egui::ColorImage::from_rgba_premultiplied([size as usize; 2], map.data()))
 }
 
@@ -401,6 +433,11 @@ fn from_hsl(h: f32, s: f32, l: f32) -> Color32 {
 pub fn vivid(c: Color32) -> Color32 {
     let (h, s, _) = to_hsl(c);
     from_hsl(h, (s * 1.35).min(0.9), 0.68)
+}
+
+/// Fond d'une tuile de style.
+pub fn tile(c: Color32) -> Color32 {
+    crate::ui::theme::mix(c, DARK, 0.18)
 }
 
 pub fn header(c: Color32) -> Color32 {

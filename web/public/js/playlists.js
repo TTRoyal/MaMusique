@@ -13,6 +13,12 @@ export const MOTIFS = {
   disque: ['Disque', 'M100 -10a110 110 0 1 0 0 220 110 110 0 0 0 0-220zM100 20a80 80 0 1 1 0 160 80 80 0 0 1 0-160z', 'M100 42a58 58 0 1 0 0 116 58 58 0 0 0 0-116z'],
   bandes: ['Bandes', 'M-20 110L110 -20H160L-20 160z', 'M40 200L200 40V90L90 200z'],
 };
+/** Motifs réservés aux covers de l'app (styles de la page Recherche). */
+const EXTRA = {
+  barres: ['', 'M20 200V120H52V200zM116 200V60H148V200z', 'M68 200V90H100V200zM164 200V100H196V200z'],
+  sommets: ['', 'M0 200L70 70L140 200z', 'M80 200L145 100L210 200z'],
+  damier: ['', 'M0 0H100V100H0zM100 100H200V200H100z', 'M100 50a50 50 0 1 0 0 100a50 50 0 0 0 0-100z'],
+};
 /** Icônes au trait (repère 24 × 24) : nom, tracé. */
 export const DRAWINGS = {
   note: ['Note', 'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'],
@@ -187,7 +193,7 @@ function thumbsOf(id) {
 
 /** Cover dessinée ; sans icône si elle est vide. */
 export function drawing(motif, icon, color) {
-  const [, light, dark] = MOTIFS[motif] || MOTIFS.uni;
+  const [, light, dark] = MOTIFS[motif] || EXTRA[motif] || MOTIFS.uni;
   const line = DRAWINGS[icon]?.[1];
   return html`<svg class="drawn" viewBox="0 0 200 200" aria-hidden="true"><path fill="${color}" d="M0 0H200V200H0z"/><path fill="${hex(mix(rgb(color), DARK, 0.22))}" fill-rule="evenodd" d="${light}"/><path fill="${hex(mix(rgb(color), DARK, 0.42))}" fill-rule="evenodd" d="${dark}"/>${line && html`<g transform="translate(58 58) scale(3.5)">${lines(line)}</g>`}</svg>`;
 }
@@ -243,7 +249,7 @@ function fromHsl(h, s, l) {
 /** Version claire, pour les boutons et le titre en cours. */
 export const vivid = (color) => { const [h, s] = toHsl(rgb(color)); return hex(fromHsl(h, Math.min(0.9, s * 1.35), 0.68)); };
 export const lighter = (color) => hex(mix(rgb(color), WHITE, 0.45));
-export const header = (color) => hex(mix(rgb(color), DARK, 0.48));
+export const header = (color, dark = 0.48) => hex(mix(rgb(color), DARK, dark));
 export const playerBar = (color) => hex(mix(rgb(color), DARK, 0.40));
 
 /** Couleur dominante : la teinte la plus présente et la plus vive, assez sombre pour du texte blanc. */

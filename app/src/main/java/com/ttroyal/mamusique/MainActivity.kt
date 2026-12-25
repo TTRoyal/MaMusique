@@ -188,6 +188,7 @@ private fun MainApp(app: MaMusiqueApp) {
     val toRecent: () -> Unit = { push("recent") }
     val toMix: () -> Unit = { push("mix") }
     val toForYou: (String) -> Unit = { push("pourtoi:$it") }
+    val toGenre: (String) -> Unit = { push("style:$it") }
     val toBilan: (String) -> Unit = { push("bilan:$it") }
     androidx.activity.compose.BackHandler(pages.any { !it.closing }) { popPage() }
 
@@ -252,7 +253,7 @@ private fun MainApp(app: MaMusiqueApp) {
                 com.ttroyal.mamusique.ui.components.SwipeDownPage(
                     closing = leaving, onRequestClose = { leaving = true },
                     onClosed = { nav.switchTab(Routes.HOME) }, animateIn = false,
-                ) { TabRoot { SearchScreen(api, player, toAlbum, toArtist, toPlaylist) } }
+                ) { TabRoot { SearchScreen(api, player, toAlbum, toArtist, toPlaylist, toGenre) } }
             }
             composable(Routes.LIBRARY) { TabRoot { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked, onRecent = toRecent, onBilan = { toBilan("") }) } }
             composable(Routes.RADIOS) { TabRoot { RadiosScreen(player) } }
@@ -275,6 +276,7 @@ private fun MainApp(app: MaMusiqueApp) {
                         r.startsWith("show:") -> r.removePrefix("show:").let { ShowScreen(it, shows[it], player, back) }
                         r.startsWith("bilan:") -> BilanScreen(r.removePrefix("bilan:"), player, back, toMix)
                         r.startsWith("pourtoi:") -> ForYouScreen(r.removePrefix("pourtoi:"), api, player, back)
+                        r.startsWith("style:") -> GenreScreen(r.removePrefix("style:"), api, player, back, toArtist)
                         r == "liked" -> LikedScreen(api, player, back)
                         r == "recent" -> RecentScreen(api, player, back)
                         r == "mix" -> MixScreen(api, player, back)

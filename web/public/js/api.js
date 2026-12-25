@@ -1,6 +1,7 @@
 // API SB'Music v1. Mêmes appels et mêmes replis que pc/src/api/mod.rs.
 import * as auth from './auth.js';
 import * as find from './find.js';
+import * as genres from './genres.js';
 import * as log from './log.js';
 import * as n from './normalize.js';
 import { shared as quota } from './quota.js';
@@ -239,6 +240,31 @@ async function popularTitles(name) {
   const a = await deezerArtist(name);
   const v = a && await deezer(`/artist-top?id=${a.id}`);
   return (v?.data || []).filter((t) => t.title).sort((x, y) => (y.rank || 0) - (x.rank || 0)).map((t) => t.title);
+}
+
+const styles = new Map();
+/** Page d'un style : ses artistes du jour et leurs titres. Gardée jusqu'au lendemain (une recherche par artiste). */
+export function style(g, day) {
+  const key = `${g.id}:${day}`;
+  if (!styles.has(key)) styles.set(key, readStyle(g, day).catch((e) => { styles.delete(key); throw e; }));
+  return styles.get(key);
+}
+async function readStyle(g, day) {
+  const ids = genres.listsFor(await deezer(`/style-lists?q=${enc(g.query)}`), g.query);
+  const lists = (await Promise.all(ids.map((id) => deezer(`/style-songs?id=${id}`)))).map(genres.songsIn);
+  const known = lists.flat().map((t) => t.title);
+  let error;
+  const found = await Promise.all(genres.artistsOf(lists, day).map(async (raw) => {
+    const name = n.cleanName(raw);
+    const [songs, image] = await Promise.all([
+      call(`/search?q=${enc(name)}&type=track&limit=50`).then((v) => find.songsOf(name, n.searchResults(v).tracks), (e) => { error = e; return []; }),
+      artistPhoto(name),
+    ]);
+    return { artist: { id: `name:${name}`, name, image }, songs: find.byPopularity(songs, known) };
+  }));
+  const kept = found.filter((x) => x.songs.length);
+  if (!kept.length) throw error || new Error('Ce style ne répond pas pour le moment. Réessaie plus tard.');
+  return { artists: kept.map((x) => x.artist), tracks: genres.mixOf(kept.map((x) => x.songs)) };
 }
 
 export const newReleases = async () => n.items(await call('/browse/new-releases'), ['albums']).map(n.album).filter((a) => a.id);

@@ -133,6 +133,16 @@ main:focus { outline: none; }
 /* Recherche */
 .stick { position: sticky; top: 0; z-index: 3; background: var(--bg); padding-bottom: 8px; }
 .stick .chips { padding-inline: 0; }
+.asking:has(#q:placeholder-shown) .chips { display: none; }
+.sec button { padding: 4px 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.before .sec { padding-top: 14px; } .before .row { min-height: 58px; } .before .s46 { width: 46px; height: 46px; font-size: 46px; }
+.before .row .unsee { margin-right: -12px; color: var(--muted); } .before .row .unsee .i { width: 18px; height: 18px; }
+.genres { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 0 var(--pad) var(--pad); }
+.genre { --h: 88px; position: relative; overflow: hidden; height: var(--h); padding: 12px 14px; border-radius: 18px; font-size: 15px; line-height: 1.2; transition: filter .15s; }
+.genre:hover { filter: brightness(1.08); }
+.genre b { position: relative; z-index: 1; display: block; max-width: 62%; font-weight: 800; }
+.genre span { position: absolute; right: calc(var(--h) * -.172); bottom: calc(var(--h) * -.172); width: calc(var(--h) * .86); height: calc(var(--h) * .86); border-radius: 14px; overflow: hidden; transform: rotate(-16deg); }
+.genre .drawn { display: block; width: 100%; height: 100%; }
 .find { display: flex; align-items: center; gap: 10px; height: 48px; margin-top: 16px; padding: 0 14px; border-radius: 16px; background: var(--surface); color: var(--muted); }
 .find:focus-within { outline: 2px solid var(--accent); }
 .find input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; outline: none; font-size: 16px; color: var(--text); }

@@ -50,6 +50,7 @@ pub fn today() -> i64 {
 pub fn forget_account() {
     *LIBRARY.lock().unwrap_or_else(|e| e.into_inner()) = None;
     sync::forget();
+    crate::genres::forget_account();
     let _ = std::fs::remove_file(crate::store::data_dir().join("mix.json"));
     let _ = std::fs::remove_file(crate::store::data_dir().join("week.json"));
 }

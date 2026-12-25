@@ -7,6 +7,7 @@ mod deck;
 mod devices;
 mod discord;
 mod fullscreen;
+mod genres;
 mod images;
 mod installer;
 mod login_window;

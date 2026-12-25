@@ -7,6 +7,7 @@ import com.ttroyal.mamusique.api.ArtistNames
 import com.ttroyal.mamusique.api.Dislikes
 import com.ttroyal.mamusique.api.HiddenPlaylists
 import com.ttroyal.mamusique.api.LocalFollows
+import com.ttroyal.mamusique.api.RecentSearches
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.Progress
@@ -56,6 +57,7 @@ internal fun trackFrom(o: JSONObject) = Track(
  *     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}  (tous les réglages, voir PlaylistStyle)
  *     {…,"type":"station","at":<ms>,"station":{"id","name","url","image","about"},"on":true}
  *     {…,"type":"setting","at":<ms>,"setting":{"id":"transition"},"value":"dj"}  (réglages communs, voir SharedSettings)
+ *     {…,"type":"search","at":<ms>,"search":{"id":"artist:…","kind":"artist|album|track|playlist","title","by","image","track":{…}},"on":true}  (résultat de recherche ouvert, voir RecentSearches)
  *     {…,"type":"show","at":<ms>,"show":{"id","name","author","image"},"on":true}
  *     {…,"type":"episode","at":<ms>,"track":{…},"position":<s>,"duration":<s>}  (où tu en es dans un épisode de podcast)
  */
@@ -106,6 +108,12 @@ object EventLog {
 
     /** Radio gardée ou podcast suivi, ou plus : [type] « station » ou « show ». */
     fun onAir(type: String, what: JSONObject, on: Boolean) = append(json(type, System.currentTimeMillis()) { put(type, what); put("on", on) })
+
+    /** Résultat de recherche ouvert ([on]), ou retiré des recherches récentes. Rend l'événement noté. */
+    fun search(what: JSONObject, on: Boolean): JSONObject = json("search", System.currentTimeMillis()) { put("search", what); put("on", on) }.also(::append)
+
+    /** Dernières recherches connues du journal (hors du thread principal). */
+    fun searches(): List<JSONObject> = io.submit<List<JSONObject>> { choices(lines(file)).filterKeys { it.type == "search" }.values.toList() }.get()
 
     /** Où tu en es dans un épisode de podcast. */
     fun episode(p: Progress) = append(json("episode", p.at) {
@@ -233,7 +241,7 @@ object EventLog {
             "dislike", "episode" -> o.optJSONObject("track")?.optString("id")
             "hide", "playlist" -> o.optJSONObject("playlist")?.optString("id")
             "follow" -> o.optJSONObject("artist")?.optString("name")?.let { ArtistNames.clean(it).lowercase() }
-            "station", "show", "setting" -> o.optJSONObject(type)?.optString("id")
+            "station", "show", "setting", "search" -> o.optJSONObject(type)?.optString("id")
             else -> null
         }
         return if (target.isNullOrEmpty()) null else Choice(type, target)
@@ -257,6 +265,7 @@ object EventLog {
     fun apply(choices: Collection<JSONObject>) {
         val (dislikes, lists) = choices.partition { it.optString("type") == "dislike" }
         Dislikes.receive(dislikes.associate { it.getJSONObject("track").getString("id") to it.optBoolean("on") })
+        RecentSearches.receive(lists.filter { it.optString("type") == "search" })
         for (o in lists) when (o.optString("type")) {
             "playlist" -> PlaylistStyles.receive(o)
             "setting" -> SharedSettings.receive(o.getJSONObject("setting").getString("id"), o.opt("value"))
@@ -291,11 +300,11 @@ object EventLog {
             // peut en envoyer d'anciennes : l'ordre des lignes ne suffit pas).
             fun at(line: String) = parse(line)?.takeIf { it.optString("type") == "listen" }?.optLong("at")
             val from = all.mapNotNull(::at).sorted().takeLast(KEEP).firstOrNull() ?: 0L
-            // Les positions d'épisode remplacées par une plus récente ne servent plus.
-            val latest = choices(all).filterKeys { it.type == "episode" }.values.mapTo(HashSet()) { it.optString("uid") }
+            // Les positions d'épisode et les recherches remplacées par une plus récente ne servent plus.
+            val latest = choices(all).filterKeys { it.type == "episode" || it.type == "search" }.values.mapTo(HashSet()) { it.optString("uid") }
             all = all.filter { l ->
                 val o = parse(l)
-                if (o?.optString("type") == "episode") o.optString("uid") in latest else at(l).let { it == null || it >= from }
+                if (o?.optString("type") in setOf("episode", "search")) o!!.optString("uid") in latest else at(l).let { it == null || it >= from }
             }
             runCatching { replace(file, all) }
         }

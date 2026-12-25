@@ -158,7 +158,7 @@ impl Images {
     /// Texture de l'image (None tant qu'elle charge ou si elle a échoué).
     pub fn get(&self, ctx: &egui::Context, url: &str, max: u32) -> Option<TextureHandle> {
         let key = format!("{max}|{url}");
-        if url.starts_with("drawn:") {
+        if url.starts_with("drawn:") || url.starts_with("tile:") {
             return self.drawn(ctx, key, url, max);
         }
         let mut slots = self.slots.lock().unwrap();
@@ -199,7 +199,7 @@ impl Images {
             all.push(d);
             return Some(tex);
         }
-        let tex = ctx.load_texture(&key, crate::playlists::draw(url, size)?, TextureOptions::LINEAR);
+        let tex = ctx.load_texture(&key, crate::playlists::draw(url, size).or_else(|| crate::playlists::draw_tile(url, size, 18.0 / 104.0))?, TextureOptions::LINEAR);
         if all.len() >= 80 {
             drop(all.remove(0));
         }

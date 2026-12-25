@@ -251,25 +251,59 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         return page.copy(topTracks = SearchExtras.byPopularity(page.topTracks, popularTitles(page.artist.name)))
     }
 
+    /** Liste « data » d'une réponse du catalogue public Deezer (hors du thread principal). */
+    private fun publicData(url: String, seconds: Long = 3): List<JsonObject> {
+        val call = http.newCall(Request.Builder().url(url).build())
+        call.timeout().timeout(seconds, java.util.concurrent.TimeUnit.SECONDS)
+        return call.execute().use { res ->
+            ((Json.parseToJsonElement(res.body.string()) as? JsonObject)?.get("data") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        }
+    }
+
+    private fun JsonObject.field(k: String) = (this[k] as? JsonPrimitive)?.content
+
+    /** Page d'un style : ses artistes du jour et leurs titres (une recherche SB'Music par artiste). */
+    suspend fun genre(g: Genre, day: Long): GenrePage = coroutineScope {
+        suspend fun data(url: String) = withContext(Dispatchers.IO) { runCatching { publicData(url, 6) }.getOrDefault(emptyList()) }
+        val found = data("https://api.deezer.com/search/playlist?q=${enc(g.query)}&limit=25").mapNotNull { p ->
+            PublicList(p.field("id") ?: return@mapNotNull null, p.field("title").orEmpty(), p.field("nb_tracks")?.toIntOrNull() ?: 0)
+        }
+        val lists = Genres.listsFor(found, g.query).map { id -> async { data("https://api.deezer.com/playlist/$id/tracks?limit=100") } }.awaitAll().map { songs ->
+            songs.mapNotNull { t ->
+                val title = t.field("title").orEmpty()
+                val artist = (t["artist"] as? JsonObject)?.field("name").orEmpty()
+                if (title.isEmpty() || artist.isEmpty()) null else title to artist
+            }
+        }
+        val known = lists.flatten().map { it.first }
+        val read = Genres.artistsOf(lists, day).map { raw ->
+            async {
+                val name = ArtistNames.clean(raw)
+                val photo = async { deezerPhoto(name) }
+                try {
+                    val songs = SearchExtras.byPopularity(SearchExtras.songsOf(name, N.searchResults(call("/search?q=${enc(name)}&type=track&limit=50")).tracks), known)
+                    Result.success(Artist(ArtistNames.id(name), name, photo.await()) to songs)
+                } catch (e: IOException) {
+                    Result.failure(e)
+                }
+            }
+        }.awaitAll()
+        val ok = read.mapNotNull { it.getOrNull() }.filter { it.second.isNotEmpty() }
+        if (ok.isEmpty()) read.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
+        GenrePage(ok.map { it.first }, Genres.mixOf(ok.map { it.second }))
+    }
+
     /**
      * Titres d'un artiste du plus au moins écouté, d'après le classement public Deezer
      * (SB'Music ne donne pas de popularité). Vide si l'artiste n'y est pas.
      */
     private suspend fun popularTitles(name: String): List<String> = withContext(Dispatchers.IO) {
-        fun data(url: String): List<JsonObject> {
-            val call = http.newCall(Request.Builder().url(url).build())
-            call.timeout().timeout(3, java.util.concurrent.TimeUnit.SECONDS)
-            return call.execute().use { res ->
-                ((Json.parseToJsonElement(res.body.string()) as? JsonObject)?.get("data") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-            }
-        }
-        fun JsonObject.field(k: String) = (this[k] as? JsonPrimitive)?.content
         runCatching {
             // Le plus suivi s'il y a des homonymes.
-            val id = data("https://api.deezer.com/search/artist?q=${enc(name)}&limit=10")
+            val id = publicData("https://api.deezer.com/search/artist?q=${enc(name)}&limit=10")
                 .filter { SearchExtras.fold(it.field("name").orEmpty()) == SearchExtras.fold(name) }
                 .maxByOrNull { it.field("nb_fan")?.toLongOrNull() ?: 0 }?.field("id") ?: return@runCatching emptyList()
-            data("https://api.deezer.com/artist/$id/top?limit=100")
+            publicData("https://api.deezer.com/artist/$id/top?limit=100")
                 .sortedByDescending { it.field("rank")?.toLongOrNull() ?: 0 }
                 .mapNotNull { it.field("title") }
         }.getOrDefault(emptyList())

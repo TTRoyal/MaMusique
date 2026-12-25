@@ -26,6 +26,7 @@ pub enum Screen {
     Mix,
     /// Une des playlists de la semaine, par son identifiant.
     ForYou(String),
+    Genre(String),
     Party,
     Radios,
     Podcasts,
@@ -104,6 +105,9 @@ pub struct App {
     pub home_day: i64,
     /// Playlists de la semaine, avec le lundi où elle commence.
     pub week: Option<(i64, Load<Vec<crate::reco::algo::Weekly>>)>,
+
+    /// Pages des styles, avec le jour où elles ont été lues.
+    pub genres: HashMap<String, (i64, Load<crate::genres::GenrePage>)>,
 
     pub search_q: String,
     pub search_edited: Option<Instant>,
@@ -198,6 +202,7 @@ impl App {
             mix: None,
             week: None,
             home_day: 0,
+            genres: HashMap::new(),
             search_q: String::new(),
             search_edited: None,
             search: None,
@@ -704,6 +709,7 @@ impl App {
         crate::reco::forget_account();
         self.mix = None;
         self.week = None;
+        self.genres.clear();
         self.logged_in = false;
         self.home = None;
         self.albums.clear();
