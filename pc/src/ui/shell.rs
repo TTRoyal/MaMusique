@@ -267,9 +267,15 @@ impl App {
                     self.go_forward();
                 }
                 ui.add_space(4.0);
-                self.search_field(ui, (ui.available_width() - 60.0).min(380.0));
-                let rest = ui.available_width() - 44.0;
+                self.search_field(ui, (ui.available_width() - 60.0 - if super::quota::shown() { 100.0 } else { 0.0 }).min(380.0));
+                let badge = super::quota::shown().then(|| super::quota::Look::of(self.api.quota.used()));
+                let badge_width = badge.as_ref().map_or(0.0, |l| l.width(ui) + 12.0);
+                let rest = ui.available_width() - 44.0 - badge_width;
                 ui.add_space(rest.max(0.0));
+                if let Some(l) = badge {
+                    super::quota::badge(ui, &l);
+                    ui.add_space(4.0);
+                }
                 self.avatar_menu(ui);
             });
         });
@@ -1149,6 +1155,7 @@ impl App {
                 if ui.checkbox(&mut q, "Afficher la qualité audio (ex. Opus · 48 kHz · 140 kb/s)").changed() {
                     crate::store::settings().set("show_audio_quality", q);
                 }
+                super::quota::setting(ui);
                 if crate::discord::available() {
                     ui.add_space(12.0);
                     ui.label(egui::RichText::new("Discord").font(bold(14.0)));

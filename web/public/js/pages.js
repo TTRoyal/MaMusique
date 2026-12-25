@@ -11,6 +11,7 @@ import * as mix from './mix.js';
 import { podcast, podcasts, radios } from './onair-pages.js';
 import { page as party } from './party-ui.js';
 import * as player from './deck.js';
+import { badge as quotaBadge } from './quota-ui.js';
 import {
   HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, menu, menuItem,
   pcTint, prompt, section, seedOf, sheet, sheetItem, shelf, skeleton, tile, titles, toast, trackRow, wide,
@@ -96,7 +97,7 @@ const home = {
       ...d.playlists.slice(0, 6).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s56'), p.name]; }),
     ];
     return html`
-      <header class="pad top"><h1>${greeting()} ${d.me?.name || ''}</h1><button class="me" data-act="account" aria-label="Ton compte et réglages">${(d.me?.name || '?')[0].toUpperCase()}</button></header>
+      <header class="pad top"><h1>${greeting()} ${d.me?.name || ''}</h1><span class="who-me"><button class="me" data-act="account" aria-label="Ton compte et réglages">${(d.me?.name || '?')[0].toUpperCase()}</button>${quotaBadge('on-me')}</span></header>
       ${chips(['Tout', 'Musique', 'Playlists'], f)}
       <ul class="quick">${quick.map(([href, pic, name]) => html`<li><a href="${href}">${pic}<b>${name}</b></a></li>`)}</ul>
       ${forYou(music && picks, music && d.bilan) || (music && section('Pour toi', empty('Écoute ou aime quelques titres et tes recommandations apparaîtront ici.')))}

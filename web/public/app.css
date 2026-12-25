@@ -100,6 +100,13 @@ main:focus { outline: none; }
 
 /* Accueil */
 .me { width: 40px; height: 40px; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-weight: 800; font-size: 16px; }
+/* Compteur de requêtes (Bêta) : badge près de la pastille ; sur téléphone, posé sur son bord. */
+.quota { --ink: var(--muted); --ring: var(--accent); display: inline-flex; align-items: center; gap: 6px; border-radius: 14px; background: var(--surface); color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.quota[hidden] { display: none; }
+[data-level="full"] { --ink: #E9B44C; --ring: #E9B44C; } [data-level="pause"] { --ink: #FF9A8A; --ring: #FF9A8A; }
+.quota svg { width: 14px; height: 14px; fill: none; stroke: var(--track); stroke-width: 4; transform: rotate(-90deg); } .quota circle + circle { stroke: var(--ring); }
+.who-me { position: relative; flex: none; display: flex; }
+.on-me { position: absolute; left: 50%; bottom: -9px; padding: 1px 6px; border-radius: 9px; background: var(--surface2); box-shadow: 0 0 0 2px var(--bg); --ink: var(--text); font-size: 10px; line-height: 14px; transform: translateX(-50%); } .on-me svg { display: none; }
 .chips { display: flex; gap: 8px; padding: 16px var(--pad) 0; overflow-x: auto; scrollbar-width: none; }
 .chips button { flex: none; min-height: 36px; padding: 0 14px; border-radius: 12px; background: var(--surface); font-size: 12px; font-weight: 600; }
 .chips [aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }

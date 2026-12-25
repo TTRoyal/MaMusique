@@ -25,3 +25,16 @@ test('tout attend quand SB’Music le demande', () => {
   t = 12_000;
   assert.equal(q.take(true), 0);
 });
+
+test('le compteur affiche les 30 dernières secondes et la pause', () => {
+  let t = 0;
+  const q = quota(() => t);
+  q.take(false);
+  t = 10_000; q.take(true);
+  assert.deepEqual(q.used(), { count: 2, pause: 0 });
+  t = 30_000;
+  assert.deepEqual(q.used(), { count: 1, pause: 0 });
+  q.refused('8');
+  t = 32_000;
+  assert.deepEqual(q.used(), { count: 1, pause: 6_000 });
+});

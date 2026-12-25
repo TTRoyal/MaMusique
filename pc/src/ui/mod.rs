@@ -9,6 +9,7 @@ pub mod playlist_editor;
 pub mod decks;
 mod party;
 mod queue;
+mod quota;
 pub mod shell;
 mod sleep;
 pub mod theme;

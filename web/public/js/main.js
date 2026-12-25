@@ -2,6 +2,7 @@ import * as auth from './auth.js';
 import * as devices from './devices.js';
 import * as log from './log.js';
 import * as party from './party.js';
+import * as quotaUi from './quota-ui.js';
 import * as player from './player.js';
 import * as shared from './shared.js';
 import * as onair from './onair.js';
@@ -75,6 +76,7 @@ async function start() {
   await initPlaylists();
   player.restore();
   mount(root);
+  quotaUi.start();
   party.resume().catch((e) => console.warn('soirée', e));
   devices.start();
   auth.onExpired(() => { devices.stop(); player.state.playing && player.toggle(); login('Ta session a expiré, reconnecte-toi.'); });
