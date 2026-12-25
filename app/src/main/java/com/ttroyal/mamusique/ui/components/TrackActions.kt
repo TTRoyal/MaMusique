@@ -204,7 +204,7 @@ private fun PlaylistPickRow(p: Playlist, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            p.count?.let { Text("$it titres", color = AppColors.TextMuted, fontSize = 12.sp) }
+            p.count?.let { Text(titles(it), color = AppColors.TextMuted, fontSize = 12.sp) }
         }
     }
 }

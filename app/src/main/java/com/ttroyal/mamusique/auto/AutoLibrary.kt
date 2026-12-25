@@ -16,6 +16,7 @@ import com.ttroyal.mamusique.player.toMediaItem
 import com.ttroyal.mamusique.playlists.PlaylistCovers
 import com.ttroyal.mamusique.playlists.PlaylistImages
 import com.ttroyal.mamusique.playlists.PlaylistStyles
+import com.ttroyal.mamusique.ui.components.titles
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import java.util.concurrent.ConcurrentHashMap
@@ -188,7 +189,7 @@ class AutoLibrary(private val context: Context) {
         folder(ALBUM + a.id, a.title, a.artist, a.image, group, style)
 
     private fun playlistItem(p: Playlist, group: String?) =
-        folder(PLAYLIST + p.id, p.name, p.count?.let { "$it titres" } ?: "Playlist", coverOf(p), group)
+        folder(PLAYLIST + p.id, p.name, p.count?.let { titles(it) } ?: "Playlist", coverOf(p), group)
 
     private fun coverOf(p: Playlist) =
         PlaylistStyles.get(p.id)?.coverUrl(p.id, p.image, PlaylistImages.thumbs.value[p.id].orEmpty()) ?: p.image

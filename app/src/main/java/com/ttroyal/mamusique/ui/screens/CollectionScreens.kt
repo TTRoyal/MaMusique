@@ -44,6 +44,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
+import com.ttroyal.mamusique.api.Normalize
 import com.ttroyal.mamusique.ui.components.CreatePlaylistDialog
 import com.ttroyal.mamusique.ui.components.refreshPlaylists
 import androidx.compose.runtime.CompositionLocalProvider
@@ -89,6 +90,7 @@ import com.ttroyal.mamusique.ui.components.TrackRow
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberArtworkColor
 import com.ttroyal.mamusique.ui.components.rememberLoad
+import com.ttroyal.mamusique.ui.components.titles
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import kotlinx.coroutines.launch
@@ -123,8 +125,8 @@ fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
     val page = load.data
     val info = HeaderInfo(
         image = page?.album?.image ?: preview?.image,
-        title = page?.album?.title ?: preview?.title,
-        subtitle = listOfNotNull(page?.album?.artist ?: preview?.artist, page?.tracks?.size?.let { "$it titres" }).joinToString(" · "),
+        title = page?.let { Normalize.albumTitle(it.album.title, preview?.title, it.tracks) } ?: preview?.title,
+        subtitle = listOfNotNull(page?.album?.artist ?: preview?.artist, page?.tracks?.size?.let { titles(it) }).joinToString(" · "),
         onSubtitle = run {
             val aid = page?.album?.artistId ?: preview?.artistId ?: page?.tracks?.firstNotNullOfOrNull { it.artistId }
             val aname = page?.album?.artist ?: preview?.artist
@@ -175,7 +177,7 @@ fun PlaylistScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () 
     val look = rememberPlaylistLook(id, page?.playlist?.image ?: preview?.image)
     val mine = rememberLoad("myPlaylists") { api.myPlaylists() }.data.orEmpty().any { it.id == id }
     val title = renamed ?: page?.playlist?.name ?: preview?.name
-    val count = (page?.tracks?.size ?: preview?.count)?.let { "$it titres" }
+    val count = (page?.tracks?.size ?: preview?.count)?.let { titles(it) }
     val transition = when (style?.transition) {
         null -> null
         Transition.APP -> "transition de l’appli"
@@ -273,7 +275,7 @@ internal fun withHistory(loaded: List<Track>): List<Track> {
 fun RecentScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
     val load = rememberLoad("recent") { api.recentlyPlayed() }
     val tracks = withHistory(load.data.orEmpty())
-    val info = HeaderInfo(image = tracks.firstOrNull()?.thumbnail, title = "Récemment écoutés", subtitle = load.data?.let { "${tracks.size} titres" } ?: "Historique")
+    val info = HeaderInfo(image = tracks.firstOrNull()?.thumbnail, title = "Récemment écoutés", subtitle = load.data?.let { titles(tracks.size) } ?: "Historique")
     CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "tes écoutes récentes") {
         trackList(tracks, player, numbered = false, source = "tes écoutes récentes")
     }
@@ -287,7 +289,7 @@ fun MixScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
     val info = HeaderInfo(
         image = tracks.firstOrNull()?.thumbnail,
         title = "Ton mix du jour",
-        subtitle = mix?.let { m -> "${m.tracks.size} titres · " + if (m.fromApi) "recommandés pour toi" else "tirés de tes écoutes" } ?: "Pour toi",
+        subtitle = mix?.let { m -> "${titles(m.tracks.size)} · " + if (m.fromApi) "recommandés pour toi" else "tirés de tes écoutes" } ?: "Pour toi",
     )
     CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "ton mix du jour") {
         trackList(tracks, player, numbered = false, source = "ton mix du jour")
@@ -311,7 +313,7 @@ fun ForYouScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () ->
     val info = HeaderInfo(
         image = w?.image,
         title = w?.name,
-        subtitle = w?.let { "${tracks.size} titres · nouvelle sélection lundi" } ?: "Playlist pour toi",
+        subtitle = w?.let { "${titles(tracks.size)} · nouvelle sélection lundi" } ?: "Playlist pour toi",
         description = w?.about,
         header = color?.let { Color(PlaylistColors.header(it)) },
         action = if (name == null) null else HeaderAction(if (kept) Icons.Filled.Check else Icons.Filled.Add, if (kept) "Enregistrée" else "Enregistrer", enabled = !kept && !saving) {
@@ -347,7 +349,7 @@ fun GenreScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
     val info = HeaderInfo(
         image = g.cover,
         title = g.name,
-        subtitle = listOfNotNull("Style", load.data?.let { "${tracks.size} titres · nouveau choix chaque jour" }).joinToString(" · "),
+        subtitle = listOfNotNull("Style", load.data?.let { "${titles(tracks.size)} · nouveau choix chaque jour" }).joinToString(" · "),
         header = PlaylistColors.parse(g.color)?.let { Color(PlaylistColors.header(it)) },
     )
     CollectionPage(load, info, onBack, tracks = tracks, player = player, source = g.name) { page ->
@@ -368,7 +370,7 @@ fun GenreScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
 fun LikedScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
     val load = rememberLoad("liked") { api.likedTracks() }
     val tracks = load.data.orEmpty()
-    val info = HeaderInfo(image = tracks.firstOrNull()?.thumbnail, title = "Titres likés", subtitle = load.data?.let { "Playlist · ${it.size} titres" } ?: "Playlist")
+    val info = HeaderInfo(image = tracks.firstOrNull()?.thumbnail, title = "Titres likés", subtitle = load.data?.let { "Playlist · ${titles(it.size)}" } ?: "Playlist")
     CollectionPage(load, info, onBack, tracks = tracks, player = player, source = "tes titres likés") { list ->
         trackList(list, player, numbered = false, source = "tes titres likés")
     }

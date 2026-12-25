@@ -145,9 +145,14 @@ impl Api {
         if list.is_empty() {
             list = inner.get("tracks").map(|v| n::items(v, &["tracks"])).unwrap_or_default();
         }
+        let list: Vec<Track> = list.iter().map(n::track).collect();
+        if info.title == n::UNNAMED_ALBUM {
+            if let Some(name) = list.iter().find_map(|t| t.album.clone()) {
+                info.title = name;
+            }
+        }
         let tracks = list
-            .iter()
-            .map(n::track)
+            .into_iter()
             .map(|mut t| {
                 t.album.get_or_insert_with(|| info.title.clone());
                 t.album_id.get_or_insert_with(|| info.id.clone());

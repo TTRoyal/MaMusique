@@ -59,6 +59,7 @@ import com.ttroyal.mamusique.ui.components.Previews
 import com.ttroyal.mamusique.ui.components.ScreenTitle
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberLoad
+import com.ttroyal.mamusique.ui.components.titles
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import kotlinx.coroutines.async
@@ -117,7 +118,7 @@ fun LibraryScreen(
                         item { RecentRow(onRecent) }
                         item { BilanRow(onBilan) }
                         items(data.playlists, key = { "p-" + it.id }) { p ->
-                            LibraryRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
+                            LibraryRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { titles(it) }).joinToString(" · ")) {
                                 Previews.playlists[p.id] = p; onPlaylist(p.id)
                             }
                         }

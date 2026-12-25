@@ -3,13 +3,17 @@
 
 export const UNTITLED = 'Sans titre';
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-const first = (o, keys) => { for (const k of keys) if (o?.[k] !== undefined && o[k] !== null) return o[k]; };
+/** Titre d'un album dont SB'Music ne donne pas le nom. */
+export const UNNAMED_ALBUM = 'Album';
+/** Un texte vide compte comme absent : SB'Music envoie parfois `"title": ""`. */
+const given = (v) => v !== undefined && v !== null && !(typeof v === 'string' && !v.trim());
+const first = (o, keys) => { for (const k of keys) if (given(o?.[k])) return o[k]; };
 const str = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v) : null);
 const num = (v) => { const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(n) ? n : null; };
 
 function name(v) {
   if (Array.isArray(v)) return v.map(name).filter((s) => s?.trim()).join(', ') || null;
-  return isObj(v) ? str(first(v, ['name', 'title'])) : str(v);
+  return isObj(v) ? str(first(v, ['name', 'title'])) : given(v) ? str(v) : null;
 }
 
 function largest(list) {
@@ -65,11 +69,17 @@ const KINDS = { single: 'Single', ep: 'EP', compilation: 'Compilation' };
 export function album(o) {
   const year = str(first(o, ['year', 'release_date', 'releaseDate', 'released_at', 'date']))?.slice(0, 4);
   return {
-    id: id(o), title: name(first(o, ['title', 'name'])) || 'Album', artist: name(first(o, ['artist', 'artists'])),
+    id: id(o), title: name(first(o, ['title', 'name'])) || UNNAMED_ALBUM, artist: name(first(o, ['artist', 'artists'])),
     artistId: str(o?.artistId) || str(o?.artist?.id) || str(o?.artists?.[0]?.id) || null,
     image: image(o), year: /^\d{4}$/.test(year || '') ? year : null,
     kind: KINDS[str(first(o, ['album_type', 'albumType', 'type']))?.toLowerCase()] || 'Album',
   };
+}
+
+/** Titre affiché d'un album : s'il n'a pas de nom, celui déjà connu à l'ouverture, sinon celui de son seul titre. */
+export function albumTitle(title, known, tracks) {
+  if (title !== UNNAMED_ALBUM) return title;
+  return known?.trim() || (tracks.length === 1 && tracks[0].title) || title;
 }
 
 export function playlist(o) {

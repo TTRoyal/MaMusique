@@ -69,6 +69,7 @@ import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.SkeletonBox
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberLoad
+import com.ttroyal.mamusique.ui.components.titles
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import com.ttroyal.mamusique.reco.Mix
@@ -234,7 +235,7 @@ fun HomeScreen(
                     LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         item { NewPlaylistCard { creating = true } }
                         items(data.playlists, key = { "p-" + it.id }) { p ->
-                            CoverCard(playlistCover(p), p.name, p.count?.let { "$it titres" } ?: "Playlist", size = 120) {
+                            CoverCard(playlistCover(p), p.name, p.count?.let { titles(it) } ?: "Playlist", size = 120) {
                                 Previews.playlists[p.id] = p
                                 onPlaylist(p.id)
                             }
@@ -340,7 +341,7 @@ private fun MixCard(mix: Mix, onOpen: () -> Unit, playing: Boolean = false, onPl
                 contentAlignment = Alignment.Center,
             ) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Lire le mix", tint = AppColors.OnAccent, modifier = Modifier.size(24.dp)) }
         }
-        CardText("Ton mix du jour", "${mix.tracks.size} titres " + if (mix.fromApi) "recommandés pour toi" else "d’après tes écoutes")
+        CardText("Ton mix du jour", "${titles(mix.tracks.size)} " + if (mix.fromApi) "recommandés pour toi" else "d’après tes écoutes")
     }
 }
 

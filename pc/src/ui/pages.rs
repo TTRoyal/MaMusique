@@ -2,7 +2,7 @@
 
 use super::app::{App, HomeData, NameDialog, Screen, SearchData};
 use super::load::Load;
-use super::shell::{Vec2s, first_line};
+use super::shell::{Vec2s, first_line, titles};
 use super::theme::*;
 use super::widgets::*;
 use crate::api::dedup_by;
@@ -151,7 +151,7 @@ impl App {
         }
         if lists && !playlists.is_empty() {
             section_title(ui, "Tes playlists", None);
-            let items: Vec<CardItem> = playlists.iter().map(|p| CardItem { key: p.id.clone(), image: self.playlist_look(&p.id, p.image.as_deref()).0, title: p.name.clone(), sub: p.count.map(|c| format!("{c} titres")).unwrap_or("Playlist".into()), round: false }).collect();
+            let items: Vec<CardItem> = playlists.iter().map(|p| CardItem { key: p.id.clone(), image: self.playlist_look(&p.id, p.image.as_deref()).0, title: p.name.clone(), sub: p.count.map(|c| titles(c as usize)).unwrap_or("Playlist".into()), round: false }).collect();
             if let Some(i) = self.card_row(ui, "pl", &items, 170.0) {
                 let p = playlists[i].clone();
                 self.open(Screen::Playlist(p.id.clone(), Some(p)));
@@ -553,7 +553,7 @@ impl App {
         let no = crate::api::disliked();
         let page = res.as_ref().and_then(|r| r.as_ref().as_ref().ok()).filter(|p| !p.artists.is_empty());
         let tracks: Vec<Track> = page.iter().flat_map(|p| &p.tracks).filter(|t| !no.contains(&t.id)).cloned().collect();
-        let sub = if page.is_some() { format!("{} titres · nouveau choix chaque jour", tracks.len()) } else { String::new() };
+        let sub = if page.is_some() { format!("{} · nouveau choix chaque jour", titles(tracks.len())) } else { String::new() };
         let color = playlists::parse_hex(g.color).map(playlists::header);
         self.collection_header(ui, id, Some(&format!("drawn:{}::{}", g.motif, g.color)), "Style", g.name, &sub, "", color, false);
         let Some(page) = page else {
@@ -699,10 +699,12 @@ impl App {
         }
         let res = self.albums.get(id).and_then(|l| l.get());
         let page = res.as_ref().and_then(|r| r.as_ref().as_ref().ok());
-        let album = page.map(|p| p.album.clone()).or(preview).unwrap_or(Album { id: id.into(), title: "Album".into(), ..Default::default() });
+        let known = preview.as_ref().map(|a| a.title.clone());
+        let mut album = page.map(|p| p.album.clone()).or(preview).unwrap_or(Album { id: id.into(), title: "Album".into(), ..Default::default() });
         let tracks: Vec<Track> = page.map(|p| p.tracks.clone()).unwrap_or_default();
+        album.title = crate::api::normalize::album_title(&album.title, known.as_deref(), &tracks);
         let total: f64 = tracks.iter().filter_map(|t| t.duration).sum();
-        let sub = [album.artist.clone().unwrap_or_default(), if tracks.is_empty() { String::new() } else { format!("{} titres", tracks.len()) }, if total > 0.0 { format!("{} min", (total / 60.0).round()) } else { String::new() }]
+        let sub = [album.artist.clone().unwrap_or_default(), if tracks.is_empty() { String::new() } else { titles(tracks.len()) }, if total > 0.0 { format!("{} min", (total / 60.0).round()) } else { String::new() }]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
@@ -999,7 +1001,7 @@ impl App {
         let (cover, color) = self.playlist_look(id, pl.image.as_deref());
         let image = cover.or_else(|| tracks.first().and_then(|t| t.thumbnail.clone()));
         let mine = self.my_playlists().iter().any(|p| p.id == id);
-        let mut sub = format!("{} titres", tracks.len());
+        let mut sub = titles(tracks.len());
         if let Some(s) = &style {
             sub += &match s.transition {
                 Fade::App => " · transition de l'appli".to_string(),
@@ -1056,7 +1058,7 @@ impl App {
         let tx = art.right() + 28.0;
         text_at(ui, pos2(tx, r.top() + 92.0), "Playlist", bold(13.0), ON_HEADER_MUTED, 300.0);
         text_at(ui, pos2(tx, r.top() + 112.0), title, extrabold(44.0), TEXT, r.right() - tx - 28.0);
-        text_at(ui, pos2(tx, r.top() + 172.0), &format!("{} titres", tracks.len()), semibold(14.0), ON_HEADER_MUTED, 300.0);
+        text_at(ui, pos2(tx, r.top() + 172.0), &titles(tracks.len()), semibold(14.0), ON_HEADER_MUTED, 300.0);
         self.play_buttons(ui, &tracks, label_src, |_, _| {});
         match res.as_deref() {
             None => {
@@ -1157,7 +1159,7 @@ impl App {
         let no = crate::api::disliked();
         let tracks: Vec<Track> = w.tracks.iter().filter(|t| !no.contains(&t.id)).cloned().collect();
         let color = w.image.as_deref().filter(|u| u.starts_with("drawn:")).and_then(|u| playlists::parse_hex(u.rsplit(':').next()?));
-        let sub = format!("{} titres · nouvelle sélection lundi", tracks.len());
+        let sub = format!("{} · nouvelle sélection lundi", titles(tracks.len()));
         self.collection_header(ui, id, w.image.as_deref(), "Playlist pour toi", &w.name, &sub, &w.about, color.map(playlists::header), false);
         // « Mix Ninho (21/12) » : deux semaines enregistrées ne se confondent pas.
         let monday = chrono::NaiveDate::default() + chrono::Duration::days(crate::reco::monday());

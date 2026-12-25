@@ -165,7 +165,7 @@ impl App {
         match self.lib_tab {
             0 => {
                 let liked_n = self.liked.lock().unwrap().len();
-                if lib_item(ui, &self.images, None, "liked", "Titres likés", &format!("{liked_n} titres"), false, Some(LIKED), ph::HEART, self.screen == Screen::Liked).clicked() {
+                if lib_item(ui, &self.images, None, "liked", "Titres likés", &titles(liked_n), false, Some(LIKED), ph::HEART, self.screen == Screen::Liked).clicked() {
                     open = Some(Screen::Liked);
                 }
                 if lib_item(ui, &self.images, None, "recent", "Récemment écoutés", "Historique", false, Some(SURFACE2), ph::CLOCK_COUNTER_CLOCKWISE, self.screen == Screen::Recent).clicked() {
@@ -180,7 +180,7 @@ impl App {
                         Ok(_) => {
                             for p in &self.my_playlists() {
                                 let cover = self.playlist_look(&p.id, p.image.as_deref()).0;
-                                let sub = p.count.map(|c| format!("Playlist · {c} titres")).unwrap_or_else(|| "Playlist".into());
+                                let sub = p.count.map(|c| format!("Playlist · {}", titles(c as usize))).unwrap_or_else(|| "Playlist".into());
                                 let active = matches!(&self.screen, Screen::Playlist(id, _) if *id == p.id);
                                 let resp = lib_item(ui, &self.images, cover.as_deref(), &p.id, &p.name, &sub, false, None, ph::PLAYLIST, active);
                                 if resp.clicked() {
@@ -1110,6 +1110,11 @@ impl Vec2s {
     pub fn sq(s: f32) -> egui::Vec2 {
         vec2(s, s)
     }
+}
+
+/// « 1 titre », « 12 titres ».
+pub fn titles(n: usize) -> String {
+    format!("{n} titre{}", if n > 1 { "s" } else { "" })
 }
 
 pub fn first_line(s: &str) -> String {

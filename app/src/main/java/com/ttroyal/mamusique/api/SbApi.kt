@@ -220,10 +220,12 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         val a = async { call("/albums/${enc(id)}") }
         val t = async { runCatching { JsonArray(allPages("/albums/${enc(id)}/tracks", "tracks")) }.getOrNull() }
         val albumJson = a.await()
-        val info = N.album(N.unwrap(albumJson, "album") ?: JsonObject(emptyMap())).let { if (it.id.isEmpty()) it.copy(id = id) else it }
+        val raw = N.album(N.unwrap(albumJson, "album") ?: JsonObject(emptyMap())).let { if (it.id.isEmpty()) it.copy(id = id) else it }
         // Les titres peuvent venir de /albums/:id/tracks ou être inclus dans /albums/:id.
         val list = N.items(t.await(), "tracks").ifEmpty { N.items((N.unwrap(albumJson, "album") as? JsonObject)?.get("tracks"), "tracks") }
-        val tracks = list.map(N::track).map {
+        val read = list.map(N::track)
+        val info = if (raw.title != N.UNNAMED_ALBUM) raw else raw.copy(title = read.firstNotNullOfOrNull { it.album } ?: raw.title)
+        val tracks = read.map {
             it.copy(album = it.album ?: info.title, albumId = it.albumId ?: info.id, thumbnail = it.thumbnail ?: info.image)
         }
         AlbumPage(info, tracks)

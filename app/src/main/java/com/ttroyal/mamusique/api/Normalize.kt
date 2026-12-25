@@ -15,8 +15,9 @@ import kotlinx.serialization.json.doubleOrNull
  */
 internal object Normalize {
 
+    /** Un texte vide compte comme absent : SB'Music envoie parfois `"title": ""`. */
     private operator fun JsonElement?.get(key: String): JsonElement? =
-        (this as? JsonObject)?.get(key)?.takeUnless { it is JsonNull }
+        (this as? JsonObject)?.get(key)?.takeUnless { it is JsonNull || (it is JsonPrimitive && it.content.isBlank()) }
 
     private fun JsonElement?.str(): String? = when (this) {
         null, is JsonNull -> null
@@ -140,7 +141,7 @@ internal object Normalize {
 
     fun album(o: JsonElement) = Album(
         id = idOf(o),
-        title = nameOf(first(o, "title", "name")) ?: "Album",
+        title = nameOf(first(o, "title", "name")) ?: UNNAMED_ALBUM,
         artist = nameOf(first(o, "artist", "artists")),
         image = imageOf(o),
         artistId = first(o, "artist_id", "artistId").str() ?: o["artist"]["id"].str()
@@ -148,6 +149,14 @@ internal object Normalize {
         year = first(o, "year", "release_year", "releaseYear", "release_date", "releaseDate").str()
             ?.let { Regex("\\d{4}").find(it)?.value },
     )
+
+    /** Titre d'un album dont SB'Music ne donne pas le nom. */
+    const val UNNAMED_ALBUM = "Album"
+
+    /** Titre affiché d'un album : s'il n'a pas de nom, celui déjà connu à l'ouverture, sinon celui de son seul titre. */
+    fun albumTitle(title: String, known: String?, tracks: List<Track>): String =
+        if (title != UNNAMED_ALBUM) title
+        else known?.takeIf { it.isNotBlank() && it != UNNAMED_ALBUM } ?: tracks.singleOrNull()?.title ?: title
 
     fun playlist(o: JsonElement): Playlist {
         val tracks = o["tracks"]
