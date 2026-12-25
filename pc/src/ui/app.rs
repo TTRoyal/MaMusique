@@ -135,6 +135,7 @@ pub struct App {
     pub os_fullscreen: bool,
     /// Fenêtre Réglages, sur la rubrique ouverte.
     pub settings: Option<super::account::Tab>,
+    pub profile: super::account::ProfileEdit,
     pub dialog: Option<NameDialog>,
     /// « Personnaliser » ouvert sur une playlist.
     pub editor: Option<super::playlist_editor::Editor>,
@@ -229,6 +230,7 @@ impl App {
             lyrics: HashMap::new(),
             os_fullscreen: false,
             settings: None,
+            profile: Default::default(),
             dialog: None,
             editor: None,
             renamed: Default::default(),
@@ -769,7 +771,12 @@ impl App {
         t.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_millis(2600)).map(|(m, _)| m.clone())
     }
 
+    /// Le pseudo choisi dans MaMusique, sinon celui de SB'Music.
     pub fn user_name(&self) -> String {
+        crate::profile::name().unwrap_or_else(|| self.sb_name())
+    }
+
+    pub fn sb_name(&self) -> String {
         self.user.as_ref().and_then(|l| l.get()).and_then(|r| r.as_ref().as_ref().ok().map(|u| u.name.clone())).unwrap_or_default()
     }
 

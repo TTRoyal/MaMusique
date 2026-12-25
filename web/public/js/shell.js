@@ -17,6 +17,7 @@ import * as party from './party-ui.js';
 import * as player from './deck.js';
 import * as looks from './playlists.js';
 import { markSleep, sleepButton, sleepMenu } from './sleep-ui.js';
+import { face, faceStyle } from './profile.js';
 import * as quotaUi from './quota-ui.js';
 import * as shared from './shared.js';
 import { settings } from './store.js';
@@ -114,6 +115,7 @@ export function mount(root) {
   shared.onReceive((key) => {
     if (key === 'show_quota') quotaUi.refresh();
     if (key === 'show_audio_quality') quality(player.current());
+    if (key.startsWith('profile_')) profileChanged();
   });
   looks.onLook(() => { redraw(); sideLibrary(); tint(player.current()); });
   likes.onLikes(() => { marks(); sideLibrary(); });
@@ -125,6 +127,7 @@ export function mount(root) {
   });
   setInterval(() => { if (outage.any()) { cover(player.state.playing); tick(); } }, 1000);
   document.fonts?.ready.then(fit);
+  topFace();
   show();
   sideLibrary(true);
   render();
@@ -137,6 +140,23 @@ const stale = (...keys) => {
   for (const k of keys) { const c = cache.get(k); if (c) c.at = 0; }
   if (keys.includes('library')) sideLibrary(true);
 };
+
+/** Pastille du haut (grand écran). */
+let shownFace = '';
+function topFace() {
+  const inner = String(face(me)), style = faceStyle();
+  if (shownFace === style + inner) return;
+  shownFace = style + inner;
+  $('.topbar .me').innerHTML = inner;
+  $('.topbar .me').setAttribute('style', style);
+}
+/** Pseudo, photo ou couleur changés, ici ou sur un autre appareil. */
+function profileChanged() {
+  topFace();
+  // Le bilan porte le pseudo : il sera relu.
+  stale(...[...cache.keys()].filter((k) => k.startsWith('bilan')));
+  if (page?.key === 'home') redraw();
+}
 
 /** Pages faites avec SB'Music. Radios, podcasts, soirée, bilan et réglages vivent sans lui. */
 const NEEDS_SB = /^(home|search|library|liked|recent|mix|(pourtoi|style|album|playlist|artist):.*)$/;
@@ -237,7 +257,7 @@ async function load(force) {
     if (blocked()) return;
     if (mine.live && first) { $('#page').innerHTML = mine.view(data, c); if (matchMedia('(hover: hover)').matches && !wide()) $('#q')?.focus(); } else if (!mine.live) redraw();
     if (first) $('#page').scrollTop = scrolls.get(shownHash) || 0;
-    if (data?.me) me = data.me;
+    if (data?.me) { me = data.me; topFace(); }
     pages.openEditor(c);
     if (wide()) return; // les teintes viennent de la palette, comme dans l'app PC
     const wanted = await mine.color?.(data);
@@ -363,7 +383,7 @@ async function onClick(e) {
     case 'again': return outage.check();
     case 'hidenote': outage.hidden = true; return redraw();
     case 'quota': return wide() ? quotaUi.detail(b) : account();
-    case 'account': return accountMenu(b, { name: me?.name, leave, onQuality: () => quality(player.current()) });
+    case 'account': return accountMenu(b, { me, leave, onProfile: profileChanged, onQuality: () => quality(player.current()) });
     case 'newplaylist':
       try {
         const n = await pages.newPlaylist();
@@ -645,8 +665,6 @@ function marks() {
     const love = el.querySelector('.love'), on = likes.has(el.dataset.track);
     if (love) { love.classList.toggle('on', on); love.setAttribute('aria-pressed', String(on)); }
   });
-  const name = (me?.name || '').trim();
-  $('.topbar .me').textContent = (name[0] || 'M').toUpperCase();
   document.querySelectorAll('#page .on-air').forEach((el) => el.classList.toggle('playing', s.playing && el.dataset.track === id));
   document.querySelectorAll('#page [data-source]').forEach((b) => b.classList.toggle('on', s.playing && s.source === b.dataset.source));
   document.querySelectorAll('#page [data-style]').forEach((tile) => {

@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateMapOf
 import com.ttroyal.mamusique.player.PlaybackSettings
+import com.ttroyal.mamusique.profile.cleanProfileName
+import com.ttroyal.mamusique.profile.isProfileColor
+import com.ttroyal.mamusique.profile.isProfilePhoto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +23,13 @@ object SharedSettings {
 
     const val AUDIO_QUALITY = "show_audio_quality"
     const val QUOTA = "show_quota"
+
+    /** Profil (voir Profile) : vide, c'est celui de SB'Music. */
+    const val PROFILE_NAME = "profile_name"
+    const val PROFILE_PHOTO = "profile_photo"
+    const val PROFILE_COLOR = "profile_color"
+    private val TEXTS = listOf(PROFILE_NAME, PROFILE_PHOTO, PROFILE_COLOR)
+    private val texts = mutableStateMapOf<String, String>()
 
     /** Interrupteurs de l'écran Réglages, activés par défaut ; lus par l'interface, donc suivis par Compose. */
     private val FLAGS = listOf(AUDIO_QUALITY, QUOTA)
@@ -42,6 +52,7 @@ object SharedSettings {
             home.edit().remove(QUOTA).apply()
         }
         for (id in FLAGS) if (prefs.contains(id)) flags[id] = prefs.getBoolean(id, true)
+        for (id in TEXTS) prefs.getString(id, null)?.let { texts[id] = it }
     }
 
     val partyControl: Boolean get() = prefs.getBoolean("partyControl", true)
@@ -74,17 +85,39 @@ object SharedSettings {
         prefs.edit().putBoolean(id, on).apply()
     }
 
+    fun text(id: String): String = texts[id].orEmpty()
+
+    fun setText(id: String, value: String) {
+        keepText(id, value)
+        EventLog.setting(id, value)
+    }
+
+    private fun keepText(id: String, value: String) {
+        texts[id] = value
+        prefs.edit().putString(id, value).apply()
+    }
+
     /** Ceux qui ont été choisis sur ce téléphone. */
     fun chosen(): Map<String, Any> = buildMap {
         if (prefs.contains("transition")) MODES.entries.find { it.value == prefs.getInt("transition", 0) }?.let { put(TRANSITION, it.key) }
         if (prefs.contains("transitionSec")) put(TRANSITION_SECS, prefs.getInt("transitionSec", 0))
         if (prefs.contains("partyControl")) put(PARTY_CONTROL, partyControl)
         for (id in FLAGS) if (prefs.contains(id)) put(id, prefs.getBoolean(id, true))
+        for (id in TEXTS) prefs.getString(id, null)?.let { put(id, it) }
     }
 
     /** Réglage changé sur un autre appareil. */
     fun receive(id: String, value: Any?) {
         if (id in FLAGS) return keep(id, value as? Boolean ?: return)
+        if (id in TEXTS) {
+            val s = value as? String ?: return
+            when (id) {
+                PROFILE_NAME -> keepText(id, cleanProfileName(s))
+                PROFILE_PHOTO -> if (isProfilePhoto(s)) keepText(id, s)
+                PROFILE_COLOR -> if (isProfileColor(s)) keepText(id, s)
+            }
+            return
+        }
         val e = prefs.edit()
         when (id) {
             TRANSITION -> e.putInt("transition", MODES[value] ?: return)

@@ -6,8 +6,10 @@ use super::theme::*;
 use super::widgets::*;
 use crate::config::{self, Channel};
 use crate::player::mixer::Transition;
+use crate::{playlists, profile};
 use egui::{Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use egui_phosphor::regular as ph;
+use std::sync::{Arc, Mutex};
 
 const GREEN: Color32 = Color32::from_rgb(0x4F, 0xB8, 0x9B);
 const MODES: [Transition; 3] = [Transition::Dj, Transition::Fade, Transition::Off];
@@ -24,8 +26,18 @@ const TABS: [(Tab, &str, &str); 4] = [
     (Tab::Play, ph::MUSIC_NOTES, "Lecture"),
     (Tab::View, ph::EYE, "Affichage"),
     (Tab::Update, ph::ARROWS_CLOCKWISE, "Mises à jour"),
-    (Tab::Me, ph::USER, "Compte"),
+    (Tab::Me, ph::USER, "Profil"),
 ];
+
+/// Photo préparée, ou pourquoi ça n'a pas marché (vide : fenêtre fermée sans choisir).
+type Picked = Arc<Mutex<Option<Result<String, String>>>>;
+
+/// Ce qui est en cours de saisie dans l'onglet Profil.
+#[derive(Default)]
+pub struct ProfileEdit {
+    name: Option<String>,
+    picking: Option<Picked>,
+}
 
 /// Réglage « Qualité audio » dans le lecteur (activé par défaut).
 pub fn show_audio_quality() -> bool {
@@ -120,26 +132,112 @@ fn soft_button(ui: &mut Ui, glyph: &str, text: &str, right_center: egui::Pos2) -
 impl App {
     /// La photo du compte, ou son initiale.
     pub(super) fn face(&self, ui: &Ui, rect: Rect) {
-        let img = self.user.as_ref().and_then(|l| l.get()).and_then(|r| r.as_ref().as_ref().ok().and_then(|u| u.image.clone()));
+        let color = profile::color();
+        let sb = || self.user.as_ref().and_then(|l| l.get()).and_then(|r| r.as_ref().as_ref().ok().and_then(|u| u.image.clone()));
+        let img = profile::photo().or_else(|| if color.is_none() { sb() } else { None });
         let radius = rect.width() / 2.0;
-        if let Some(t) = img.as_deref().and_then(|u| self.images.get(ui.ctx(), u, 128)) {
+        if let Some(t) = img.as_deref().and_then(|u| self.images.get(ui.ctx(), u, 160)) {
             egui::Image::new((t.id(), rect.size())).corner_radius(CornerRadius::same(radius as u8)).paint_at(ui, rect);
         } else {
             let initial = self.user_name().chars().next().map_or("M".into(), |c| c.to_uppercase().to_string());
-            ui.painter().circle_filled(rect.center(), radius, ACCENT);
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, initial, extrabold(radius * 0.77), ON_ACCENT);
+            ui.painter().circle_filled(rect.center(), radius, color.unwrap_or(ACCENT));
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, initial, extrabold(radius * 0.77), if color.is_some() { TEXT } else { ON_ACCENT });
         }
     }
 
-    /// Photo, nom et « Compte SB'Music ».
-    fn who(&self, ui: &mut Ui, size: f32) -> Rect {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), size), Sense::hover());
+    /// Photo et nom ; vrai quand on les touche.
+    fn who(&self, ui: &mut Ui, size: f32) -> bool {
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), size), Sense::click());
+        let resp = hand(resp);
         self.face(ui, Rect::from_min_size(r.min, vec2(size, size)));
         let name = self.user_name();
         let left = r.left() + size + 12.0;
         line(ui, left, r.center().y - 10.0, if name.is_empty() { "Ton compte" } else { &name }, extrabold(16.0), TEXT, r.right() - left);
-        line(ui, left, r.center().y + 12.0, "Compte SB'Music", regular(13.0), MUTED, r.right() - left);
-        r
+        line(ui, left, r.center().y + 12.0, "Modifier mon profil", regular(13.0), if resp.hovered() { TEXT } else { MUTED }, r.right() - left);
+        resp.clicked()
+    }
+
+    /// Pseudo, photo et couleur propres à MaMusique ; enregistrés dès qu'on les change.
+    fn profile_tab(&mut self, ui: &mut Ui) {
+        self.face_picked();
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::hover());
+        self.face(ui, Rect::from_min_size(r.min, vec2(72.0, 72.0)));
+        let left = r.left() + 88.0;
+        line(ui, left, r.top() + 10.0, "Pseudo", bold(13.0), MUTED, r.right() - left);
+        let field = Rect::from_min_max(pos2(left, r.bottom() - 46.0), r.max);
+        ui.painter().rect_filled(field, CornerRadius::same(14), BG);
+        let hint = Some(self.sb_name()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Ton pseudo".into());
+        let mut text = self.profile.name.clone().unwrap_or_else(|| profile::name().unwrap_or_default());
+        let edit = egui::TextEdit::singleline(&mut text)
+            .frame(egui::Frame::NONE)
+            .font(semibold(16.0))
+            .char_limit(profile::NAME_MAX)
+            .hint_text(egui::RichText::new(hint).color(MUTED))
+            .vertical_align(egui::Align::Center);
+        let resp = ui.put(field.shrink2(vec2(14.0, 6.0)), edit);
+        if resp.has_focus() {
+            ui.painter().rect_stroke(field, CornerRadius::same(14), Stroke::new(2.0, ACCENT), StrokeKind::Inside);
+        }
+        if resp.changed() {
+            self.profile.name = Some(text);
+        }
+        if resp.lost_focus() {
+            self.save_name();
+        }
+        ui.add_space(16.0);
+        let has_photo = profile::photo().is_some();
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+        let text = if has_photo { "Changer la photo" } else { "Choisir une photo" };
+        let w = galley(ui, text, bold(14.0), TEXT, 260.0).size().x + 58.0;
+        if soft_button(ui, ph::PENCIL_SIMPLE, text, pos2(row.left() + w, row.center().y)) && self.profile.picking.is_none() {
+            self.pick_face();
+        }
+        if has_photo {
+            let next = galley(ui, "Retirer", bold(14.0), TEXT, 260.0).size().x + 58.0;
+            if soft_button(ui, ph::TRASH, "Retirer", pos2(row.left() + w + 8.0 + next, row.center().y)) {
+                crate::shared::set("profile_photo", "");
+            }
+        } else {
+            ui.add_space(16.0);
+            tints(ui);
+        }
+        ui.add_space(16.0);
+        label(ui, "Visible dans MaMusique, sur tous tes appareils.", regular(13.0), MUTED);
+        ui.add_space(4.0);
+        label(ui, "Ton compte SB'Music ne change pas.", regular(13.0), MUTED);
+        ui.add_space(20.0);
+    }
+
+    fn save_name(&mut self) {
+        let Some(name) = self.profile.name.take() else { return };
+        let name = profile::clean_name(&name);
+        if name != profile::name().unwrap_or_default() {
+            crate::shared::set("profile_name", name);
+        }
+    }
+
+    fn pick_face(&mut self) {
+        let slot: Picked = Arc::default();
+        self.profile.picking = Some(slot.clone());
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let r = match super::playlist_editor::choose_file() {
+                None => Err(String::new()),
+                Some(p) => std::fs::read(p).map_err(|_| "Ce fichier ne peut pas être lu.".to_string()).and_then(|b| profile::prepare(&b)),
+            };
+            *slot.lock().unwrap() = Some(r);
+            ctx.request_repaint();
+        });
+    }
+
+    fn face_picked(&mut self) {
+        let Some(r) = self.profile.picking.as_ref().and_then(|p| p.lock().unwrap().take()) else { return };
+        self.profile.picking = None;
+        match r {
+            Ok(photo) => crate::shared::set("profile_photo", photo),
+            Err(m) if m.is_empty() => {}
+            Err(m) => self.toast(m),
+        }
     }
 
     pub(super) fn avatar_menu(&mut self, ui: &mut Ui) {
@@ -152,7 +250,10 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
-                self.who(ui, 44.0);
+                if self.who(ui, 44.0) {
+                    self.settings = Some(Tab::Me);
+                    ui.close();
+                }
             });
             ui.add_space(16.0);
             egui::Frame::new().fill(SURFACE2).corner_radius(CornerRadius::same(18)).outer_margin(egui::Margin::symmetric(4, 0)).inner_margin(egui::Margin::symmetric(12, 14)).show(ui, |ui| {
@@ -227,8 +328,10 @@ impl App {
                     Tab::View => view(ui),
                     Tab::Update => self.updates(ui),
                     Tab::Me => {
-                        let r = self.who(ui, 56.0);
-                        if soft_button(ui, ph::SIGN_OUT, "Se déconnecter", r.right_center()) {
+                        self.profile_tab(ui);
+                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+                        let w = galley(ui, "Se déconnecter", bold(14.0), TEXT, 260.0).size().x + 58.0;
+                        if soft_button(ui, ph::SIGN_OUT, "Se déconnecter", pos2(r.left() + w, r.center().y)) {
                             open = false;
                             self.logout();
                         }
@@ -237,6 +340,9 @@ impl App {
             });
         });
         self.settings = (open && !modal.should_close()).then_some(tab);
+        if self.settings != Some(Tab::Me) {
+            self.save_name();
+        }
     }
 
     fn updates(&mut self, ui: &mut Ui) {
@@ -317,6 +423,25 @@ impl App {
         }
         if !shut {
             super::pages::show_news(ui, Rect::from_min_size(pos2(r.left() + 14.0, top.bottom()), vec2(w - 28.0, shown)), lines, h);
+        }
+    }
+}
+
+/// Couleur de la pastille sans photo ; la première est celle de l'app.
+fn tints(ui: &mut Ui) {
+    let current = profile::color();
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+    let all = std::iter::once(("Bleu clair", None)).chain(playlists::COLORS.into_iter().map(|(n, c)| (n, Some(c))));
+    for (i, (name, c)) in all.enumerate() {
+        let r = Rect::from_min_size(pos2(row.left() - 2.0 + 48.0 * i as f32, row.top() - 2.0), vec2(40.0, 40.0));
+        let resp = hand(ui.interact(r, ui.id().with(("tint", i)), Sense::click())).on_hover_text(name);
+        ui.painter().circle_filled(r.center(), 16.0, c.unwrap_or(ACCENT));
+        if c == current {
+            ui.painter().circle_stroke(r.center(), 19.0, Stroke::new(2.0, TEXT));
+            icon_char(ui, r.center(), ph::CHECK, 18.0, if c.is_some() { TEXT } else { ON_ACCENT }, false);
+        }
+        if resp.clicked() && c != current {
+            crate::shared::set("profile_color", c.map(playlists::hex).unwrap_or_default());
         }
     }
 }

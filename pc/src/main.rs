@@ -16,6 +16,7 @@ mod outage;
 mod party;
 mod player;
 mod playlists;
+mod profile;
 mod reco;
 mod server;
 mod shared;

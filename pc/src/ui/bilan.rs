@@ -45,12 +45,21 @@ pub struct Bilan {
     /// Récap ouvert : ses données et l'écran affiché.
     recap: Option<(Arc<Value>, usize)>,
     share: Option<(String, bool)>,
+    /// Pseudo écrit dans les bilans gardés ici : s'il change, on les redemande.
+    name: String,
 }
 
 impl Bilan {
     pub fn forget(&mut self) {
         *self = Bilan::default();
         crate::store::delete(FILE);
+    }
+    fn named(&mut self, name: &str) {
+        if self.name != name {
+            self.name = name.into();
+            self.pages.clear();
+            self.cards.clear();
+        }
     }
     /// Le partage ouvert par-dessus garde les flèches pour lui.
     pub fn recap_on(&self) -> bool {
@@ -107,6 +116,8 @@ fn keep(period: &str, v: &Value) {
 
 impl App {
     fn bilan_data(&mut self, period: &str) -> Option<Result<Arc<Value>, String>> {
+        let name = self.user_name();
+        self.bilan.named(&name);
         let shown = |p: &Page| p.load.get().map(|r| (*r).clone().map(Arc::new));
         let old = match self.bilan.pages.get(period) {
             Some(p) if p.at.elapsed() < FRESH => return shown(p).or_else(|| p.old.clone().map(Ok)),
@@ -116,7 +127,7 @@ impl App {
             },
             None => None,
         };
-        let (api, p, name) = (self.api.clone(), period.to_string(), self.user_name());
+        let (api, p) = (self.api.clone(), period.to_string());
         let load = Load::spawn(&self.ctx, move || {
             let path = query("", &[("period", &p), ("name", &name)]);
             match crate::server::call(&api, reqwest::Method::GET, &path, None, 20) {
@@ -142,6 +153,7 @@ impl App {
 
     fn card_texture(&mut self, period: &str, square: bool) -> Option<egui::TextureHandle> {
         let (api, name, p) = (self.api.clone(), self.user_name(), period.to_string());
+        self.bilan.named(&name);
         let ctx = self.ctx.clone();
         let c = self.bilan.cards.entry((period.into(), square)).or_insert_with(|| Card {
             png: Load::spawn(&ctx, move || {

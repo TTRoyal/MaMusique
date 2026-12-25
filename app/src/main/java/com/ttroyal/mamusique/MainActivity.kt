@@ -249,7 +249,7 @@ private fun MainApp(app: MaMusiqueApp) {
             composable(Routes.HOME) {
                 TabRoot { NeedsMusic(toRadios) {
                     HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onSettings = { push("reglages") },
-                        onLogout = { app.party.stopHere(); Bilan.forget(); com.ttroyal.mamusique.api.HeardStyles.forget(); app.reco.forgetWeek(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
+                        onLogout = { app.party.stopHere(); Bilan.forget(); com.ttroyal.mamusique.profile.Profile.account = null; com.ttroyal.mamusique.api.HeardStyles.forget(); app.reco.forgetWeek(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
                 } }
             }
             composable(Routes.SEARCH) {

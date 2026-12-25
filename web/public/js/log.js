@@ -249,6 +249,7 @@ export async function forget() {
   settings.set('introduced', null);
   settings.set('started', null);
   settings.set('heard_styles', null);
+  for (const k of ['profile_name', 'profile_photo', 'profile_color']) settings.set(k, null);
   asked = -Infinity;
   known = null;
   sent = 0;
