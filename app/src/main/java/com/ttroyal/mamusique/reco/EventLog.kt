@@ -337,16 +337,16 @@ internal class MixStore(context: Context) {
 internal class WeekStore(context: Context) {
     private val file = File(context.filesDir, "week.json")
 
-    /** [week] : le lundi où elle commence ; [shared] : ce sont celles du serveur. */
-    class Saved(val week: Long, val list: List<Weekly>, val shared: Boolean)
+    /** [week] : le lundi où elle commence ; [shared] : ce sont celles du serveur ; [partial] : heure du calcul d'une sélection incomplète, sinon 0. */
+    class Saved(val week: Long, val list: List<Weekly>, val shared: Boolean, val partial: Long = 0)
 
     fun load(): Saved? = runCatching {
         val o = JSONObject(file.readText())
-        Saved(o.getLong("week"), read(o), o.optBoolean("shared"))
+        Saved(o.getLong("week"), read(o), o.optBoolean("shared"), o.optLong("partial"))
     }.getOrNull()
 
     fun save(s: Saved) {
-        runCatching { file.writeText(write(s.week, s.list).put("shared", s.shared).toString()) }
+        runCatching { file.writeText(write(s.week, s.list).put("shared", s.shared).put("partial", s.partial).toString()) }
     }
 
     fun forget() { file.delete() }

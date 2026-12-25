@@ -142,6 +142,19 @@ class Profile(
     /** Aimé et pas entendu depuis longtemps. */
     fun forgotten(t: Track) = trackScore(t.id) > 0.3 && (heard[t.id]?.let(::days) ?: Double.MAX_VALUE) > RecoConfig.FORGOTTEN_DAYS
 
+    /**
+     * Artistes dont partir : ceux que SB'Music classe en tête s'il donne leur identifiant, complétés par
+     * tes préférés d'après tes titres, connus seulement par leur nom (`name:…`).
+     */
+    fun bestArtists(ranked: List<Artist>, n: Int = 10): List<Artist> {
+        val out = ranked.take(n)
+        if (out.size >= 3) return out
+        val seen = out.mapTo(HashSet()) { it.name.lowercase() }
+        val more = known.values.filter { mainArtist(it).isNotEmpty() && !rejected(it) && seen.add(mainArtist(it)) }
+            .sortedWith(compareByDescending<Track> { artistScore(it) }.thenBy { mainArtist(it) })
+        return out + more.take(n - out.size).map { ArtistNames.split(it.artist).first() }.map { Artist("name:$it", it) }
+    }
+
     /** Titres dont partir pour demander des recommandations : les mieux notés, avec un tirage selon [seed]. */
     fun seeds(n: Int, seed: String, avoid: Set<String> = emptySet()): List<Track> =
         known.values.filter { !rejected(it) && trackScore(it.id) > 0 && mainArtist(it) !in avoid }

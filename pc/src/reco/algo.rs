@@ -237,6 +237,28 @@ impl Profile {
         self.track_score(&t.id) > 0.3 && self.heard.get(&t.id).is_none_or(|at| self.days(*at) > FORGOTTEN_DAYS)
     }
 
+    /// Artistes dont partir : ceux que SB'Music classe en tête s'il donne leur identifiant, complétés par
+    /// tes préférés d'après tes titres, connus seulement par leur nom (`name:…`).
+    pub fn best_artists(&self, ranked: Vec<Artist>, n: usize) -> Vec<Artist> {
+        let mut out: Vec<Artist> = ranked.into_iter().take(n).collect();
+        if out.len() >= 3 {
+            return out;
+        }
+        let mut seen: HashSet<String> = out.iter().map(|a| a.name.to_lowercase()).collect();
+        let mut more: Vec<(f64, String, Artist)> = vec![];
+        for t in &self.known {
+            let (key, name) = (main_artist(t), artists_of(t)[0].clone());
+            if key.is_empty() || self.rejected(t) || !seen.insert(key.clone()) {
+                continue;
+            }
+            more.push((self.artist_score(t), key, Artist { id: format!("name:{name}"), name, image: None }));
+        }
+        more.sort_by(|a, b| desc(a.0, b.0).then_with(|| a.1.cmp(&b.1)));
+        let missing = n - out.len();
+        out.extend(more.into_iter().take(missing).map(|m| m.2));
+        out
+    }
+
     /// Titres dont partir pour demander des recommandations : les mieux notés, avec un tirage selon `seed`.
     pub fn seeds(&self, n: usize, seed: &str, avoid: &HashSet<String>) -> Vec<Track> {
         let mut v: Vec<(f64, &Track)> = self
@@ -512,6 +534,19 @@ mod tests {
         assert_eq!(ids(&mix), EXPECTED);
     }
     const EXPECTED: &str = "k27 k37 k42 n47 k26 k43 n31 k14 k40 n32 k39 k41 k32 n45 k30 k36 n2 k44 k35 n46 k34 k29 k13 n15 k10 k38 n1 k12 k33 n30";
+
+    /// Même jeu de données et même résultat attendu que dans web/test/reco.test.mjs.
+    #[test]
+    fn best_artists_without_ids() {
+        let lib = library();
+        let bad = [t("z", "Artiste 2"), t("z", "Artiste 2"), t("z", "Artiste 2")];
+        let p = Profile::new(Tastes { liked: &lib[..27], disliked_tracks: &bad, now: NOW, ..Default::default() });
+        let ranked = |n: std::ops::Range<usize>| n.map(|i| Artist { id: format!("a{i}"), name: format!("Artiste {i}"), image: None }).collect::<Vec<_>>();
+        let names = |r| p.best_artists(r, 5).into_iter().map(|a| a.id).collect::<Vec<_>>().join(" ");
+        assert_eq!(names(vec![]), "name:Artiste 0 name:Artiste 1 name:Artiste 10 name:Artiste 11 name:Artiste 3");
+        assert_eq!(names(ranked(1..2)), "a1 name:Artiste 0 name:Artiste 10 name:Artiste 11 name:Artiste 3");
+        assert_eq!(names(ranked(0..6)), "a0 a1 a2 a3 a4");
+    }
 
     /// Même jeu de données et même résultat attendu que dans web/test/reco.test.mjs.
     #[test]

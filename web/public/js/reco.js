@@ -106,6 +106,20 @@ export class Profile {
     return this.trackScore(t.id) > 0.3 && (!this.heard.has(t.id) || this.#days(this.heard.get(t.id)) > FORGOTTEN_DAYS);
   }
 
+  /** Artistes dont partir : ceux que SB'Music classe en tête s'il donne leur identifiant, complétés par
+   *  tes préférés d'après tes titres, connus seulement par leur nom (`name:…`). */
+  bestArtists(ranked, n = 10) {
+    const out = ranked.slice(0, n), seen = new Set(out.map((a) => a.name.toLowerCase())), more = [];
+    if (out.length >= 3) return out;
+    for (const t of this.known) {
+      const key = mainArtist(t), name = artistsOf(t)[0];
+      if (!key || seen.has(key) || this.rejected(t)) continue;
+      seen.add(key);
+      more.push({ key, s: this.artistScore(t), a: { id: `name:${name}`, name, image: null } });
+    }
+    return [...out, ...more.sort((x, y) => y.s - x.s || byId(x.key, y.key)).slice(0, n - out.length).map((x) => x.a)];
+  }
+
   /** Titres dont partir pour demander des recommandations. */
   seeds(n, seed, avoid = new Set()) {
     return this.known
