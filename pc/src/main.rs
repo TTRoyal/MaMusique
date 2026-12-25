@@ -204,6 +204,7 @@ fn main() {
     playlists::init();
     onair::init();
     reco::sync::start(client.clone(), api.clone());
+    genres::ask_heard(api.clone());
     let player = player::Player::new(api.clone(), resume);
     let images = Arc::new(images::Images::new(api.clone()));
     let updater = update::Updater::new(client);

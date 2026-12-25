@@ -371,6 +371,25 @@ fn styles_of(listens: &[Listen], titles: &[Title], known: &Styles) -> Vec<Style>
     out
 }
 
+/// Les styles de tout le journal, du plus au moins écouté : l'ordre des tuiles de la page de recherche.
+fn ranked(listens: &[Listen], known: &Styles) -> Vec<&'static str> {
+    // Un titre écouté cent fois n'est reconnu qu'une fois.
+    let mut titles: HashMap<&str, (usize, f64)> = HashMap::new();
+    for (a, b, i) in share(listens, f64::MIN, f64::MAX) {
+        titles.entry(listens[i].key.as_str()).or_insert((i, 0.0)).1 += b - a;
+    }
+    let mut secs: HashMap<&'static str, f64> = HashMap::new();
+    for (i, time) in titles.into_values() {
+        let names: Vec<&str> = listens[i].names.iter().map(|n| n.1.as_str()).collect();
+        for (style, part) in known.of(&listens[i].title, &names) {
+            *secs.entry(crate::styles::wide(style)).or_default() += time * part;
+        }
+    }
+    let mut out: Vec<_> = secs.into_iter().collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+    out.into_iter().map(|s| s.0).collect()
+}
+
 struct Night {
     date: NaiveDate,
     secs: f64,
@@ -858,6 +877,12 @@ pub async fn home(State(app): State<Shared>, user: User, Query(ask): Query<Ask>)
     Ok(Json(work(move || announce(&listens, &known, today)).await?))
 }
 
+/// Les styles du plus au moins écouté.
+pub async fn styles(State(app): State<Shared>, user: User) -> Result<Json<Value>, Error> {
+    let (listens, known, _) = read(&app, &user, "").await?;
+    Ok(Json(work(move || json!({ "styles": ranked(&listens, &known) })).await?))
+}
+
 /// La carte à partager, en PNG.
 pub async fn card(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<impl IntoResponse, Error> {
     let period = Period::parse(&ask.period).ok_or(BAD_PERIOD)?;
@@ -919,6 +944,16 @@ mod tests {
             ("apple", "rage|onlynumbers", json!({ "techno": 1 })),
             ("titre", "smalltown boy|bronski beat", json!({ "hi-nrg": 4, "synthpop": 4 })),
         ])
+    }
+
+    #[test]
+    fn styles_du_plus_au_moins_ecoute() {
+        assert_eq!(ranked(&december(), &styles()), ["Trance", "Techno", "Hi-NRG", "Synth-pop"]);
+        // Le punk et l'indie comptent pour le rock.
+        let l = [listen(100.0, 60.0, 60.0, "pc", "A", "X"), listen(200.0, 50.0, 60.0, "pc", "B", "Y"), listen(300.0, 80.0, 80.0, "pc", "C", "Z")];
+        let known = Styles::test(&[("artiste", "x", json!({ "punk": 1 })), ("artiste", "y", json!({ "indie": 1 })), ("artiste", "z", json!({ "disco": 1 }))]);
+        assert_eq!(ranked(&l, &known), ["Rock", "Disco"]);
+        assert!(ranked(&[], &known).is_empty());
     }
 
     #[test]

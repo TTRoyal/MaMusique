@@ -107,6 +107,8 @@ pub struct App {
     pub week: Option<(i64, Load<Vec<crate::reco::algo::Weekly>>)>,
 
     /// Pages des styles, avec le jour où elles ont été lues.
+    /// Tuiles des styles, dans l'ordre choisi à l'ouverture de la page, et la dernière image où on les a vues.
+    pub tiles: (u64, Vec<&'static crate::genres::Genre>),
     pub genres: HashMap<String, (i64, Load<crate::genres::GenrePage>)>,
 
     pub search_q: String,
@@ -203,6 +205,7 @@ impl App {
             mix: None,
             week: None,
             home_day: 0,
+            tiles: Default::default(),
             genres: HashMap::new(),
             search_q: String::new(),
             search_edited: None,

@@ -119,6 +119,8 @@ d'ici : les apps ne font que mettre en page, donc le PC, le téléphone et le si
 - `GET /v1/bilan/home` : l'annonce de l'accueil, ou `null` (récap du 1er décembre au 15 janvier, bilan du mois
   passé pendant sept jours).
 - `GET /v1/bilan/card?period=…&format=story|square&name=…` : la carte à partager, en PNG.
+- `GET /v1/styles` : `{ "styles": ["Techno", …] }`, les styles de tout le journal du plus au moins écouté. Les apps
+  rangent ainsi les tuiles de la page de recherche.
 
 Règles : une minute compte une seule fois (deux appareils en même temps : le titre lancé en dernier) ;
 classement au temps écouté ; une écoute vaut 30 s ou la moitié du titre, une boucle compte ses tours ;

@@ -88,6 +88,7 @@ pub async fn router(cfg: Config) -> Result<Router, BoxError> {
         .route("/v1/bilan", get(bilan::show))
         .route("/v1/bilan/home", get(bilan::home))
         .route("/v1/bilan/card", get(bilan::card))
+        .route("/v1/styles", get(bilan::styles))
         .route("/v1/playlists/{id}/cover", get(cover::read).put(cover::publish).delete(cover::remove))
         .route("/v1/player", get(player::poll).post(player::publish))
         .route("/v1/player/cmd", post(player::command))

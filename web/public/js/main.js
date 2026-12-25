@@ -81,6 +81,7 @@ async function start() {
   devices.start();
   auth.onExpired(() => { devices.stop(); player.state.playing && player.toggle(); login('Ta session a expiré, reconnecte-toi.'); });
   log.sync();
+  log.askStyles();
   setInterval(log.sync, 5 * 60_000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) log.sync(); });
   navigator.storage?.persist?.();

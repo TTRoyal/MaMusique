@@ -4,7 +4,7 @@ import * as api from './api.js';
 import * as bilan from './bilan.js';
 import * as desk from './desk.js';
 import * as find from './find.js';
-import { ALL, GENRES, genre } from './genres.js';
+import { ALL, byTaste, genre } from './genres.js';
 import * as likes from './likes.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
@@ -152,12 +152,12 @@ function beforeTyping(ctx) {
       : html`<li class="row">${hit}${r.pic('s46')}<span class="txt"><b>${r.title}</b><small>${r.sub}</small></span>${drop}</li>`;
   });
   return html`<div class="before">${recent.length > 0 && section('Recherches récentes', html`<ul class="${big ? 'shelf' : 'rows'}">${recent}</ul>`, html`<button data-act="forget" data-id="${ALL}">Effacer</button>`)}
-    ${section('Parcourir par style', html`<div class="genres">${GENRES.map(genreTile)}</div>`)}</div>`;
+    ${section('Parcourir par style', html`<div class="genres">${byTaste(log.heardStyles()).map(genreTile)}</div>`)}</div>`;
 }
 
 const search = {
   key: 'search', live: true,
-  load: async () => null,
+  load: async () => { log.askStyles(); return null; },
   // Sur grand écran, le champ est dans la barre du haut.
   view: (_, ctx) => wide() ? html`<div id="results" aria-live="polite">${search.results(ctx)}</div>` : html`
     <div class="pad stick asking"><h1>Recherche</h1><label class="find">${icon('search')}<input type="search" id="q" value="${ctx.query || ''}" placeholder="Titres, artistes, albums, playlists" aria-label="Rechercher" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>

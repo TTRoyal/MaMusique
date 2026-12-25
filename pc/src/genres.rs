@@ -3,12 +3,14 @@
 //! quels artistes en jouer. Mêmes styles et mêmes règles que web/public/js/genres.js et api/Genres.kt :
 //! les modifier ensemble.
 
+use crate::api::Api;
 use crate::api::models::{Artist, Track};
 use crate::api::search::{fold, matches};
 use crate::api::split_artists;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 pub struct Genre {
     pub id: &'static str,
@@ -43,6 +45,35 @@ pub const GENRES: [Genre; 12] = [
 
 pub fn genre(id: &str) -> Option<&'static Genre> {
     GENRES.iter().find(|g| g.id == id)
+}
+
+/// Les styles du plus au moins écouté (`names`, donnés par le serveur), puis les autres dans l'ordre habituel.
+pub fn by_taste(names: &[String]) -> Vec<&'static Genre> {
+    let mut all: Vec<_> = GENRES.iter().collect();
+    all.sort_by_key(|g| names.iter().position(|n| n == g.name).unwrap_or(names.len())); // tri stable
+    all
+}
+
+const HEARD: &str = "heard_styles";
+static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Les styles du plus au moins écouté, selon la dernière réponse du serveur.
+pub fn heard() -> Vec<String> {
+    let s = crate::store::settings();
+    s.get(HEARD).and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| Some(v.as_str()?.to_string())).collect()
+}
+
+/// Les redemande, au plus toutes les dix minutes : l'ordre sert à la prochaine ouverture de la page.
+pub fn ask_heard(api: Arc<Api>) {
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    if asked.is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+        return;
+    }
+    *asked = Some(Instant::now());
+    std::thread::spawn(move || match crate::server::call(&api, reqwest::Method::GET, "/v1/styles", None, 20) {
+        Ok(v) if v["styles"].is_array() => crate::store::settings().set(HEARD, v["styles"].clone()),
+        _ => *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = None,
+    });
 }
 
 /// Page d'un style : ses artistes du jour et leurs titres.
@@ -265,6 +296,8 @@ pub fn forget(key: &str) {
 /// À la déconnexion, une fois le journal vidé.
 pub fn forget_account() {
     *searches() = None;
+    crate::store::settings().set(HEARD, serde_json::Value::Null);
+    *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 #[cfg(test)]
@@ -313,6 +346,13 @@ mod tests {
         let ids: Vec<(&str, Vec<&str>)> = found.iter().map(|g| (g.0.as_str(), g.1.iter().map(|x| x.id.as_str()).collect())).collect();
         assert_eq!(ids, [("Élan", vec!["1", "3"]), ("Deux", vec!["2"])]);
         assert_eq!(groups_of("abcdefghijkl".chars().map(|c| t(&c.to_string(), &c.to_string())).collect()).len(), 8);
+    }
+
+    #[test]
+    fn most_heard_styles_first() {
+        let ids = |names: &[&str]| by_taste(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).iter().map(|g| g.id).collect::<Vec<_>>();
+        assert_eq!(ids(&["Rap", "Dance", "Techno"])[..4], ["rap", "techno", "hard-techno", "house"]);
+        assert_eq!(ids(&[]), GENRES.iter().map(|g| g.id).collect::<Vec<_>>());
     }
 
     #[test]

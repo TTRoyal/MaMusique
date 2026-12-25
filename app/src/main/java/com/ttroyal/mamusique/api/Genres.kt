@@ -42,6 +42,9 @@ object Genres {
         Genre("rock", "Rock", "#4B566B", "barres", "rock", "Queen|AC/DC|Foo Fighters|Arctic Monkeys|Nirvana|Red Hot Chili Peppers|The Rolling Stones|Muse"),
     )
 
+    /** Les styles du plus au moins écouté ([names], voir [HeardStyles]), puis les autres dans l'ordre habituel. */
+    fun byTaste(names: List<String>): List<Genre> = ALL.sortedBy { g -> names.indexOf(g.name).let { if (it < 0) names.size else it } }
+
     private const val LISTS = 3
     private const val MIN_TITLES = 20
     private const val ARTISTS = 8
