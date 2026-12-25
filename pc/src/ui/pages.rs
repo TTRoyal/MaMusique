@@ -487,7 +487,19 @@ impl App {
                     }
                     let name = wrapped(ui, g.name, extrabold(16.0), TEXT, (w - 28.0) * 0.62, 3);
                     ui.painter().galley(r.min + vec2(14.0, 12.0), name, TEXT);
-                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    // Le style en cours : pause et reprise depuis sa tuile.
+                    let mut toggled = false;
+                    if self.player.plays_from(g.name) {
+                        let playing = self.player.is_playing();
+                        let play = Rect::from_min_size(r.right_bottom() - vec2(54.0, 54.0), Vec2s::sq(44.0));
+                        let pr = ui.interact(play, ui.id().with(("style", g.id)), Sense::click());
+                        ui.painter().rect_filled(play, CornerRadius::same(15), if pr.hovered() { mix_c(ACCENT, 0.12) } else { ACCENT });
+                        icon_char(ui, play.center(), play_icon(playing), 21.0, ON_ACCENT, true);
+                        toggled = pr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if playing { "Pause" } else { "Reprendre" }).clicked();
+                    }
+                    if toggled {
+                        self.player.toggle();
+                    } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         self.open(Screen::Genre(g.id.into()));
                     }
                 }
@@ -668,7 +680,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = 12.0;
             let (rect, resp) = ui.allocate_exact_size(Vec2s::sq(56.0), Sense::click());
             ui.painter().rect_filled(rect, CornerRadius::same(18), if resp.hovered() { mix_c(accent, 0.12) } else { accent });
-            let src = self.player.is_source(tracks);
+            let src = self.player.is_source(tracks) || playlist.is_none() && self.player.plays_from(label_src);
             icon_char(ui, rect.center(), play_icon(src && self.player.is_playing()), 24.0, ON_ACCENT, true);
             if src && resp.clicked() {
                 self.player.toggle();

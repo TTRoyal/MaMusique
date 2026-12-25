@@ -273,6 +273,7 @@ async function onClick(e) {
   switch (b.dataset.act) {
     case 'play': return player.playQueue(list.tracks, i, options);
     // Aléatoire déjà allumé : le premier titre est tiré au sort aussi.
+    case 'toggle': return player.toggle();
     case 'playall': return player.playOrToggle(list.source, () => player.playQueue(list.tracks, 0, { ...options, shuffle: (list.playlist && looks.styleOf(list.playlist)?.shuffle) ?? (player.state.shuffle || undefined) }));
     case 'shuffle': return player.playQueue(list.tracks, 0, { ...options, shuffle: true });
     case 'menu': return pages.trackMenu(list.tracks[i], ctx, list.playlist, b);
@@ -577,6 +578,12 @@ function marks() {
   $('.topbar .me').textContent = (name[0] || 'M').toUpperCase();
   document.querySelectorAll('#page .on-air').forEach((el) => el.classList.toggle('playing', s.playing && el.dataset.track === id));
   document.querySelectorAll('#page [data-source]').forEach((b) => b.classList.toggle('on', s.playing && s.source === b.dataset.source));
+  document.querySelectorAll('#page [data-style]').forEach((tile) => {
+    const here = !!id && !s.playlist && s.source === tile.dataset.style, b = tile.querySelector('.play');
+    b.hidden = !here;
+    b.classList.toggle('on', here && s.playing);
+    b.setAttribute('aria-label', `${s.playing ? 'Mettre en pause' : 'Reprendre'} ${tile.dataset.style}`);
+  });
 }
 
 /** Compte connecté, pour la pastille et le menu. */

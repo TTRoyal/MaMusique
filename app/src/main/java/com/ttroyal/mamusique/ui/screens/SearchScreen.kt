@@ -208,7 +208,7 @@ fun SearchScreen(
         val r = results
         when {
             query.trim().length < 2 -> SearchHome(
-                recent.filter { it !is Found.OfPlaylist || it.p.id !in HiddenPlaylists.ids() },
+                player, recent.filter { it !is Found.OfPlaylist || it.p.id !in HiddenPlaylists.ids() },
                 onOpen = open, onRemove = RecentSearches::remove, onClear = RecentSearches::clear, onGenre = onGenre,
             )
             error != null -> EmptyText(error!!)

@@ -101,6 +101,11 @@ impl Deck {
         }
     }
 
+    /// La file vient-elle de cette page (style, artiste, mix…) ? Une playlist du même nom ne compte pas.
+    pub fn plays_from(&self, label: &str) -> bool {
+        self.with_queue(|q| q.current().is_some() && q.playlist.is_none() && q.label == label)
+    }
+
     pub fn position(&self) -> f64 {
         match self.there() {
             Some((_, s)) => s.position(),
