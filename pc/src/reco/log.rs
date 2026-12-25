@@ -296,7 +296,7 @@ pub fn setting(id: &str, value: Value) {
 /// Une seule fois, comme `share_lists` : réunit les réglages d'avant leur partage.
 fn share_settings() {
     // À renommer quand `shared::KEYS` grandit, pour réunir aussi les nouveaux réglages.
-    const DONE: &str = "settings_shared_3";
+    const DONE: &str = "settings_shared_4";
     if crate::store::settings().get_bool(DONE) == Some(true) {
         return;
     }

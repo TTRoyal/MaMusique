@@ -1,11 +1,13 @@
 package com.ttroyal.mamusique.reco
 
 import android.content.Context
+import android.util.Log
 import com.ttroyal.mamusique.api.Artist
 import com.ttroyal.mamusique.api.ArtistNames
 import com.ttroyal.mamusique.api.Dislikes
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.auto.CarLink
 import com.ttroyal.mamusique.server.MaServer
 import com.ttroyal.mamusique.server.ServerException
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.time.LocalDate
+import java.time.ZoneId
 
 /** Mix du jour. [fromApi] : contient des recommandations de SB'Music ; [note] : pourquoi il n'y en a pas. */
 class Mix(val tracks: List<Track>, val fromApi: Boolean, val note: String? = null)
@@ -61,6 +64,23 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
             log.listens, disliked, log.dislikedTracks.filter { it.id in disliked },
             lib.liked, lib.top, lib.artists, lib.recent, System.currentTimeMillis(),
         )
+    }
+
+    /**
+     * Demande au serveur ce que tes écoutes disent des artistes de [tracks], par style et par moment
+     * (`now`, `today` ou `any`). Sans réponse, on choisit sans.
+     */
+    private suspend fun learn(p: Profile, tracks: List<Track>, moment: String) {
+        val artists = (tracks.asSequence() + p.known.values).map(::mainArtist).distinct().take(1500).toList()
+        val body = JSONObject().put("artists", JSONArray(artists)).put("when", moment).put("car", CarLink.connected).put("tz", ZoneId.systemDefault().id)
+        try {
+            val found = withTimeoutOrNull(10_000) { server.call("POST", "/v1/tastes", body) }?.getJSONObject("artists") ?: return
+            p.fits = found.keys().asSequence().associateWith { a -> found.getJSONArray(a).let { Fit(it.getDouble(0), it.getDouble(1)) } }
+        } catch (e: ServerException) {
+            Log.w("Recommender", "goûts", e)
+        } catch (e: JSONException) {
+            Log.w("Recommender", "goûts", e)
+        }
     }
 
     private fun usable(id: String?) = !id.isNullOrEmpty() && !ArtistNames.isByName(id)
@@ -138,8 +158,9 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
             calls.forEach { recs += it.await() }
             n.await()
         }
+        learn(p, recs + near, "today")
         val candidates = recs.map { Candidate(it, 0.5) } + near.map { Candidate(it, 0.35) } + p.known.values.map { Candidate(it, 0.0) }
-        val tracks = compose(p, candidates, RecoConfig.MIX_SIZE, seed, proposed = before.mapValues { (day - it.value).toInt() })
+        val tracks = compose(p, candidates, RecoConfig.MIX_SIZE, seed, SharedSettings.discoveryShare, proposed = before.mapValues { (day - it.value).toInt() })
         val mix = Mix(tracks, recs.isNotEmpty(), if (recs.isEmpty()) api.lastRecommendationError else null)
         return mix to (tracks.size >= 10 && (recs.isNotEmpty() || near.isNotEmpty()))
     }
@@ -212,7 +233,8 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
                 Near(artist, own, close, r.await())
             }
         }
-        val list = weekly(p, near, recs, lib.recent, before, seed)
+        learn(p, recs + near.flatMap { it.close + it.recs + it.own }, "any")
+        val list = weekly(p, near, recs, lib.recent, before, seed, SharedSettings.discoveryShare)
         return list to (list.size >= 3 && list[0].id == "decouvertes" && (recs.isNotEmpty() || near.any { it.close.isNotEmpty() || it.recs.isNotEmpty() }))
     }
 
@@ -231,10 +253,11 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
             val n = async { nearArtists(ids.take(1), seed) }
             r.await() to n.await()
         }
+        learn(p, recs + near, "now")
         val close = from.map(::mainArtist).toSet() + near.map(::mainArtist)
         val candidates = recs.map { Candidate(it, 0.8) } + near.map { Candidate(it, 0.6) } +
             p.known.values.map { Candidate(it, if (mainArtist(it) in close) 0.8 else 0.0) }
-        return compose(p, candidates, RecoConfig.RADIO_SIZE, seed, exclude = exclude, avoidArtists = avoid, previous = queue.lastOrNull()?.let(::mainArtist))
+        return compose(p, candidates, RecoConfig.RADIO_SIZE, seed, SharedSettings.discoveryShare, exclude = exclude, avoidArtists = avoid, previous = queue.lastOrNull()?.let(::mainArtist))
     }
 }
 

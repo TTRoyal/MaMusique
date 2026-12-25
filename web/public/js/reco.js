@@ -2,6 +2,7 @@
 // app/…/reco/Reco.kt : toute modification doit être reportée dans les trois.
 import { mainArtist, splitArtists } from './normalize.js';
 
+/** Part de découvertes quand rien n'est choisi dans les réglages. */
 export const DISCOVERY_SHARE = 0.30;
 export const MIX_SIZE = 30;
 export const RADIO_SIZE = 10;
@@ -17,6 +18,9 @@ const HEARD_REST_DAYS = 14;
 /** Part du hasard dans la note : assez pour que les titres les mieux notés ne sortent pas à chaque fois. */
 const CHANCE = 0.6;
 const FORGOTTEN_DAYS = 21;
+/** Poids du style (pour une découverte) et du moment (pour tous) dans la note : voir `fits`. */
+const STYLE = 0.3;
+const MOMENT = 0.35;
 
 function ratio(l) {
   if (l.duration > 0) return Math.min(1, Math.max(0, l.played / l.duration));
@@ -54,6 +58,8 @@ export class Profile {
   /** listens, disliked (Set d'ids), dislikedTracks, liked, top, topArtists, recent, now (ms) */
   constructor({ listens = [], disliked = new Set(), dislikedTracks = [], liked = [], top = [], topArtists = [], recent = [], now }) {
     Object.assign(this, { known: [], knownIds: new Set(), disliked, rawTrack: new Map(), rawArtist: new Map(), heard: new Map(), now });
+    /** Artiste → [style, moment], de -1 à 1 : ce que le serveur sait de tes goûts (server/src/taste.rs). */
+    this.fits = new Map();
     for (const l of listens) {
       const w = weight(l) * 0.5 ** (Math.max(0, this.#days(l.at)) / HALF_LIFE_DAYS);
       this.#track(l.track, w);
@@ -91,6 +97,8 @@ export class Profile {
 
   score(t, prior, seed) {
     let s = prior + 0.5 * this.artistScore(t) + CHANCE * noise(seed, t.id);
+    const fit = this.fits.get(mainArtist(t));
+    if (fit) s += MOMENT * fit[1] + (this.isKnown(t.id) ? 0 : STYLE * fit[0]);
     if (this.isKnown(t.id)) {
       const ts = this.trackScore(t.id);
       s += ts;
@@ -194,8 +202,8 @@ export function compose(p, cands, seed, { size, share = DISCOVERY_SHARE, propose
 
 /** Les playlists de la semaine. `near` : pour chaque artiste choisi, ses titres phares (`own`), ceux
  *  d'artistes proches (`close`) et des recommandations (`recs`). `before` : ids des découvertes de la
- *  semaine d'avant. Celles qui seraient trop courtes sont laissées de côté. */
-export function weekly(p, { near, recs, recent = [], before = new Set() }, seed) {
+ *  semaine d'avant. `share` : part de découvertes des mix d'artiste. Celles qui seraient trop courtes sont laissées de côté. */
+export function weekly(p, { near, recs, recent = [], before = new Set(), share = DISCOVERY_SHARE }, seed) {
   const idsOf = (list) => new Set(list.map((t) => t.id));
   const make = (id, cands, share, exclude) => compose(p, cands, `${seed}:${id}`, { size: WEEKLY_SIZE, share, exclude });
   const unknown = (list) => list.filter((t) => !p.isKnown(t.id));
@@ -205,7 +213,7 @@ export function weekly(p, { near, recs, recent = [], before = new Set() }, seed)
   const mixes = near.map((n, i) => {
     const id = `artiste-${i + 1}`, me = n.artist.name.toLowerCase();
     const around = new Set([me, ...n.close.map(mainArtist)]);
-    const tracks = make(id, [...candidates(n.own, 1), ...candidates(p.known.filter((t) => around.has(mainArtist(t))), 0.8), ...candidates(n.close, 0.6), ...candidates(n.recs, 0.5)], DISCOVERY_SHARE, taken);
+    const tracks = make(id, [...candidates(n.own, 1), ...candidates(p.known.filter((t) => around.has(mainArtist(t))), 0.8), ...candidates(n.close, 0.6), ...candidates(n.recs, 0.5)], share, taken);
     const others = [...new Map(tracks.filter((t) => mainArtist(t) !== me).map((t) => [mainArtist(t), artistsOf(t)[0]])).values()].slice(0, 2);
     return { id, name: `Mix ${n.artist.name}`, about: others.length ? `Avec ${others.join(', ')} et d’autres` : `Autour de ${n.artist.name}`, image: n.artist.image || tracks.find((t) => t.thumbnail)?.thumbnail || null, tracks };
   });

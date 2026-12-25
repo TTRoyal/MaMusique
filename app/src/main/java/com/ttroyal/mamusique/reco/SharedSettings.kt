@@ -20,6 +20,7 @@ object SharedSettings {
     const val TRANSITION = "transition"
     const val TRANSITION_SECS = "transition_secs"
     const val PARTY_CONTROL = "party_control"
+    const val DISCOVERY = "discovery_share"
 
     const val AUDIO_QUALITY = "show_audio_quality"
     const val QUOTA = "show_quota"
@@ -73,6 +74,15 @@ object SharedSettings {
         EventLog.setting(PARTY_CONTROL, on)
     }
 
+    /** Part de découvertes dans les recommandations, en pour cent. */
+    val discoveryPercent get() = prefs.getInt(DISCOVERY, (RecoConfig.DISCOVERY_SHARE * 100).toInt()).coerceIn(0, 100)
+    val discoveryShare get() = discoveryPercent / 100.0
+
+    fun setDiscoveryPercent(v: Int) {
+        prefs.edit().putInt(DISCOVERY, v).apply()
+        EventLog.setting(DISCOVERY, v)
+    }
+
     fun flag(id: String): Boolean = flags[id] ?: true
 
     fun setFlag(id: String, on: Boolean) {
@@ -102,6 +112,7 @@ object SharedSettings {
         if (prefs.contains("transition")) MODES.entries.find { it.value == prefs.getInt("transition", 0) }?.let { put(TRANSITION, it.key) }
         if (prefs.contains("transitionSec")) put(TRANSITION_SECS, prefs.getInt("transitionSec", 0))
         if (prefs.contains("partyControl")) put(PARTY_CONTROL, partyControl)
+        if (prefs.contains(DISCOVERY)) put(DISCOVERY, discoveryPercent)
         for (id in FLAGS) if (prefs.contains(id)) put(id, prefs.getBoolean(id, true))
         for (id in TEXTS) prefs.getString(id, null)?.let { put(id, it) }
     }
@@ -122,6 +133,7 @@ object SharedSettings {
         when (id) {
             TRANSITION -> e.putInt("transition", MODES[value] ?: return)
             TRANSITION_SECS -> e.putInt("transitionSec", Math.round((value as? Number ?: return).toFloat()).coerceIn(PlaybackSettings.DURATION_RANGE))
+            DISCOVERY -> e.putInt(DISCOVERY, Math.round((value as? Number ?: return).toFloat()).coerceIn(0, 100))
             PARTY_CONTROL -> e.putBoolean("partyControl", value as? Boolean ?: return)
             else -> return
         }

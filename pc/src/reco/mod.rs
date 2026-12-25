@@ -94,6 +94,24 @@ fn profile(lib: &Library) -> Profile {
     })
 }
 
+/// Part de découvertes choisie dans les réglages, en pour cent.
+pub fn discovery_percent() -> f64 {
+    crate::store::settings().get_f64("discovery_share").unwrap_or(algo::DISCOVERY_SHARE * 100.0).clamp(0.0, 100.0)
+}
+
+/// Demande au serveur ce que tes écoutes disent des artistes de `tracks`, par style et par moment (`now`,
+/// `today` ou `any`). Sans réponse, on choisit sans.
+fn learn<'a>(api: &Api, p: &mut Profile, tracks: impl Iterator<Item = &'a Track>, when: &str) {
+    let mut artists: Vec<String> = tracks.map(main_artist).chain(p.known.iter().map(main_artist)).collect();
+    dedup_by(&mut artists, |a| a.clone());
+    artists.truncate(1500);
+    let body = json!({ "artists": artists, "when": when, "tz": iana_time_zone::get_timezone().unwrap_or_default() });
+    if let Ok(v) = crate::server::call(api, reqwest::Method::POST, "/v1/tastes", Some(&body), 10) {
+        let pair = |v: &Value| Some([v[0].as_f64()?, v[1].as_f64()?]);
+        p.fits = v["artists"].as_object().into_iter().flatten().filter_map(|(a, v)| Some((a.clone(), pair(v)?))).collect();
+    }
+}
+
 fn usable(id: &str) -> bool {
     !id.is_empty() && !id.starts_with("name:")
 }
@@ -196,7 +214,7 @@ pub fn mix(api: &Api, history: &[Track]) -> Mix {
 fn compute(api: &Api, history: &[Track], day: i64, before: &HashMap<String, i64>) -> (Mix, bool) {
     let seed = format!("mix:{day}");
     let lib = library(api, history);
-    let p = profile(&lib);
+    let mut p = profile(&lib);
     let seeds = ids(&p.seeds(6, &seed, &HashSet::new()));
     let mut artists: Vec<Artist> = lib.artists.iter().filter(|a| usable(&a.id)).cloned().collect();
     by_noise(&mut artists, &seed);
@@ -208,10 +226,11 @@ fn compute(api: &Api, history: &[Track], day: i64, before: &HashMap<String, i64>
         let near = near_artists(api, &part(&artists, 0, 2), &seed);
         (calls.into_iter().flat_map(|c| c.join().unwrap_or_default()).collect::<Vec<Track>>(), near)
     });
+    learn(api, &mut p, recs.iter().chain(&near), "today");
     let cands = candidates(&recs, 0.5).chain(candidates(&near, 0.35)).chain(candidates(&p.known, 0.0)).collect();
     let rules = Rules {
         size: algo::MIX_SIZE,
-        share: algo::DISCOVERY_SHARE,
+        share: discovery_percent() / 100.0,
         proposed: before.iter().map(|(id, d)| (id.clone(), day - d)).collect(),
         ..Default::default()
     };
@@ -317,7 +336,7 @@ pub fn week(api: &Api, history: &[Track]) -> Vec<Weekly> {
 fn compute_week(api: &Api, history: &[Track], week: i64, before: HashSet<String>) -> (Vec<Weekly>, bool) {
     let seed = format!("week:{week}");
     let lib = library(api, history);
-    let p = profile(&lib);
+    let mut p = profile(&lib);
     let seeds = ids(&p.seeds(6, &seed, &HashSet::new()));
     let recs: Vec<Track> = std::thread::scope(|s| {
         let calls: Vec<_> = seeds.chunks(3).map(|c| s.spawn(|| api.recommendations(c, &[], 30))).collect();
@@ -347,7 +366,8 @@ fn compute_week(api: &Api, history: &[Track], week: i64, before: HashSet<String>
         })
         .collect();
     let found = !recs.is_empty() || near.iter().any(|n| !n.close.is_empty() || !n.recs.is_empty());
-    let list = weekly(&p, &near, &recs, &lib.recent, before, &seed);
+    learn(api, &mut p, recs.iter().chain(near.iter().flat_map(|n| n.close.iter().chain(&n.recs).chain(&n.own))), "any");
+    let list = weekly(&p, &near, &recs, &lib.recent, before, discovery_percent() / 100.0, &seed);
     let complete = list.len() >= 3 && list[0].id == "decouvertes" && found;
     (list, complete)
 }
@@ -357,7 +377,7 @@ fn compute_week(api: &Api, history: &[Track], week: i64, before: HashSet<String>
 pub fn next(api: &Api, history: &[Track], queue: &[Track], exclude: HashSet<String>, avoid: HashSet<String>) -> Vec<Track> {
     let seed = format!("radio:{}", log::now_ms());
     let lib = library(api, history);
-    let p = profile(&lib);
+    let mut p = profile(&lib);
     let mut from: Vec<Track> = if avoid.is_empty() { queue.iter().rev().take(3).filter(|t| !p.rejected(t)).cloned().collect() } else { vec![] };
     if from.is_empty() {
         from = p.seeds(3, &seed, &avoid);
@@ -377,9 +397,10 @@ pub fn next(api: &Api, history: &[Track], queue: &[Track], exclude: HashSet<Stri
         let near = near_artists(api, &artists[..artists.len().min(1)], &seed);
         (r.join().unwrap_or_default(), near)
     });
+    learn(api, &mut p, recs.iter().chain(&near), "now");
     let close: HashSet<String> = from.iter().chain(near.iter()).map(main_artist).collect();
     let (same, other): (Vec<Track>, Vec<Track>) = p.known.iter().cloned().partition(|t| close.contains(&main_artist(t)));
     let cands = candidates(&recs, 0.8).chain(candidates(&near, 0.6)).chain(candidates(&same, 0.8)).chain(candidates(&other, 0.0)).collect();
-    let rules = Rules { size: algo::RADIO_SIZE, share: algo::DISCOVERY_SHARE, exclude, avoid_artists: avoid, previous: queue.last().map(main_artist), ..Default::default() };
+    let rules = Rules { size: algo::RADIO_SIZE, share: discovery_percent() / 100.0, exclude, avoid_artists: avoid, previous: queue.last().map(main_artist), ..Default::default() };
     compose(&p, cands, &seed, &rules)
 }

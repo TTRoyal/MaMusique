@@ -43,7 +43,7 @@ async fn fake_directories() -> Sources {
                     Ok(Json(json!({ "recordings": [{ "title": "Été", "tags": [{ "name": "rock", "count": 1 }] }] })))
                 }),
             )
-            .route("/artist", get(|| async { Json(json!({ "artists": [] })) }))
+            .route("/artist", get(|| async { Json(json!({ "count": 2, "artists": [{ "name": "Nouveau", "tags": [{ "name": "techno", "count": 3 }] }, { "name": "Nouveau", "tags": [{ "name": "jazz", "count": 9 }] }] })) }))
             .route("/search", get(|| async { Json(json!({ "results": [{ "trackName": "ÉTÉ (Radio Edit)", "artistName": "A", "primaryGenreName": "Techno" }] })) })),
     )
     .await;
@@ -317,4 +317,31 @@ async fn bilan() {
     assert_eq!(get("/card?period=2025").await.unwrap().status(), 404);
     assert_eq!(get("?period=hier").await.unwrap().status(), 400);
     assert_eq!(api.http.get(format!("{}/v1/bilan?period=2026", api.url)).send().await.unwrap().status(), 401);
+}
+
+#[tokio::test]
+async fn gouts_par_style() {
+    let api = Api::start().await;
+    let pc = api.device().await;
+    let ask = async |body: Value| {
+        let r = api.http.post(format!("{}/v1/tastes", api.url)).bearer_auth(&pc).json(&body).send().await.unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap())
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let mut in_car = listen(now);
+    in_car["car"] = json!(true);
+    api.sync(&pc, json!({ "events": [listen(now - 3_600_000), in_car] })).await;
+    for _ in 0..100 {
+        let n = ask(json!({ "artists": ["a", "nouveau", "absent \"entre guillemets\""], "when": "now", "car": true, "tz": "Europe/Paris" })).await.1["artists"].clone();
+        if n.get("a").is_some() {
+            // « Nouveau » n'a jamais été écouté : son style vient de ses étiquettes, celles du plus connu des deux.
+            assert_eq!(n["nouveau"], n["a"]);
+            assert!(n["a"][0].as_f64().unwrap() > 0.0);
+            assert_eq!(n.as_object().unwrap().len(), 2);
+            assert_eq!(ask(json!({ "artists": vec!["a"; 1501] })).await.0, 400);
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("le style de l'écoute n'a pas été trouvé");
 }

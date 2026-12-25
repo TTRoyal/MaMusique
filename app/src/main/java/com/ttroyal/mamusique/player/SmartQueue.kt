@@ -5,6 +5,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.ttroyal.mamusique.MaMusiqueApp
+import com.ttroyal.mamusique.auto.CarLink
 import com.ttroyal.mamusique.onair.isOnAir
 import com.ttroyal.mamusique.onair.isOnAirId
 import com.ttroyal.mamusique.playlists.PlaylistStyles
@@ -28,6 +29,8 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
     private var from = player.currentPosition
     private var played = 0L
     private var durationMs = 0L
+    /** Relié à Android Auto pendant ce titre, même s'il a été débranché avant la fin. */
+    private var inCar = false
 
     /** Artistes des titres ajoutés par l'app et passés d'affilée. */
     private val skipped = ArrayList<String>()
@@ -59,12 +62,14 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         val added = item?.isAuto == true
         val t = item?.toTrack()
         val secs = played / 1000.0
+        val car = inCar || CarLink.connected
         played = 0
+        inCar = false
         // Radios et podcasts ne disent rien de tes goûts musicaux.
         if (t == null || t.id.isEmpty() || t.isOnAir || secs < 0.5) return
         val duration = if (durationMs > 0) durationMs / 1000.0 else t.duration ?: 0.0
         // La fin d'une transition DJ passe au titre suivant un peu avant la fin : c'est une écoute complète.
-        val l = Listen(t, System.currentTimeMillis(), secs, duration, if (end == End.SKIP && duration > 0 && secs >= duration * 0.8) End.DONE else end)
+        val l = Listen(t, System.currentTimeMillis(), secs, duration, if (end == End.SKIP && duration > 0 && secs >= duration * 0.8) End.DONE else end, car)
         // Pendant une soirée, ce sont aussi les goûts des invités.
         if (!MaMusiqueApp.instance.party.active) EventLog.listen(l)
         if (l.earlySkip && added) skipped += mainArtist(t) else if (l.weight > 0) skipped.clear()
@@ -72,6 +77,7 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
 
     override fun onEvents(p: Player, events: Player.Events) {
         if (item == null) { item = p.currentMediaItem; from = p.currentPosition }
+        if (p.isPlaying && CarLink.connected) inCar = true
         if (p.duration != C.TIME_UNSET && p.currentMediaItem?.mediaId == item?.mediaId) durationMs = p.duration
         if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && p.playbackState == Player.STATE_ENDED) {
             played += (p.currentPosition - from).coerceAtLeast(0)

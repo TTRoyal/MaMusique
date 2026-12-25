@@ -1,5 +1,6 @@
 // Menu de la pastille et réglages. Mêmes rubriques et mêmes textes que pc/src/ui/account.rs et AccountMenu.kt.
 import * as player from './deck.js';
+import { discoveryPercent } from './mix.js';
 import { loadNotes } from './notes.js';
 import { COLORS, squareJpeg } from './playlists.js';
 import { NAME_MAX, PHOTO, color, face, faceStyle, nameOf, photo } from './profile.js';
@@ -19,7 +20,9 @@ const FADES = {
 const CHANNELS = { prod: ['Prod', 'Stable, déjà testée'], dev: ['Bêta', 'Nouveautés en avance'] };
 const SECTIONS = [['play', 'note', 'Lecture'], ['view', 'eye', 'Affichage'], ['update', 'sync', 'Mises à jour'], ['me', 'person', 'Profil']];
 
-const share = (secs) => `--v:${((secs - 2) / 18) * 100}%`;
+const filled = (v, min, max) => `--v:${((v - min) / (max - min)) * 100}%`;
+/** Curseur d'un réglage partagé, avec sa valeur en face du nom. */
+const slider = (key, name, about, v, [min, max, step], unit) => html`<label class="dur"><span>${name}<output>${v} ${unit}</output></span><input type="range" data-set="${key}" data-unit="${unit}" min="${min}" max="${max}" step="${step}" value="${v}" style="${filled(v, min, max)}" aria-label="${about}"></label>`;
 const pressed = (on) => html`aria-pressed="${String(on)}"`;
 
 /** Le choix DJ, Fondu ou Aucune, puis la durée quand il y en a une. */
@@ -27,8 +30,10 @@ function transitions(explain) {
   const { mode, secs } = player.transition();
   return html`<div class="seg" role="group" aria-label="Transitions">${Object.entries(FADES).map(([id, [name]]) => html`<button data-do="fade" data-id="${id}" ${pressed(mode === id)}>${name}</button>`)}</div>
     ${explain && html`<p class="hint">${FADES[mode][1]}</p>`}
-    ${mode !== 'off' && html`<label class="dur"><span>Durée<output>${secs} s</output></span><input type="range" min="2" max="20" value="${secs}" style="${share(secs)}" aria-label="Durée des transitions en secondes"></label>`}`;
+    ${mode !== 'off' && slider('transition_secs', 'Durée', 'Durée des transitions en secondes', secs, [2, 20, 1], 's')}`;
 }
+const discovery = () => html`${slider('discovery_share', 'Découvertes', 'Part de découvertes en pour cent', discoveryPercent(), [0, 100, 5], '%')}
+  <p class="hint">Part de titres jamais écoutés. Les mix déjà prêts ne changent pas.</p>`;
 const toggle = (key, name, note) => html`<label class="switch"><span>${name}<small>${note}</small></span><input class="sw" type="checkbox" role="switch" data-set="${key}" ${settings.get(key, true) ? html`checked` : ''}></label>`;
 const display = () => html`${toggle('show_audio_quality', 'Qualité audio', 'Opus · 48 kHz · 140 kb/s')}
   ${quotaUi.available() && toggle('show_quota', 'Compteur de requêtes', wide() ? 'En Bêta, à côté de l’avatar' : html`<span data-quota>${quotaUi.summary()}</span> en 30 s`)}`;
@@ -85,9 +90,9 @@ function follow(d, draw, ctx) {
   d.addEventListener('input', ({ target: t }) => {
     if ('name' in t.dataset) typed = t.value;
     if (t.type !== 'range') return;
-    settings.set('transition_secs', Number(t.value));
-    t.setAttribute('style', share(t.value));
-    $('output', t.parentNode).textContent = `${t.value} s`;
+    settings.set(t.dataset.set, Number(t.value));
+    t.setAttribute('style', filled(t.value, t.min, t.max));
+    $('output', t.parentNode).textContent = `${t.value} ${t.dataset.unit}`;
   });
   d.addEventListener('change', async ({ target: t }) => {
     if ('name' in t.dataset) return saveName();
@@ -103,8 +108,8 @@ function follow(d, draw, ctx) {
       } catch (e) { fail(e, 'Cette image ne peut pas être lue.'); }
       return;
     }
-    // Curseur lâché : la durée part vers les autres appareils.
-    if (t.type === 'range') return shared.set('transition_secs', Number(t.value));
+    // Curseur lâché : la valeur part vers les autres appareils.
+    if (t.type === 'range') return shared.set(t.dataset.set, Number(t.value));
     if (!t.dataset.set) return;
     shared.set(t.dataset.set, t.checked);
     if (t.dataset.set === 'show_quota') quotaUi.refresh(); else ctx.onQuality();
@@ -144,7 +149,7 @@ export function accountMenu(button, ctx) {
 function openSettings(ctx, tab = 'play') {
   const big = wide(), data = { version: null, notes: [], failed: false };
   const parts = {
-    play: () => html`<h3>Transitions entre les titres</h3>${transitions(true)}`,
+    play: () => html`<h3>Transitions entre les titres</h3>${transitions(true)}<h3>Recommandations</h3>${discovery()}`,
     view: display,
     update: () => html`${updates(data)}${big && install && html`<button class="soft" data-do="install">${icon('download')}Installer l’app sur cet ordinateur</button>`}`,
     me: () => html`${profile(ctx.me)}<button class="soft" data-do="logout">${icon('logout')}Se déconnecter</button>`,

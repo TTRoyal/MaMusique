@@ -1,6 +1,6 @@
 //! Serveur de synchronisation MaMusique : il garde le journal des écoutes et des « Je n'aime
-//! pas » d'un compte SB'Music et le redonne à ses autres appareils. Seul le bilan d'écoute est
-//! calculé ici : les recommandations et la lecture restent dans les apps.
+//! pas » d'un compte SB'Music et le redonne à ses autres appareils. Seuls le bilan d'écoute
+//! et les goûts par style sont calculés ici : le choix des titres et la lecture restent dans les apps.
 
 mod auth;
 mod bilan;
@@ -12,6 +12,7 @@ mod party;
 mod player;
 pub mod styles;
 mod sync;
+mod taste;
 
 use axum::{
     routing::{get, post},
@@ -50,6 +51,8 @@ pub struct App {
     styles: styles::Sources,
     /// Prévient la recherche des styles qu'une écoute vient d'arriver.
     heard: tokio::sync::Notify,
+    /// MusicBrainz n'accepte qu'une question à la fois.
+    asking: tokio::sync::Mutex<()>,
 }
 
 type Shared = Arc<App>;
@@ -77,6 +80,7 @@ pub async fn router(cfg: Config) -> Result<Router, BoxError> {
         players: player::Players::default(),
         styles: cfg.styles,
         heard: tokio::sync::Notify::new(),
+        asking: Default::default(),
     });
     tokio::spawn(styles::run(app.clone()));
     Ok(Router::new()
@@ -89,6 +93,7 @@ pub async fn router(cfg: Config) -> Result<Router, BoxError> {
         .route("/v1/bilan/home", get(bilan::home))
         .route("/v1/bilan/card", get(bilan::card))
         .route("/v1/styles", get(bilan::styles))
+        .route("/v1/tastes", post(taste::tastes))
         .route("/v1/playlists/{id}/cover", get(cover::read).put(cover::publish).delete(cover::remove))
         .route("/v1/player", get(player::poll).post(player::publish))
         .route("/v1/player/cmd", post(player::command))

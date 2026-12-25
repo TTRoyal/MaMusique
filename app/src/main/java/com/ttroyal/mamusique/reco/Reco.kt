@@ -8,13 +8,16 @@ import kotlin.math.pow
 import kotlin.math.tanh
 
 /*
- * Algorithme de recommandation, sans réseau ni Android. Même calcul que pc/src/reco/algo.rs :
- * toute modification ici doit être reportée là-bas.
+ * Algorithme de recommandation, sans réseau ni Android. Même calcul que pc/src/reco/algo.rs et
+ * web/public/js/reco.js : toute modification ici doit être reportée là-bas.
  */
 
 /** Réglages de l'algorithme. */
 object RecoConfig {
-    /** Part de découvertes (titres jamais écoutés) dans le mix et la suite automatique. Le reste : valeurs sûres. */
+    /**
+     * Part de découvertes (titres jamais écoutés) dans les mix et la suite automatique quand rien n'est
+     * choisi dans les réglages. Le reste : valeurs sûres.
+     */
     const val DISCOVERY_SHARE = 0.30
     const val MIX_SIZE = 30
     const val RADIO_SIZE = 10
@@ -33,12 +36,16 @@ object RecoConfig {
     const val CHANCE = 0.6
     /** Un titre aimé pas entendu depuis ce délai est un « titre oublié » à ressortir. */
     const val FORGOTTEN_DAYS = 21.0
+    /** Poids du style (pour une découverte) et du moment (pour tous) dans la note : voir [Fit]. */
+    const val STYLE = 0.3
+    const val MOMENT = 0.35
 }
 
 /** done : écouté jusqu'au bout ; skip : bouton suivant ; stop : autre titre ou autre liste choisie. */
 enum class End { DONE, SKIP, STOP }
 
-class Listen(val track: Track, val at: Long, val played: Double, val duration: Double, val end: End) {
+/** [car] : écouté en voiture, par Android Auto. */
+class Listen(val track: Track, val at: Long, val played: Double, val duration: Double, val end: End, val car: Boolean = false) {
     private val ratio get() = if (duration > 0) (played / duration).coerceIn(0.0, 1.0) else if (end == End.DONE) 1.0 else 0.0
 
     /** Passé dans les 30 premières secondes. */
@@ -71,6 +78,9 @@ fun noise(seed: String, id: String): Double {
 /** 1 juste après, 0 une fois le délai passé. */
 private fun tired(days: Double, rest: Double) = maxOf(0.0, 1 - maxOf(0.0, days) / rest)
 
+/** Ce que le serveur sait de tes goûts pour un artiste, de -1 à 1 (server/src/taste.rs). */
+class Fit(val style: Double, val moment: Double)
+
 /** Tes goûts, calculés à partir des écoutes, des likes, des tops et des « Je n'aime pas ». */
 class Profile(
     listens: List<Listen>,
@@ -83,6 +93,8 @@ class Profile(
     private val now: Long,
 ) {
     val known = LinkedHashMap<String, Track>()
+    /** Par artiste. */
+    var fits: Map<String, Fit> = emptyMap()
     private val rawTrack = HashMap<String, Double>()
     private val rawArtist = HashMap<String, Double>()
     private val heard = HashMap<String, Long>()
@@ -129,6 +141,7 @@ class Profile(
     /** Note d'un candidat. [prior] : confiance dans la source (proximité avec le point de départ). */
     fun score(t: Track, prior: Double, seed: String): Double {
         var s = prior + 0.5 * artistScore(t) + RecoConfig.CHANCE * noise(seed, t.id)
+        fits[mainArtist(t)]?.let { s += RecoConfig.MOMENT * it.moment + if (t.id in known) 0.0 else RecoConfig.STYLE * it.style }
         if (t.id in known) {
             val ts = trackScore(t.id)
             s += ts
@@ -250,9 +263,9 @@ data class Weekly(val id: String, val name: String, val about: String, val image
 
 /**
  * Les playlists de la semaine. [before] : ids des découvertes de la semaine d'avant.
- * Celles qui seraient trop courtes sont laissées de côté.
+ * [share] : part de découvertes des mix d'artiste. Celles qui seraient trop courtes sont laissées de côté.
  */
-fun weekly(p: Profile, near: List<Near>, recs: List<Track>, recent: List<Track>, before: Set<String>, seed: String): List<Weekly> {
+fun weekly(p: Profile, near: List<Near>, recs: List<Track>, recent: List<Track>, before: Set<String>, seed: String, share: Double = RecoConfig.DISCOVERY_SHARE): List<Weekly> {
     fun ids(l: List<Track>) = l.mapTo(HashSet()) { it.id }
     fun make(id: String, candidates: List<Candidate>, share: Double, exclude: Set<String>) =
         compose(p, candidates, RecoConfig.WEEKLY_SIZE, "$seed:$id", share, exclude = exclude)
@@ -269,7 +282,7 @@ fun weekly(p: Profile, near: List<Near>, recs: List<Track>, recent: List<Track>,
             id,
             n.own.map { Candidate(it, 1.0) } + p.known.values.filter { mainArtist(it) in names }.map { Candidate(it, 0.8) } +
                 n.close.map { Candidate(it, 0.6) } + n.recs.map { Candidate(it, 0.5) },
-            RecoConfig.DISCOVERY_SHARE, taken,
+            share, taken,
         )
         val others = tracks.filter { mainArtist(it) != me }.distinctBy(::mainArtist).take(2).map { ArtistNames.split(it.artist).first() }
         Weekly(
