@@ -476,20 +476,5 @@ fun TrackRowSkeleton() {
     }
 }
 
-/** Petit avatar rond avec l'initiale. */
-@Composable
-fun InitialAvatar(name: String, size: Dp = 36.dp, onClick: (() -> Unit)? = null) {
-    Box(
-        Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(AppColors.Accent)
-            .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(name.trim().take(1).uppercase().ifEmpty { "?" }, color = AppColors.OnAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-    }
-}
-
 /** « 1 titre », « 12 titres ». */
 fun titles(n: Int): String = "$n titre${if (n > 1) "s" else ""}"

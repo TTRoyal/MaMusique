@@ -2,6 +2,9 @@ package com.ttroyal.mamusique.ui.screens
 
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,10 +38,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,12 +51,18 @@ import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.player.AudioQuality
 import com.ttroyal.mamusique.player.PlaybackSettings
+import com.ttroyal.mamusique.playlists.PlaylistColors
+import com.ttroyal.mamusique.profile.Profile
+import com.ttroyal.mamusique.profile.ProfileFace
 import com.ttroyal.mamusique.reco.SharedSettings
-import com.ttroyal.mamusique.ui.components.InitialAvatar
 import com.ttroyal.mamusique.ui.components.QuotaDisplay
 import com.ttroyal.mamusique.ui.components.quotaSummary
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.update.UpdateChannel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // Menu de l'avatar et réglages. Mêmes rubriques et mêmes textes que account.js (web) et account.rs (PC).
 
@@ -96,7 +107,7 @@ private fun Discovery() {
 /** Le menu de l'avatar, en bas de l'écran. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AccountSheet(name: String?, onClose: () -> Unit, onSettings: () -> Unit, onLogout: () -> Unit) {
+fun AccountSheet(onClose: () -> Unit, onSettings: () -> Unit, onLogout: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -105,8 +116,7 @@ fun AccountSheet(name: String?, onClose: () -> Unit, onSettings: () -> Unit, onL
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 16.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                InitialAvatar(name ?: "?", size = 48.dp)
-                AccountName(name?.takeIf { it.isNotBlank() } ?: "Ton compte")
+                AccountName(Profile.name.ifEmpty { "Ton compte" }, { ProfileFace(48.dp) }) { onClose(); onSettings() }
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fermer", tint = AppColors.Text) }
             }
             Column(Modifier.fillMaxWidth().background(AppColors.SurfaceAlt, RoundedCornerShape(20.dp)).padding(16.dp)) {
@@ -134,6 +144,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = AppColors.Text) }
             Text("Réglages", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 4.dp))
         }
+        SettingsGroup("Profil") { ProfileSettings(context) }
         SettingsGroup("Transitions") { Transitions(explain = true) }
         SettingsGroup("Recommandations") { Discovery() }
         SettingsGroup("Affichage") {
@@ -142,6 +153,36 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
         SettingsGroup("Mises à jour") { Updates(context) }
     }
+}
+
+/** Pseudo, photo et couleur propres à MaMusique ; enregistrés dès qu'on les change. */
+@Composable
+private fun ProfileSettings(context: Context) {
+    val scope = rememberCoroutineScope()
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                Profile.setPhoto(withContext(Dispatchers.IO) { Profile.prepare(context.contentResolver, uri) })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, "Cette image ne peut pas être lue.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val colors = listOf("Bleu clair" to null) + PlaylistColors.ALL
+    ProfileForm(
+        face = { ProfileFace(72.dp) },
+        name = Profile.chosenName,
+        hint = Profile.account?.name.orEmpty().ifBlank { "Ton pseudo" },
+        hasPhoto = Profile.photo.isNotEmpty(),
+        colors = colors.map { (name, c) -> name to c?.let { Color(it) } },
+        selected = colors.indexOfFirst { it.second == Profile.color },
+        onName = Profile::rename,
+        onPhoto = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        onRemove = Profile::removePhoto,
+        onColor = { Profile.recolor(colors[it].second) },
+    )
 }
 
 @Composable

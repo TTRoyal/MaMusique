@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -21,37 +23,49 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ttroyal.mamusique.profile.PROFILE_NAME_MAX
 import com.ttroyal.mamusique.ui.theme.AppColors
 
 // Briques du menu de l'avatar et des réglages, sans état de l'app (voir AccountMenu.kt).
@@ -112,13 +126,79 @@ internal fun SettingSlider(name: String, about: String, value: Int, range: IntRa
     }
 }
 
-/** Le nom, et « Compte SB'Music » dessous. */
+/** La pastille et le nom ; les toucher ouvre le profil. */
 @Composable
-internal fun RowScope.AccountName(name: String) {
-    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-        Text(name, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("Compte SB'Music", color = AppColors.TextMuted, fontSize = 13.sp)
+internal fun RowScope.AccountName(name: String, face: @Composable () -> Unit, onClick: () -> Unit) {
+    Row(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        face()
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(name, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Modifier mon profil", color = AppColors.TextMuted, fontSize = 13.sp)
+        }
     }
+}
+
+/** Pseudo, photo et couleur de la pastille ([selected] : rang dans [colors], null étant la couleur de l'app). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ProfileForm(
+    face: @Composable () -> Unit, name: String, hint: String, hasPhoto: Boolean, colors: List<Pair<String, Color?>>, selected: Int,
+    onName: (String) -> Unit, onPhoto: () -> Unit, onRemove: () -> Unit, onColor: (Int) -> Unit,
+) {
+    var text by remember(name) { mutableStateOf(name) }
+    var focused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    // Écran fermé pendant la saisie : le pseudo est gardé aussi.
+    val save by rememberUpdatedState { if (text != name) onName(text) }
+    DisposableEffect(Unit) { onDispose { save() } }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        face()
+        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            Text("Pseudo", color = AppColors.TextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp))
+            BasicTextField(
+                text, { if (it.codePointCount(0, it.length) <= PROFILE_NAME_MAX) text = it },
+                Modifier.fillMaxWidth().semantics { contentDescription = "Pseudo" }.onFocusChanged { if (focused && !it.isFocused) save(); focused = it.isFocused },
+                textStyle = TextStyle(color = AppColors.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, fontFamily = LocalTextStyle.current.fontFamily),
+                singleLine = true, cursorBrush = SolidColor(AppColors.Accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+            ) { field ->
+                val shape = RoundedCornerShape(14.dp)
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = 46.dp).background(AppColors.Bg, shape).border(2.dp, if (focused) AppColors.Accent else Color.Transparent, shape).padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (text.isEmpty()) Text(hint, color = AppColors.TextMuted, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    field()
+                }
+            }
+        }
+    }
+    FlowRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SoftButton(if (hasPhoto) "Changer la photo" else "Choisir une photo", onPhoto)
+        if (hasPhoto) SoftButton("Retirer", onRemove)
+    }
+    if (!hasPhoto) FlowRow(Modifier.padding(top = 8.dp)) {
+        colors.forEachIndexed { i, (label, c) ->
+            val on = i == selected
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).selectable(on, role = Role.RadioButton) { onColor(i) }.semantics { contentDescription = label }
+                    .padding(4.dp).border(2.dp, if (on) AppColors.Text else Color.Transparent, CircleShape).padding(4.dp).background(c ?: AppColors.Accent, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { if (on) Icon(Icons.Filled.Check, null, tint = if (c == null) AppColors.OnAccent else AppColors.Text, modifier = Modifier.size(18.dp)) }
+        }
+    }
+    Text(
+        "Visible dans MaMusique, sur tous tes appareils. Ton compte SB'Music ne change pas.",
+        color = AppColors.TextMuted, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 10.dp),
+    )
+}
+
+@Composable
+private fun SoftButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp)).background(AppColors.SurfaceAlt).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
 }
 
 @Composable
@@ -167,10 +247,7 @@ internal fun UpdateRow(title: String, note: String, ok: Boolean, icon: ImageVect
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Text(note, color = AppColors.TextMuted, fontSize = 13.sp)
         }
-        if (onCheck != null) Box(
-            Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp)).background(AppColors.SurfaceAlt).clickable(role = Role.Button, onClick = onCheck).padding(horizontal = 16.dp),
-            contentAlignment = Alignment.Center,
-        ) { Text("Vérifier", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+        if (onCheck != null) SoftButton("Vérifier", onCheck)
     }
 }
 

@@ -149,6 +149,11 @@ async function loadPhoto(id, v) {
 
 /** Recadre l'image en carré et l'allège. Le navigateur applique l'orientation des photos de téléphone. */
 export async function preparePhoto(file) {
+  const blob = await squareJpeg(file, SIDE, MAX_BYTES);
+  return { v: Date.now(), data: await blob.arrayBuffer(), url: URL.createObjectURL(blob) };
+}
+/** Image recadrée en carré de `size` pixels, en JPEG de `max` octets au plus. */
+export async function squareJpeg(file, size, max) {
   const from = URL.createObjectURL(file);
   const img = new Image();
   img.src = from;
@@ -156,15 +161,15 @@ export async function preparePhoto(file) {
   const side = Math.min(img.naturalWidth, img.naturalHeight);
   if (!side) throw new Error('Cette image ne peut pas être lue.');
   const c = document.createElement('canvas');
-  c.width = c.height = SIDE;
+  c.width = c.height = size;
   const g = c.getContext('2d');
   g.fillStyle = '#0B1018'; // sous une image transparente
-  g.fillRect(0, 0, SIDE, SIDE);
+  g.fillRect(0, 0, size, size);
   g.imageSmoothingQuality = 'high';
-  g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, SIDE, SIDE);
-  for (const q of [0.86, 0.78, 0.68, 0.55, 0.4, 0.25]) {
+  g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+  for (const q of [0.86, 0.78, 0.68, 0.55, 0.4, 0.25, 0.1]) {
     const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', q));
-    if (blob?.type === 'image/jpeg' && blob.size <= MAX_BYTES) return { v: Date.now(), data: await blob.arrayBuffer(), url: URL.createObjectURL(blob) };
+    if (blob?.type === 'image/jpeg' && blob.size <= max) return blob;
   }
   throw new Error('Cette image reste trop lourde.');
 }

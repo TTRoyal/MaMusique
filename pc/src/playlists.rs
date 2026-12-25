@@ -279,6 +279,11 @@ pub fn photo(api: &Api, url: &str) -> Option<Vec<u8>> {
 
 /// Recadre l'image en carré et l'allège, en tenant compte de l'orientation des photos de téléphone.
 pub fn prepare_photo(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    square_jpeg(bytes, SIDE, MAX_BYTES)
+}
+
+/// Image recadrée en carré de `size` pixels, en JPEG de `max` octets au plus.
+pub fn square_jpeg(bytes: &[u8], size: u32, max: usize) -> Result<Vec<u8>, String> {
     use image::ImageDecoder;
     let bad = |_| "Cette image ne peut pas être lue.".to_string();
     let mut dec = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| "Fichier illisible.".to_string())?.into_decoder().map_err(bad)?;
@@ -287,17 +292,17 @@ pub fn prepare_photo(bytes: &[u8]) -> Result<Vec<u8>, String> {
     img.apply_orientation(turn);
     let side = img.width().min(img.height());
     let img = img.crop_imm((img.width() - side) / 2, (img.height() - side) / 2, side, side);
-    let small = img.resize_exact(SIDE, SIDE, image::imageops::FilterType::Lanczos3).into_rgba8();
+    let small = img.resize_exact(size, size, image::imageops::FilterType::Lanczos3).into_rgba8();
     // Une image transparente est posée sur le fond de l'app.
-    let rgb = image::RgbImage::from_fn(SIDE, SIDE, |x, y| {
+    let rgb = image::RgbImage::from_fn(size, size, |x, y| {
         let p = small.get_pixel(x, y).0;
         let on = |c: u8, bg: u8| ((c as u32 * p[3] as u32 + bg as u32 * (255 - p[3] as u32)) / 255) as u8;
         image::Rgb([on(p[0], 0x0B), on(p[1], 0x10), on(p[2], 0x18)])
     });
-    for quality in [86, 78, 68, 55, 40, 25] {
+    for quality in [86, 78, 68, 55, 40, 25, 10] {
         let mut out = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode_image(&rgb).map_err(bad)?;
-        if out.len() <= MAX_BYTES {
+        if out.len() <= max {
             return Ok(out);
         }
     }

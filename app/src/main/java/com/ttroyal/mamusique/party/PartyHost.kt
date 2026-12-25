@@ -25,6 +25,7 @@ import com.ttroyal.mamusique.player.removeFromQueue
 import com.ttroyal.mamusique.player.removeUpcoming
 import com.ttroyal.mamusique.player.toMediaItem
 import com.ttroyal.mamusique.player.toTrack
+import com.ttroyal.mamusique.profile.Profile
 import com.ttroyal.mamusique.reco.Recommender
 import com.ttroyal.mamusique.reco.SharedSettings
 import com.ttroyal.mamusique.reco.toJson
@@ -173,7 +174,7 @@ class PartyHost(context: Context, private val api: SbApi, private val server: Ma
         _state.update { it.copy(phase = PartyState.Phase.STARTING, error = null, offline = false, guests = 0, people = emptyList(), addedBy = emptyMap(), filling = false) }
         job = scope.launch {
             try {
-                host = runCatching { api.me().name }.getOrDefault("")
+                host = Profile.chosenName.ifEmpty { runCatching { api.me().name }.getOrDefault("") }
                 val r = server.call("POST", "/party", JSONObject())
                 val s = Session(r.getString("code"), r.getString("token"), r.getString("path"), hop = 1, since = System.currentTimeMillis())
                 found.clear()

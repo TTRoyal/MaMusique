@@ -13,6 +13,10 @@ const VALID = {
   party_tv_qr: flag,
   discord_status: flag,
   discovery_share: (v) => (Number.isFinite(v) ? Math.round(Math.min(100, Math.max(0, v))) : null),
+  // Profil (profile.js) : vide, c'est celui de SB'Music.
+  profile_name: (v) => (typeof v === 'string' ? [...v.replace(/[\p{Cc}\s]+/gu, ' ').trim()].slice(0, 30).join('').trim() : null),
+  profile_photo: (v) => (typeof v === 'string' && /^(\/9j\/[A-Za-z0-9+/]+={0,2})?$/.test(v) && v.length <= 7200 ? v : null),
+  profile_color: (v) => (typeof v === 'string' && /^(#[0-9A-F]{6})?$/.test(v) ? v : null),
 };
 export const valid = (key, value) => VALID[key]?.(value) ?? null;
 
@@ -38,13 +42,13 @@ function receive() {
 export async function init() {
   receive();
   log.onChange((type) => { if (type === 'setting') receive(); });
-  if (settings.get('settings_shared_3')) return;
+  if (settings.get('settings_shared_4')) return;
   // Une seule fois : les réglages d'avant leur partage, sans date (`at` à 1), donc un choix daté gagne.
-  // `settings_shared_3` : à renommer quand VALID grandit, pour réunir aussi les nouveaux.
+  // `settings_shared_4` : à renommer quand VALID grandit, pour réunir aussi les nouveaux.
   const known = new Map(log.sharedSettings());
   for (const key of Object.keys(VALID)) {
     const value = valid(key, settings.get(key));
     if (value !== null && !known.has(key)) await log.add('setting', { setting: { id: key }, value, at: 1 });
   }
-  settings.set('settings_shared_3', true);
+  settings.set('settings_shared_4', true);
 }

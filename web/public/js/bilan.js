@@ -3,6 +3,7 @@
 import * as api from './api.js';
 import * as player from './deck.js';
 import * as log from './log.js';
+import { nameOf } from './profile.js';
 import { kv } from './store.js';
 import { $, art, artistRoute, card, fail, html, icon, section, sheet, toast, wide } from './ui.js';
 
@@ -16,7 +17,7 @@ const ask = (path, params, ms = 20_000) => {
   return log.server(`/v1/bilan${path}?${q}`, { signal: AbortSignal.timeout(ms) });
 };
 let myName = null;
-const name = async () => (myName ??= (await api.me().catch(() => null))?.name ?? null) || '';
+const name = async () => nameOf(null) || (myName ??= (await api.me().catch(() => null))?.name ?? null) || '';
 
 /** Dernier bilan ouvert ici : sa carte de l'accueil n'est plus « Nouveau ». */
 const SEEN = 'bilan-vu';
@@ -42,7 +43,7 @@ export const announced = async () => (await ask('/home', {}, 4000)).json();
 const cards = new Map();
 /** La carte à partager : { blob, url }. */
 function cardOf(period, format) {
-  const key = `${period}:${format}`;
+  const key = `${period}:${format}:${nameOf(null)}`;
   if (!cards.has(key)) {
     const p = name().then((n) => ask('/card', { period, format, name: n })).then((r) => r.blob()).then((blob) => ({ blob, url: URL.createObjectURL(blob) }));
     p.catch(() => cards.delete(key));

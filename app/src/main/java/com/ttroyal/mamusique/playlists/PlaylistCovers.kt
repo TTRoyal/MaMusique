@@ -219,22 +219,25 @@ object PlaylistCovers {
     private const val MAX_BYTES = 100 * 1024
 
     /** Recadre l'image en carré et l'allège, en tenant compte de l'orientation de la photo. */
-    fun preparePhoto(resolver: ContentResolver, uri: Uri): ByteArray {
+    fun preparePhoto(resolver: ContentResolver, uri: Uri): ByteArray = squareJpeg(resolver, uri, SIDE, MAX_BYTES)
+
+    /** Image recadrée en carré de [side] pixels, en JPEG de [max] octets au plus. */
+    fun squareJpeg(resolver: ContentResolver, uri: Uri, side: Int, max: Int): ByteArray {
         fun open() = resolver.openInputStream(uri) ?: throw IOException("Cette image ne peut pas être lue.")
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         open().use { BitmapFactory.decodeStream(it, null, bounds) }
         var sample = 1
-        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= SIDE) sample *= 2
+        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= side) sample *= 2
         val photo = open().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
             ?: throw IOException("Cette image ne peut pas être lue.")
         val turn = runCatching { open().use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) } }
             .getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
-        val out = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         // Une image transparente est posée sur le fond de l'app.
         canvas.drawColor(PlaylistColors.DARK)
-        val c = SIDE / 2f
+        val c = side / 2f
         canvas.concat(Matrix().apply {
             when (turn) {
                 ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> setScale(-1f, 1f, c, c)
@@ -246,10 +249,10 @@ object PlaylistCovers {
                 ExifInterface.ORIENTATION_ROTATE_270 -> setRotate(270f, c, c)
             }
         })
-        canvas.drawBitmap(photo, square(photo), RectF(0f, 0f, SIDE.toFloat(), SIDE.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
-        for (quality in intArrayOf(86, 78, 68, 55, 40, 25)) {
+        canvas.drawBitmap(photo, square(photo), RectF(0f, 0f, side.toFloat(), side.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+        for (quality in intArrayOf(86, 78, 68, 55, 40, 25, 10)) {
             val jpeg = ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
-            if (jpeg.size <= MAX_BYTES) return jpeg
+            if (jpeg.size <= max) return jpeg
         }
         throw IOException("Cette image reste trop lourde.")
     }
