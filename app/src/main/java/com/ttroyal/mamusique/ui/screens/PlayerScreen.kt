@@ -26,14 +26,13 @@ import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import com.ttroyal.mamusique.ui.components.PlayPauseIcon
 import com.ttroyal.mamusique.ui.components.LocalTrackActions
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -61,8 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -385,19 +382,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                     .clickable(role = Role.Button, onClick = player::toggle),
                 contentAlignment = Alignment.Center,
             ) {
-                // Chargement : un cercle qui tourne dans le bouton, à la place de l'icône.
-                if (state.isBuffering) {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        color = AppColors.Header,
-                        strokeWidth = 3.5.dp,
-                        modifier = Modifier.size(34.dp).semantics { contentDescription = "Chargement" },
-                    )
-                } else Icon(
-                    if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    if (state.isPlaying) "Pause" else "Lecture",
-                    tint = AppColors.Header,
-                    modifier = Modifier.size(36.dp),
-                )
+                PlayPauseIcon(state.isPlaying, state.isBuffering, AppColors.Header, icon = 36.dp, loader = 34.dp, stroke = 3.5.dp)
             }
             IconButton(onClick = player::next, enabled = state.hasNext, modifier = Modifier.size(52.dp)) {
                 Icon(Icons.Filled.SkipNext, "Suivant", tint = if (state.hasNext) AppColors.Text else AppColors.OnHeaderMuted, modifier = Modifier.size(34.dp))

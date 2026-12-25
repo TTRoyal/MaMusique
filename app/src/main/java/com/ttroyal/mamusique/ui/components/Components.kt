@@ -47,9 +47,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -333,6 +336,21 @@ fun EmptyText(text: String) {
     Text(text, color = AppColors.TextMuted, modifier = Modifier.padding(18.dp))
 }
 
+/** Icône du bouton lecture. Pendant le chargement du titre, un cercle qui tourne prend sa place. */
+@Composable
+fun PlayPauseIcon(playing: Boolean, loading: Boolean, tint: Color, icon: Dp, loader: Dp, stroke: Dp) {
+    if (loading) CircularProgressIndicator(
+        color = tint,
+        strokeWidth = stroke,
+        modifier = Modifier.size(loader).semantics { contentDescription = "Chargement" },
+    ) else Icon(
+        if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+        contentDescription = if (playing) "Pause" else "Lecture",
+        tint = tint,
+        modifier = Modifier.size(icon),
+    )
+}
+
 /** Mini-lecteur en carte arrondie bleu nuit, au-dessus de la barre d'onglets. */
 @Composable
 fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onOpen: () -> Unit) {
@@ -374,12 +392,7 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onOpen: () -> Uni
                     .clickable(role = Role.Button, onClick = player::toggle),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (state.isPlaying) "Pause" else "Lecture",
-                    tint = AppColors.Bg,
-                    modifier = Modifier.size(22.dp),
-                )
+                PlayPauseIcon(state.isPlaying, state.isBuffering, AppColors.Bg, icon = 22.dp, loader = 20.dp, stroke = 2.5.dp)
             }
             IconButton(onClick = player::next, enabled = state.hasNext) {
                 Icon(Icons.Filled.SkipNext, "Titre suivant", tint = if (state.hasNext) AppColors.Text else AppColors.MiniPlayerMuted.copy(alpha = 0.5f), modifier = Modifier.size(24.dp))
