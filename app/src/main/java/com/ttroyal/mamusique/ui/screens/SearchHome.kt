@@ -21,10 +21,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.api.Found
 import com.ttroyal.mamusique.api.Genre
 import com.ttroyal.mamusique.api.Genres
+import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.PlaylistColors
 import com.ttroyal.mamusique.playlists.playlistCover
 import com.ttroyal.mamusique.ui.components.Artwork
@@ -47,7 +52,10 @@ import com.ttroyal.mamusique.ui.theme.AppColors
 
 /** Page Recherche avant la frappe : les recherches récentes, puis les styles à parcourir. */
 @Composable
-fun SearchHome(recent: List<Found>, onOpen: (Found) -> Unit, onRemove: (Found) -> Unit, onClear: () -> Unit, onGenre: (String) -> Unit) {
+fun SearchHome(player: PlayerConnection, recent: List<Found>, onOpen: (Found) -> Unit, onRemove: (Found) -> Unit, onClear: () -> Unit, onGenre: (String) -> Unit) {
+    val st by player.state.collectAsState()
+    // Le style en cours ; une playlist du même nom ne compte pas.
+    val style = st.source?.takeIf { st.current != null && st.playlist == null }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         if (recent.isNotEmpty()) {
             item(key = "recentes") { SectionTitle("Recherches récentes", "Effacer", onClear) }
@@ -56,7 +64,7 @@ fun SearchHome(recent: List<Found>, onOpen: (Found) -> Unit, onRemove: (Found) -
         item(key = "styles") { SectionTitle("Parcourir par style") }
         items(Genres.ALL.chunked(2), key = { it[0].id }) { pair ->
             Row(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                pair.forEach { g -> GenreTile(g, Modifier.weight(1f)) { onGenre(g.id) } }
+                pair.forEach { g -> GenreTile(g, Modifier.weight(1f), playing = if (style == g.name) st.isPlaying else null, onToggle = player::toggle) { onGenre(g.id) } }
             }
         }
     }
@@ -84,8 +92,9 @@ private fun RecentRow(f: Found, onOpen: () -> Unit, onRemove: () -> Unit) {
     }
 }
 
+/** [playing] : le style est en cours, en lecture ou en pause ; `null` : il ne l'est pas, pas de bouton. */
 @Composable
-private fun GenreTile(g: Genre, modifier: Modifier, onClick: () -> Unit) {
+private fun GenreTile(g: Genre, modifier: Modifier, playing: Boolean?, onToggle: () -> Unit, onClick: () -> Unit) {
     Box(
         modifier
             .height(88.dp)
@@ -100,5 +109,9 @@ private fun GenreTile(g: Genre, modifier: Modifier, onClick: () -> Unit) {
             // Texte agrandi dans les réglages du téléphone : toute la largeur, pour ne pas couper un mot.
             modifier = Modifier.fillMaxWidth(if (LocalDensity.current.fontScale > 1.15f) 1f else 0.68f).padding(start = 14.dp, top = 12.dp),
         )
+        if (playing != null) Box(
+            Modifier.align(Alignment.BottomEnd).padding(8.dp).size(44.dp).clip(RoundedCornerShape(15.dp)).background(AppColors.Accent).clickable(role = Role.Button, onClick = onToggle),
+            contentAlignment = Alignment.Center,
+        ) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Mettre en pause ${g.name}" else "Reprendre ${g.name}", tint = AppColors.OnAccent, modifier = Modifier.size(24.dp)) }
     }
 }

@@ -137,7 +137,8 @@ function recentItem(s, i, ctx) {
   const p = know('playlist', { ...x, name: s.title });
   return { ...item, href: `#/playlist/${enc(id)}`, pic: (cls) => playlistLook(p).art(cls, cls === 'fill') };
 }
-const genreTile = (g) => html`<a class="genre" href="#/style/${g.id}" style="background:${looks.header(g.color, 0.18)}"><b>${g.name}</b><span>${looks.drawing(g.motif, '', g.color)}</span></a>`;
+/** Le bouton n'apparaît que sur le style en cours (`marks` dans shell.js). */
+const genreTile = (g) => html`<div class="genre" data-style="${g.name}" style="background:${looks.header(g.color, 0.18)}"><a class="hit" href="#/style/${g.id}" aria-label="${g.name}"></a><b>${g.name}</b><span>${looks.drawing(g.motif, '', g.color)}</span><button class="play" data-act="toggle">${icon('play', 'p')}${icon('pause', 'q')}</button></div>`;
 
 /** Recherches récentes, puis les styles à parcourir. */
 function beforeTyping(ctx) {
