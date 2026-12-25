@@ -6,7 +6,6 @@ import com.ttroyal.mamusique.reco.trackFrom
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
-import java.io.IOException
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 
@@ -46,7 +45,10 @@ object Genres {
     private const val LISTS = 3
     private const val MIN_TITLES = 20
     private const val ARTISTS = 8
-    private const val PER_ARTIST = 4
+    private const val MIN_ARTISTS = 3
+
+    /** Une page d'environ 32 titres : moins il y a d'artistes, plus chacun en a. */
+    private const val TITLES = 32
 
     /** Les artistes changent d'un jour à l'autre et reviennent tous les trois jours. */
     private const val TURNS = 3
@@ -76,17 +78,33 @@ object Genres {
         return (today + later).take(ARTISTS).map { it.value.name }
     }
 
+    /** Autant d'artistes que de recherches possibles sans attendre ([free]), de 3 à 8. */
+    fun artistsNow(names: List<String>, free: Int) = names.take(free.coerceIn(MIN_ARTISTS, ARTISTS))
+
     /** Un titre de chaque artiste, puis un deuxième… sans doublon. */
     fun mixOf(byArtist: List<List<Track>>): List<Track> {
         val ids = HashSet<String>()
         val names = HashSet<Pair<String, String>>()
+        val each = byArtist.size.coerceAtLeast(1).let { (TITLES + it - 1) / it }
         val lists = byArtist.map { l ->
             l.filter { t ->
                 val key = SearchExtras.fold(t.title) to SearchExtras.fold(t.artist)
                 t.id !in ids && key !in names && ids.add(t.id) && names.add(key)
-            }.take(PER_ARTIST)
+            }.take(each)
         }
-        return (0 until PER_ARTIST).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }
+        return (0 until each).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }
+    }
+
+    /** Titres trouvés avec le seul nom du style, rangés par artiste principal. */
+    fun groupsOf(tracks: List<Track>): List<Pair<String, List<Track>>> {
+        val groups = LinkedHashMap<String, Pair<String, MutableList<Track>>>()
+        for (t in tracks) {
+            val name = ArtistNames.split(t.artist).first()
+            val key = SearchExtras.fold(name)
+            if (t.id.isEmpty() || key.isEmpty()) continue
+            groups.getOrPut(key) { name to mutableListOf() }.second += t
+        }
+        return groups.values.take(ARTISTS)
     }
 
     private val pages = ConcurrentHashMap<String, GenrePage>()
@@ -97,7 +115,6 @@ object Genres {
         val key = "${g.id}:$day"
         pages[key]?.let { return it }
         val page = api.genre(g, day)
-        if (page.tracks.isEmpty()) throw IOException("SB’Music n’a trouvé aucun titre pour ce style. Réessaie plus tard.")
         return page.also { pages[key] = it }
     }
 }

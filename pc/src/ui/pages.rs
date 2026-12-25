@@ -560,7 +560,7 @@ impl App {
             match res.as_ref().map(|r| r.as_ref()) {
                 None => spinner(ui),
                 Some(r) => {
-                    let e = r.as_ref().err().map_or("SB’Music n’a trouvé aucun titre pour ce style. Réessaie plus tard.".to_string(), |e| first_line(e));
+                    let e = r.as_ref().err().map_or("Aucun titre.".to_string(), |e| first_line(e));
                     if center_message(ui, &e, Some("Réessayer")) {
                         self.genres.remove(id);
                     }

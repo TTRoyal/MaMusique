@@ -320,6 +320,7 @@ const style = (id) => {
     load: () => api.style(g, mix.dayNumber()),
     color: () => ({ fixed: tint }),
     skeleton: () => waiting(top),
+    broken: () => (wide() ? desk.head(top) : head(top)),
     view(d, ctx) {
       const tracks = mix.allowed(d.tracks), big = wide();
       const lead = html`${section('Artistes', big ? html`<div style="--card:150px">${shelf(d.artists.map(desk.artistCard))}</div>` : shelf(d.artists.map(artistCard)))}<header class="sec"><h2>Titres</h2></header>`;
