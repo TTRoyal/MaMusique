@@ -37,6 +37,9 @@ enum RowAction {
 
 impl App {
     pub fn page(&mut self, ui: &mut Ui) {
+        if let Some(kind) = self.outage_kind() {
+            return self.outage_page(ui, kind);
+        }
         match self.screen.clone() {
             Screen::Home => self.home_page(ui),
             Screen::Search => self.search_page(ui),
@@ -96,6 +99,7 @@ impl App {
         let name = self.user_name();
         let title = if name.is_empty() { greet.to_string() } else { format!("{greet} {name}") };
         self.update_banner(ui);
+        self.outage_notice(ui);
         ui.horizontal(|ui| {
             let w = ui.available_width() - 290.0;
             let (r, _) = ui.allocate_exact_size(vec2(w.max(100.0), 44.0), Sense::hover());

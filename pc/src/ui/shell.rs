@@ -22,12 +22,12 @@ impl App {
         let side_w = (full.width() * 0.19).clamp(240.0, 300.0);
         let side = Rect::from_min_max(top.min, pos2(top.left() + side_w, top.bottom()));
         // La page Soirée garde toujours son panneau : le QR code et les invités.
-        let party = self.screen == Screen::Party;
+        let party = self.screen == Screen::Party && self.outage_kind().is_none();
         let queue_w = if party {
             (full.width() * 0.25).clamp(290.0, 360.0)
         } else if self.editor.is_some() {
             320.0
-        } else if self.show_queue && full.width() > 1180.0 {
+        } else if self.show_queue && self.screen != Screen::Party && full.width() > 1180.0 {
             300.0
         } else {
             0.0

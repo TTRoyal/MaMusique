@@ -1,4 +1,5 @@
 // Connexion SB'Music : OAuth 2.0 avec PKCE, comme les apps PC et Android.
+import { isOutage, outage } from './outage.js';
 import { kv, settings } from './store.js';
 
 const AUTHORIZE = 'https://sb-music.com/oauth/authorize';
@@ -83,7 +84,9 @@ export function openProvider(id) {
 class Rejected extends Error {}
 
 async function request(form, previousRefresh) {
-  const res = await fetch('/sb/token', { method: 'POST', body: new URLSearchParams(form), headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
+  let res;
+  try { res = await fetch('/sb/token', { method: 'POST', body: new URLSearchParams(form), headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(30_000) }); } catch { outage.report(); throw new Error('Connexion impossible, réessaie.'); }
+  if (isOutage(res.status)) outage.report();
   if (res.status >= 400 && res.status < 500 && res.status !== 429) throw new Rejected("SB'Music a refusé la connexion.");
   if (!res.ok) throw new Error(`SB'Music ne répond pas (erreur ${res.status}), réessaie.`);
   const v = await res.json();

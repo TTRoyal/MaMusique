@@ -66,6 +66,7 @@ import com.ttroyal.mamusique.ui.screens.BilanScreen
 import com.ttroyal.mamusique.ui.screens.HomeScreen
 import com.ttroyal.mamusique.ui.screens.LibraryScreen
 import com.ttroyal.mamusique.ui.screens.LoginScreen
+import com.ttroyal.mamusique.ui.screens.NeedsMusic
 import com.ttroyal.mamusique.ui.screens.PlayerScreen
 import com.ttroyal.mamusique.ui.screens.PlaylistScreen
 import com.ttroyal.mamusique.ui.screens.PodcastsScreen
@@ -110,6 +111,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         app.devices.setForeground(true)
         app.updater.setForeground(true)
+        com.ttroyal.mamusique.outage.Outage.setForeground(true)
         app.sync.wake() // les écoutes faites ailleurs depuis la dernière fois
         app.auth.resumeLogin(this)
         app.sync.wake() // ce qui a été écouté ailleurs entre-temps
@@ -118,6 +120,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         app.devices.setForeground(false)
         app.updater.setForeground(false)
+        com.ttroyal.mamusique.outage.Outage.setForeground(false)
         super.onStop()
     }
 
@@ -191,6 +194,7 @@ private fun MainApp(app: MaMusiqueApp) {
     val toForYou: (String) -> Unit = { push("pourtoi:$it") }
     val toGenre: (String) -> Unit = { push("style:$it") }
     val toBilan: (String) -> Unit = { push("bilan:$it") }
+    val toRadios: () -> Unit = { pages.clear(); nav.switchTab(Routes.RADIOS) }
     androidx.activity.compose.BackHandler(pages.any { !it.closing }) { popPage() }
 
     // Lecteur plein écran : panneau par-dessus l'app (pas une page de navigation), pour que
@@ -243,10 +247,10 @@ private fun MainApp(app: MaMusiqueApp) {
             popExitTransition = { fadeOut(tween(150)) },
         ) {
             composable(Routes.HOME) {
-                TabRoot {
+                TabRoot { NeedsMusic(toRadios) {
                     HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onSettings = { push("reglages") },
                         onLogout = { app.party.stopHere(); Bilan.forget(); com.ttroyal.mamusique.api.HeardStyles.forget(); app.reco.forgetWeek(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
-                }
+                } }
             }
             composable(Routes.SEARCH) {
                 // Onglet Recherche : glisser vers le bas ramène à l'accueil.
@@ -254,9 +258,9 @@ private fun MainApp(app: MaMusiqueApp) {
                 com.ttroyal.mamusique.ui.components.SwipeDownPage(
                     closing = leaving, onRequestClose = { leaving = true },
                     onClosed = { nav.switchTab(Routes.HOME) }, animateIn = false,
-                ) { TabRoot { SearchScreen(api, player, toAlbum, toArtist, toPlaylist, toGenre) } }
+                ) { TabRoot { NeedsMusic(toRadios) { SearchScreen(api, player, toAlbum, toArtist, toPlaylist, toGenre) } } }
             }
-            composable(Routes.LIBRARY) { TabRoot { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked, onRecent = toRecent, onBilan = { toBilan("") }) } }
+            composable(Routes.LIBRARY) { TabRoot { NeedsMusic(toRadios) { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked, onRecent = toRecent, onBilan = { toBilan("") }) } } }
             composable(Routes.RADIOS) { TabRoot { RadiosScreen(player) } }
             composable(Routes.PODCASTS) { TabRoot { PodcastsScreen(player, toShow) } }
         }
@@ -270,18 +274,20 @@ private fun MainApp(app: MaMusiqueApp) {
                 ) {
                     val back: () -> Unit = { page.closing = true }
                     val r = page.route
+                    // Page faite avec SB'Music, sous la barre d'état quand il est en panne.
+                    @Composable fun Music(content: @Composable () -> Unit) = NeedsMusic(toRadios, content)
                     when {
-                        r.startsWith("album:") -> AlbumScreen(r.removePrefix("album:"), api, player, back, toArtist)
-                        r.startsWith("artist:") -> ArtistScreen(r.removePrefix("artist:"), api, player, back, toAlbum, toArtist)
-                        r.startsWith("playlist:") -> PlaylistScreen(r.removePrefix("playlist:"), api, player, back)
+                        r.startsWith("album:") -> Music { AlbumScreen(r.removePrefix("album:"), api, player, back, toArtist) }
+                        r.startsWith("artist:") -> Music { ArtistScreen(r.removePrefix("artist:"), api, player, back, toAlbum, toArtist) }
+                        r.startsWith("playlist:") -> Music { PlaylistScreen(r.removePrefix("playlist:"), api, player, back) }
                         r.startsWith("show:") -> r.removePrefix("show:").let { ShowScreen(it, shows[it], player, back) }
                         r.startsWith("bilan:") -> BilanScreen(r.removePrefix("bilan:"), player, back, toMix)
-                        r.startsWith("pourtoi:") -> ForYouScreen(r.removePrefix("pourtoi:"), api, player, back)
-                        r.startsWith("style:") -> GenreScreen(r.removePrefix("style:"), api, player, back, toArtist)
-                        r == "liked" -> LikedScreen(api, player, back)
-                        r == "recent" -> RecentScreen(api, player, back)
+                        r.startsWith("pourtoi:") -> Music { ForYouScreen(r.removePrefix("pourtoi:"), api, player, back) }
+                        r.startsWith("style:") -> Music { GenreScreen(r.removePrefix("style:"), api, player, back, toArtist) }
+                        r == "liked" -> Music { LikedScreen(api, player, back) }
+                        r == "recent" -> Music { RecentScreen(api, player, back) }
                         r == "reglages" -> com.ttroyal.mamusique.ui.screens.SettingsScreen(back)
-                        r == "mix" -> MixScreen(api, player, back)
+                        r == "mix" -> Music { MixScreen(api, player, back) }
                     }
                 }
             }

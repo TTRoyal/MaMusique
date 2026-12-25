@@ -43,11 +43,20 @@ fn post(http: &reqwest::blocking::Client, url: String, token: Option<&str>, body
     if let Some(t) = token {
         req = req.bearer_auth(t);
     }
-    let res = req.send().map_err(|_| Fail::Later)?;
+    let res = req.send().map_err(|_| {
+        crate::outage::report();
+        Fail::Later
+    })?;
+    crate::outage::seen(res.status().as_u16());
     match res.status().as_u16() {
         200 => res.json().map_err(|_| Fail::Later),
         401 => Err(Fail::Denied),
         403 => Err(Fail::Forbidden),
+        // Serveur arrêté : DevHub peut répondre 404 à sa place.
+        404 => {
+            crate::outage::report();
+            Err(Fail::Later)
+        }
         _ => Err(Fail::Later),
     }
 }

@@ -3,6 +3,7 @@
 import * as auth from './auth.js';
 import { recentSearches } from './genres.js';
 import { cleanName, recentTracks } from './normalize.js';
+import { isOutage, outage } from './outage.js';
 import { kv, settings, tx } from './store.js';
 
 const KEEP = 3000;
@@ -114,7 +115,13 @@ export class ServerError extends Error {
 }
 
 async function request(path, token, options = {}) {
-  const res = await fetch(path, { ...options, headers: { ...options.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, signal: options.signal || AbortSignal.timeout(20_000) });
+  let res;
+  try { res = await fetch(path, { ...options, headers: { ...options.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) }, signal: options.signal || AbortSignal.timeout(20_000) }); } catch (e) {
+    if (e.name !== 'AbortError') outage.report();
+    throw e;
+  }
+  // Serveur arrêté : DevHub peut répondre 404 à sa place.
+  if (isOutage(res.status) || (res.status === 404 && path === '/v1/sync')) outage.report();
   if (!res.ok) throw new ServerError(res.status);
   return res;
 }
