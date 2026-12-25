@@ -7,7 +7,7 @@ import { artistsToWatch, heardFirst, heardPlaylists, lastOfAlbum, nextIn, releas
 import * as log from './log.js';
 import { dayNumber } from './mix.js';
 import * as onair from './onair.js';
-import { genreTile, know } from './pages.js';
+import { genreTile, know, pickButton, trackPick } from './pages.js';
 import { changed } from './playlists.js';
 import { settings } from './store.js';
 import { art, card, fail, html, icon, section, seedOf, shelf, wide } from './ui.js';
@@ -84,7 +84,7 @@ function newCards(today) {
   return releases.map((r) => {
     const id = releaseId(r);
     know('album', { id, title: r.title, artist: r.artist, image: r.image });
-    return card(`#/album/${enc(id)}`, art(r.image, id, { cls: 'fill', big: true }), r.title, `${r.artist} · ${when(r.day, today)}`);
+    return card(`#/album/${enc(id)}`, html`${art(r.image, id, { cls: 'fill', big: true })}${pickButton(r.title, id, 'album')}`, r.title, `${r.artist} · ${when(r.day, today)}`);
   });
 }
 
@@ -94,7 +94,7 @@ function ranking(ctx) {
   const rows = wide() ? Math.ceil(list.length / 3) : list.length;
   return section('Le top du moment', html`<ol class="ranking" style="--rows:${rows}">${list.map((s, i) => html`
     <li class="row ${ctx.topBusy === i ? 'busy' : ''}" data-track="${api.topId(s) || ''}"><button class="hit" data-act="toptrack" data-i="${i}" aria-label="Lire ${s.title}"></button>
-      <span class="place">${i + 1}</span>${art(s.image, seedOf({ id: s.title }), { cls: 's44' })}<span class="txt"><b>${s.title}</b><small>${s.artist}</small></span><i class="spin"></i></li>`)}</ol>`,
+      <span class="place">${i + 1}</span>${art(s.image, seedOf({ id: s.title }), { cls: 's44' })}${trackPick({ id: api.topId(s), title: s.title }, '', i, 'toptrack')}<span class="txt"><b>${s.title}</b><small>${s.artist}</small></span><i class="spin"></i></li>`)}</ol>`,
   top.length > few && html`<button data-act="topall">${ctx.topAll ? 'Voir moins' : 'Tout voir'}</button>`);
 }
 

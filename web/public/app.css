@@ -127,15 +127,16 @@ main:focus { outline: none; }
 .play .i { width: 28px; height: 28px; }
 .play:not(.on) .q, .go:not(.on) .q { display: none; }
 .quick li { position: relative; }
-/* Lecture d'une playlist depuis sa pochette : au survol, donc jamais au doigt. Dans une ligne ou une tuile, le bouton couvre la petite pochette. */
-.pick { display: none; }
+/* Lecture depuis une pochette : au survol, donc jamais au doigt. Dans une ligne ou une tuile, le bouton couvre la petite pochette. */
+.pick { display: none; } .genre > .pick.ispicked { display: grid; }
 @media (hover: hover) {
-  :is(.card, .row, .quick li) > .pick { display: grid; position: absolute; z-index: 2; opacity: 0; }
+  :is(.card, .row, .genre, .quick li) > .pick { display: grid; position: absolute; z-index: 2; opacity: 0; }
   .card > .pick { right: 8px; top: calc(var(--w, 132px) - 52px); width: 44px; height: 44px; border-radius: 15px; } .pick .i { width: 22px; height: 22px; }
-  .row > .pick { left: var(--pad); top: calc(50% - 24px); width: 48px; height: 48px; border-radius: 9px; }
+  .row > .pick { left: var(--pad); top: calc(50% - 24px); width: 48px; height: 48px; border-radius: 9px; } .row > .art.round + .pick { border-radius: 50%; } .before .row > .pick { top: calc(50% - 23px); width: 46px; height: 46px; }
+  .ranking .row > .pick { left: calc(var(--pad) + 32px); top: calc(50% - 22px); width: 44px; height: 44px; border-radius: 10px; }
   .quick li > .pick { left: 0; top: 0; width: 56px; height: 100%; border-radius: 12px 0 0 12px; }
   :is(.row, .quick li) > .pick { background: rgb(0 0 0 / .62); color: var(--text); } :is(.row, .quick li) > .pick:hover { background: rgb(0 0 0 / .72); }
-  :is(.card, .row, .quick li):hover > .pick, .pick:focus-visible, .pick.busy { opacity: 1 !important; }
+  :is(.card, .row, .genre, .quick li):hover > .pick, .genre > .pick.ispicked, .pick:focus-visible, .pick.busy { opacity: 1 !important; }
   .pick.busy .i { display: none; } .pick .spin { width: 20px; }
 }
 .sec { display: flex; align-items: end; gap: 12px; padding: 22px var(--pad) 12px; }
@@ -177,7 +178,7 @@ section > .genres { padding-bottom: 0; } .before .genres { padding-bottom: var(-
 .genre:hover { filter: brightness(1.08); }
 .genre b { position: relative; z-index: 1; display: block; max-width: 62%; font-weight: 800; }
 .genre span { position: absolute; right: calc(var(--h) * -.172); bottom: calc(var(--h) * -.172); width: calc(var(--h) * .86); height: calc(var(--h) * .86); border-radius: 14px; overflow: hidden; transform: rotate(-16deg); }
-.genre .play { position: absolute; right: 10px; bottom: 10px; width: 44px; height: 44px; border-radius: 15px; } .genre .play[hidden] { display: none; } .genre .play .i { width: 22px; height: 22px; }
+.genre .play { position: absolute; right: 10px; bottom: 10px; width: 44px; height: 44px; border-radius: 15px; } .genre .play .i { width: 22px; height: 22px; }
 .genre .drawn { display: block; width: 100%; height: 100%; }
 .find { display: flex; align-items: center; gap: 10px; height: 48px; margin-top: 16px; padding: 0 14px; border-radius: 16px; background: var(--surface); color: var(--muted); }
 .find:focus-within { outline: 2px solid var(--accent); }

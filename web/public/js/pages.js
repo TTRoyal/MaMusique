@@ -34,14 +34,23 @@ export const know = (kind, x) => { previews.set(`${kind}:${x.id}`, x); return x;
 export const playButton = (source, cls = '', list = 'main') => html`
 <button class="play ${cls}" data-act="playall" data-l="${list}" data-source="${source}" aria-label="Lire ${source}">${icon('play', 'p')}${icon('pause', 'q')}</button>`;
 
-/** Bouton lecture sur la pochette d'une playlist, montré au survol (`.pick` dans app.css). `from` : playlist, liked ou week. */
+/** Bouton lecture sur une pochette, montré au survol (`.pick` dans app.css). `from` : playlist, liked, week, album, artist ou style. */
 export const pickButton = (name, id, from = 'playlist') => html`
 <button class="play pick" data-act="pick" data-from="${from}" data-id="${id}" data-name="${name}" aria-label="Lire ${name}">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>`;
+/** Le même sur un titre : `i` est sa place dans la liste `list` de la page. */
+export const trackPick = (t, list, i, act = 'pick') => html`
+<button class="play pick" data-act="${act}" data-from="track" data-id="${t.id || ''}" data-name="${t.title}" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}">${icon('play', 'p')}${icon('pause', 'q')}</button>`;
 export const LIKED_SOURCE = 'tes titres likés';
 /** Les titres que lance ce bouton, avec les options de `playQueue`. */
 export async function picked({ from, id, name }) {
   if (from === 'liked') return { tracks: await likes.tracks(), source: LIKED_SOURCE };
   if (from === 'week') return { tracks: mix.allowed((await mix.week()).find((w) => w.id === id)?.tracks || []), source: name };
+  if (from === 'album') {
+    const { album: a, tracks } = await api.album(id);
+    return { tracks, source: `l’album ${albumTitle(a.title, name, tracks)}` };
+  }
+  if (from === 'artist') { const { artist: a, tracks } = await api.artist(id); return { tracks, source: a.name }; }
+  if (from === 'style') return { tracks: mix.allowed((await api.style(genre(id), mix.dayNumber())).tracks), source: name };
   const { playlist: p, tracks } = await api.playlist(id);
   looks.learn(id, tracks);
   return { tracks, source: `la playlist ${p.name}`, playlist: id };
@@ -51,10 +60,10 @@ const glyphTile = (name, color, cls) => html`<span class="art ${cls}" style="bac
 const LIKED = '#3D78C2';
 const ALT = '#22304A';
 
-const albumCard = (a) => { know('album', a); return card(`#/album/${enc(a.id)}`, art(a.image, a.id, { cls: 'fill', big: true }), a.title, a.artist || a.year || 'Album'); };
-const artistCard = (a) => { know('artist', a); return html`<li class="card person"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 'fill')}<b>${a.name}</b></li>`; };
+const albumCard = (a) => { know('album', a); return card(`#/album/${enc(a.id)}`, html`${art(a.image, a.id, { cls: 'fill', big: true })}${pickButton(a.title, a.id, 'album')}`, a.title, a.artist || a.year || 'Album'); };
+const artistCard = (a) => { know('artist', a); return html`<li class="card person"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 'fill')}${pickButton(a.name, a.id, 'artist')}<b>${a.name}</b></li>`; };
 const playlistCard = (p) => { know('playlist', p); return card(`#/playlist/${enc(p.id)}`, html`${playlistLook(p).art('fill', true)}${pickButton(p.name, p.id)}`, p.name, p.count ? titles(p.count) : 'Playlist'); };
-const trackCard = (list) => (t, i) => html`<li class="card" data-track="${t.id}"><button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}<b>${t.title}</b><small>${t.artist}</small></li>`;
+const trackCard = (list) => (t, i) => html`<li class="card" data-track="${t.id}"><button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}${trackPick(t, list, i)}<b>${t.title}</b><small>${t.artist}</small></li>`;
 
 /* ---------- Playlists de la semaine ---------- */
 
@@ -150,15 +159,15 @@ function recentItem(s, i, ctx) {
   const item = { title: s.title, sub: [ABOUT[s.kind], s.kind !== 'artist' && s.by].filter(Boolean).join(' · ') };
   if (s.kind === 'track') {
     ctx.lists[`recent${i}`] = { tracks: [s.track], source: s.title };
-    return { ...item, attrs: html`data-act="play" data-l="recent${i}" data-i="0"`, pic: (cls) => art(s.image, seedOf(s.track), { cls, big: cls === 'fill' }) };
+    return { ...item, attrs: html`data-act="play" data-l="recent${i}" data-i="0"`, pic: (cls) => html`${art(s.image, seedOf(s.track), { cls, big: cls === 'fill' })}${trackPick(s.track, `recent${i}`, 0)}` };
   }
-  if (s.kind === 'artist') { const a = know('artist', { ...x, name: s.title }); return { ...item, href: artistRoute(id), pic: (cls) => avatar(a, cls) }; }
-  if (s.kind === 'album') { know('album', { ...x, title: s.title, artist: s.by || '' }); return { ...item, href: `#/album/${enc(id)}`, pic: (cls) => art(s.image, id, { cls, big: cls === 'fill' }) }; }
+  if (s.kind === 'artist') { const a = know('artist', { ...x, name: s.title }); return { ...item, href: artistRoute(id), pic: (cls) => html`${avatar(a, cls)}${pickButton(s.title, id, 'artist')}` }; }
+  if (s.kind === 'album') { know('album', { ...x, title: s.title, artist: s.by || '' }); return { ...item, href: `#/album/${enc(id)}`, pic: (cls) => html`${art(s.image, id, { cls, big: cls === 'fill' })}${pickButton(s.title, id, 'album')}` }; }
   const p = know('playlist', { ...x, name: s.title });
   return { ...item, href: `#/playlist/${enc(id)}`, pic: (cls) => html`${playlistLook(p).art(cls, cls === 'fill')}${pickButton(s.title, id)}` };
 }
-/** Le bouton n'apparaît que sur le style en cours (`marks` dans shell.js). */
-export const genreTile = (g) => html`<div class="genre" data-style="${g.name}" style="background:${looks.header(g.color, 0.18)}"><a class="hit" href="#/style/${g.id}" aria-label="${g.name}"></a><b>${g.name}</b><span>${looks.drawing(g.motif, '', g.color)}</span><button class="play" data-act="toggle">${icon('play', 'p')}${icon('pause', 'q')}</button></div>`;
+/** Le bouton reste affiché sur le style en cours, et se montre au survol sur les autres. */
+export const genreTile = (g) => html`<div class="genre" style="background:${looks.header(g.color, 0.18)}"><a class="hit" href="#/style/${g.id}" aria-label="${g.name}"></a><b>${g.name}</b><span>${looks.drawing(g.motif, '', g.color)}</span>${pickButton(g.name, g.id, 'style')}</div>`;
 
 /** Recherches récentes, puis les styles à parcourir. */
 function beforeTyping(ctx) {
@@ -197,9 +206,9 @@ const search = {
     // « Tout » montre un aperçu de chaque type ; les filtres donnent la liste complète.
     const block = (i, title, rows, max = 6) => (all || f === i) && lists[i].length > 0 && html`${all && html`<header class="sec"><h2>${title}</h2></header>`}<ul class="rows">${(all ? lists[i].slice(0, max) : lists[i]).map(rows)}</ul>`;
     return html`${b && html`<div class="best">${b.href ? html`<a class="hit" href="${b.href}" aria-label="${b.title}"></a>` : html`<button class="hit" data-act="play" data-i="0" aria-label="Lire ${b.title}"></button>`}${b.pic}<span class="txt"><small>MEILLEUR RÉSULTAT</small><b>${b.title}</b><small>${b.sub}</small></span></div>`}
-      ${block(2, 'Artistes', (a) => { know('artist', a); return linkRow(artistRoute(a.id), avatar(a, 's48'), a.name, 'Artiste'); }, 3)}
+      ${block(2, 'Artistes', (a) => { know('artist', a); return linkRow(artistRoute(a.id), html`${avatar(a, 's48')}${pickButton(a.name, a.id, 'artist')}`, a.name, 'Artiste'); }, 3)}
       ${block(0, 'Titres', (t, i) => trackRow(t, i))}
-      ${block(1, 'Albums', (a) => { know('album', a); return linkRow(`#/album/${enc(a.id)}`, art(a.image, a.id, { cls: 's48' }), a.title, ['Album', a.artist].filter(Boolean).join(' · ')); })}
+      ${block(1, 'Albums', (a) => { know('album', a); return linkRow(`#/album/${enc(a.id)}`, html`${art(a.image, a.id, { cls: 's48' })}${pickButton(a.title, a.id, 'album')}`, a.title, ['Album', a.artist].filter(Boolean).join(' · ')); })}
       ${block(3, 'Playlists', playlistRow)}`;
   },
   async run(q) {
@@ -255,8 +264,8 @@ const library = {
       ${chips(['Playlists', 'Albums', 'Artistes'], f)}
       <ul class="rows">
       ${(all || f === 0) && [linkRow('#/liked', html`${glyphTile('heart', LIKED, 's48')}${pickButton('Titres likés', '', 'liked')}`, 'Titres likés', 'Playlist'), linkRow('#/recent', glyphTile('history', ALT, 's48'), 'Récemment écoutés', 'Historique'), linkRow('#/bilan', glyphTile('bilan', '#2E7D6B', 's48'), 'Bilan', 'Ton mois et ton année en musique'), ...d.playlists.map(playlistRow)]}
-      ${(all || f === 1) && d.albums.map((a) => { know('album', a); return linkRow(`#/album/${enc(a.id)}`, art(a.image, a.id, { cls: 's48' }), a.title, ['Album', a.artist].filter(Boolean).join(' · ')); })}
-      ${(all || f === 2) && d.artists.map((a) => { know('artist', a); return linkRow(artistRoute(a.id), avatar(a, 's48'), a.name, 'Artiste'); })}
+      ${(all || f === 1) && d.albums.map((a) => { know('album', a); return linkRow(`#/album/${enc(a.id)}`, html`${art(a.image, a.id, { cls: 's48' })}${pickButton(a.title, a.id, 'album')}`, a.title, ['Album', a.artist].filter(Boolean).join(' · ')); })}
+      ${(all || f === 2) && d.artists.map((a) => { know('artist', a); return linkRow(artistRoute(a.id), html`${avatar(a, 's48')}${pickButton(a.name, a.id, 'artist')}`, a.name, 'Artiste'); })}
       </ul>
       ${f === 1 && !d.albums.length && empty('Aucun album enregistré. Ouvre un album et touche le cœur.')}
       ${f === 2 && !d.artists.length && empty('Tu ne suis aucun artiste pour l’instant.')}`;

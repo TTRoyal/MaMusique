@@ -152,7 +152,12 @@ impl App {
                 self.open(Screen::Recent);
             }
             let items: Vec<CardItem> = recent.iter().map(|t| CardItem { key: t.album_id.clone().unwrap_or(t.id.clone()), image: t.thumbnail.clone(), title: t.title.clone(), sub: t.artist.clone(), round: false }).collect();
-            if let Some(i) = self.card_row(ui, "recent", &items, 170.0) {
+            let tracks = |app: &mut App, ui: &mut Ui, i: usize, art: Rect, over: bool| {
+                if app.track_button(ui, art, &recent[i].id, over, false, None) {
+                    app.play_tracks(recent.clone(), i, "tes écoutes récentes");
+                }
+            };
+            if let Some(i) = self.row_with(ui, "recent", &items, 170.0, tracks) {
                 self.play_tracks(recent.clone(), i, "tes écoutes récentes");
             }
         }
@@ -162,7 +167,7 @@ impl App {
         if lists && !playlists.is_empty() {
             section_title(ui, "Tes playlists", None);
             let items: Vec<CardItem> = playlists.iter().map(|p| CardItem { key: p.id.clone(), image: self.playlist_look(&p.id, p.image.as_deref()).0, title: p.name.clone(), sub: p.count.map(|c| titles(c as usize)).unwrap_or("Playlist".into()), round: false }).collect();
-            if let Some(i) = self.playlist_row(ui, "pl", &items, &playlists, 170.0) {
+            if let Some(i) = self.play_row(ui, "pl", &items, &playlists.iter().map(playlist_screen).collect::<Vec<_>>(), 170.0) {
                 let p = playlists[i].clone();
                 self.open(Screen::Playlist(p.id.clone(), Some(p)));
             }
@@ -170,7 +175,7 @@ impl App {
         if music && !d.top_artists.is_empty() {
             section_title(ui, "Tes artistes préférés", None);
             let items: Vec<CardItem> = d.top_artists.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.name.clone(), sub: "Artiste".into(), round: true }).collect();
-            if let Some(i) = self.card_row(ui, "ta", &items, 160.0) {
+            if let Some(i) = self.play_row(ui, "ta", &items, &d.top_artists.iter().map(artist_screen).collect::<Vec<_>>(), 160.0) {
                 let a = d.top_artists[i].clone();
                 self.open(Screen::Artist(a.id.clone(), Some(a)));
             }
@@ -179,7 +184,7 @@ impl App {
             if let Some(seed) = &d.related_to {
                 section_title(ui, &format!("Parce que tu écoutes {}", seed.name), None);
                 let items: Vec<CardItem> = d.related.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.name.clone(), sub: "Artiste".into(), round: true }).collect();
-                if let Some(i) = self.card_row(ui, "rel", &items, 160.0) {
+                if let Some(i) = self.play_row(ui, "rel", &items, &d.related.iter().map(artist_screen).collect::<Vec<_>>(), 160.0) {
                     let a = d.related[i].clone();
                     self.open(Screen::Artist(a.id.clone(), Some(a)));
                 }
@@ -188,7 +193,7 @@ impl App {
         if music && !d.releases.is_empty() {
             section_title(ui, "Nouveautés", None);
             let items: Vec<CardItem> = d.releases.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.title.clone(), sub: a.artist.clone().unwrap_or_default(), round: false }).collect();
-            if let Some(i) = self.card_row(ui, "new", &items, 170.0) {
+            if let Some(i) = self.play_row(ui, "new", &items, &d.releases.iter().map(album_screen).collect::<Vec<_>>(), 170.0) {
                 let a = d.releases[i].clone();
                 self.open(Screen::Album(a.id.clone(), Some(a)));
             }
@@ -224,8 +229,7 @@ impl App {
                 }
                 let g = wrapped(ui, name, bold(13.5), TEXT, cw - 84.0, 2);
                 ui.painter().galley(pos2(art.right() + 12.0, r.center().y - g.size().y / 2.0), g, TEXT);
-                let what = if let Screen::Playlist(id, _) = target { Screen::Playlist(id.clone(), None) } else { target.clone() };
-                self.pick_button(ui, art, &what, over, Some(corners));
+                self.pick_button(ui, art, target, over, Some(corners));
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     open = Some(target.clone());
                 }
@@ -338,20 +342,23 @@ impl App {
 
     /// Rangée horizontale de cartes ; renvoie l'indice cliqué.
     pub(super) fn card_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], card_w: f32) -> Option<usize> {
-        self.playlist_row(ui, id, items, &[], card_w)
+        self.row_with(ui, id, items, card_w, |_, _, _, _, _| {})
     }
 
-    /// Comme `card_row`, avec un bouton lecture au survol des cartes de `playlists`.
-    fn playlist_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], playlists: &[Playlist], card_w: f32) -> Option<usize> {
+    /// Comme `card_row`, avec un bouton lecture au survol : `screens` dit ce que lance chaque carte.
+    pub(super) fn play_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], screens: &[Screen], card_w: f32) -> Option<usize> {
+        self.row_with(ui, id, items, card_w, |app, ui, i, art, over| app.pick_button(ui, art, &screens[i], over, None))
+    }
+
+    /// `button` pose le bouton d'une carte : sa place, sa pochette, et si la souris est dessus.
+    fn row_with(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], card_w: f32, button: impl Fn(&mut App, &mut Ui, usize, Rect, bool)) -> Option<usize> {
         let mut clicked = None;
         egui::ScrollArea::horizontal().id_salt(("row", id)).auto_shrink([false, true]).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (i, it) in items.iter().enumerate() {
                     let card = self.card(ui, it, card_w);
-                    if let Some(p) = playlists.get(i) {
-                        self.pick_button(ui, card_art(card.rect, card_w), &Screen::Playlist(p.id.clone(), None), card.contains_pointer(), None);
-                    }
+                    button(self, ui, i, card_art(card.rect, card_w), card.contains_pointer());
                     if card.clicked() {
                         clicked = Some(i);
                     }
@@ -455,7 +462,7 @@ impl App {
         if (f == 0 || f == 2) && !r.artists.is_empty() {
             section_title(ui, "Artistes", None);
             let items: Vec<CardItem> = r.artists.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.name.clone(), sub: "Artiste".into(), round: true }).collect();
-            if let Some(i) = self.card_row(ui, "sart", &items, 150.0) {
+            if let Some(i) = self.play_row(ui, "sart", &items, &r.artists.iter().map(artist_screen).collect::<Vec<_>>(), 150.0) {
                 let a = r.artists[i].clone();
                 genres::remember(&Found::Artist(a.clone()));
                 self.open(Screen::Artist(a.id.clone(), Some(a)));
@@ -464,7 +471,7 @@ impl App {
         if (f == 0 || f == 3) && !r.albums.is_empty() {
             section_title(ui, "Albums", None);
             let items: Vec<CardItem> = r.albums.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.title.clone(), sub: a.artist.clone().unwrap_or_default(), round: false }).collect();
-            if let Some(i) = self.card_row(ui, "salb", &items, 150.0) {
+            if let Some(i) = self.play_row(ui, "salb", &items, &r.albums.iter().map(album_screen).collect::<Vec<_>>(), 150.0) {
                 let a = r.albums[i].clone();
                 genres::remember(&Found::Album { id: a.id.clone(), title: a.title.clone(), artist: a.artist.clone(), image: a.image.clone() });
                 self.open(Screen::Album(a.id.clone(), Some(a)));
@@ -473,7 +480,7 @@ impl App {
         if (f == 0 || f == 4) && !d.playlists.is_empty() {
             section_title(ui, "Playlists", None);
             let items: Vec<CardItem> = d.playlists.iter().map(|p| CardItem { key: p.id.clone(), image: self.playlist_look(&p.id, p.image.as_deref()).0, title: p.name.clone(), sub: "Playlist".into(), round: false }).collect();
-            if let Some(i) = self.playlist_row(ui, "spl", &items, &d.playlists, 150.0) {
+            if let Some(i) = self.play_row(ui, "spl", &items, &d.playlists.iter().map(playlist_screen).collect::<Vec<_>>(), 150.0) {
                 let p = d.playlists[i].clone();
                 genres::remember(&Found::Playlist { id: p.id.clone(), name: p.name.clone(), image: p.image.clone() });
                 self.open(Screen::Playlist(p.id.clone(), Some(p)));
@@ -518,27 +525,20 @@ impl App {
                     let (r, resp) = ui.allocate_exact_size(vec2(w, 104.0), Sense::click());
                     let color = playlists::parse_hex(g.color).unwrap_or(SURFACE);
                     let bg = playlists::tile(color);
-                    ui.painter().rect_filled(r, CornerRadius::same(18), if resp.hovered() { mix_c(bg, 0.06) } else { bg });
+                    let over = resp.contains_pointer();
+                    ui.painter().rect_filled(r, CornerRadius::same(18), if over { mix_c(bg, 0.06) } else { bg });
                     let corner = Rect::from_min_max(pos2(r.right() - r.height(), r.top()), r.max);
                     if let Some(t) = self.images.get(ui.ctx(), &format!("tile:{}:{}", g.motif, g.color), 208) {
                         ui.painter().image(t.id(), corner, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                     }
                     let name = wrapped(ui, g.name, extrabold(16.0), TEXT, (w - 28.0) * 0.62, 3);
                     ui.painter().galley(r.min + vec2(14.0, 12.0), name, TEXT);
-                    // Le style en cours : pause et reprise depuis sa tuile.
-                    let mut toggled = false;
-                    if self.player.plays_from(g.name) {
-                        let playing = self.player.is_playing();
-                        let play = Rect::from_min_size(r.right_bottom() - vec2(54.0, 54.0), Vec2s::sq(44.0));
-                        let pr = ui.interact(play, ui.id().with(("style", g.id)), Sense::click());
-                        ui.painter().rect_filled(play, CornerRadius::same(15), if pr.hovered() { mix_c(ACCENT, 0.12) } else { ACCENT });
-                        icon_char(ui, play.center(), play_icon(playing), 21.0, ON_ACCENT, true);
-                        toggled = pr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if playing { "Pause" } else { "Reprendre" }).clicked();
-                    }
-                    if toggled {
-                        self.player.toggle();
-                    } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        self.open(Screen::Genre(g.id.into()));
+                    // Toujours là sur le style en cours, au survol sur les autres.
+                    let what = Screen::Genre(g.id.into());
+                    let play = Rect::from_min_size(r.right_bottom() - vec2(54.0, 54.0), Vec2s::sq(44.0));
+                    self.pick_button_at(ui, play, &what, over || self.player.plays_from(g.name), None);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.open(what);
                     }
                 }
             });
@@ -560,8 +560,14 @@ impl App {
                         Found::Track(t) => CardItem { key: t.album_id.clone().unwrap_or_else(|| t.id.clone()), image: t.thumbnail.clone(), title: t.title.clone(), sub: with("Titre", Some(&t.artist)), round: false },
                     };
                     let card = self.card(ui, &item, 140.0);
-                    if let Found::Playlist { id, .. } = f {
-                        self.pick_button(ui, card_art(card.rect, 140.0), &Screen::Playlist(id.clone(), None), card.contains_pointer(), None);
+                    let (art, over) = (card_art(card.rect, 140.0), card.contains_pointer());
+                    match f {
+                        Found::Track(t) => {
+                            if self.track_button(ui, art, &t.id, over, false, None) {
+                                self.play_tracks(vec![t.clone()], 0, &t.title);
+                            }
+                        }
+                        _ => self.pick_button(ui, art, &found_screen(f), over, None),
                     }
                     let x = Rect::from_center_size(card.rect.right_top() + vec2(-34.0, 34.0), Vec2s::sq(32.0));
                     let xr = ui.interact(x, ui.id().with(("retirer", f.key())), Sense::click());
@@ -583,13 +589,11 @@ impl App {
         if let Some(f) = opened {
             genres::remember(&f);
             match f {
-                Found::Artist(a) => self.open(Screen::Artist(a.id.clone(), Some(a))),
-                Found::Album { id, title, artist, image } => self.open(Screen::Album(id.clone(), Some(Album { id, title, artist, image, ..Default::default() }))),
-                Found::Playlist { id, name, image } => self.open(Screen::Playlist(id.clone(), Some(Playlist { id, name, image, count: None }))),
                 Found::Track(t) => {
                     let title = t.title.clone();
                     self.play_tracks(vec![t], 0, &title);
                 }
+                _ => self.open(found_screen(&f)),
             }
         }
     }
@@ -599,8 +603,7 @@ impl App {
         let Some(g) = genres::genre(id) else { return };
         let day = crate::reco::today();
         if self.genres.get(id).is_none_or(|(d, _)| *d != day) {
-            let api = self.api.clone();
-            self.genres.insert(id.into(), (day, Load::spawn(&self.ctx, move || api.genre(g, day).map_err(|e| e.message))));
+            self.load_genre(g);
         }
         let res = self.genres[id].1.get();
         let no = crate::api::disliked();
@@ -624,7 +627,7 @@ impl App {
         self.play_buttons(ui, &tracks, g.name, |_, _| {});
         section_title(ui, "Artistes", None);
         let items: Vec<CardItem> = page.artists.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.name.clone(), sub: "Artiste".into(), round: true }).collect();
-        if let Some(i) = self.card_row(ui, id, &items, 150.0) {
+        if let Some(i) = self.play_row(ui, id, &items, &page.artists.iter().map(artist_screen).collect::<Vec<_>>(), 150.0) {
             let a = page.artists[i].clone();
             self.open(Screen::Artist(a.id.clone(), Some(a)));
         }
@@ -740,9 +743,7 @@ impl App {
 
     fn album_page(&mut self, ui: &mut Ui, id: &str, preview: Option<Album>) {
         if !self.albums.contains_key(id) {
-            let api = self.api.clone();
-            let id2 = id.to_string();
-            self.albums.insert(id.to_string(), Load::spawn(&self.ctx, move || api.album(&id2).map_err(|e| e.message)));
+            self.load_album(id);
         }
         let res = self.albums.get(id).and_then(|l| l.get());
         let page = res.as_ref().and_then(|r| r.as_ref().as_ref().ok());
@@ -777,9 +778,7 @@ impl App {
 
     fn artist_page(&mut self, ui: &mut Ui, id: &str, preview: Option<Artist>) {
         if !self.artists.contains_key(id) {
-            let api = self.api.clone();
-            let id2 = id.to_string();
-            self.artists.insert(id.to_string(), Load::spawn(&self.ctx, move || api.artist(&id2).map_err(|e| e.message)));
+            self.load_artist(id);
         }
         let res = self.artists.get(id).and_then(|l| l.get());
         let page = res.as_ref().and_then(|r| r.as_ref().as_ref().ok()).cloned();
@@ -969,7 +968,7 @@ impl App {
                 if !p.albums.is_empty() {
                     section_title(ui, "Albums", None);
                     let items: Vec<CardItem> = p.albums.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.title.clone(), sub: album_kind_year(a), round: false }).collect();
-                    if let Some(i) = self.card_grid(ui, &items, 168.0) {
+                    if let Some(i) = self.play_grid(ui, &items, &p.albums.iter().map(album_screen).collect::<Vec<_>>(), 168.0) {
                         let a = p.albums[i].clone();
                         self.open(Screen::Album(a.id.clone(), Some(a)));
                     }
@@ -977,7 +976,7 @@ impl App {
                 if !p.related.is_empty() {
                     section_title(ui, "Artistes similaires", None);
                     let items: Vec<CardItem> = p.related.iter().take(12).map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.name.clone(), sub: "Artiste".into(), round: true }).collect();
-                    if let Some(i) = self.card_grid(ui, &items, 150.0) {
+                    if let Some(i) = self.play_grid(ui, &items, &p.related.iter().take(12).map(artist_screen).collect::<Vec<_>>(), 150.0) {
                         let a = p.related[i].clone();
                         self.open(Screen::Artist(a.id.clone(), Some(a)));
                     }
@@ -989,6 +988,11 @@ impl App {
 
     /// Grille de cartes qui remplit la largeur (colonnes d'au moins `min_w`).
     pub(super) fn card_grid(&mut self, ui: &mut Ui, items: &[CardItem], min_w: f32) -> Option<usize> {
+        self.play_grid(ui, items, &[], min_w)
+    }
+
+    /// Comme `card_grid`, avec un bouton lecture au survol : `screens` dit ce que lance chaque carte.
+    fn play_grid(&mut self, ui: &mut Ui, items: &[CardItem], screens: &[Screen], min_w: f32) -> Option<usize> {
         let gap = 16.0;
         let w = ui.available_width();
         let cols = (((w + gap) / (min_w + gap)).floor() as usize).max(1);
@@ -1005,7 +1009,8 @@ impl App {
                 let i = row * cols + j;
                 let r = Rect::from_min_size(pos2(row_rect.left() + j as f32 * (cell + gap), row_rect.top()), vec2(cell, h));
                 let resp = ui.interact(r, ui.id().with(("grid", &it.key, i)), Sense::click());
-                if resp.hovered() {
+                let over = resp.contains_pointer();
+                if over {
                     ui.painter().rect_filled(r, CornerRadius::same(24), SURFACE);
                 }
                 let art = Rect::from_min_size(r.min + vec2(12.0, 12.0), Vec2s::sq(art_w));
@@ -1021,6 +1026,9 @@ impl App {
                     artwork_at(ui, &self.images, art, it.image.as_deref(), &it.key, 18.0, false, ph::VINYL_RECORD);
                     let tr = text_at(ui, pos2(art.left(), art.bottom() + 10.0), &it.title, bold(14.0), TEXT, art_w);
                     text_at(ui, pos2(art.left(), tr.bottom() + 2.0), &it.sub, regular(12.0), MUTED, art_w);
+                }
+                if let Some(what) = screens.get(i) {
+                    self.pick_button(ui, art, what, over, None);
                 }
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     clicked = Some(i);
@@ -1498,6 +1506,28 @@ fn album_kind_year(a: &Album) -> String {
     match &a.year {
         Some(y) => format!("{kind} · {y}"),
         None => kind.to_string(),
+    }
+}
+
+pub(super) fn playlist_screen(p: &Playlist) -> Screen {
+    Screen::Playlist(p.id.clone(), Some(p.clone()))
+}
+
+pub(super) fn album_screen(a: &Album) -> Screen {
+    Screen::Album(a.id.clone(), Some(a.clone()))
+}
+
+pub(super) fn artist_screen(a: &Artist) -> Screen {
+    Screen::Artist(a.id.clone(), Some(a.clone()))
+}
+
+/// La page d'une recherche récente ; un titre n'en a pas.
+fn found_screen(f: &Found) -> Screen {
+    match f.clone() {
+        Found::Artist(a) => artist_screen(&a),
+        Found::Album { id, title, artist, image } => album_screen(&Album { id, title, artist, image, ..Default::default() }),
+        Found::Playlist { id, name, image } => playlist_screen(&Playlist { id, name, image, count: None }),
+        Found::Track(_) => Screen::Search,
     }
 }
 

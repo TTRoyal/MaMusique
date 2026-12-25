@@ -345,6 +345,22 @@ impl App {
         l
     }
 
+    pub fn load_album(&mut self, id: &str) {
+        let (api, id2) = (self.api.clone(), id.to_string());
+        self.albums.insert(id.to_string(), Load::spawn(&self.ctx, move || api.album(&id2).map_err(|e| e.message)));
+    }
+
+    pub fn load_artist(&mut self, id: &str) {
+        let (api, id2) = (self.api.clone(), id.to_string());
+        self.artists.insert(id.to_string(), Load::spawn(&self.ctx, move || api.artist(&id2).map_err(|e| e.message)));
+    }
+
+    /// Le choix du jour d'un style.
+    pub fn load_genre(&mut self, g: &'static crate::genres::Genre) {
+        let (api, day) = (self.api.clone(), crate::reco::today());
+        self.genres.insert(g.id.into(), (day, Load::spawn(&self.ctx, move || api.genre(g, day).map_err(|e| e.message))));
+    }
+
     pub fn load_playlist(&mut self, id: &str) {
         let (api, id2) = (self.api.clone(), id.to_string());
         self.playlist_pages.insert(id.to_string(), Load::spawn(&self.ctx, move || api.playlist(&id2).map_err(|e| e.message)));
