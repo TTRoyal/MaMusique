@@ -2,6 +2,7 @@
 // SB'Music ne connaît pas les styles : les playlists publiques de Deezer disent quels artistes en
 // jouer. Mêmes styles et mêmes règles que pc/src/genres.rs et api/Genres.kt : les modifier ensemble.
 import { fold, matches } from './find.js';
+import { splitArtists } from './normalize.js';
 
 /** [adresse, nom, couleur, motif de la cover, ce qu'on cherche sur Deezer, artistes joués quand Deezer ne répond pas] */
 export const GENRES = [
@@ -23,7 +24,9 @@ export const genre = (id) => GENRES.find((g) => g.id === id);
 const LISTS = 3;
 const MIN_TITLES = 20;
 export const ARTISTS = 8;
-const PER_ARTIST = 4;
+/** Une page d'environ 32 titres : moins il y a d'artistes, plus chacun en a. */
+const TITLES = 32;
+const MIN_ARTISTS = 3;
 /** Les artistes changent d'un jour à l'autre et reviennent tous les trois jours. */
 const TURNS = 3;
 
@@ -33,6 +36,9 @@ export function listsFor(v, query) {
   const named = all.filter((p) => matches(p.title, query));
   return (named.length ? named : all).slice(0, LISTS).map((p) => p.id);
 }
+
+/** Autant d'artistes que de recherches possibles sans attendre (`free`), de 3 à 8. */
+export const artistsNow = (names, free) => names.slice(0, Math.min(ARTISTS, Math.max(MIN_ARTISTS, free)));
 
 /** Titres d'une playlist Deezer : [{ title, artist }]. */
 export const songsIn = (v) => (v?.data || []).filter((t) => t?.title && t.artist?.name).map((t) => ({ title: t.title, artist: t.artist.name }));
@@ -57,12 +63,25 @@ export function artistsOf(lists, day) {
 /** Un titre de chaque artiste, puis un deuxième… sans doublon. */
 export function mixOf(byArtist) {
   const ids = new Set(), names = new Set(), out = [];
+  const each = Math.ceil(TITLES / Math.max(1, byArtist.length));
   const lists = byArtist.map((l) => l.filter((t) => {
     const key = `${fold(t.title)}|${fold(t.artist)}`;
     return !ids.has(t.id) && !names.has(key) && ids.add(t.id) && names.add(key);
-  }).slice(0, PER_ARTIST));
-  for (let i = 0; i < PER_ARTIST; i++) for (const l of lists) if (l[i]) out.push(l[i]);
+  }).slice(0, each));
+  for (let i = 0; i < each; i++) for (const l of lists) if (l[i]) out.push(l[i]);
   return out;
+}
+
+/** Titres trouvés avec le seul nom du style, rangés par artiste principal : [{ name, songs }]. */
+export function groupsOf(tracks) {
+  const groups = new Map();
+  for (const t of tracks) {
+    const name = splitArtists(t.artist)[0], key = fold(name);
+    if (!t.id || !key) continue;
+    if (!groups.has(key)) groups.set(key, { name, songs: [] });
+    groups.get(key).songs.push(t);
+  }
+  return [...groups.values()].slice(0, ARTISTS);
 }
 
 /* ---------- Recherches récentes ---------- */

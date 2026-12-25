@@ -1,6 +1,6 @@
 // L'app s'ouvre même hors ligne. Une version est gardée en entier et servie en entier : mélanger la
 // page d'une version et les styles d'une autre casse l'affichage. La suivante est téléchargée à part,
-// et main.js passe dessus au lancement. La musique et l'API ne passent jamais par ici.
+// et sert dès le chargement suivant. La musique et l'API ne passent jamais par ici.
 const VERSION = '__VERSION__'; // empreinte de tous les fichiers, mise par server.mjs
 const CACHE = `app-${VERSION}`;
 const FILES = ['/', '/app.css', '/playlists.css', '/pc.css', '/party.css', '/bilan.css', '/app.webmanifest', '/radios/logos.txt', '/manrope.woff2', '/manrope-ext.woff2', '/icons/192.png', '/icons/logo.svg',
@@ -13,9 +13,10 @@ self.addEventListener('install', (e) => e.waitUntil((async () => {
     // Le site a pu changer de version pendant le téléchargement : on recommencera au prochain lancement.
     if (!(await (await fetch('/sw.js', { cache: 'no-store' })).text()).includes(VERSION)) throw new Error('version changée en route');
   } catch (x) { await caches.delete(CACHE); throw x; }
+  // Sans attendre la fermeture de tous les onglets : une page ouverte a déjà lu tous ses fichiers, et
+  // recharger doit toujours donner la dernière version (musique en cours ou non).
+  self.skipWaiting();
 })()));
-
-self.addEventListener('message', (e) => { if (e.data === 'switch') self.skipWaiting(); });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {

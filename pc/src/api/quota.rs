@@ -46,6 +46,20 @@ impl Quota {
         (count, q.paused_until.map_or(Duration::ZERO, |t| t.saturating_duration_since(now)))
     }
 
+    /// Places libres tout de suite pour une page : une page faite de plusieurs recherches s'y adapte
+    /// au lieu d'attendre.
+    pub fn free(&self) -> usize {
+        self.free_at(Instant::now())
+    }
+
+    fn free_at(&self, now: Instant) -> usize {
+        let q = self.0.lock().unwrap();
+        if q.paused_until.is_some_and(|t| t > now) {
+            return 0;
+        }
+        (LIMIT - KEPT).saturating_sub(q.sent.iter().filter(|t| now.duration_since(**t) < WINDOW).count())
+    }
+
     /// Attend son tour. Faux si la requête n'est plus voulue.
     pub fn wait(&self, music: bool, wanted: &dyn Fn() -> bool) -> bool {
         loop {
@@ -82,6 +96,7 @@ mod tests {
         for i in 0..32 {
             assert_eq!(q.take(false, t + Duration::from_millis(i * 100)), Ok(()));
         }
+        assert_eq!((q.free_at(t + s(10)), q.free_at(t + s(31))), (0, 11));
         assert_eq!(q.take(false, t + s(10)), Err(s(20)));
         assert_eq!(q.take(true, t + s(10)), Ok(()));
         // La musique a pris une place : il faut attendre la sortie des deux premières.
@@ -108,6 +123,7 @@ mod tests {
         let s = Duration::from_secs;
         q.refused_at(Some(12), t);
         q.refused_at(None, t); // plus court : ne raccourcit pas la pause
+        assert_eq!((q.free_at(t + s(2)), q.free_at(t + s(12))), (0, 32));
         assert_eq!(q.take(true, t + s(2)), Err(s(10)));
         assert_eq!(q.take(true, t + s(12)), Ok(()));
         q.refused_at(Some(600), t);

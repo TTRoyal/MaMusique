@@ -86,20 +86,25 @@ async function start() {
   navigator.storage?.persist?.();
 }
 
-await start().catch((e) => { console.error(e); login(e.message); });
+// Une connexion lente ne doit pas empêcher de recevoir une nouvelle version.
+const started = start().catch((e) => { console.error(e); login(e.message); });
+await Promise.race([started, new Promise((r) => setTimeout(r, 8000))]);
 if ('serviceWorker' in navigator) update().catch((e) => console.warn(e));
 
-/** Nouvelle version prête : on passe dessus tout de suite si personne n'a encore touché à l'app, sinon au prochain lancement. */
+/** Nouvelle version prête : on recharge si personne n'a encore touché à l'app, sinon elle sert au prochain chargement. */
 async function update() {
   const sw = navigator.serviceWorker;
+  if (sw.controller) {
+    sw.addEventListener('controllerchange', () => {
+      if (!navigator.userActivation?.hasBeenActive && !player.state.playing && !player.state.loading) location.reload();
+    }, { once: true });
+  }
   const reg = await sw.register('/sw.js');
-  const offer = () => {
-    if (!reg.waiting || navigator.userActivation?.hasBeenActive || player.state.playing || player.state.loading) return;
-    sw.addEventListener('controllerchange', () => location.reload(), { once: true });
-    reg.waiting.postMessage('switch');
-  };
-  const watch = () => reg.installing?.addEventListener('statechange', offer);
-  reg.addEventListener('updatefound', watch);
-  watch();
-  offer();
+  // Une app laissée ouverte plusieurs jours ne redemande jamais la page : on vérifie à son retour.
+  let checked = Date.now();
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || Date.now() - checked < 3_600_000) return;
+    checked = Date.now();
+    reg.update().catch(() => {});
+  });
 }

@@ -24,6 +24,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.concurrent.atomic.AtomicInteger
 
 class ApiException(val status: Int, message: String) : IOException(message)
 
@@ -264,11 +265,14 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     /**
      * Titres trouvés pour ce nom. `type=track,artist,album` est la seule forme documentée : avec un
-     * seul type, SB'Music peut répondre `{}`.
+     * seul type, SB'Music peut répondre `{}`. [forms] : les formes essayées l'une après l'autre.
      */
-    private suspend fun tracksNamed(name: String): List<Track> {
+    private suspend fun tracksNamed(name: String, forms: List<String>): List<Track> {
         val base = "/search?q=${enc(name)}&limit=50"
-        return N.searchResults(call("$base&type=track,artist,album")).tracks.ifEmpty { N.searchResults(call("$base&type=track")).tracks }
+        for (type in forms) {
+            N.searchResults(call(base + type)).tracks.ifEmpty { null }?.let { return it }
+        }
+        return emptyList()
     }
 
     /** Page d'un style : ses artistes du jour et leurs titres (une recherche SB'Music par artiste). */
@@ -289,20 +293,30 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             }
         }
         val known = lists.flatten().map { it.first }
-        val read = Genres.artistsOf(lists, day).ifEmpty { g.usual }.map { raw ->
+        val received = AtomicInteger()
+        val read = Genres.artistsNow(Genres.artistsOf(lists, day).ifEmpty { g.usual }, ApiQuota.shared.free()).map { raw ->
             async {
                 val name = ArtistNames.clean(raw)
                 val photo = async { deezerPhoto(name) }
                 try {
-                    val songs = SearchExtras.byPopularity(SearchExtras.songsOf(name, tracksNamed(name)), known)
+                    val songs = tracksNamed(name, EVERY_FORM.take(1)).let { received.addAndGet(it.size); SearchExtras.byPopularity(SearchExtras.songsOf(name, it), known) }
                     Result.success(Artist(ArtistNames.id(name), name, photo.await()) to songs)
                 } catch (e: IOException) {
                     Result.failure(e)
                 }
             }
         }.awaitAll()
-        val ok = read.mapNotNull { it.getOrNull() }.filter { it.second.isNotEmpty() }
-        if (ok.isEmpty()) read.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
+        var ok = read.mapNotNull { it.getOrNull() }.filter { it.second.isNotEmpty() }
+        if (ok.isEmpty()) {
+            // Aucun titre par artiste : on se contente de ce que SB'Music trouve avec le nom du style.
+            var error = read.firstNotNullOfOrNull { it.exceptionOrNull() }
+            val tracks = try { tracksNamed(g.query, EVERY_FORM) } catch (e: IOException) { error = e; emptyList() }
+            received.addAndGet(tracks.size)
+            ok = Genres.groupsOf(tracks).map { (name, songs) -> async { Artist(ArtistNames.id(name), name, deezerPhoto(name)) to songs } }.awaitAll()
+            if (ok.isEmpty()) throw error ?: IOException(
+                "SB’Music n’a trouvé aucun titre pour ce style. Réessaie plus tard. (${lists.size} playlists, ${read.size} artistes, ${received.get()} titres reçus, version ${BuildConfig.VERSION_CODE})",
+            )
+        }
         GenrePage(ok.map { it.first }, Genres.mixOf(ok.map { it.second }))
     }
 
@@ -770,6 +784,9 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     companion object {
         const val TAG = "SbApi"
+
+        /** Façons de demander des titres à SB'Music, la forme documentée d'abord. */
+        private val EVERY_FORM = listOf("&type=track,artist,album", "&type=track", "")
 
         /** URL du flux audio (Ogg/Opus, Range supporté). À appeler avec le header Authorization. */
         fun streamUrl(trackId: String) =

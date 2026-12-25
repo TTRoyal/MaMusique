@@ -16,6 +16,11 @@ export function quota(now = () => performance.now()) {
       sent.push(t);
       return 0;
     },
+    /** Places libres tout de suite pour une page : une page faite de plusieurs recherches s'y adapte au lieu d'attendre. */
+    free() {
+      const t = now();
+      return t < pausedUntil ? 0 : Math.max(0, LIMIT - KEPT - sent.filter((x) => t - x < WINDOW).length);
+    },
     /** Une balise audio part sans attendre (notre serveur patiente pour elle), mais elle compte. */
     note() { sent.push(now()); },
     /** Le serveur a répondu 429. */

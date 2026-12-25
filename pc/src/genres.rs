@@ -5,6 +5,7 @@
 
 use crate::api::models::{Artist, Track};
 use crate::api::search::{fold, matches};
+use crate::api::split_artists;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
@@ -54,7 +55,9 @@ pub struct GenrePage {
 const LISTS: usize = 3;
 const MIN_TITLES: u64 = 20;
 const ARTISTS: usize = 8;
-const PER_ARTIST: usize = 4;
+/// Une page d'environ 32 titres : moins il y a d'artistes, plus chacun en a.
+const TITLES: usize = 32;
+const MIN_ARTISTS: usize = 3;
 /// Les artistes changent d'un jour à l'autre et reviennent tous les trois jours.
 const TURNS: i64 = 3;
 
@@ -69,6 +72,12 @@ pub fn lists_for(v: &Value, query: &str) -> Vec<u64> {
         .collect();
     let named: Vec<u64> = all.iter().filter(|p| matches(p.1, query)).map(|p| p.0).take(LISTS).collect();
     if named.is_empty() { all.iter().map(|p| p.0).take(LISTS).collect() } else { named }
+}
+
+/// Autant d'artistes que de recherches possibles sans attendre (`free`), de 3 à 8.
+pub fn artists_now(mut names: Vec<String>, free: usize) -> Vec<String> {
+    names.truncate(free.clamp(MIN_ARTISTS, ARTISTS));
+    names
 }
 
 /// Titres d'une playlist Deezer : (titre, artiste).
@@ -108,6 +117,7 @@ pub fn artists_of(lists: &[Vec<(String, String)>], day: i64) -> Vec<String> {
 /// Un titre de chaque artiste, puis un deuxième… sans doublon.
 pub fn mix_of(by_artist: Vec<Vec<Track>>) -> Vec<Track> {
     let (mut ids, mut names) = (HashSet::new(), HashSet::new());
+    let each = TITLES.div_ceil(by_artist.len().max(1));
     let lists: Vec<Vec<Track>> = by_artist
         .into_iter()
         .map(|l| {
@@ -118,11 +128,29 @@ pub fn mix_of(by_artist: Vec<Vec<Track>>) -> Vec<Track> {
                     !ids.contains(&t.id) && !names.contains(&key) && ids.insert(t.id.clone()) && names.insert(key)
                 })
                 .collect();
-            l.truncate(PER_ARTIST);
+            l.truncate(each);
             l
         })
         .collect();
-    (0..PER_ARTIST).flat_map(|i| lists.iter().filter_map(move |l| l.get(i).cloned())).collect()
+    (0..each).flat_map(|i| lists.iter().filter_map(move |l| l.get(i).cloned())).collect()
+}
+
+/// Titres trouvés avec le seul nom du style, rangés par artiste principal.
+pub fn groups_of(tracks: Vec<Track>) -> Vec<(String, Vec<Track>)> {
+    let mut groups: Vec<(String, Vec<Track>)> = vec![];
+    for t in tracks {
+        let name = split_artists(&t.artist).into_iter().next().unwrap_or_default();
+        let key = fold(&name);
+        if t.id.is_empty() || key.is_empty() {
+            continue;
+        }
+        match groups.iter_mut().find(|g| fold(&g.0) == key) {
+            Some(g) => g.1.push(t),
+            None => groups.push((name, vec![t])),
+        }
+    }
+    groups.truncate(ARTISTS);
+    groups
 }
 
 /* ---------- Recherches récentes ---------- */
@@ -269,7 +297,22 @@ mod tests {
         let t = |id: &str, title: &str, artist: &str| Track { id: id.into(), title: title.into(), artist: artist.into(), ..Default::default() };
         let a = vec![t("1", "A", "X"), t("2", "a", "x"), t("3", "B", "X & Y"), t("4", "C", "X"), t("5", "D", "X"), t("6", "E", "X")];
         let b = vec![t("3", "B", "X & Y"), t("7", "F", "Y")];
-        assert_eq!(mix_of(vec![a, b]).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["1", "7", "3", "4", "5"]);
+        assert_eq!(mix_of(vec![a, b]).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["1", "7", "3", "4", "5", "6"]);
+    }
+
+    #[test]
+    fn fewer_artists_when_few_searches_are_left() {
+        let now = |free| artists_now("abcdefghij".chars().map(String::from).collect(), free).len();
+        assert_eq!([now(0), now(5), now(32)], [3, 5, 8]);
+    }
+
+    #[test]
+    fn songs_of_the_style_name_grouped_by_artist() {
+        let t = |id: &str, artist: &str| Track { id: id.into(), title: id.into(), artist: artist.into(), ..Default::default() };
+        let found = groups_of(vec![t("1", "Élan"), t("2", "Deux & Élan"), t("3", "elan"), t("", "Sans id"), t("4", "")]);
+        let ids: Vec<(&str, Vec<&str>)> = found.iter().map(|g| (g.0.as_str(), g.1.iter().map(|x| x.id.as_str()).collect())).collect();
+        assert_eq!(ids, [("Élan", vec!["1", "3"]), ("Deux", vec!["2"])]);
+        assert_eq!(groups_of("abcdefghijkl".chars().map(|c| t(&c.to_string(), &c.to_string())).collect()).len(), 8);
     }
 
     #[test]

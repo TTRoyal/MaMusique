@@ -1,7 +1,7 @@
 // Mêmes cas que les tests de pc/src/genres.rs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GENRES, artistsOf, listsFor, mixOf, recentSearches, songsIn } from '../public/js/genres.js';
+import { GENRES, artistsNow, artistsOf, groupsOf, listsFor, mixOf, recentSearches, songsIn } from '../public/js/genres.js';
 
 test('playlists d’un style : celles qui portent son nom, assez longues', () => {
   const p = (id, title, nb_tracks) => ({ id, title, nb_tracks });
@@ -27,7 +27,21 @@ test('titres : les artistes alternent, sans doublon', () => {
   const t = (id, title, artist) => ({ id, title, artist });
   const a = [t('1', 'A', 'X'), t('2', 'a', 'x'), t('3', 'B', 'X & Y'), t('4', 'C', 'X'), t('5', 'D', 'X'), t('6', 'E', 'X')];
   const b = [t('3', 'B', 'X & Y'), t('7', 'F', 'Y')];
-  assert.deepEqual(mixOf([a, b]).map((x) => x.id), ['1', '7', '3', '4', '5']);
+  assert.deepEqual(mixOf([a, b]).map((x) => x.id), ['1', '7', '3', '4', '5', '6']);
+  const many = (k) => Array.from({ length: 8 }, (_, a) => Array.from({ length: 9 }, (_, i) => t(`${a}-${i}`, `T${a}-${i}`, `X${a}`))).slice(0, k);
+  assert.deepEqual([8, 4].map((k) => mixOf(many(k)).length), [32, 32]);
+});
+
+test('moins d’artistes quand il reste peu de recherches', () => {
+  const names = [...'abcdefghij'];
+  assert.deepEqual([0, 5, 32].map((free) => artistsNow(names, free).length), [3, 5, 8]);
+});
+
+test('titres trouvés avec le nom du style : rangés par artiste principal', () => {
+  const t = (id, artist) => ({ id, title: id, artist });
+  const found = groupsOf([t('1', 'Élan'), t('2', 'Deux & Élan'), t('3', 'elan'), t('', 'Sans id'), t('4', '')]);
+  assert.deepEqual(found.map((g) => [g.name, g.songs.map((x) => x.id)]), [['Élan', ['1', '3']], ['Deux', ['2']]]);
+  assert.equal(groupsOf([...'abcdefghijkl'].map((x) => t(x, x))).length, 8);
 });
 
 test('recherches récentes : dernière d’abord, retirées ou effacées exclues', () => {
