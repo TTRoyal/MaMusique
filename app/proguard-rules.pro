@@ -6,3 +6,10 @@
 
 # Erreurs lisibles dans les journaux.
 -keepattributes SourceFile,LineNumberTable
+
+# Android Auto se branche sur la session par l'ancien protocole MediaBrowserService : on garde
+# Media3 session et ses classes de compatibilité entières, pour qu'aucune pièce lue de l'extérieur
+# (Parcelable, AIDL, callbacks) ne soit retirée ou renommée par R8.
+-keep class androidx.media3.session.** { *; }
+-keep class android.support.v4.media.** { *; }
+-keep class androidx.media.** { *; }
