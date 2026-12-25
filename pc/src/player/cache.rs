@@ -87,7 +87,10 @@ impl StreamCache {
             let code = res.status().as_u16();
             if code == 401 && !renewed {
                 renewed = true;
-                api.auth.refresh(&token);
+                // Jeton périmé pendant la veille, réseau pas encore revenu : on réessaiera.
+                if api.auth.refresh(&token).is_none() && api.auth.logged_in() {
+                    return Err(cut(()));
+                }
                 continue;
             }
             if matches!(code, 429 | 500 | 502 | 503 | 504) && tries < 3 {

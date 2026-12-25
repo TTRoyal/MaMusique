@@ -123,7 +123,7 @@ impl Deck {
     pub fn status(&self) -> Status {
         match self.there() {
             Some(_) => Status::Ready,
-            None => self.here.status.lock().unwrap().clone(),
+            None => self.here.shown_status(),
         }
     }
 

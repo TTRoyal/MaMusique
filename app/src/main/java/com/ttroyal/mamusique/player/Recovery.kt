@@ -12,12 +12,18 @@ private val HTTP_CODE = Regex("Response code: (\\d+)")
 private val PlaybackException.httpCode: Int?
     get() = generateSequence(cause) { it.cause }.take(5).firstNotNullOfOrNull { HTTP_CODE.find(it.message.orEmpty())?.groupValues?.get(1)?.toInt() }
 
+/** La sortie audio du téléphone a lâché, ou la lecture est figée (ExoPlayer le voit après 10 s). */
+private val PlaybackException.soundLost: Boolean
+    get() = errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+        errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ||
+        errorCode == PlaybackException.ERROR_CODE_TIMEOUT
+
 /** Coupure, limite de SB'Music ou panne chez eux : réessayer plus tard a un sens. */
 private val PlaybackException.passing: Boolean
     get() = when (errorCode) {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> true
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> httpCode.let { it == 408 || it == 429 || it != null && it >= 500 }
-        else -> false
+        else -> soundLost
     }
 
 /** Ce qu'on affiche. [trying] : la lecture est toujours demandée, on réessaie tout seul. */
@@ -29,6 +35,7 @@ internal fun PlaybackException.shown(trying: Boolean): String {
         code == 404 -> "Ce titre n'est plus chez SB'Music"
         code != null && code >= 500 -> "SB'Music est en panne"
         code != null -> "SB'Music refuse ce titre"
+        soundLost -> "Le son s'est arrêté"
         passing -> "La connexion est coupée"
         else -> return "Lecture impossible ($errorCodeName)"
     }

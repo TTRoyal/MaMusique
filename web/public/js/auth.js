@@ -83,7 +83,7 @@ export function openProvider(id) {
 class Rejected extends Error {}
 
 async function request(form, previousRefresh) {
-  const res = await fetch('/sb/token', { method: 'POST', body: new URLSearchParams(form), headers: { Accept: 'application/json' } });
+  const res = await fetch('/sb/token', { method: 'POST', body: new URLSearchParams(form), headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
   if (res.status >= 400 && res.status < 500 && res.status !== 429) throw new Rejected("SB'Music a refusé la connexion.");
   if (!res.ok) throw new Error(`SB'Music ne répond pas (erreur ${res.status}), réessaie.`);
   const v = await res.json();

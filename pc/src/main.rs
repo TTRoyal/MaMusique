@@ -29,6 +29,9 @@ fn http() -> reqwest::blocking::Client {
     reqwest::blocking::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(120))
+        // Une connexion coupée par la veille se voit en 20 s, au lieu d'une minute.
+        .tcp_keepalive(std::time::Duration::from_secs(10))
+        .tcp_keepalive_interval(std::time::Duration::from_secs(3))
         .user_agent(concat!("MaMusique/", env!("CARGO_PKG_VERSION")))
         .build()
         .expect("client http")

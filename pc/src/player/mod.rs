@@ -6,6 +6,7 @@ pub mod cache;
 pub mod dj;
 pub mod history;
 pub mod mixer;
+mod output;
 mod party_queue;
 pub mod sleep;
 mod smart;
@@ -231,6 +232,15 @@ impl Player {
     /// Joue, ou va jouer dès que le titre est chargé.
     pub fn wants_play(&self) -> bool {
         self.is_playing() || (self.autoplay.load(Ordering::Relaxed) && *self.status.lock().unwrap() == Status::Loading)
+    }
+
+    /// Ce qu'on montre : une sortie audio absente se dit aussi, et la musique reprend dès qu'elle revient.
+    pub fn shown_status(&self) -> Status {
+        let s = self.status.lock().unwrap().clone();
+        if s == Status::Ready && self.is_playing() && self.engine.output_lost() {
+            return Status::Error("Aucune sortie audio ne répond. La musique reprend toute seule.".into());
+        }
+        s
     }
 
     pub fn position(&self) -> f64 {
