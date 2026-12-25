@@ -45,9 +45,9 @@ pub struct Listen {
     /// Le titre complet, tel que l'app l'a écrit.
     pub track: String,
     /// Artistes du titre, un par un, avec leur nom en minuscules.
-    names: Vec<(String, String)>,
+    pub names: Vec<(String, String)>,
     /// Le même morceau existe souvent sous plusieurs identifiants (single, album…).
-    key: String,
+    pub key: String,
 }
 
 impl Listen {
@@ -62,7 +62,7 @@ impl Listen {
         }
         u32::from(p >= HEARD || (self.duration > 0.0 && p >= self.duration / 2.0))
     }
-    fn named(mut self) -> Self {
+    pub fn named(mut self) -> Self {
         self.names = artists_of(&self.artist);
         self.key = format!("{}|{}", self.title.to_lowercase(), self.names.first().map_or("", |n| &n.1));
         self
@@ -248,7 +248,7 @@ struct Stats<'a> {
 
 /// Partage le temps entre les écoutes : une minute ne compte qu'une fois. Quand deux appareils
 /// jouent ensemble, elle va au titre lancé en dernier.
-fn share(listens: &[Listen], from: f64, to: f64) -> Vec<(f64, f64, usize)> {
+pub fn share(listens: &[Listen], from: f64, to: f64) -> Vec<(f64, f64, usize)> {
     let mut order: Vec<usize> = (0..listens.len()).filter(|&i| listens[i].end > from && listens[i].start < to).collect();
     order.sort_by(|&a, &b| listens[a].start.total_cmp(&listens[b].start));
     let mut edges: Vec<f64> = order.iter().flat_map(|&i| [listens[i].start.max(from), listens[i].end.min(to)]).collect();
@@ -885,8 +885,8 @@ pub struct Ask {
 
 const BAD_PERIOD: Error = Error(StatusCode::BAD_REQUEST, "Période invalide");
 
-/// Tout le journal des écoutes, à l'heure du fuseau, les styles connus et la date d'aujourd'hui là-bas.
-async fn read(app: &Shared, user: &User, tz: &str) -> Result<(Vec<Listen>, Styles, NaiveDate), Error> {
+/// Tout le journal des écoutes, à l'heure du fuseau, les styles connus et l'heure qu'il est là-bas.
+pub async fn read(app: &Shared, user: &User, tz: &str) -> Result<(Vec<Listen>, Styles, f64), Error> {
     let db = app.pool.get().await?;
     let tz = if tz.is_empty() { "Europe/Paris" } else { tz };
     let known = db.query_opt("SELECT 1 FROM pg_timezone_names WHERE name = $1", &[&tz]).await?;
@@ -913,7 +913,7 @@ async fn read(app: &Shared, user: &User, tz: &str) -> Result<(Vec<Listen>, Style
         Listen { start: end - played.clamp(0.0, 86_400.0), end, duration: r.get(2), device: r.get(3), id: r.get(4), title: r.get(5), artist: r.get(6), track: r.get(7), car: r.get(8), names: vec![], key: String::new() }.named()
     };
     let listens = rows.iter().map(listen).filter(|l| !l.id.is_empty() && l.end > l.start).collect();
-    Ok((listens, Styles::read(&db).await?, at(now).date()))
+    Ok((listens, Styles::read(&db).await?, now))
 }
 
 /// Le calcul prend quelques dizaines de millisecondes pour une année : hors des tâches du serveur.
@@ -926,15 +926,15 @@ async fn work<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Resu
 
 pub async fn show(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<Json<Value>, Error> {
     let period = Period::parse(&ask.period).ok_or(BAD_PERIOD)?;
-    let (listens, known, today) = read(&app, &user, &ask.tz).await?;
+    let (listens, known, now) = read(&app, &user, &ask.tz).await?;
     let name: String = ask.name.trim().chars().take(24).collect();
-    Ok(Json(work(move || build(&listens, &known, period, &name, today)).await?))
+    Ok(Json(work(move || build(&listens, &known, period, &name, at(now).date())).await?))
 }
 
 /// L'annonce de l'accueil, ou `null`.
 pub async fn home(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<Json<Value>, Error> {
-    let (listens, known, today) = read(&app, &user, &ask.tz).await?;
-    Ok(Json(work(move || announce(&listens, &known, today)).await?))
+    let (listens, known, now) = read(&app, &user, &ask.tz).await?;
+    Ok(Json(work(move || announce(&listens, &known, at(now).date())).await?))
 }
 
 /// Les styles du plus au moins écouté.

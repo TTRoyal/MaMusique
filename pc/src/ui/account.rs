@@ -70,26 +70,43 @@ fn transitions(ui: &mut Ui, explain: bool) {
         return;
     }
     ui.add_space(if explain { 16.0 } else { 12.0 });
-    let secs = Transition::seconds();
+    if let Some((to, done)) = slider(ui, "Durée", Transition::seconds(), 2.0, 20.0, 1.0, "s") {
+        Transition::set_seconds(to, done);
+    }
+}
+
+/// Part de découvertes dans les mix et la suite automatique.
+fn discovery(ui: &mut Ui) {
+    if let Some((to, done)) = slider(ui, "Découvertes", crate::reco::discovery_percent(), 0.0, 100.0, 5.0, "%") {
+        if done {
+            crate::shared::set("discovery_share", to);
+        } else {
+            crate::store::settings().set("discovery_share", to);
+        }
+    }
+    ui.add_space(8.0);
+    label(ui, "Part de titres jamais écoutés. Les mix déjà prêts ne changent pas.", regular(13.0), MUTED);
+}
+
+/// Curseur avec sa valeur en face du nom. Rend la nouvelle valeur, et vrai quand il est lâché.
+fn slider(ui: &mut Ui, name: &str, value: f64, min: f64, max: f64, step: f64, unit: &str) -> Option<(f64, bool)> {
+    let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
-    line(ui, r.left(), r.center().y, "Durée", semibold(14.0), TEXT, w);
-    ui.painter().text(r.right_center(), Align2::RIGHT_CENTER, format!("{secs} s"), extrabold(14.0), TEXT);
+    line(ui, r.left(), r.center().y, name, semibold(14.0), TEXT, w);
+    ui.painter().text(r.right_center(), Align2::RIGHT_CENTER, format!("{value} {unit}"), extrabold(14.0), TEXT);
     ui.add_space(4.0);
     let (r, resp) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click_and_drag());
     let resp = hand(resp);
     let track = Rect::from_center_size(r.center(), vec2(w, 6.0));
-    let x = track.left() + 10.0 + (w - 20.0) * ((secs - 2.0) / 18.0) as f32;
+    let x = track.left() + 10.0 + (w - 20.0) * ((value - min) / (max - min)) as f32;
     ui.painter().rect_filled(track, CornerRadius::same(3), TRACK);
     ui.painter().rect_filled(track.with_max_x(x), CornerRadius::same(3), ACCENT);
     ui.painter().circle_filled(pos2(x, r.center().y), 10.0, TEXT);
-    if let Some(p) = resp.interact_pointer_pos() {
-        let part = ((p.x - r.left() - 10.0) / (w - 20.0)).clamp(0.0, 1.0);
-        let done = resp.drag_stopped() || resp.clicked();
-        let to = (2.0 + 18.0 * part as f64).round();
-        if done || to != secs {
-            Transition::set_seconds(to, done);
-        }
-    }
+    let p = resp.interact_pointer_pos()?;
+    let part = ((p.x - r.left() - 10.0) / (w - 20.0)).clamp(0.0, 1.0) as f64;
+    let done = resp.drag_stopped() || resp.clicked();
+    let to = min + ((max - min) * part / step).round() * step;
+    (done || to != value).then_some((to, done))
 }
 
 /// Ligne avec un titre, une précision et un interrupteur. Vrai quand on la touche.
@@ -223,6 +240,10 @@ impl App {
                         label(ui, "Transitions entre les titres", bold(15.0), TEXT);
                         ui.add_space(16.0);
                         transitions(ui, true);
+                        ui.add_space(28.0);
+                        label(ui, "Recommandations", bold(15.0), TEXT);
+                        ui.add_space(16.0);
+                        discovery(ui);
                     }
                     Tab::View => view(ui),
                     Tab::Update => self.updates(ui),

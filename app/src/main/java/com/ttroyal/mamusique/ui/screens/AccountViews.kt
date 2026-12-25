@@ -76,10 +76,17 @@ internal fun TransitionPicker(labels: List<String>, selected: Int, about: String
     }
     if (about != null) Text(about, color = AppColors.TextMuted, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 14.dp))
     if (secs == null) return
-    var v by remember(secs) { mutableStateOf(secs.toFloat()) }
-    Row(Modifier.fillMaxWidth().padding(top = 14.dp)) {
-        Text("Durée", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text("${v.toInt()} s", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+    Spacer(Modifier.height(14.dp))
+    SettingSlider("Durée", "Durée des transitions en secondes", secs, range, 1, "s", onSecs)
+}
+
+/** Curseur avec sa valeur en face du nom ; [onDone] quand il est lâché. */
+@Composable
+internal fun SettingSlider(name: String, about: String, value: Int, range: IntRange, step: Int, unit: String, onDone: (Int) -> Unit) {
+    var v by remember(value) { mutableStateOf(value.toFloat()) }
+    Row(Modifier.fillMaxWidth()) {
+        Text(name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text("${v.toInt()} $unit", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
     }
     Box(contentAlignment = Alignment.Center) {
         // Barre fine et bouton rond dessinés ici ; le Slider, transparent, gère le doigt et l'accessibilité.
@@ -96,10 +103,10 @@ internal fun TransitionPicker(labels: List<String>, selected: Int, about: String
         val none = Color.Transparent
         Slider(
             value = v,
-            onValueChange = { v = Math.round(it).toFloat() },
-            onValueChangeFinished = { onSecs(v.toInt()) },
+            onValueChange = { v = (Math.round(it / step) * step).toFloat() },
+            onValueChangeFinished = { onDone(v.toInt()) },
             valueRange = range.first.toFloat()..range.last.toFloat(),
-            modifier = Modifier.semantics { contentDescription = "Durée des transitions en secondes" },
+            modifier = Modifier.semantics { contentDescription = about },
             colors = SliderDefaults.colors(thumbColor = none, activeTrackColor = none, inactiveTrackColor = none, activeTickColor = none, inactiveTickColor = none),
         )
     }

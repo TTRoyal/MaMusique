@@ -27,9 +27,13 @@ test('même mix que les apps PC et Android', () => {
     listens, disliked: new Set(['k7']), dislikedTracks: [t('z', 'Nouveau 3')], liked: library.slice(5, 45), top: library.slice(10, 20),
     topArtists: range(5, (i) => ({ id: `a${i}`, name: `Artiste ${i}` })), recent: library.slice(40, 60), now: NOW,
   });
-  const mix = compose(p, [...candidates(fresh, 0.5), ...candidates(p.known, 0)], 'mix:20809', { size: MIX_SIZE });
-  assert.equal(mix.map((x) => x.id).join(' '),
+  const mix = (share) => compose(p, [...candidates(fresh, 0.5), ...candidates(p.known, 0)], 'mix:20809', { size: MIX_SIZE, share }).map((x) => x.id).join(' ');
+  assert.equal(mix(),
     'k27 k37 k42 n47 k26 k43 n31 k14 k40 n32 k39 k41 k32 n45 k30 k36 n2 k44 k35 n46 k34 k29 k13 n15 k10 k38 n1 k12 k33 n30');
+  // Avec les goûts par style et par moment, et le curseur à moitié.
+  const fit = (i) => [((i % 5) - 2) / 2, (i % 3) - 1];
+  p.fits = new Map([...range(12, (i) => [`artiste ${i}`, fit(i)]), ...range(15, (i) => [`nouveau ${i}`, fit(i)])]);
+  assert.equal(mix(0.5), 'k11 n47 k23 n23 k53 n31 k26 n8 k14 n49 k43 n41 k40 n32 k41 n53 k32 n2 k44 n34 k35 n46 k34 n29 k29 n14 k13 n59 k38 n1');
 });
 
 // Même jeu de données et même résultat attendu que `weekly_is_stable_across_apps` dans pc/src/reco/algo.rs.

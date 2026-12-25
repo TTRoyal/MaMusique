@@ -88,6 +88,7 @@ object EventLog {
         put("played", Math.round(l.played * 10) / 10.0)
         put("duration", Math.round(l.duration * 10) / 10.0)
         put("end", l.end.name.lowercase())
+        if (l.car) put("car", true)
     })
 
     fun dislike(t: Track, on: Boolean) = append(dislikeJson(t, on, System.currentTimeMillis()))
@@ -194,13 +195,13 @@ object EventLog {
     /** Une seule fois, comme [shareLists] : réunit les réglages d'avant leur partage. */
     private fun shareSettings() {
         // À renommer quand SharedSettings grandit, pour réunir aussi les nouveaux réglages.
-        if (prefs.getBoolean("settingsShared2", false)) return
+        if (prefs.getBoolean("settingsShared3", false)) return
         val known = choices(lines(file)).filterKeys { it.type == "setting" }
         val old = SharedSettings.chosen().filterKeys { Choice("setting", it) !in known }.map { (id, v) -> settingJson(id, v, 1).toString() }
         apply(known.values)
         add(outbox, old)
         add(file, old)
-        prefs.edit().putBoolean("settingsShared2", true).apply()
+        prefs.edit().putBoolean("settingsShared3", true).apply()
     }
 
     /** Ajoute au journal et à ce qui reste à envoyer au serveur. */

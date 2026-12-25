@@ -47,6 +47,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         com.ttroyal.mamusique.api.LocalFollows.init(this)
         com.ttroyal.mamusique.api.Dislikes.init(this)
         com.ttroyal.mamusique.api.HeardStyles.init(this)
+        com.ttroyal.mamusique.auto.CarLink.init(this)
         com.ttroyal.mamusique.reco.SharedSettings.init(this)
         com.ttroyal.mamusique.reco.EventLog.init(this)
         com.ttroyal.mamusique.onair.OnAir.init(this)

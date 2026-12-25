@@ -80,6 +80,19 @@ private fun Transitions(explain: Boolean) {
     )
 }
 
+/** Part de découvertes dans les mix et la suite automatique. */
+@Composable
+private fun Discovery() {
+    val received by SharedSettings.received.collectAsState()
+    var changes by remember { mutableStateOf(0) }
+    val percent = remember(received, changes) { SharedSettings.discoveryPercent }
+    SettingSlider("Découvertes", "Part de découvertes en pour cent", percent, 0..100, 5, "%") { SharedSettings.setDiscoveryPercent(it); changes++ }
+    Text(
+        "Part de titres jamais écoutés. Les mix déjà prêts ne changent pas.",
+        color = AppColors.TextMuted, fontSize = 13.sp, lineHeight = 19.sp,
+    )
+}
+
 /** Le menu de l'avatar, en bas de l'écran. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,6 +135,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             Text("Réglages", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 4.dp))
         }
         SettingsGroup("Transitions") { Transitions(explain = true) }
+        SettingsGroup("Recommandations") { Discovery() }
         SettingsGroup("Affichage") {
             SwitchRow("Qualité audio", "Opus · 48 kHz · 140 kb/s", AudioQuality.shown) { AudioQuality.show(it) }
             if (QuotaDisplay.available) SwitchRow("Compteur de requêtes", quotaSummary(), QuotaDisplay.shown) { QuotaDisplay.set(it) }

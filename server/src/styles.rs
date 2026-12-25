@@ -166,6 +166,11 @@ impl Styles {
         best.unwrap_or_default()
     }
 
+    /// Les étiquettes de cet artiste n'ont jamais été demandées.
+    pub fn unasked(&self, artist: &str) -> bool {
+        self.get(ARTIST, artist).is_none()
+    }
+
     /// La prochaine question à poser pour ce titre, s'il en reste une utile.
     fn missing(&self, title: &str, artist: &str) -> Option<(&'static str, String)> {
         let key = title_key(title, artist);
@@ -234,9 +239,7 @@ async fn pass(app: &Shared) -> Result<(), String> {
                 }
             };
             let db = app.pool.get().await.map_err(|e| lost(e.into()))?;
-            db.execute("INSERT INTO styles (source, name, tags) VALUES ($1, $2, $3) ON CONFLICT (source, name) DO UPDATE SET tags = $3, at = now()", &[&source, &name, &tags])
-                .await
-                .map_err(|e| lost(e.into()))?;
+            keep(&db, source, &name, &tags).await?;
             known.0.insert((source.into(), name), tags);
         }
     }
@@ -244,30 +247,81 @@ async fn pass(app: &Shared) -> Result<(), String> {
 }
 
 async fn ask(app: &Shared, source: &str, title: &str, artist: &str) -> Result<Value, String> {
-    let s = &app.styles;
-    let quoted = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-    let (url, query, pause) = match source {
-        TITLE => (format!("{}/recording", s.musicbrainz), vec![("fmt", "json".into()), ("limit", "25".into()), ("query", format!("recording:\"{}\" AND artist:\"{}\"", quoted(title), quoted(artist)))], s.pause.0),
-        ARTIST => (format!("{}/artist", s.musicbrainz), vec![("fmt", "json".into()), ("limit", "3".into()), ("query", format!("artist:\"{}\"", quoted(artist)))], s.pause.0),
-        _ => (format!("{}/search", s.apple), vec![("entity", "song".into()), ("country", "FR".into()), ("lang", "en_us".into()), ("limit", "10".into()), ("term", format!("{artist} {title}"))], s.pause.1),
-    };
+    Ok(match source {
+        TITLE => {
+            let v = musicbrainz(app, "recording", 25, format!("recording:{} AND artist:{}", quoted(title), quoted(artist))).await?;
+            added(v["recordings"].as_array().into_iter().flatten().filter(|r| r["title"].as_str().is_some_and(|t| plain(t) == title)))
+        }
+        ARTIST => artist_tags(&musicbrainz(app, "artist", 3, format!("artist:{}", quoted(artist))).await?, artist).unwrap_or(json!({})),
+        _ => {
+            let query = [("entity", "song".into()), ("country", "FR".into()), ("lang", "en_us".into()), ("limit", "10".into()), ("term", format!("{artist} {title}"))];
+            apple(&fetch(app, &format!("{}/search", app.styles.apple), &query, app.styles.pause.1, None).await?, title, artist)
+        }
+    })
+}
+
+/// Combien d'artistes par question, et combien de fiches en retour : chaque nom a plusieurs homonymes.
+const TOGETHER: usize = 10;
+const ANSWERS: usize = 100;
+
+/// Étiquettes de plusieurs artistes, en minuscules, avec le moins de questions possible.
+pub async fn find_artists(app: &Shared, names: &[String]) -> Result<(), String> {
+    for some in names.chunks(TOGETHER) {
+        let list: Vec<String> = some.iter().map(|n| quoted(n)).collect();
+        let v = musicbrainz(app, "artist", ANSWERS, format!("artist:({})", list.join(" OR "))).await?;
+        // Réponse coupée : un artiste absent n'est pas forcément inconnu, on le redemandera.
+        let whole = v["count"].as_u64().is_some_and(|n| n <= ANSWERS as u64);
+        let db = app.pool.get().await.map_err(|e| Error::from(e).1.to_string())?;
+        for name in some {
+            let Some(tags) = artist_tags(&v, name).or(whole.then(|| json!({}))) else { continue };
+            keep(&db, ARTIST, name, &tags).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn keep(db: &deadpool_postgres::Client, source: &str, name: &str, tags: &Value) -> Result<(), String> {
+    db.execute("INSERT INTO styles (source, name, tags) VALUES ($1, $2, $3) ON CONFLICT (source, name) DO UPDATE SET tags = $3, at = now()", &[&source, &name, tags])
+        .await
+        .map_err(|e| Error::from(e).1.to_string())?;
+    Ok(())
+}
+
+fn quoted(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+async fn musicbrainz(app: &Shared, what: &str, limit: usize, query: String) -> Result<Value, String> {
+    let query = [("fmt", "json".into()), ("limit", limit.to_string()), ("query", query)];
+    fetch(app, &format!("{}/{what}", app.styles.musicbrainz), &query, app.styles.pause.0, Some(&app.asking)).await
+}
+
+/// `turn` : verrou des annuaires qui n'acceptent qu'une question à la fois.
+async fn fetch(app: &Shared, url: &str, query: &[(&str, String)], pause: Duration, turn: Option<&tokio::sync::Mutex<()>>) -> Result<Value, String> {
     let mut tries = 1;
     let res = loop {
-        tokio::time::sleep(pause * tries).await;
-        let res = app.http.get(&url).query(&query).header("user-agent", "music-listening-stats/1.0").send().await.map_err(|e| e.without_url().to_string())?;
+        tokio::time::sleep(pause * (tries - 1)).await;
+        let held = match turn {
+            Some(t) => Some(t.lock().await),
+            None => None,
+        };
+        tokio::time::sleep(pause).await;
+        let res = app.http.get(url).query(query).header("user-agent", "music-listening-stats/1.0").send().await.map_err(|e| e.without_url().to_string())?;
+        drop(held);
         // MusicBrainz répond souvent « occupé, réessaie dans une seconde » : on insiste, de moins en moins vite.
         match res.status() {
             s if s.is_success() => break res,
             reqwest::StatusCode::SERVICE_UNAVAILABLE | reqwest::StatusCode::TOO_MANY_REQUESTS if tries < 6 => tries += 1,
-            s => return Err(format!("{source}, réponse {s}")),
+            s => return Err(format!("réponse {s}")),
         }
     };
-    let v: Value = res.json().await.map_err(|e| e.without_url().to_string())?;
-    Ok(match source {
-        TITLE => added(v["recordings"].as_array().into_iter().flatten().filter(|r| r["title"].as_str().is_some_and(|t| plain(t) == title))),
-        ARTIST => added(v["artists"].as_array().into_iter().flatten().filter(|a| a["name"].as_str().is_some_and(|n| n.to_lowercase() == artist)).take(1)),
-        _ => apple(&v, title, artist),
-    })
+    res.json().await.map_err(|e| e.without_url().to_string())
+}
+
+/// La première fiche au nom exact : MusicBrainz range les homonymes du plus au moins connu.
+fn artist_tags(v: &Value, artist: &str) -> Option<Value> {
+    let same = v["artists"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(|n| n.to_lowercase() == artist))?;
+    Some(added([same].into_iter()))
 }
 
 /// Étiquettes de plusieurs fiches, leurs voix ajoutées.

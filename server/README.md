@@ -134,6 +134,20 @@ garde la réponse dans la table `styles`. Seuls le titre et l'artiste sont envoy
 étiquettes du titre (deux voix au moins), genre d'Apple, étiquettes de l'artiste, puis « Dance », « Pop »… `style`
 vaut `null` tant que moins de 60 % du temps d'écoute a un style connu.
 
+## Goûts par style et par moment : `/v1/tastes`
+
+`POST` avec `{ "artists": ["daft punk", …], "when": "now|today|any", "car": false, "tz": "Europe/Paris" }` (noms en
+minuscules, 1 500 au plus) rend `{ "artists": { "daft punk": [style, moment] } }`, deux notes de -1 à 1 calculées
+sur tout le journal (`src/taste.rs`). `style` : écoutes-tu souvent ce style ? `moment` : l'écoutes-tu plutôt à cette
+heure-ci, en semaine ou le week-end, en voiture ? Peu d'écoutes : la note reste près de 0. Un artiste au style
+inconnu est absent. Les apps ajoutent ces notes aux leurs pour le mix du jour (`today`), les playlists de la semaine
+(`any`) et la suite automatique (`now`).
+
+Les styles d'artistes jamais vus sont demandés à MusicBrainz, dix noms par question. La réponse n'attend pas plus de
+cinq secondes ; le reste arrive en fond et sert la fois suivante. Seuls des noms d'artistes sont envoyés.
+
+Écoute en voiture : un événement `listen` porte `"car": true` quand le téléphone était relié à Android Auto.
+
 ## Cover d'une playlist : `/v1/playlists/{id}/cover`
 
 Une image JPEG par playlist, réduite par l'app (100 Ko au plus).

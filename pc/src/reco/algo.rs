@@ -1,12 +1,13 @@
-//! Algorithme de recommandation, sans réseau. Même calcul que app/…/reco/Reco.kt :
-//! toute modification ici doit être reportée là-bas.
+//! Algorithme de recommandation, sans réseau. Même calcul que app/…/reco/Reco.kt et
+//! web/public/js/reco.js : toute modification ici doit être reportée là-bas.
 
 use crate::api::models::{Artist, Track};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-/// Part de découvertes (titres jamais écoutés) dans le mix et la suite automatique. Le reste : valeurs sûres.
+/// Part de découvertes (titres jamais écoutés) dans les mix et la suite automatique quand rien n'est
+/// choisi dans les réglages. Le reste : valeurs sûres.
 pub const DISCOVERY_SHARE: f64 = 0.30;
 pub const MIX_SIZE: usize = 30;
 pub const RADIO_SIZE: usize = 10;
@@ -25,6 +26,9 @@ const HEARD_REST_DAYS: f64 = 14.0;
 const CHANCE: f64 = 0.6;
 /// Un titre aimé pas entendu depuis ce délai est un « titre oublié » à ressortir.
 const FORGOTTEN_DAYS: f64 = 21.0;
+/// Poids du style (pour une découverte) et du moment (pour tous) dans la note : voir `Profile::fits`.
+const STYLE: f64 = 0.3;
+const MOMENT: f64 = 0.35;
 
 /// Done : écouté jusqu'au bout ; Skip : bouton suivant ; Stop : autre titre ou autre liste choisie.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -127,6 +131,8 @@ pub struct Profile {
     raw_artist: HashMap<String, f64>,
     heard: HashMap<String, i64>,
     now: i64,
+    /// Artiste → [style, moment], de -1 à 1 : ce que le serveur sait de tes goûts (server/src/taste.rs).
+    pub fits: HashMap<String, [f64; 2]>,
 }
 
 impl Profile {
@@ -139,6 +145,7 @@ impl Profile {
             raw_artist: HashMap::new(),
             heard: HashMap::new(),
             now: t.now,
+            fits: HashMap::new(),
         };
         for l in t.listens {
             let w = l.weight() * 0.5f64.powf(p.days(l.at).max(0.0) / HALF_LIFE_DAYS);
@@ -218,6 +225,9 @@ impl Profile {
     /// Note d'un candidat. `prior` : confiance dans la source (proximité avec le point de départ).
     fn score(&self, t: &Track, prior: f64, seed: &str) -> f64 {
         let mut s = prior + 0.5 * self.artist_score(t) + CHANCE * noise(seed, &t.id);
+        if let Some([style, moment]) = self.fits.get(&main_artist(t)) {
+            s += MOMENT * moment + if self.is_known(&t.id) { 0.0 } else { STYLE * style };
+        }
         if self.is_known(&t.id) {
             let ts = self.track_score(&t.id);
             s += ts;
@@ -407,8 +417,8 @@ pub struct Weekly {
 }
 
 /// Les playlists de la semaine. `before` : ids des découvertes de la semaine d'avant.
-/// Celles qui seraient trop courtes sont laissées de côté.
-pub fn weekly(p: &Profile, near: &[Near], recs: &[Track], recent: &[Track], before: HashSet<String>, seed: &str) -> Vec<Weekly> {
+/// `share` : part de découvertes des mix d'artiste. Celles qui seraient trop courtes sont laissées de côté.
+pub fn weekly(p: &Profile, near: &[Near], recs: &[Track], recent: &[Track], before: HashSet<String>, share: f64, seed: &str) -> Vec<Weekly> {
     let ids_of = |l: &[Track]| l.iter().map(|t| t.id.clone()).collect::<HashSet<String>>();
     let make = |id: &str, cands: Vec<Candidate>, share: f64, exclude: HashSet<String>| compose(p, cands, &format!("{seed}:{id}"), &Rules { size: WEEKLY_SIZE, share, exclude, ..Default::default() });
     let around = near.iter().flat_map(|n| candidates(&n.close, 0.35).chain(candidates(&n.recs, 0.35)));
@@ -423,7 +433,7 @@ pub fn weekly(p: &Profile, near: &[Near], recs: &[Track], recent: &[Track], befo
         let around: HashSet<String> = n.close.iter().map(main_artist).chain([me.clone()]).collect();
         let known: Vec<Track> = p.known.iter().filter(|t| around.contains(&main_artist(t))).cloned().collect();
         let cands = candidates(&n.own, 1.0).chain(candidates(&known, 0.8)).chain(candidates(&n.close, 0.6)).chain(candidates(&n.recs, 0.5)).collect();
-        let tracks = make(&id, cands, DISCOVERY_SHARE, taken.clone());
+        let tracks = make(&id, cands, share, taken.clone());
         let mut seen = HashSet::from([me]);
         let others: Vec<String> = tracks.iter().filter(|t| seen.insert(main_artist(t))).map(|t| artists_of(t)[0].clone()).take(2).collect();
         let about = if others.is_empty() { format!("Autour de {}", n.artist.name) } else { format!("Avec {} et d’autres", others.join(", ")) };
@@ -518,6 +528,18 @@ mod tests {
     /// Même jeu de données que la vérification côté Kotlin : le résultat doit être identique.
     #[test]
     fn stable_across_apps() {
+        let mut p = tasted();
+        let mix = |p: &Profile, share: f64| {
+            let r = Rules { share, ..rules(MIX_SIZE) };
+            compose(p, all(p, &fresh()), "mix:20809", &r).iter().map(|t| t.id.clone()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(mix(&p, DISCOVERY_SHARE), EXPECTED);
+        // Avec les goûts par style et par moment, et le curseur à moitié.
+        let fit = |i: i32| [(i % 5 - 2) as f64 / 2.0, (i % 3 - 1) as f64];
+        p.fits = (0..12).map(|i| (format!("artiste {i}"), fit(i))).chain((0..15).map(|i| (format!("nouveau {i}"), fit(i)))).collect();
+        assert_eq!(mix(&p, 0.5), FITTED);
+    }
+    fn tasted() -> Profile {
         let lib = library();
         let listens: Vec<Listen> = (0..80)
             .map(|i| {
@@ -528,11 +550,9 @@ mod tests {
         let top = &lib[10..20];
         let artists: Vec<Artist> = (0..5).map(|i| Artist { id: format!("a{i}"), name: format!("Artiste {i}"), image: None }).collect();
         let bad = [t("z", "Nouveau 3")];
-        let p = Profile::new(Tastes { listens: &listens, disliked: ["k7".to_string()].into(), disliked_tracks: &bad, liked: &lib[5..45], top, top_artists: &artists, recent: &lib[40..60], now: NOW });
-        let mix = compose(&p, all(&p, &fresh()), "mix:20809", &rules(MIX_SIZE));
-        let ids = |v: &[Track]| v.iter().map(|t| t.id.clone()).collect::<Vec<_>>().join(" ");
-        assert_eq!(ids(&mix), EXPECTED);
+        Profile::new(Tastes { listens: &listens, disliked: ["k7".to_string()].into(), disliked_tracks: &bad, liked: &lib[5..45], top, top_artists: &artists, recent: &lib[40..60], now: NOW })
     }
+    const FITTED: &str = "k11 n47 k23 n23 k53 n31 k26 n8 k14 n49 k43 n41 k40 n32 k41 n53 k32 n2 k44 n34 k35 n46 k34 n29 k29 n14 k13 n59 k38 n1";
     const EXPECTED: &str = "k27 k37 k42 n47 k26 k43 n31 k14 k40 n32 k39 k41 k32 n45 k30 k36 n2 k44 k35 n46 k34 k29 k13 n15 k10 k38 n1 k12 k33 n30";
 
     /// Même jeu de données et même résultat attendu que dans web/test/reco.test.mjs.
@@ -567,7 +587,7 @@ mod tests {
                 Near { artist: Artist { id: format!("a{k}"), name, image }, own, close: new[k * 15..k * 15 + 15].to_vec(), recs: lib[k * 20..k * 20 + 20].to_vec() }
             })
             .collect();
-        let list = weekly(&p, &near, &new[20..], &lib[50..], ["n21".to_string(), "n22".to_string()].into(), "week:20808");
+        let list = weekly(&p, &near, &new[20..], &lib[50..], ["n21".to_string(), "n22".to_string()].into(), DISCOVERY_SHARE, "week:20808");
         let shown: Vec<String> = list.iter().map(|w| format!("{} | {} | {}", w.name, w.about, w.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>().join(" "))).collect();
         assert_eq!(shown, WEEKLY);
         assert_eq!(list[2].image.as_deref(), Some("https://i/1"));

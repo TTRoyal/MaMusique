@@ -3,7 +3,7 @@
 import * as api from './api.js';
 import * as log from './log.js';
 import { mainArtist } from './normalize.js';
-import { DISCOVERY_REST_DAYS, MIX_SIZE, Profile, RADIO_SIZE, candidates, compose, noise, weekly } from './reco.js';
+import { DISCOVERY_REST_DAYS, DISCOVERY_SHARE, MIX_SIZE, Profile, RADIO_SIZE, candidates, compose, noise, weekly } from './reco.js';
 import { settings } from './store.js';
 
 let lib = null;
@@ -22,6 +22,20 @@ export function library() {
 export const forget = () => { lib = null; today = null; thisWeek = null; settings.set('mix', null); settings.set('week', null); };
 
 const profile = (l) => new Profile({ ...log.tastes(), liked: l.liked, top: l.top, topArtists: l.artists, recent: l.recent, now: Date.now() });
+/** Part de découvertes choisie dans les réglages. */
+export const discoveryPercent = () => settings.get('discovery_share', DISCOVERY_SHARE * 100);
+const discoveryShare = () => discoveryPercent() / 100;
+
+/** Demande au serveur ce que tes écoutes disent des artistes de `tracks`, par style et par moment (`now`,
+ *  `today` ou `any`). Sans réponse, on choisit sans. */
+async function learn(p, tracks, when) {
+  const artists = [...new Set([...tracks, ...p.known].map(mainArtist))].slice(0, 1500);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  try {
+    const res = await log.server('/v1/tastes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ artists, when, tz }), signal: AbortSignal.timeout(10_000) });
+    p.fits = new Map(Object.entries((await res.json()).artists));
+  } catch (e) { console.warn('goûts', e); }
+}
 const usable = (id) => id && !id.startsWith('name:');
 const byNoise = (list, seed) => [...list].sort((a, b) => noise(seed, a.id) - noise(seed, b.id));
 
@@ -60,8 +74,9 @@ async function compute(day, before) {
     nearArtists(artists.slice(0, 2), seed),
   ]);
   const recs = [...a, ...b];
+  await learn(p, [...recs, ...near], 'today');
   const proposed = new Map(Object.entries(before).map(([id, d]) => [id, day - d]));
-  const tracks = compose(p, [...candidates(recs, 0.5), ...candidates(near, 0.35), ...candidates(p.known, 0)], seed, { size: MIX_SIZE, proposed });
+  const tracks = compose(p, [...candidates(recs, 0.5), ...candidates(near, 0.35), ...candidates(p.known, 0)], seed, { size: MIX_SIZE, share: discoveryShare(), proposed });
   return { tracks, fromApi: recs.length > 0, complete: tracks.length >= 10 && recs.length + near.length > 0 };
 }
 
@@ -132,7 +147,8 @@ async function computeWeek(week, before) {
     near.push({ artist, own, close, recs });
   }
   const recs = [...a, ...b];
-  const list = weekly(p, { near, recs, recent: l.recent, before }, seed);
+  await learn(p, [...recs, ...near.flatMap((n) => [...n.close, ...n.recs, ...n.own])], 'any');
+  const list = weekly(p, { near, recs, recent: l.recent, before, share: discoveryShare() }, seed);
   return { list, complete: list.length >= 3 && list[0].id === 'decouvertes' && recs.length + near.reduce((n, x) => n + x.close.length + x.recs.length, 0) > 0 };
 }
 
@@ -180,9 +196,10 @@ export async function next(heard, exclude, avoid) {
   if (!from.length) from = p.seeds(3, seed, avoid);
   const artists = [...new Set(from.map((t) => (usable(t.artistId) ? t.artistId : l.artists.find((a) => a.name.toLowerCase() === mainArtist(t) && usable(a.id))?.id)).filter(Boolean))];
   const [recs, near] = await Promise.all([api.recommendations(from.map((t) => t.id), artists, 30), nearArtists(artists.slice(0, 1), seed)]);
+  await learn(p, [...recs, ...near], 'now');
   const close = new Set([...from, ...near].map(mainArtist));
   const same = p.known.filter((t) => close.has(mainArtist(t)));
   const other = p.known.filter((t) => !close.has(mainArtist(t)));
   return compose(p, [...candidates(recs, 0.8), ...candidates(near, 0.6), ...candidates(same, 0.8), ...candidates(other, 0)], seed,
-    { size: RADIO_SIZE, exclude, avoidArtists: avoid, previous: heard.length ? mainArtist(heard.at(-1)) : null });
+    { size: RADIO_SIZE, share: discoveryShare(), exclude, avoidArtists: avoid, previous: heard.length ? mainArtist(heard.at(-1)) : null });
 }
