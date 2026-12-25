@@ -128,8 +128,7 @@ label { font-size: 14px; font-weight: 800; }
 
 <main id="over" class="full" hidden>
   <span class="logo"><svg><use href="#i-note"/></svg></span>
-  <div><h1 id="over-title">La soirée est terminée</h1>
-  <p id="over-text">Ce lien ne marche plus. Pour une nouvelle soirée, scanne le nouveau QR code de l'hôte.</p></div>
+  <div><h1 id="over-title"></h1><p id="over-text"></p></div>
 </main>
 
 <main id="party" hidden>
@@ -186,14 +185,25 @@ if (!guest) {
   store.set("guest", guest);
 }
 let name = store.get("name") || "";
-let rev = 0, state = null, received = 0, ended = false, poll = null;
+let rev = 0, state = null, received = 0, ended = false, out = false, poll = null;
 
 function show(id) { for (const s of ["join", "over", "party", "find"]) $(s).hidden = s !== id; }
-function over() { ended = true; show("over"); }
+function message(title, text) { $("over-title").textContent = title; $("over-text").textContent = text; show("over"); }
+function over() {
+  ended = true;
+  message("La soirée est terminée", "Ce lien ne marche plus. Pour une nouvelle soirée, scanne le nouveau QR code de l'hôte.");
+}
+/** Retiré par l'hôte : la page continue de demander, pour revenir d'elle-même s'il te reprend. */
 function removed() {
-  $("over-title").textContent = "L'hôte t'a retiré de la soirée";
-  $("over-text").textContent = "S'il te reprend, recharge cette page.";
-  over();
+  if (ended || out) return;
+  out = true;
+  rev = 0;
+  message("L'hôte t'a retiré de la soirée", "S'il te reprend, tu reviendras ici automatiquement.");
+}
+function back() {
+  out = false;
+  show(history.state === "find" ? "find" : "party");
+  toast("Te revoilà dans la soirée");
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const time = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
@@ -283,12 +293,13 @@ async function listen() {
       if (res.status === 410) return over();
       if (!res.ok) {
         const e = await res.json().catch(() => ({}));
-        if (e.removed) return removed();
+        if (e.removed) { removed(); await sleep(3000); continue; }
         throw new Error(e.error || "");
       }
       const r = await res.json();
       rev = r.rev;
       render(r);
+      if (out) back();
       wait = 1000;
     } catch (e) {
       if (e.message && e.name === "Error") toast(e.message);
@@ -328,7 +339,7 @@ $("previous").onclick = () => control($("previous"), "previous");
 $("open-add").onclick = () => { history.pushState("find", ""); show("find"); scrollTo(0, 0); $("q").focus(); };
 $("back").onclick = $("see-queue").onclick = () => history.back();
 window.addEventListener("popstate", () => {
-  if (ended || !joined) return;
+  if (ended || out || !joined) return;
   show(history.state === "find" ? "find" : "party");
   scrollTo(0, 0);
 });
