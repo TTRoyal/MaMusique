@@ -26,6 +26,8 @@ pub struct Updater {
     ctx: Mutex<Option<egui::Context>>,
     /// Nouveautés de la mise à jour trouvée, une phrase par modification.
     notes: Mutex<Vec<String>>,
+    /// Nouveautés de la version installée, si sa release existe encore.
+    installed_notes: Mutex<Vec<String>>,
     /// Dernière liste de releases et son ETag : GitHub répond 304 (sans la liste) tant que rien ne change.
     cache: Mutex<Option<(String, serde_json::Value)>>,
     /// Délai entre deux vérifications (allongé si GitHub limite).
@@ -45,7 +47,7 @@ fn dir() -> PathBuf {
 
 impl Updater {
     pub fn new(http: reqwest::blocking::Client) -> Arc<Self> {
-        Arc::new(Updater { state: Mutex::new(State::Idle), http, wake: Mutex::new(None), ctx: Mutex::new(None), notes: Mutex::new(Vec::new()), cache: Mutex::new(None), interval: Mutex::new(FAST) })
+        Arc::new(Updater { state: Mutex::new(State::Idle), http, wake: Mutex::new(None), ctx: Mutex::new(None), notes: Mutex::new(Vec::new()), installed_notes: Mutex::new(Vec::new()), cache: Mutex::new(None), interval: Mutex::new(FAST) })
     }
 
     pub fn start(self: &Arc<Self>, ctx: &egui::Context) {
@@ -76,8 +78,17 @@ impl Updater {
 
     pub fn check_now(&self) {
         if let Some(tx) = self.wake.lock().unwrap().as_ref() {
+            let mut st = self.state.lock().unwrap();
+            if matches!(*st, State::Idle | State::Failed(_)) {
+                *st = State::Checking;
+            }
+            drop(st);
             let _ = tx.send(());
         }
+    }
+
+    pub fn state(&self) -> State {
+        self.state.lock().unwrap().clone()
     }
 
     /// Change de canal : oublie une mise à jour déjà prête et cherche tout de suite.
@@ -137,7 +148,11 @@ impl Updater {
                     self.set(State::Idle);
                 }
             }
-            Err(e) if e == LIMITED => {}
+            Err(e) if e == LIMITED => {
+                if matches!(*self.state.lock().unwrap(), State::Checking) {
+                    self.set(State::Failed("GitHub limite les vérifications, réessaie plus tard".into()));
+                }
+            }
             Err(e) => self.set(State::Failed(e)),
         }
     }
@@ -189,10 +204,14 @@ impl Updater {
             if r["draft"].as_bool() == Some(true) {
                 continue;
             }
+            let number = r["tag_name"].as_str().and_then(trailing_number);
+            if number == Some(config::build_number()) {
+                *self.installed_notes.lock().unwrap() = release_notes(r["body"].as_str().unwrap_or(""), "PC", config::build_number() - 1);
+            }
             if channel == config::Channel::Prod && r["prerelease"].as_bool() == Some(true) {
                 continue;
             }
-            let Some(build) = r["tag_name"].as_str().and_then(trailing_number) else { continue };
+            let Some(build) = number else { continue };
             let Some(asset) = r["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str() == Some("MaMusique.exe")) else { continue };
             let (Some(id), Some(size)) = (asset["id"].as_u64(), asset["size"].as_u64()) else { continue };
             if best.map(|b| build > b.0).unwrap_or(true) {
@@ -258,6 +277,10 @@ impl Updater {
         self.notes.lock().unwrap().clone()
     }
 
+    pub fn installed_notes(&self) -> Vec<String> {
+        self.installed_notes.lock().unwrap().clone()
+    }
+
     /// Mise à jour trouvée, pour le bandeau de l'accueil : (build, progression du téléchargement
     /// en %, ou None quand elle est prête à installer).
     pub fn offer(&self) -> Option<(u32, Option<u64>)> {
@@ -276,16 +299,6 @@ impl Updater {
             }
             State::Ready { .. } => Some(("Mise à jour prête. Clique pour redémarrer (la musique reprend).".into(), true)),
             _ => None,
-        }
-    }
-
-    pub fn status_text(&self) -> String {
-        match &*self.state.lock().unwrap() {
-            State::Idle => "MaMusique est à jour.".into(),
-            State::Checking => "Recherche d'une mise à jour…".into(),
-            State::Downloading { build, done, total } => format!("Téléchargement du build {build}… {} %", if *total > 0 { done * 100 / total } else { 0 }),
-            State::Ready { build, .. } => format!("Build {build} prêt : installé à la fermeture."),
-            State::Failed(e) => format!("Échec : {e}"),
         }
     }
 

@@ -27,8 +27,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,7 +56,6 @@ import com.ttroyal.mamusique.api.Album
 import com.ttroyal.mamusique.api.Playlist
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
-import com.ttroyal.mamusique.player.PlaybackSettings
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.playlistCover
 import com.ttroyal.mamusique.ui.components.Artwork
@@ -108,6 +105,7 @@ fun HomeScreen(
     onMix: () -> Unit,
     onForYou: (String) -> Unit,
     onBilan: (String) -> Unit,
+    onSettings: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val state by player.state.collectAsState()
@@ -145,46 +143,7 @@ fun HomeScreen(
     var creating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val received by com.ttroyal.mamusique.reco.SharedSettings.received.collectAsState()
-    var transition by remember(received) { mutableStateOf(PlaybackSettings.transition(context)) }
-    var transitionSec by remember(received) { mutableStateOf(PlaybackSettings.durationSec(context)) }
-    var durationDialog by remember { mutableStateOf(false) }
-    if (durationDialog) {
-        var v by remember { mutableStateOf(transitionSec.toFloat()) }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { durationDialog = false },
-            containerColor = AppColors.Surface,
-            title = { Text("Durée des transitions") },
-            text = {
-                androidx.compose.foundation.layout.Column {
-                    Text("${v.toInt()} s", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = AppColors.Text)
-                    androidx.compose.material3.Slider(
-                        value = v,
-                        onValueChange = { v = Math.round(it).toFloat() },
-                        valueRange = PlaybackSettings.DURATION_RANGE.first.toFloat()..PlaybackSettings.DURATION_RANGE.last.toFloat(),
-                        colors = androidx.compose.material3.SliderDefaults.colors(
-                            thumbColor = AppColors.Accent,
-                            activeTrackColor = AppColors.Accent,
-                            inactiveTrackColor = AppColors.ProgressTrack,
-                            activeTickColor = androidx.compose.ui.graphics.Color.Transparent,
-                            inactiveTickColor = androidx.compose.ui.graphics.Color.Transparent,
-                        ),
-                    )
-                    Text("En mode DJ, c'est la longueur des mix où les deux titres jouent ensemble.", color = AppColors.TextMuted, fontSize = 12.sp)
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    PlaybackSettings.setDurationSec(v.toInt())
-                    transitionSec = v.toInt()
-                    durationDialog = false
-                }) { Text("OK", color = AppColors.Accent) }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { durationDialog = false }) { Text("Annuler", color = AppColors.TextMuted) }
-            },
-        )
-    }
+    if (menu) AccountSheet(data.name, onClose = { menu = false }, onSettings = onSettings, onLogout = onLogout)
 
     // Précharge les premiers albums des nouveautés : leur page s'ouvrira sans attendre.
     LaunchedEffect(data.releases) {
@@ -214,49 +173,6 @@ fun HomeScreen(
                     Box {
                         InitialAvatar(data.name ?: "?", size = 40.dp) { menu = true }
                         com.ttroyal.mamusique.ui.components.QuotaBadge(Modifier.matchParentSize())
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Soirée") },
-                                onClick = { menu = false; com.ttroyal.mamusique.MaMusiqueApp.instance.party.screen.value = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Transitions : " + PlaybackSettings.LABELS[transition]) },
-                                onClick = { transition = PlaybackSettings.cycle(context); transitionSec = PlaybackSettings.durationSec(context) },
-                            )
-                            if (transition != PlaybackSettings.OFF) {
-                                DropdownMenuItem(
-                                    text = { Text("Durée des transitions : ${transitionSec} s") },
-                                    onClick = { menu = false; durationDialog = true },
-                                )
-                            }
-                            com.ttroyal.mamusique.ui.components.QuotaMenuItem()
-                            val updater = com.ttroyal.mamusique.MaMusiqueApp.instance.updater
-                            val channel by updater.channel.collectAsState()
-                            DropdownMenuItem(
-                                text = { Text("Mises à jour : " + channel.label) },
-                                onClick = {
-                                    val next = if (channel == com.ttroyal.mamusique.update.UpdateChannel.PROD) com.ttroyal.mamusique.update.UpdateChannel.DEV else com.ttroyal.mamusique.update.UpdateChannel.PROD
-                                    updater.setChannel(next)
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        if (next == com.ttroyal.mamusique.update.UpdateChannel.DEV) "Canal Bêta : dernières nouveautés, parfois instables"
-                                        else "Canal Prod : la prochaine version stable s'installera",
-                                        android.widget.Toast.LENGTH_LONG,
-                                    ).show()
-                                },
-                            )
-                            val updateStatus by updater.status.collectAsState()
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text("Chercher une mise à jour")
-                                        Text("Build ${updater.currentBuild} · $updateStatus", color = AppColors.TextMuted, fontSize = 12.sp)
-                                    }
-                                },
-                                onClick = { updater.checkNow() },
-                            )
-                            DropdownMenuItem(text = { Text("Se déconnecter") }, onClick = { menu = false; onLogout() })
-                        }
                     }
                 }
             }

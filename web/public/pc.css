@@ -69,7 +69,6 @@
   .quota-more { --ring: var(--accent); width: 264px; padding: 9px; white-space: normal; } .quota-more[data-level="full"] { --ring: #E9B44C; } .quota-more[data-level="pause"] { --ring: #FF9A8A; }
   .gauge { position: relative; height: 8px; margin: 4px 0 12px; border-radius: 4px; background: var(--track); } .gauge i { display: block; height: 8px; border-radius: 4px; background: var(--ring); } .gauge u { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--text); }
   .quota-more p { color: var(--muted); font-size: 12px; line-height: 18px; } .quota-more p + p { margin-top: 8px; }
-  .settings .under { margin-top: 6px; }
   .topbar .me { flex: none; width: 40px; height: 40px; border-radius: 50%; font-size: 16px; }
   .find { gap: 0; height: 44px; margin: 0; padding: 0 10px 0 0; border-radius: 18px; }
   .find > .i { flex: none; width: 18px; height: 18px; margin: 0 11px 0 15px; }
@@ -259,12 +258,7 @@
   .menu-box b { display: block; height: 19px; margin-bottom: 8px; font-size: 14px; }
   .tri { width: 0; height: 0; margin-left: 12px; border: 4px solid transparent; border-left: 5px solid var(--text); border-right: 0; }
   .long { max-height: 320px; overflow: hidden auto; }
-  .w220 .menu-box:not(.sub) { min-width: 238px; } .w290 .menu-box { min-width: 308px; }
-  .secs { display: flex; align-items: center; gap: 8px; height: 20px; margin: 0 0 8px 26px; font-size: 13px; color: var(--muted); }
-  .secs input { width: 150px; height: 18px; } .secs output { padding: 0 2px; font-size: 14px; font-weight: 700; color: var(--text); }
-  .secs input::-webkit-slider-runnable-track { height: 8px !important; border-radius: 4px; background: var(--surface2) !important; } .secs input::-moz-range-track { height: 8px !important; background: var(--surface2) !important; }
-  .secs input::-webkit-slider-thumb { width: 12px !important; height: 16px !important; margin-top: -4px !important; border: 1.5px solid var(--text); border-radius: 6px; background: var(--surface2); box-shadow: none !important; }
-  .secs input::-moz-range-thumb { width: 9px; height: 13px; border: 1.5px solid var(--text); border-radius: 6px; background: var(--surface2); box-shadow: none !important; }
+  .w220 .menu-box:not(.sub) { min-width: 238px; }
 
   /* Boîtes */
   .sheet { width: 428px; max-width: calc(100vw - 32px); margin: auto; border-radius: 24px; animation: none; }
@@ -277,15 +271,22 @@
   .ok button { height: 50px; padding: 0; border-radius: 25px; background: var(--surface2); color: var(--text); font-size: 15px; font-weight: 800; }
   .ok button:first-child { flex: 0 0 120px; } .ok button:last-child { flex: 1; } .ok .yes { background: var(--accent); color: var(--on-accent); } .ask form:has(input:placeholder-shown) .main { opacity: .5; pointer-events: none; }
   .ok button:hover { background: color-mix(in srgb, #fff 10%, var(--surface2)); } .ok :is(.main, .yes):hover { background: color-mix(in srgb, #fff 10%, var(--accent)) !important; }
-  .settings { width: 488px; } .settings h2 { margin-bottom: 20px; } .settings h3 { margin: 20px 0 8px; font-size: 14px; font-weight: 700; } .settings h2 + h3 { margin-top: 0; }
-  .settings p { font-size: 13px; color: var(--muted); } .settings small { display: block; font-size: 12px; color: var(--muted); }
-  .tick { display: flex; align-items: center; gap: 6px; height: 20px; font-size: 14px; cursor: pointer; }
-  .tick input { appearance: none; width: 14px; height: 14px; margin: 0 2px; border-radius: 4px; background: var(--surface2); } .tick input:checked { background: var(--surface2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='m3.5 7 2.5 2.5L10.500 4.500' fill='none' stroke='%23F2F6FF'/%3E%3C/svg%3E"); }
-  .canal { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; } .canal b { font-size: 13px; margin-top: -12px; }
-  .canal button { height: 35px; padding: 0 14px; border-radius: 10px; font-size: 14px; font-weight: 700; } .canal button:hover { background: var(--track); } .canal [aria-pressed="true"] { background: rgb(90 184 255 / .45) !important; color: var(--text); } .canal :disabled { opacity: .5; }
-  .soft { display: inline-flex; align-items: center; gap: 6px; height: 35px; margin-top: 14px; padding: 0 14px; border-radius: 10px; background: var(--surface2); font-size: 14px; font-weight: 700; } .soft .i { width: 14px; height: 14px; }
-  .settings .news { margin-top: 12px; padding: 0; } .settings .news summary { min-height: 36px; font-size: 14px; font-weight: 700; } .settings .news div { font-size: 13px; }
-  .settings .build { margin-top: 20px; } .settings .pill { width: 140px; margin-top: 20px; }
+  /* Menu de la pastille et réglages (account.js), comme pc/src/ui/account.rs */
+  .account .menu-box { width: 320px; margin-top: 8px; padding: 16px 8px 8px; border-radius: 24px; box-shadow: 0 16px 48px rgb(0 0 0 / .55); white-space: normal; }
+  .account .who2 { padding: 0 12px 16px; } .account .who2 b, .account .menu-box > * { margin-bottom: 0; } .account .who2 b { height: auto; font-size: 16px; } .face { width: 44px; height: 44px; font-size: 17px; }
+  .account .fades { gap: 12px; margin: 0 4px 8px !important; padding: 14px 12px; border-radius: 18px; } .account .fades h3 { font-size: 14px; }
+  .account .seg button { width: auto; height: 40px; margin: 0; padding: 0; justify-content: center; border-radius: 12px; font-size: 14px; }
+  .account .line2 { height: 48px; padding: 0 12px; border-radius: 14px; font-size: 15px; } .account .line2 .i { width: 20px; height: 20px; margin: 0; } .account .line2 [data-n="chevron"] { width: 16px; height: 16px; } .account .line2:hover { background: var(--surface2) !important; }
+  .seg button:hover { background: var(--surface2) !important; } .seg [aria-pressed="true"] { background: var(--accent) !important; }
+  .tabbed { width: 760px; height: 480px; max-height: calc(100vh - 32px); } .tabbed .in { display: flex; height: 100%; padding: 0; }
+  .tabbed nav { flex: none; width: 224px; padding: 24px 12px; background: var(--header); } .tabbed nav h2 { margin: 0 12px 16px; font-size: 18px; font-weight: 800; line-height: 25px; }
+  .tabbed nav button { display: flex; align-items: center; gap: 12px; width: 100%; height: 44px; margin-bottom: 4px; padding: 0 12px; border-radius: 14px; font-size: 14px; font-weight: 700; color: var(--soft); } .tabbed nav .i { width: 20px; height: 20px; }
+  .tabbed nav button:hover { background: rgb(255 255 255 / .06); } .tabbed nav [aria-pressed="true"] { background: var(--track) !important; color: var(--text); }
+  .tabbed section { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; padding: 18px 20px 20px 28px; overflow: hidden auto; } .tabbed section > * { flex: none; }
+  .tabbed header { display: flex; align-items: center; justify-content: space-between; height: 44px; } .tabbed header h2 { margin: 0; font-size: 22px; font-weight: 800; } .tabbed .ib { width: 44px; height: 44px; } .tabbed .ib:hover { background: var(--surface2); }
+  .tabbed h3 { font-size: 15px; font-weight: 700; } .tabbed .switch { min-height: 60px; } .canals button:not(:disabled):hover { background: var(--surface2); }
+  .leave { display: flex; align-items: center; justify-content: space-between; gap: 16px; } .tabbed .face { width: 56px; height: 56px; font-size: 20px; }
+  .soft { display: inline-flex; align-self: flex-start; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 14px; background: var(--surface2); font-size: 14px; font-weight: 700; } .leave .soft { align-self: center; } .soft:hover { background: var(--track); } .soft .i { width: 18px; height: 18px; }
   #toast { bottom: 130px; padding: 11px 18px; border-radius: 20px; max-width: 556px; font-size: 13.5px; font-weight: 700; transform: translate(-50%, calc(50% + 12px)); } #toast.show { transform: translate(-50%, 50%); }
 
   /* Radios et podcasts */

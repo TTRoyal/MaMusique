@@ -244,7 +244,7 @@ private fun MainApp(app: MaMusiqueApp) {
         ) {
             composable(Routes.HOME) {
                 TabRoot {
-                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan,
+                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onSettings = { push("reglages") },
                         onLogout = { app.party.stopHere(); Bilan.forget(); app.reco.forgetWeek(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
                 }
             }
@@ -280,6 +280,7 @@ private fun MainApp(app: MaMusiqueApp) {
                         r.startsWith("style:") -> GenreScreen(r.removePrefix("style:"), api, player, back, toArtist)
                         r == "liked" -> LikedScreen(api, player, back)
                         r == "recent" -> RecentScreen(api, player, back)
+                        r == "reglages" -> com.ttroyal.mamusique.ui.screens.SettingsScreen(back)
                         r == "mix" -> MixScreen(api, player, back)
                     }
                 }

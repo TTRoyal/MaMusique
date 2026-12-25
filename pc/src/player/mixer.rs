@@ -53,6 +53,13 @@ impl Transition {
             Transition::Off => "Aucune",
         }
     }
+    pub fn about(self) -> &'static str {
+        match self {
+            Transition::Dj => "Scratch, montée, écho… calés sur la musique.",
+            Transition::Fade => "Le titre baisse pendant que le suivant monte.",
+            Transition::Off => "Un titre finit, le suivant commence.",
+        }
+    }
 }
 
 /// On fabrique le mix cette durée avant qu'il commence.

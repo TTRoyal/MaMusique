@@ -1,0 +1,341 @@
+//! Menu de la pastille et fenêtre Réglages. Mêmes rubriques et mêmes textes que account.js (web)
+//! et AccountMenu.kt (Android).
+
+use super::app::App;
+use super::theme::*;
+use super::widgets::*;
+use crate::config::{self, Channel};
+use crate::player::mixer::Transition;
+use egui::{Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use egui_phosphor::regular as ph;
+
+const GREEN: Color32 = Color32::from_rgb(0x4F, 0xB8, 0x9B);
+const MODES: [Transition; 3] = [Transition::Dj, Transition::Fade, Transition::Off];
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tab {
+    Play,
+    View,
+    Update,
+    Me,
+}
+
+const TABS: [(Tab, &str, &str); 4] = [
+    (Tab::Play, ph::MUSIC_NOTES, "Lecture"),
+    (Tab::View, ph::EYE, "Affichage"),
+    (Tab::Update, ph::ARROWS_CLOCKWISE, "Mises à jour"),
+    (Tab::Me, ph::USER, "Compte"),
+];
+
+/// Réglage « Qualité audio » dans le lecteur (activé par défaut).
+pub fn show_audio_quality() -> bool {
+    crate::store::settings().get_bool("show_audio_quality").unwrap_or(true)
+}
+
+fn hand(r: Response) -> Response {
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Texte centré en hauteur, coupé s'il est trop long.
+fn line(ui: &Ui, left: f32, y: f32, text: &str, font: egui::FontId, color: Color32, w: f32) {
+    let g = galley(ui, text, font, color, w);
+    ui.painter().galley(pos2(left, y - g.size().y / 2.0), g, color);
+}
+
+/// DJ, Fondu ou Aucune, puis la durée quand il y en a une.
+fn transitions(ui: &mut Ui, explain: bool) {
+    let mode = Transition::get();
+    let w = ui.available_width();
+    let h = if explain { 52.0 } else { 48.0 };
+    let (bar, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    ui.painter().rect_filled(bar, CornerRadius::same(16), BG);
+    let part = (w - 16.0) / 3.0;
+    for (i, t) in MODES.into_iter().enumerate() {
+        let r = Rect::from_min_size(bar.min + vec2(4.0 + i as f32 * (part + 4.0), 4.0), vec2(part, h - 8.0));
+        let resp = hand(ui.interact(r, ui.id().with(("transition", i)), Sense::click()));
+        let on = t == mode;
+        if on || resp.hovered() {
+            ui.painter().rect_filled(r, CornerRadius::same(12), if on { ACCENT } else { SURFACE2 });
+        }
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, t.label(), bold(14.0), if on { ON_ACCENT } else { TEXT });
+        if resp.clicked() && !on {
+            Transition::set(t);
+        }
+    }
+    if explain {
+        ui.add_space(12.0);
+        label(ui, mode.about(), regular(13.0), MUTED);
+    }
+    if mode == Transition::Off {
+        return;
+    }
+    ui.add_space(if explain { 16.0 } else { 12.0 });
+    let secs = Transition::seconds();
+    let (r, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
+    line(ui, r.left(), r.center().y, "Durée", semibold(14.0), TEXT, w);
+    ui.painter().text(r.right_center(), Align2::RIGHT_CENTER, format!("{secs} s"), extrabold(14.0), TEXT);
+    ui.add_space(4.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click_and_drag());
+    let resp = hand(resp);
+    let track = Rect::from_center_size(r.center(), vec2(w, 6.0));
+    let x = track.left() + 10.0 + (w - 20.0) * ((secs - 2.0) / 18.0) as f32;
+    ui.painter().rect_filled(track, CornerRadius::same(3), TRACK);
+    ui.painter().rect_filled(track.with_max_x(x), CornerRadius::same(3), ACCENT);
+    ui.painter().circle_filled(pos2(x, r.center().y), 10.0, TEXT);
+    if let Some(p) = resp.interact_pointer_pos() {
+        let part = ((p.x - r.left() - 10.0) / (w - 20.0)).clamp(0.0, 1.0);
+        let done = resp.drag_stopped() || resp.clicked();
+        let to = (2.0 + 18.0 * part as f64).round();
+        if done || to != secs {
+            Transition::set_seconds(to, done);
+        }
+    }
+}
+
+/// Ligne avec un titre, une précision et un interrupteur. Vrai quand on la touche.
+fn switch(ui: &mut Ui, name: &str, note: &str, on: bool) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::click());
+    let resp = hand(resp);
+    line(ui, r.left(), r.center().y - 10.0, name, bold(15.0), TEXT, r.width() - 64.0);
+    line(ui, r.left(), r.center().y + 12.0, note, regular(13.0), MUTED, r.width() - 64.0);
+    let t = ui.ctx().animate_bool_responsive(resp.id, on);
+    let pill = Rect::from_min_size(pos2(r.right() - 48.0, r.center().y - 14.0), vec2(48.0, 28.0));
+    ui.painter().rect_filled(pill, CornerRadius::same(14), mix(TRACK, ACCENT, t));
+    ui.painter().circle_filled(pos2(pill.left() + 14.0 + 20.0 * t, pill.center().y), 10.0, mix(TEXT, ON_ACCENT, t));
+    ui.add_space(16.0);
+    resp.clicked()
+}
+
+fn soft_button(ui: &mut Ui, glyph: &str, text: &str, right_center: egui::Pos2) -> bool {
+    let g = galley(ui, text, bold(14.0), TEXT, 260.0);
+    let size = vec2(g.size().x + 58.0, 44.0);
+    let r = Rect::from_min_size(right_center - vec2(size.x, 22.0), size);
+    let resp = hand(ui.interact(r, ui.id().with(text), Sense::click()));
+    ui.painter().rect_filled(r, CornerRadius::same(14), if resp.hovered() { TRACK } else { SURFACE2 });
+    icon_char(ui, pos2(r.left() + 25.0, r.center().y), glyph, 18.0, TEXT, false);
+    ui.painter().galley(pos2(r.left() + 42.0, r.center().y - g.size().y / 2.0), g, TEXT);
+    resp.clicked()
+}
+
+impl App {
+    /// La photo du compte, ou son initiale.
+    pub(super) fn face(&self, ui: &Ui, rect: Rect) {
+        let img = self.user.as_ref().and_then(|l| l.get()).and_then(|r| r.as_ref().as_ref().ok().and_then(|u| u.image.clone()));
+        let radius = rect.width() / 2.0;
+        if let Some(t) = img.as_deref().and_then(|u| self.images.get(ui.ctx(), u, 128)) {
+            egui::Image::new((t.id(), rect.size())).corner_radius(CornerRadius::same(radius as u8)).paint_at(ui, rect);
+        } else {
+            let initial = self.user_name().chars().next().map_or("M".into(), |c| c.to_uppercase().to_string());
+            ui.painter().circle_filled(rect.center(), radius, ACCENT);
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, initial, extrabold(radius * 0.77), ON_ACCENT);
+        }
+    }
+
+    /// Photo, nom et « Compte SB'Music ».
+    fn who(&self, ui: &mut Ui, size: f32) -> Rect {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), size), Sense::hover());
+        self.face(ui, Rect::from_min_size(r.min, vec2(size, size)));
+        let name = self.user_name();
+        let left = r.left() + size + 12.0;
+        line(ui, left, r.center().y - 10.0, if name.is_empty() { "Ton compte" } else { &name }, extrabold(16.0), TEXT, r.right() - left);
+        line(ui, left, r.center().y + 12.0, "Compte SB'Music", regular(13.0), MUTED, r.right() - left);
+        r
+    }
+
+    pub(super) fn avatar_menu(&mut self, ui: &mut Ui) {
+        let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
+        self.face(ui, rect);
+        let frame = card_frame(SURFACE, 24, 8).shadow(egui::Shadow { offset: [0, 16], blur: 48, spread: 0, color: Color32::from_black_alpha(140) });
+        egui::Popup::menu(&hand(resp)).gap(8.0).frame(frame).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_width(304.0);
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                self.who(ui, 44.0);
+            });
+            ui.add_space(16.0);
+            egui::Frame::new().fill(SURFACE2).corner_radius(CornerRadius::same(18)).outer_margin(egui::Margin::symmetric(4, 0)).inner_margin(egui::Margin::symmetric(12, 14)).show(ui, |ui| {
+                label(ui, "Transitions", bold(14.0), TEXT);
+                ui.add_space(12.0);
+                transitions(ui, false);
+            });
+            ui.add_space(8.0);
+            let row = |ui: &mut Ui, glyph: &str, text: &str, more: bool| {
+                let (r, resp) = ui.allocate_exact_size(vec2(304.0, 48.0), Sense::click());
+                let resp = hand(resp);
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, CornerRadius::same(14), SURFACE2);
+                }
+                icon_char(ui, pos2(r.left() + 22.0, r.center().y), glyph, 20.0, TEXT, false);
+                line(ui, r.left() + 44.0, r.center().y, text, bold(15.0), TEXT, 220.0);
+                if more {
+                    icon_char(ui, pos2(r.right() - 20.0, r.center().y), ph::CARET_RIGHT, 16.0, TEXT, false);
+                }
+                resp.clicked()
+            };
+            if row(ui, ph::SLIDERS_HORIZONTAL, "Réglages", true) {
+                self.settings = Some(Tab::Play);
+                ui.close();
+            }
+            if row(ui, ph::SIGN_OUT, "Se déconnecter", false) {
+                ui.close();
+                self.logout();
+            }
+        });
+    }
+
+    pub(super) fn settings_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut tab) = self.settings else { return };
+        let mut open = true;
+        let modal = egui::Modal::new(egui::Id::new("settings")).frame(card_frame(SURFACE, 24, 0)).show(ctx, |ui| {
+            let screen = ctx.content_rect();
+            let (all, _) = ui.allocate_exact_size(vec2(760.0, 480.0_f32.min(screen.height() - 32.0)), Sense::hover());
+            let side = all.with_max_x(all.left() + 224.0);
+            ui.painter().rect_filled(side, CornerRadius { nw: 24, sw: 24, ne: 0, se: 0 }, HEADER);
+            line(ui, side.left() + 24.0, side.top() + 36.0, "Réglages", extrabold(18.0), TEXT, 190.0);
+            for (i, (t, glyph, name)) in TABS.into_iter().enumerate() {
+                let r = Rect::from_min_size(side.min + vec2(12.0, 65.0 + 48.0 * i as f32), vec2(200.0, 44.0));
+                let resp = hand(ui.interact(r, ui.id().with(("tab", i)), Sense::click()));
+                let on = t == tab;
+                if on || resp.hovered() {
+                    ui.painter().rect_filled(r, CornerRadius::same(14), if on { TRACK } else { Color32::from_white_alpha(15) });
+                }
+                let ink = if on { TEXT } else { ON_HEADER_MUTED };
+                icon_char(ui, pos2(r.left() + 22.0, r.center().y), glyph, 20.0, ink, false);
+                line(ui, r.left() + 44.0, r.center().y, name, bold(14.0), ink, 150.0);
+                if resp.clicked() {
+                    tab = t;
+                }
+            }
+            let body = Rect::from_min_max(all.min + vec2(252.0, 18.0), all.max - vec2(20.0, 20.0));
+            let title = TABS.iter().find(|t| t.0 == tab).map_or("", |t| t.2);
+            line(ui, body.left(), body.top() + 22.0, title, extrabold(22.0), TEXT, 360.0);
+            let mut head = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(pos2(body.right() - 44.0, body.top()), vec2(44.0, 44.0))));
+            if icon_button(&mut head, ph::X, 44.0, 22.0, None, TEXT, false).on_hover_text("Fermer").clicked() {
+                open = false;
+            }
+            let mut ui = ui.new_child(UiBuilder::new().max_rect(body.with_min_y(body.top() + 60.0)).id_salt(title));
+            egui::ScrollArea::vertical().id_salt(title).auto_shrink([false, false]).show(&mut ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                match tab {
+                    Tab::Play => {
+                        label(ui, "Transitions entre les titres", bold(15.0), TEXT);
+                        ui.add_space(16.0);
+                        transitions(ui, true);
+                    }
+                    Tab::View => view(ui),
+                    Tab::Update => self.updates(ui),
+                    Tab::Me => {
+                        let r = self.who(ui, 56.0);
+                        if soft_button(ui, ph::SIGN_OUT, "Se déconnecter", r.right_center()) {
+                            open = false;
+                            self.logout();
+                        }
+                    }
+                }
+            });
+        });
+        self.settings = (open && !modal.should_close()).then_some(tab);
+    }
+
+    fn updates(&mut self, ui: &mut Ui) {
+        use crate::update::State;
+        let build = config::build_number();
+        let state = self.updater.state();
+        let (glyph, ink, title, note) = match &state {
+            State::Idle => (ph::CHECK, GREEN, "À jour".into(), if build == 0 { "Version locale".into() } else { format!("Version {build}") }),
+            State::Checking => (ph::ARROWS_CLOCKWISE, ACCENT, "Recherche…".into(), format!("Version {build}")),
+            State::Downloading { build: to, done, total } => (ph::DOWNLOAD_SIMPLE, ACCENT, format!("Version {to} en route"), format!("{} %", if *total > 0 { done * 100 / total } else { 0 })),
+            State::Ready { build: to, .. } => (ph::DOWNLOAD_SIMPLE, ACCENT, format!("Version {to} prête"), "Installée à la fermeture".into()),
+            State::Failed(e) => (ph::WARNING, DANGER, "Vérification impossible".into(), e.clone()),
+        };
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+        let c = pos2(r.left() + 20.0, r.center().y);
+        ui.painter().circle_filled(c, 20.0, BG);
+        icon_char(ui, c, glyph, 20.0, ink, false);
+        line(ui, r.left() + 54.0, r.center().y - 10.0, &title, bold(15.0), TEXT, 270.0);
+        line(ui, r.left() + 54.0, r.center().y + 12.0, &note, regular(13.0), MUTED, 270.0);
+        if let State::Failed(e) = &state {
+            resp.on_hover_text(e);
+        }
+        match state {
+            State::Ready { .. } => {
+                if soft_button(ui, ph::DOWNLOAD_SIMPLE, "Installer", r.right_center()) {
+                    self.player.shutdown();
+                    self.updater.apply_and_restart();
+                }
+            }
+            State::Idle | State::Failed(_) => {
+                if soft_button(ui, ph::ARROWS_CLOCKWISE, "Vérifier", r.right_center()) {
+                    self.updater.check_now();
+                }
+            }
+            _ => {}
+        }
+        ui.add_space(16.0);
+        let current = config::channel();
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::hover());
+        let w = (row.width() - 10.0) / 2.0;
+        for (i, (c, note)) in [(Channel::Prod, "Stable, déjà testée"), (Channel::Dev, "Nouveautés en avance")].into_iter().enumerate() {
+            let r = Rect::from_min_size(row.min + vec2((w + 10.0) * i as f32, 0.0), vec2(w, 68.0));
+            let resp = hand(ui.interact(r, ui.id().with(("channel", i)), Sense::click()));
+            let on = c == current;
+            let fill = if resp.hovered() { SURFACE2 } else { BG };
+            ui.painter().rect(r, CornerRadius::same(16), fill, Stroke::new(2.0, if on { ACCENT } else { TRACK }), StrokeKind::Inside);
+            line(ui, r.left() + 14.0, r.top() + 24.0, c.label(), extrabold(15.0), TEXT, w - 50.0);
+            line(ui, r.left() + 14.0, r.top() + 46.0, note, regular(13.0), MUTED, w - 28.0);
+            if on {
+                icon_char(ui, pos2(r.right() - 23.0, r.top() + 24.0), ph::CHECK, 18.0, ACCENT, false);
+            }
+            if resp.clicked() && !on {
+                self.updater.set_channel(c);
+                self.toast(format!("Canal {} : recherche de la dernière version", c.label()));
+            }
+        }
+        // Les nouveautés de la mise à jour trouvée, sinon celles de la version installée.
+        let (version, notes) = match self.updater.offer() {
+            Some((to, _)) => (to, self.updater.notes()),
+            None => (build, self.updater.installed_notes()),
+        };
+        if notes.is_empty() {
+            return;
+        }
+        ui.add_space(16.0);
+        let key = egui::Id::new("settings_news");
+        let shut: bool = ui.data(|d| d.get_temp(key)).unwrap_or(false);
+        let w = ui.available_width();
+        let (lines, h) = super::pages::news_lines(ui, &notes, 13.5, w - 28.0);
+        let shown = h.min(150.0);
+        let (r, _) = ui.allocate_exact_size(vec2(w, if shut { 48.0 } else { 60.0 + shown }), Sense::hover());
+        ui.painter().rect_filled(r, CornerRadius::same(16), BG);
+        let top = r.with_max_y(r.top() + 48.0);
+        line(ui, r.left() + 14.0, top.center().y, &format!("Nouveautés de la version {version}"), bold(15.0), TEXT, w - 60.0);
+        icon_char(ui, pos2(r.right() - 23.0, top.center().y), if shut { ph::CARET_DOWN } else { ph::CARET_UP }, 18.0, TEXT, false);
+        if hand(ui.interact(top, key, Sense::click())).clicked() {
+            ui.data_mut(|d| d.insert_temp(key, !shut));
+        }
+        if !shut {
+            super::pages::show_news(ui, Rect::from_min_size(pos2(r.left() + 14.0, top.bottom()), vec2(w - 28.0, shown)), lines, h);
+        }
+    }
+}
+
+fn view(ui: &mut Ui) {
+    let on = show_audio_quality();
+    if switch(ui, "Qualité audio", "Opus · 48 kHz · 140 kb/s", on) {
+        crate::store::settings().set("show_audio_quality", !on);
+    }
+    if super::quota::available() {
+        let on = super::quota::shown();
+        if switch(ui, "Compteur de requêtes", "En Bêta, à côté de l'avatar", on) {
+            crate::store::settings().set("show_quota", !on);
+        }
+    }
+    if crate::discord::available() {
+        let on = crate::discord::enabled();
+        if switch(ui, "Statut Discord", "Le titre en cours sur ton profil", on) {
+            crate::discord::set_enabled(!on);
+        }
+    }
+}

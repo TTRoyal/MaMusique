@@ -71,6 +71,7 @@ import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.Show
 import com.ttroyal.mamusique.onair.isOnAir
 import com.ttroyal.mamusique.onair.isRadio
+import com.ttroyal.mamusique.player.AudioQuality
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.rememberPlayerLook
 import com.ttroyal.mamusique.ui.components.Artwork
@@ -285,6 +286,14 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                     modifier = Modifier.padding(top = 4.dp).then(show?.let { s -> Modifier.clickable(role = Role.Button, onClickLabel = "Voir le podcast") { openShow?.invoke(s) } } ?: Modifier),
                     onOpen = { id, name -> onArtist(id, name, track.id) },
                 )
+                if (AudioQuality.shown(context) && !track.isOnAir && away?.sounding != true) {
+                    var quality by remember(track.id) { mutableStateOf(AudioQuality.known(track)) }
+                    LaunchedEffect(track.id) {
+                        delay(1_500) // les titres passés vite ne coûtent pas de requête
+                        if (quality == null) quality = runCatching { AudioQuality.of(track) }.getOrNull()
+                    }
+                    quality?.let { Text(it, color = AppColors.OnHeaderMuted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 3.dp)) }
+                }
             }
             val actions = LocalTrackActions.current
             if (actions != null && !track.isOnAir) {

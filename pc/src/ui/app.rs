@@ -129,7 +129,8 @@ pub struct App {
     pub lyrics: HashMap<String, Load<crate::api::lyrics::Lyrics>>,
     /// Fenêtre passée en plein écran (comme F11) par le bouton du lecteur.
     pub os_fullscreen: bool,
-    pub settings_open: bool,
+    /// Fenêtre Réglages, sur la rubrique ouverte.
+    pub settings: Option<super::account::Tab>,
     pub dialog: Option<NameDialog>,
     /// « Personnaliser » ouvert sur une playlist.
     pub editor: Option<super::playlist_editor::Editor>,
@@ -218,7 +219,7 @@ impl App {
             show_lyrics,
             lyrics: HashMap::new(),
             os_fullscreen: false,
-            settings_open: false,
+            settings: None,
             dialog: None,
             editor: None,
             renamed: Default::default(),
