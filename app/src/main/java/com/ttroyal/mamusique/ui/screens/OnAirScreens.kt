@@ -79,6 +79,7 @@ import com.ttroyal.mamusique.ui.components.EmptyText
 import com.ttroyal.mamusique.ui.components.FilterChip
 import com.ttroyal.mamusique.ui.components.LoadState
 import com.ttroyal.mamusique.ui.components.LocalTrackActions
+import com.ttroyal.mamusique.ui.components.ProgressLine
 import com.ttroyal.mamusique.ui.components.ScreenTitle
 import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
@@ -390,13 +391,6 @@ private fun ResumeCard(p: Progress, onClick: () -> Unit) {
             )
             ProgressLine(p.fraction, Modifier.padding(top = 8.dp).fillMaxWidth())
         }
-    }
-}
-
-@Composable
-private fun ProgressLine(fraction: Float, modifier: Modifier) {
-    Box(modifier.height(4.dp).clip(RoundedCornerShape(2.dp)).background(AppColors.ProgressTrack)) {
-        Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(AppColors.Accent))
     }
 }
 
