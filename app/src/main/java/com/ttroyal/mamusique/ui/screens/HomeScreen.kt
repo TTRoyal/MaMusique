@@ -106,6 +106,8 @@ fun HomeScreen(
     onMix: () -> Unit,
     onForYou: (String) -> Unit,
     onBilan: (String) -> Unit,
+    onGenre: (String) -> Unit,
+    onSearch: () -> Unit,
     onSettings: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -153,6 +155,7 @@ fun HomeScreen(
     }
 
     val recentShown = withHistory(data.recent).take(12)
+    val rows = rememberHomeRows(api, player, data.topArtists, key = data)
     val music = filter != 2
     val lists = filter != 1
 
@@ -215,6 +218,7 @@ fun HomeScreen(
                     }
                 }
             }
+            if (music) resumeRow(rows, player)
             if (music && recentShown.isNotEmpty()) {
                 item { SectionTitle("Récemment écoutés", "Tout voir", onRecent) }
                 item {
@@ -227,6 +231,7 @@ fun HomeScreen(
                     }
                 }
             }
+            if (music) discoverRows(rows, player, onAlbum, onGenre, onSearch)
             if (music && data.topArtists.isNotEmpty()) {
                 item { SectionTitle("Tes artistes préférés") }
                 item { ArtistRow(data.topArtists, onArtist) }

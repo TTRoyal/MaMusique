@@ -142,7 +142,9 @@ fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
     // Aimer l'album = l'enregistrer dans la bibliothèque (/me/albums).
     val saved = rememberLoad("savedAlbums") { api.savedAlbums() }
     var liked by remember(id) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(saved.data) { saved.data?.let { list -> if (liked == null) liked = list.any { it.id == id } } }
+    // Une sortie vue sur l'accueil n'a son vrai identifiant qu'une fois la page lue.
+    val albumId = page?.album?.id
+    LaunchedEffect(saved.data, albumId) { saved.data?.let { list -> if (liked == null && albumId != null) liked = list.any { it.id == albumId } } }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -155,7 +157,7 @@ fun AlbumScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
             val next = !(liked ?: false)
             liked = next
             scope.launch {
-                runCatching { api.setAlbumSaved(id, next) }
+                runCatching { api.setAlbumSaved(albumId ?: id, next) }
                     .onSuccess { PageCache.refresh("savedAlbums", "library") }
                     .onFailure {
                         liked = !next

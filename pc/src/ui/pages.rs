@@ -143,6 +143,9 @@ impl App {
         let music = self.home_filter != 2;
         let lists = self.home_filter != 1;
         self.for_you_row(ui, if music { &mix_tracks } else { &[] }, music);
+        if music {
+            self.resume_section(ui);
+        }
         let recent = self.with_history(&d.recent, 20);
         if music && !recent.is_empty() {
             if section_title(ui, "Récemment écoutés", Some("Tout voir")) {
@@ -152,6 +155,9 @@ impl App {
             if let Some(i) = self.card_row(ui, "recent", &items, 170.0) {
                 self.play_tracks(recent.clone(), i, "tes écoutes récentes");
             }
+        }
+        if music {
+            self.discover_sections(ui, &d.top_artists);
         }
         if lists && !playlists.is_empty() {
             section_title(ui, "Tes playlists", None);
@@ -491,16 +497,25 @@ impl App {
         }
         section_title(ui, "Parcourir par style", None);
         ui.add_space(8.0);
-        const GAP: f32 = 12.0;
-        let w = (ui.available_width() - 3.0 * GAP) / 4.0;
-        // Rangés à l'ouverture de la page, pas pendant qu'elle est affichée.
-        let pass = ui.ctx().cumulative_pass_nr();
+        let styles = self.styles();
+        self.style_tiles(ui, &styles);
+    }
+
+    /// Les styles du plus au moins écouté, rangés à l'ouverture de la page, pas pendant qu'elle est affichée.
+    pub(super) fn styles(&mut self) -> Vec<&'static genres::Genre> {
+        let pass = self.ctx.cumulative_pass_nr();
         if self.tiles.0 + 2 < pass || self.tiles.1.is_empty() {
             self.tiles.1 = genres::by_taste(&genres::heard());
             genres::ask_heard(self.api.clone());
         }
         self.tiles.0 = pass;
-        for line in self.tiles.1.clone().chunks(4) {
+        self.tiles.1.clone()
+    }
+
+    pub(super) fn style_tiles(&mut self, ui: &mut Ui, styles: &[&'static genres::Genre]) {
+        const GAP: f32 = 12.0;
+        let w = (ui.available_width() - 3.0 * GAP) / 4.0;
+        for line in styles.chunks(4) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 for g in line {

@@ -467,6 +467,10 @@ pub struct Progress {
 
 impl Progress {
     /// Écouté jusqu'au générique.
+    /// Part déjà écoutée, de 0 à 1.
+    pub fn share(&self) -> f32 {
+        if self.duration > 0.0 { (self.position / self.duration).clamp(0.0, 1.0) as f32 } else { 0.0 }
+    }
     pub fn done(&self) -> bool {
         self.duration > 0.0 && self.position >= self.duration - 30.0
     }

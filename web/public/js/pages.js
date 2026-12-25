@@ -5,6 +5,7 @@ import * as bilan from './bilan.js';
 import * as desk from './desk.js';
 import * as find from './find.js';
 import { ALL, byTaste, genre } from './genres.js';
+import * as homerows from './homerows-ui.js';
 import * as likes from './likes.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
@@ -98,6 +99,7 @@ const home = {
     const seed = l.artists[0] || null;
     const related = seed ? await none(api.relatedArtists(seed.id)) : [];
     loadForYou();
+    homerows.load(l.artists);
     return { me, releases, playlists, artists: l.artists, recent: l.recent, mix: m, bilan: b, seed, related: related.filter((a) => a.id) };
   },
   view(d, ctx) {
@@ -116,12 +118,15 @@ const home = {
       ${chips(['Tout', 'Musique', 'Playlists'], f)}
       <ul class="quick">${quick.map(([href, pic, name, play]) => html`<li><a href="${href}">${pic}<b>${name}</b></a>${play}</li>`)}</ul>
       ${forYou(music && picks, music && d.bilan) || (music && section('Pour toi', empty('Écoute ou aime quelques titres et tes recommandations apparaîtront ici.')))}
+      ${music && homerows.resume(ctx)}
       ${music && recent.length > 0 && section('Récemment écoutés', shelf(recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}
+      ${music && homerows.after(ctx)}
       ${music && d.artists.length > 0 && section('Tes artistes préférés', shelf(d.artists.map(artistCard)))}
       ${lists && section('Tes playlists', shelf([html`<li class="card"><button class="hit" data-act="newplaylist" aria-label="Nouvelle playlist"></button><span class="art fill new">${icon('add')}</span><b>Nouvelle playlist</b></li>`, ...d.playlists.map(playlistCard)]))}
       ${music && d.related.length > 0 && section(`Parce que tu écoutes ${d.seed.name}`, shelf(d.related.map(artistCard)))}
       ${music && d.releases.length > 0 && section('Nouveautés', shelf(d.releases.map(albumCard)))}`;
   },
+  get acts() { return homerows.acts; },
 };
 
 /* ---------- Recherche ---------- */
@@ -153,7 +158,7 @@ function recentItem(s, i, ctx) {
   return { ...item, href: `#/playlist/${enc(id)}`, pic: (cls) => html`${playlistLook(p).art(cls, cls === 'fill')}${pickButton(s.title, id)}` };
 }
 /** Le bouton n'apparaît que sur le style en cours (`marks` dans shell.js). */
-const genreTile = (g) => html`<div class="genre" data-style="${g.name}" style="background:${looks.header(g.color, 0.18)}"><a class="hit" href="#/style/${g.id}" aria-label="${g.name}"></a><b>${g.name}</b><span>${looks.drawing(g.motif, '', g.color)}</span><button class="play" data-act="toggle">${icon('play', 'p')}${icon('pause', 'q')}</button></div>`;
+export const genreTile = (g) => html`<div class="genre" data-style="${g.name}" style="background:${looks.header(g.color, 0.18)}"><a class="hit" href="#/style/${g.id}" aria-label="${g.name}"></a><b>${g.name}</b><span>${looks.drawing(g.motif, '', g.color)}</span><button class="play" data-act="toggle">${icon('play', 'p')}${icon('pause', 'q')}</button></div>`;
 
 /** Recherches récentes, puis les styles à parcourir. */
 function beforeTyping(ctx) {
@@ -354,7 +359,7 @@ const album = (id) => ({
   async load() {
     const [p, saved] = await Promise.all([api.album(id), none(api.savedAlbums())]);
     const title = albumTitle(p.album.title, previews.get(`album:${id}`)?.title, p.tracks);
-    return { ...p, album: { ...p.album, title }, saved: saved.some((a) => a.id === id) };
+    return { ...p, album: { ...p.album, title }, saved: saved.some((a) => a.id === p.album.id) };
   },
   color: (d) => d.album.image,
   skeleton: () => { const a = previews.get(`album:${id}`); return waiting({ pic: art(a?.image, id, { cls: 'xl', big: wide() }), kind: 'Album', title: a?.title || ' ', sub: a?.artist, tint: pcTint(id) }); },
@@ -378,7 +383,7 @@ const album = (id) => ({
     async savealbum(ctx) {
       const on = (ctx.data.saved = !ctx.data.saved);
       ctx.redraw();
-      try { await api.setAlbumSaved([id], on); ctx.stale('library'); } catch (e) { ctx.data.saved = !on; ctx.redraw(); fail(e, 'Impossible d’enregistrer l’album'); }
+      try { await api.setAlbumSaved([ctx.data.album.id], on); ctx.stale('library'); } catch (e) { ctx.data.saved = !on; ctx.redraw(); fail(e, 'Impossible d’enregistrer l’album'); }
     },
   },
 });

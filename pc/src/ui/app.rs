@@ -110,6 +110,7 @@ pub struct App {
 
     /// Pages des styles, avec le jour où elles ont été lues.
     /// Tuiles des styles, dans l'ordre choisi à l'ouverture de la page, et la dernière image où on les a vues.
+    pub rows: super::home_rows::HomeRows,
     pub tiles: (u64, Vec<&'static crate::genres::Genre>),
     pub genres: HashMap<String, (i64, Load<crate::genres::GenrePage>)>,
 
@@ -212,6 +213,7 @@ impl App {
             mix: None,
             week: None,
             home_day: 0,
+            rows: Default::default(),
             tiles: Default::default(),
             genres: HashMap::new(),
             search_q: String::new(),
@@ -262,7 +264,7 @@ impl App {
         self.ctx.request_repaint();
     }
 
-    fn toast_handle(&self) -> (Arc<Mutex<Option<(String, Instant)>>>, egui::Context) {
+    pub(super) fn toast_handle(&self) -> (Arc<Mutex<Option<(String, Instant)>>>, egui::Context) {
         (self.toast.clone(), self.ctx.clone())
     }
 
@@ -726,6 +728,7 @@ impl App {
         self.mix = None;
         self.week = None;
         self.genres.clear();
+        self.rows = Default::default();
         self.logged_in = false;
         self.home = None;
         self.albums.clear();

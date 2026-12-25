@@ -1,6 +1,7 @@
 // Les pages sur grand écran : la copie de l'app PC (pc/src/ui/pages.rs). Toute retouche faite là-bas
 // se refait ici, avec les mêmes mesures dans pc.css. Le téléphone garde ses propres gabarits (pages.js).
 import * as find from './find.js';
+import * as homerows from './homerows-ui.js';
 import * as likes from './likes.js';
 import * as looks from './playlists.js';
 import * as log from './log.js';
@@ -75,7 +76,9 @@ export function home(d, ctx) {
     <header class="hello"><h1>${greeting()}${nameOf(d.me) && ` ${nameOf(d.me)}`}</h1>${chips(['Tout', 'Musique', 'Playlists'], f)}</header>
     <ul class="quick">${quick.map(([href, pic, name, play]) => html`<li><a href="${href}">${pic}<b>${name}</b></a>${play}</li>`)}</ul>
     ${forYou(music && picks, music && d.bilan)}
+    ${music && homerows.resume(ctx)}
     ${music && recent.length > 0 && section('Récemment écoutés', row(170, recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}
+    ${music && homerows.after(ctx)}
     ${lists && d.playlists.length > 0 && section('Tes playlists', row(170, d.playlists.map(playlistCard())))}
     ${music && d.artists.length > 0 && section('Tes artistes préférés', row(160, d.artists.map(artistCard)))}
     ${music && d.related.length > 0 && section(`Parce que tu écoutes ${d.seed.name}`, row(160, d.related.map(artistCard)))}

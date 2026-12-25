@@ -51,13 +51,13 @@ impl Api {
 
     /// Appel authentifié. 401 : rafraîchit puis réessaie ; 429 : attend Retry-After puis réessaie.
     pub fn call(&self, path: &str, method: &str, body: Option<&Value>) -> R<Value> {
-        self.call_inner(path, method, body, true)
+        self.call_inner(path, method, body, true, method != "GET")
     }
 
-    fn call_inner(&self, path: &str, method: &str, body: Option<&Value>, retry: bool) -> R<Value> {
+    fn call_inner(&self, path: &str, method: &str, body: Option<&Value>, retry: bool, urgent: bool) -> R<Value> {
         let token = self.auth.access_token().ok_or(ApiError { status: 401, message: "Non connecté".into() })?;
         // Un appui (aimer, ajouter…) n'attend pas derrière les pages.
-        self.quota.wait(method != "GET", &|| true);
+        self.quota.wait(urgent, &|| true);
         let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET);
         let mut req = self.http.request(m, format!("{}{}", config::API_BASE, path)).header("Accept", "application/json").bearer_auth(&token);
         if method != "GET" {
@@ -75,11 +75,11 @@ impl Api {
         let retry_after = res.headers().get("Retry-After").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok());
         let text = res.text().unwrap_or_default();
         if code == 401 && retry && self.auth.refresh(&token).is_some() {
-            return self.call_inner(path, method, body, false);
+            return self.call_inner(path, method, body, false, urgent);
         }
         if code == 429 && retry {
             self.quota.refused(retry_after);
-            return self.call_inner(path, method, body, false);
+            return self.call_inner(path, method, body, false, urgent);
         }
         let parsed: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::Null) };
         if !(200..300).contains(&code) {
@@ -171,6 +171,9 @@ impl Api {
 
     /// Page album ; si l'id est en fait un titre (404), ouvre son album ou le titre seul.
     pub fn album(&self, id: &str) -> R<AlbumPage> {
+        if let Some((artist, title)) = crate::home_rows::release_of(id) {
+            return self.release_album(artist, title);
+        }
         match self.album_by_id(id) {
             Ok(p) => Ok(p),
             Err(e) if e.status == 404 => {
@@ -252,7 +255,10 @@ impl Api {
             },
         };
         let key_of = |v: &Value| -> String {
-            let inner = ["track", "album", "artist", "playlist"].iter().find_map(|k| v.get(*k).filter(|x| x.is_object())).unwrap_or(v);
+            let part = |k: &str| v.get(k).filter(|x| x.is_object());
+            // Un titre peut contenir son album : c'est alors son propre id qui compte.
+            let own = || v.get("id").filter(|x| !x.is_null()).map(|_| v);
+            let inner = part("track").or_else(own).or_else(|| ["album", "artist", "playlist"].into_iter().find_map(part)).unwrap_or(v);
             match inner.get("id") {
                 Some(Value::String(s)) => s.clone(),
                 Some(x) => x.to_string(),

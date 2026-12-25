@@ -117,7 +117,7 @@ pub struct OnAirPages {
     shows: HashMap<String, Load<ShowPage>>,
 }
 
-fn minutes(secs: f64) -> String {
+pub(super) fn minutes(secs: f64) -> String {
     let m = (secs / 60.0).round().max(1.0) as u64;
     if m < 60 { format!("{m} min") } else { format!("{} h {:02}", m / 60, m % 60) }
 }
@@ -138,7 +138,7 @@ impl App {
     }
 
     /// Radios et épisodes se suivent dans l'ordre affiché.
-    fn play_on_air(&mut self, tracks: Vec<Track>, index: usize, label: &str) {
+    pub(super) fn play_on_air(&mut self, tracks: Vec<Track>, index: usize, label: &str) {
         if self.player.shuffle() {
             self.player.toggle_shuffle();
         }
@@ -375,7 +375,10 @@ impl App {
 }
 
 fn progress_line(ui: &Ui, r: Rect, p: &Progress) {
-    let f = if p.duration > 0.0 { (p.position / p.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    share_line(ui, r, p.share());
+}
+
+pub(super) fn share_line(ui: &Ui, r: Rect, f: f32) {
     ui.painter().rect_filled(r, CornerRadius::same(2), TRACK);
     ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * f, r.height())), CornerRadius::same(2), ACCENT);
 }

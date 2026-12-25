@@ -109,6 +109,7 @@ impl App {
         self.artist_all.clear();
         self.playlist_pages.clear();
         self.genres.clear();
+        self.rows = Default::default();
         self.search = None;
         self.search_edited = Some(std::time::Instant::now());
     }

@@ -43,8 +43,10 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
      * Appel authentifié.
      * - 401 : rafraîchit le token puis réessaie une fois.
      * - 429 : attend `Retry-After` (max 30 s) puis réessaie une fois. [ApiQuota] évite d'en arriver là.
+     *
+     * [urgent] : un appui (aimer, ajouter…) n'attend pas derrière les pages.
      */
-    private suspend fun call(path: String, method: String = "GET", body: JsonElement? = null, retry: Boolean = true): JsonElement? {
+    private suspend fun call(path: String, method: String = "GET", body: JsonElement? = null, retry: Boolean = true, urgent: Boolean = method != "GET"): JsonElement? {
         val token = tokens.validAccessToken() ?: throw ApiException(401, "Non connecté")
         val req = Request.Builder()
             .url(Config.API_BASE + path)
@@ -61,8 +63,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             .build()
 
         while (true) {
-            // Un appui (aimer, ajouter…) n'attend pas derrière les pages.
-            val wait = ApiQuota.shared.take(music = method != "GET")
+            val wait = ApiQuota.shared.take(music = urgent)
             if (wait == 0L) break
             delay(wait)
         }
@@ -70,11 +71,11 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             http.newCall(req).execute().use { Triple(it.code, it.header("Retry-After"), it.body.string()) }
         }
         if (code == 401 && retry) {
-            if (tokens.refresh(token) != null) return call(path, method, body, retry = false)
+            if (tokens.refresh(token) != null) return call(path, method, body, retry = false, urgent = urgent)
         }
         if (code == 429 && retry) {
             ApiQuota.shared.refused(retryAfter)
-            return call(path, method, body, retry = false)
+            return call(path, method, body, retry = false, urgent = urgent)
         }
         Log.d(TAG, "$method $path -> $code ${text.take(2000)}")
         lastRaw = "HTTP $code\n" + text.take(3000)
@@ -234,9 +235,10 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     /**
      * Page album. Si l'id n'est pas un album (404, ex. un single des nouveautés qui est en
      * fait un titre), on regarde s'il s'agit d'un titre et on ouvre son album, ou le titre seul.
+     * Une sortie vue sur l'accueil est connue par son artiste et son titre ([HomeRows.releaseId]).
      */
     suspend fun album(id: String): AlbumPage = try {
-        albumById(id)
+        HomeRows.releaseOf(id)?.let { (artist, title) -> releaseAlbum(artist, title) } ?: albumById(id)
     } catch (e: ApiException) {
         if (e.status != 404) throw e
         val trackJson = runCatching { call("/tracks/${enc(id)}") }.getOrNull() ?: throw e
@@ -246,6 +248,11 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             ?: AlbumPage(Album(id, track.album ?: track.title, track.artist, track.thumbnail), albumTracksByName(track))
         // Titre sans id d'album : on rassemble les titres du même album par la recherche.
         else AlbumPage(Album(id, track.album ?: track.title, track.artist, track.thumbnail), albumTracksByName(track))
+    }
+
+    private suspend fun releaseAlbum(artist: String, title: String): AlbumPage {
+        val id = HomeRows.findRelease(artist, title, search("$title $artist", limit = 50)) ?: throw IOException("SB’Music n’a pas encore « $title » de $artist.")
+        return album(id)
     }
 
     /** Page d'un artiste, titres du plus au moins populaire. */
@@ -328,15 +335,37 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
      */
     private suspend fun popularTitles(name: String): List<String> = withContext(Dispatchers.IO) {
         runCatching {
-            // Le plus suivi s'il y a des homonymes.
-            val id = publicData("https://api.deezer.com/search/artist?q=${enc(name)}&limit=10")
-                .filter { SearchExtras.fold(it.field("name").orEmpty()) == SearchExtras.fold(name) }
-                .maxByOrNull { it.field("nb_fan")?.toLongOrNull() ?: 0 }?.field("id") ?: return@runCatching emptyList()
+            val id = deezerId(name) ?: return@runCatching emptyList()
             publicData("https://api.deezer.com/artist/$id/top?limit=100")
                 .sortedByDescending { it.field("rank")?.toLongOrNull() ?: 0 }
                 .mapNotNull { it.field("title") }
         }.getOrDefault(emptyList())
     }
+
+    /** Numéro Deezer de cet artiste, le plus suivi s'il y a des homonymes (hors du thread principal). */
+    private fun deezerId(name: String): String? = publicData("https://api.deezer.com/search/artist?q=${enc(name)}&limit=10")
+        .filter { SearchExtras.fold(it.field("name").orEmpty()) == SearchExtras.fold(name) }
+        .maxByOrNull { it.field("nb_fan")?.toLongOrNull() ?: 0 }?.field("id")
+
+    /** Dernières sorties de ces artistes, d'après Deezer. Vide s'il ne répond pas. */
+    suspend fun releases(names: List<String>, day: Long): List<Release> = coroutineScope {
+        val lists = names.map { raw ->
+            async(Dispatchers.IO) {
+                val name = ArtistNames.clean(raw)
+                name to runCatching { deezerId(name)?.let { publicData("https://api.deezer.com/artist/$it/albums?limit=100", 6) } }.getOrNull().orEmpty()
+            }
+        }.awaitAll()
+        HomeRows.releasesOf(lists, day)
+    }
+
+    /** Titres les plus écoutés en France, d'après Deezer. Vide s'il ne répond pas. */
+    suspend fun topSongs(): List<Song> = withContext(Dispatchers.IO) {
+        runCatching { HomeRows.topSongs(publicData("https://api.deezer.com/playlist/${HomeRows.TOP_LIST}/tracks?limit=100", 6)) }.getOrDefault(emptyList())
+    }
+
+    /** Ce titre du top sur SB'Music, ou null s'il n'y est pas. [urgent] : celui qu'on vient de toucher. */
+    suspend fun findSong(song: Song, urgent: Boolean): Track? =
+        HomeRows.findSong(song, N.searchResults(call("/search?q=${enc("${song.short} ${song.artist}")}&limit=20&type=track,artist,album", urgent = urgent)).tracks)
 
     private suspend fun artistUnsorted(id: String): ArtistPage = if (ArtistNames.isByName(id)) artistByName(ArtistNames.nameOf(id)) else coroutineScope {
         val e = enc(id)
@@ -501,8 +530,9 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
             // Dédoublonnage par id (aussi pour les éléments { track: … }), comme sur PC.
             val fresh = page.filter { el ->
                 val o = el as? JsonObject
-                val inner = (o?.get("track") ?: o?.get("album") ?: o?.get("artist")) as? JsonObject
-                val key = ((inner ?: o)?.get("id") as? JsonPrimitive)?.content ?: el.toString()
+                // Un titre peut contenir son album : c'est alors son propre id qui compte.
+                val one = o?.get("track") as? JsonObject ?: o?.takeIf { it["id"] is JsonPrimitive } ?: (o?.get("album") ?: o?.get("artist")) as? JsonObject
+                val key = (one?.get("id") as? JsonPrimitive)?.content ?: el.toString()
                 seen.add(key)
             }
             out += fresh

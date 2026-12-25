@@ -194,6 +194,7 @@ private fun MainApp(app: MaMusiqueApp) {
     val toForYou: (String) -> Unit = { push("pourtoi:$it") }
     val toGenre: (String) -> Unit = { push("style:$it") }
     val toBilan: (String) -> Unit = { push("bilan:$it") }
+    val toSearch: () -> Unit = { pages.clear(); nav.switchTab(Routes.SEARCH) }
     val toRadios: () -> Unit = { pages.clear(); nav.switchTab(Routes.RADIOS) }
     androidx.activity.compose.BackHandler(pages.any { !it.closing }) { popPage() }
 
@@ -248,8 +249,8 @@ private fun MainApp(app: MaMusiqueApp) {
         ) {
             composable(Routes.HOME) {
                 TabRoot { NeedsMusic(toRadios) {
-                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onSettings = { push("reglages") },
-                        onLogout = { app.party.stopHere(); Bilan.forget(); com.ttroyal.mamusique.profile.Profile.account = null; com.ttroyal.mamusique.api.HeardStyles.forget(); app.reco.forgetWeek(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
+                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onGenre = toGenre, onSearch = toSearch, onSettings = { push("reglages") },
+                        onLogout = { app.party.stopHere(); Bilan.forget(); com.ttroyal.mamusique.profile.Profile.account = null; com.ttroyal.mamusique.api.HeardStyles.forget(); com.ttroyal.mamusique.ui.screens.HomeRowsData.forget(); app.reco.forgetWeek(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
                 } }
             }
             composable(Routes.SEARCH) {

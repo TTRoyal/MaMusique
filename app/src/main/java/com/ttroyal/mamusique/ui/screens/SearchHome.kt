@@ -57,9 +57,6 @@ import com.ttroyal.mamusique.ui.theme.AppColors
 /** Page Recherche avant la frappe : les recherches récentes, puis les styles à parcourir. */
 @Composable
 fun SearchHome(player: PlayerConnection, recent: List<Found>, onOpen: (Found) -> Unit, onRemove: (Found) -> Unit, onClear: () -> Unit, onGenre: (String) -> Unit) {
-    val st by player.state.collectAsState()
-    // Le style en cours ; une playlist du même nom ne compte pas.
-    val style = st.source?.takeIf { st.current != null && st.playlist == null }
     // Rangés à l'ouverture de la page, pas pendant qu'elle est affichée.
     val styles = remember { Genres.byTaste(HeardStyles.names()) }
     LaunchedEffect(Unit) { HeardStyles.ask(MaMusiqueApp.instance.server) }
@@ -69,11 +66,18 @@ fun SearchHome(player: PlayerConnection, recent: List<Found>, onOpen: (Found) ->
             items(recent, key = { it.key }) { RecentRow(it, { onOpen(it) }, { onRemove(it) }) }
         }
         item(key = "styles") { SectionTitle("Parcourir par style") }
-        items(styles.chunked(2), key = { it[0].id }) { pair ->
-            Row(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                pair.forEach { g -> GenreTile(g, Modifier.weight(1f), playing = if (style == g.name) st.isPlaying else null, onToggle = player::toggle) { onGenre(g.id) } }
-            }
-        }
+        items(styles.chunked(2), key = { it[0].id }) { pair -> GenrePair(pair, player, onGenre) }
+    }
+}
+
+/** Deux styles côte à côte. */
+@Composable
+internal fun GenrePair(pair: List<Genre>, player: PlayerConnection, onGenre: (String) -> Unit) {
+    val st by player.state.collectAsState()
+    // Le style en cours ; une playlist du même nom ne compte pas.
+    val style = st.source?.takeIf { st.current != null && st.playlist == null }
+    Row(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        pair.forEach { g -> GenreTile(g, Modifier.weight(1f), playing = if (style == g.name) st.isPlaying else null, onToggle = player::toggle) { onGenre(g.id) } }
     }
 }
 

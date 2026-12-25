@@ -149,6 +149,22 @@ main:focus { outline: none; }
 .person { text-align: center; }
 .person .art b { overflow: visible; }
 
+/* Accueil : reprendre, nouveautés, top du moment */
+.s64 { width: 64px; height: 64px; border-radius: 14px; font-size: 64px; }
+.goon { grid-auto-columns: min(290px, 86%); }
+.goon .row { min-height: 88px; padding: 0 14px 0 12px; gap: 14px; border-radius: 18px; background: var(--surface); scroll-snap-align: start; }
+.goon .txt b { font-size: 14px; } .goon .prog { display: block; width: 100%; margin: 8px 0 0; }
+.goon .play { width: 44px; height: 44px; border-radius: 15px; } .goon .play .i { width: 22px; height: 22px; }
+.goon .playing .play .q { display: block; } .goon .playing .play .p { display: none; }
+.live { display: flex; align-items: center; gap: 6px; margin-top: 3px; font: 800 12px/1.366 Manrope, sans-serif; color: var(--accent); } .live::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.fresh .shelf { grid-auto-columns: 152px; } .fresh { --w: 152px; }
+.ranking { margin: 0; padding: 0; list-style: none; display: grid; grid-template-rows: repeat(var(--rows), auto); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.ranking .s44 { width: 44px; height: 44px; border-radius: 10px; font-size: 44px; } .ranking .txt b { font-size: 14px; }
+.ranking .on b { color: var(--accent-text); }
+.place { flex: none; width: 20px; text-align: center; font-size: 15px; font-weight: 800; color: var(--muted); } .ranking li:nth-child(-n+3) .place { color: var(--accent); }
+.ranking .spin { position: static; width: 20px; margin-left: auto; color: var(--accent); }
+section > .genres { padding-bottom: 0; } .before .genres { padding-bottom: var(--pad); }
+
 /* Recherche */
 .stick { position: sticky; top: 0; z-index: 3; background: var(--bg); padding-bottom: 8px; }
 .stick .chips { padding-inline: 0; }
