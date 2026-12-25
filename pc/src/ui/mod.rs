@@ -7,6 +7,7 @@ mod lyrics;
 mod onair;
 mod outage;
 pub mod pages;
+mod pick;
 pub mod playlist_editor;
 pub mod decks;
 mod party;

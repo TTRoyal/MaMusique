@@ -100,6 +100,8 @@ pub struct App {
     /// Toutes les chansons d\'un artiste, chargées à la demande.
     pub artist_all: HashMap<String, Load<Vec<Track>>>,
     pub playlist_pages: HashMap<String, Load<PlaylistPage>>,
+    /// Liste lancée depuis sa pochette, le temps que ses titres arrivent, et ce que jouait le lecteur à ce moment-là.
+    pub starting: Option<(Screen, super::pick::Origin)>,
     pub recent: Option<Load<Vec<Track>>>,
     pub mix: Option<Load<Vec<Track>>>,
     pub home_day: i64,
@@ -204,6 +206,7 @@ impl App {
             artists: HashMap::new(),
             artist_all: HashMap::new(),
             playlist_pages: HashMap::new(),
+            starting: None,
             recent: None,
             mix: None,
             week: None,
@@ -743,6 +746,7 @@ impl App {
         if std::mem::take(&mut self.go_forward_later) {
             self.go_forward();
         }
+        self.start_picked();
         if std::mem::take(&mut self.search_later) && self.logged_in {
             self.focus_search = true;
             self.open(Screen::Search);
