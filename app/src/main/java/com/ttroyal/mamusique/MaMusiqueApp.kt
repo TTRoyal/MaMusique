@@ -37,7 +37,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         private set
 
     /** Client HTTP de base, partagé (API, images, flux audio). */
-    val http: OkHttpClient by lazy { OkHttpClient() }
+    val http: OkHttpClient by lazy { OkHttpClient.Builder().addInterceptor(com.ttroyal.mamusique.outage.Outage.watch).build() }
 
     override fun onCreate() {
         super.onCreate()
@@ -80,6 +80,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         sync.onSent = devices::republish
         sync.start { tokenStore.tokens.value != null }
         if (tokenStore.tokens.value != null) kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { com.ttroyal.mamusique.api.HeardStyles.ask(server) }
+        com.ttroyal.mamusique.outage.Outage.start(http) { com.ttroyal.mamusique.ui.components.PageCache.clear() }
         updater = Updater(this, http)
         updater.startAutoCheck()
     }

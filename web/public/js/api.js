@@ -4,6 +4,7 @@ import * as find from './find.js';
 import * as genres from './genres.js';
 import * as log from './log.js';
 import * as n from './normalize.js';
+import { isOutage, outage } from './outage.js';
 import { shared as quota } from './quota.js';
 
 const BASE = 'https://sb-music.com/api/v1';
@@ -28,7 +29,7 @@ export async function call(path, method = 'GET', body, retry = true) {
       method, body: body === undefined ? undefined : JSON.stringify(body),
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     });
-  } catch { throw new ApiError(0, navigator.onLine ? 'Connexion impossible, réessaie.' : 'Tu es hors ligne.'); }
+  } catch { outage.report(); throw new ApiError(0, navigator.onLine ? 'Connexion impossible, réessaie.' : 'Tu es hors ligne.'); }
   if (res.status === 401 && retry && (await auth.refresh(token))) return call(path, method, body, false);
   if (res.status === 429 && retry) {
     quota.refused(res.headers.get('Retry-After'));
@@ -38,6 +39,7 @@ export async function call(path, method = 'GET', body, retry = true) {
   let v = null;
   try { v = JSON.parse(text); } catch { /* corps vide ou texte */ }
   if (!res.ok) {
+    if (isOutage(res.status)) outage.report();
     const parts = [v?.error, v?.error_description ?? v?.message ?? v?.detail].filter((s) => typeof s === 'string');
     throw new ApiError(res.status, [...new Set(parts)].join(' : ') || (res.status === 429 ? "SB'Music demande de patienter un peu." : `Erreur ${res.status}`));
   }

@@ -75,6 +75,8 @@ import androidx.compose.ui.unit.sp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.ttroyal.mamusique.outage.Outage
+import com.ttroyal.mamusique.ui.screens.PartyOutage
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.player.PlayerUiState
 import com.ttroyal.mamusique.ui.components.Artwork
@@ -149,8 +151,15 @@ fun PartyScreen(party: PartyHost, player: PlayerConnection, state: PlayerUiState
                 order = r.queue.indices.toList(), auto = r.queue.indices.filterTo(HashSet()) { r.queue[it].id in r.auto },
             )
         }
-        if (s.phase == PartyState.Phase.ON) LiveParty(party, s, player, shown ?: state, tab) { tab = it } else {
-            LaunchParty(party, s)
+        val outage by Outage.state.collectAsState()
+        when {
+            s.phase == PartyState.Phase.ON -> LiveParty(party, s, player, shown ?: state, tab) { tab = it }
+            // Une soirée en cours garde son écran : elle reprend toute seule.
+            s.phase == PartyState.Phase.OFF && !outage.up.ma -> {
+                Row(Modifier.padding(start = 20.dp, top = 8.dp)) { CloseButton(party) }
+                PartyOutage { party.screen.value = false }
+            }
+            else -> LaunchParty(party, s)
         }
     }
 }

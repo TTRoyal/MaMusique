@@ -1,0 +1,46 @@
+/* Pages de panne : la vague du lecteur s'arrête. Mesures communes avec pc/src/ui/outage.rs. */
+.outage { --c1: var(--accent); --c2: #9BE7FF; --stop: 62%; --deep: var(--bg); padding: 40px 0 24px; }
+.outage.amber { --c1: #E9B44C; --c2: #F6D999; }
+.o-wave { position: relative; height: 128px; background: linear-gradient(var(--track), var(--track)) 0 calc(100% - 11px) / 100% 6px no-repeat; }
+.o-wave span { position: absolute; inset: 0 auto 0 0; width: var(--stop); overflow: hidden; background: linear-gradient(var(--c1), var(--c1)) 0 calc(100% - 11px) / 100% 6px no-repeat; }
+.o-wave svg { position: absolute; right: 0; bottom: 0; display: block; }
+.o-wave i { position: absolute; left: var(--stop); bottom: 3px; width: 22px; height: 22px; margin-left: -11px; border: 3px solid var(--text); border-radius: 50%; background: var(--deep); }
+.outage .o-body { padding: 30px 16px 0; }
+.outage h1 { font-size: 28px; line-height: 1.2; text-wrap: balance; }
+.o-text > p { margin: 12px 0 22px; font-size: 15px; line-height: 1.55; color: var(--mini-muted); text-wrap: pretty; }
+.o-do { display: flex; gap: 8px; }
+.o-do > * { flex: 1; display: flex; align-items: center; justify-content: center; height: 48px; padding: 0 12px; border-radius: 24px; background: var(--surface2); font-size: 15px; font-weight: 800; white-space: nowrap; }
+.o-do > button { background: var(--accent); color: var(--on-accent); }
+.outage .o-next { margin: 12px 0 22px; font-size: 14px; line-height: 1.5; color: var(--muted); font-variant-numeric: tabular-nums; }
+.o-rows { padding: 4px 18px; border-radius: 20px; background: var(--surface); }
+.o-rows li { display: flex; align-items: center; gap: 12px; min-height: 48px; } .o-rows li + li { border-top: 1px solid var(--surface2); }
+.o-rows svg { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; } .o-rows [data-is="ok"] svg { stroke: #4FB89B; } .o-rows [data-is="ko"] svg { stroke: #FF9A8A; }
+.o-rows b { flex: 1; font-size: 14px; font-weight: 700; } .o-rows small { font-size: 13px; font-weight: 600; color: var(--muted); } .o-rows [data-is="ko"] small { color: #FF9A8A; }
+
+.outnote { display: flex; align-items: flex-start; gap: 12px; min-height: 68px; margin: 16px 16px 0; padding: 12px 4px 12px 14px; border-radius: 16px; background: var(--surface); }
+.outnote > i { flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 5px; background: #E9B44C; }
+.outnote p { flex: 1; min-width: 0; font-size: 14px; line-height: 1.45; color: var(--muted); } .outnote b { font-weight: 700; color: var(--text); }
+.outnote .ib { color: var(--muted); } .outnote .ib .i { width: 18px; height: 18px; }
+
+#party .outage { margin: 0 calc(-1 * var(--pad)); padding-top: 20px; }
+#outage { position: fixed; inset: 0; z-index: 50; overflow: hidden auto; padding-top: env(safe-area-inset-top); background: var(--bg); }
+#outage .logo { display: flex; align-items: center; gap: 10px; height: 32px; margin: 24px 16px 0; font-size: 18px; font-weight: 800; }
+#outage .logo img { width: 32px; height: 32px; border-radius: 9px; }
+
+@media (min-width: 900px) {
+  .outage { --stop: 60%; padding-top: 46px; }
+  #page .outage { margin: 0 -28px; }
+  #party .outage { padding-top: 46px; } body.on-party:has(#party .outage) .shell { grid-template-columns: var(--side) minmax(0, 1fr); }
+  .o-wave { height: 190px; }
+  .outage .o-body { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 32px 56px; padding: 48px 64px 0; }
+  .o-text { flex: 1 1 340px; max-width: 620px; } .o-rows { width: 320px; }
+  .outage h1 { font-size: 40px; line-height: 1.15; }
+  .o-text > p { margin: 16px 0 28px; font-size: 17px; }
+  .o-do { gap: 12px; } .o-do > * { flex: none; min-width: 128px; padding: 0 22px; }
+  .o-do > a:hover { background: var(--track); } .o-do > button:hover { background: color-mix(in srgb, #fff 10%, var(--accent)); }
+  .outage .o-next { margin: 18px 0 0; }
+  /* Panneau « En cours » ouvert : il reste moins de place. */
+  @container (max-width: 860px) { .outage .o-body { gap: 32px; padding: 48px 40px 0; } .outage h1 { font-size: 34px; } .o-rows { width: 264px; } }
+  .outnote { align-items: center; min-height: 52px; margin: 0 0 16px; padding: 0 4px 0 18px; } .outnote > i { margin: 0; }
+  #outage .logo { margin: 36px 120px 0; } #outage .outage { --stop: 56%; padding-top: 84px; } #outage .o-body { padding: 48px 120px 0; }
+}

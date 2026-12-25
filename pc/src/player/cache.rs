@@ -83,8 +83,12 @@ impl StreamCache {
                 return Err("Titre passé".into());
             }
             let token = api.auth.access_token().ok_or("Non connecté")?;
-            let res = api.http.get(Api::stream_url(id)).bearer_auth(&token).send().map_err(cut)?;
+            let res = api.http.get(Api::stream_url(id)).bearer_auth(&token).send().map_err(|e| {
+                crate::outage::report();
+                cut(e)
+            })?;
             let code = res.status().as_u16();
+            crate::outage::seen(code);
             if code == 401 && !renewed {
                 renewed = true;
                 // Jeton périmé pendant la veille, réseau pas encore revenu : on réessaiera.

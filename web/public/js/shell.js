@@ -10,6 +10,8 @@ import * as log from './log.js';
 import * as lyrics from './lyricsview.js';
 import * as mix from './mix.js';
 import * as onair from './onair.js';
+import { outage } from './outage.js';
+import { cover, outagePage, tick } from './outage-ui.js';
 import * as pages from './pages.js';
 import * as party from './party-ui.js';
 import * as player from './deck.js';
@@ -116,6 +118,12 @@ export function mount(root) {
   looks.onLook(() => { redraw(); sideLibrary(); tint(player.current()); });
   likes.onLikes(() => { marks(); sideLibrary(); });
   onWide(() => { drawnTrack = drawnQueue = undefined; cache.clear(); $('#page').innerHTML = ''; show(); sideLibrary(); render(); });
+  outage.onChange((back) => {
+    cover(player.state.playing);
+    if (back.length) refreshAll(); else if (!outage.trying) redraw();
+    tick();
+  });
+  setInterval(() => { if (outage.any()) { cover(player.state.playing); tick(); } }, 1000);
   document.fonts?.ready.then(fit);
   show();
   sideLibrary(true);
@@ -130,7 +138,24 @@ const stale = (...keys) => {
   if (keys.includes('library')) sideLibrary(true);
 };
 
+/** Pages faites avec SB'Music. Radios, podcasts, soirée, bilan et réglages vivent sans lui. */
+const NEEDS_SB = /^(home|search|library|liked|recent|mix|(pourtoi|style|album|playlist|artist):.*)$/;
+const blocked = () => outage.isDown('sb') && NEEDS_SB.test(page?.key);
+function drawOutage() {
+  const el = $('#page'), text = String(outagePage('sb'));
+  // Déjà à l'écran : on garde le bouton sélectionné au clavier.
+  if (el.firstElementChild?.old !== text) { el.innerHTML = text; el.firstElementChild.old = text; }
+  tick();
+}
+/** Un service remarche : tout ce qui a été lu pendant la panne est à relire. */
+function refreshAll() {
+  for (const c of cache.values()) c.at = 0;
+  sideLibrary(true);
+  show();
+}
+
 function redraw() {
+  if (blocked()) return drawOutage();
   if (!ctx || ctx.data === undefined) return;
   const el = $('#page');
   const top = el.scrollTop;
@@ -183,7 +208,8 @@ async function show() {
   const known = cache.get(page.key);
   ctx = known?.ctx || { stale, redraw, reload: () => load(true) };
   const el = $('#page');
-  if (ctx.data !== undefined) el.innerHTML = page.view(ctx.data, ctx);
+  if (blocked()) drawOutage();
+  else if (ctx.data !== undefined) el.innerHTML = page.view(ctx.data, ctx);
   else el.innerHTML = page.skeleton?.() || skeleton();
   el.scrollTop = scrolls.get(shownHash) || 0;
   const top = $('#topq');
@@ -192,6 +218,7 @@ async function show() {
   if (page.key === 'search') { if (wide()) top.focus(); } else if (document.activeElement === top) top.blur();
   marks();
   fit();
+  if (blocked()) return;
   pages.openEditor(ctx);
   await load(false);
 }
@@ -207,6 +234,7 @@ async function load(force) {
     cache.set(key, { ctx: c, at: Date.now() });
     if (page.key !== key) return;
     page = mine;
+    if (blocked()) return;
     if (mine.live && first) { $('#page').innerHTML = mine.view(data, c); if (matchMedia('(hover: hover)').matches && !wide()) $('#q')?.focus(); } else if (!mine.live) redraw();
     if (first) $('#page').scrollTop = scrolls.get(shownHash) || 0;
     if (data?.me) me = data.me;
@@ -217,7 +245,8 @@ async function load(force) {
     if (color !== c.color) { c.color = color; if (page.key === key) $('.head')?.style.setProperty('--head', color); }
   } catch (e) {
     console.warn(e);
-    if (page.key !== key) return;
+    await outage.settled();
+    if (page.key !== key || blocked()) return;
     if (first) $('#page').innerHTML = html`${mine.broken?.()}<div class="broken">${!mine.broken && html`<button class="ib back" data-act="back" aria-label="Retour">${icon('back')}</button>`}<p>${e.message || 'Erreur'}</p><button class="line" data-act="retry">Réessayer</button></div>`;
   }
 }
@@ -292,6 +321,8 @@ async function onClick(e) {
       return redraw();
     case 'back': return history.length > 1 ? history.back() : (location.hash = '#/');
     case 'retry': $('#page').innerHTML = skeleton(); return load(true);
+    case 'again': return outage.check();
+    case 'hidenote': outage.hidden = true; return redraw();
     case 'quota': return wide() ? quotaUi.detail(b) : account();
     case 'account': return accountMenu(b, { name: me?.name, leave, onQuality: () => quality(player.current()) });
     case 'newplaylist':
@@ -385,7 +416,7 @@ function onInput(e) {
   Object.assign(c, { query: t.value, found: null, error: null });
   redraw();
   clearTimeout(typing);
-  if (q.length < 2) return;
+  if (q.length < 2 || blocked()) return;
   // On attend la fin de la frappe : SB'Music limite à 40 requêtes toutes les 30 s.
   typing = setTimeout(async () => {
     let found = null, error = null;
