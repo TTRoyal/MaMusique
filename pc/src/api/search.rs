@@ -5,11 +5,15 @@
 //! Mêmes règles que `api/SearchExtras.kt` sur Android.
 
 use super::models::*;
-use super::{Api, R, clean_artist_name, dedup_by, enc, split_artists};
+use super::{Api, ApiError, R, clean_artist_name, dedup_by, enc, split_artists};
 use super::normalize as n;
 use crate::genres::{self, Genre, GenrePage};
 use serde_json::Value;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+
+/// Façons de demander des titres à SB'Music, la forme documentée d'abord.
+const EVERY_FORM: [&str; 3] = ["&type=track,artist,album", "&type=track", ""];
 
 const MAX_ARTISTS: usize = 10;
 const MAX_ALBUMS: usize = 20;
@@ -258,14 +262,16 @@ impl Api {
     }
 
     /// Titres trouvés pour ce nom. `type=track,artist,album` est la seule forme documentée : avec un
-    /// seul type, SB'Music peut répondre `{}`.
-    fn tracks_named(&self, name: &str) -> R<Vec<Track>> {
+    /// seul type, SB'Music peut répondre `{}`. `forms` : les formes essayées l'une après l'autre.
+    fn tracks_named(&self, name: &str, forms: &[&str]) -> R<Vec<Track>> {
         let base = format!("/search?q={}&limit=50", enc(name));
-        let tracks = n::search_results(&self.get(&format!("{base}&type=track,artist,album"))?).tracks;
-        if !tracks.is_empty() {
-            return Ok(tracks);
+        for kind in forms {
+            let tracks = n::search_results(&self.get(&format!("{base}{kind}"))?).tracks;
+            if !tracks.is_empty() {
+                return Ok(tracks);
+            }
         }
-        Ok(n::search_results(&self.get(&format!("{base}&type=track"))?).tracks)
+        Ok(vec![])
     }
 
     /// Page d'un style : ses artistes du jour et leurs titres (une recherche SB'Music par artiste).
@@ -290,13 +296,17 @@ impl Api {
         if names.is_empty() {
             names = g.usual.iter().map(|a| a.to_string()).collect();
         }
+        let names = genres::artists_now(names, self.quota.free());
+        let received = AtomicUsize::new(0);
         let read = |raw: &str| -> R<(Artist, Vec<Track>)> {
             let name = clean_artist_name(raw);
             let (v, image) = std::thread::scope(|s| {
                 let photo = s.spawn(|| self.artist_photo_by_name(&name));
-                (self.tracks_named(&name), photo.join().ok().flatten())
+                (self.tracks_named(&name, &EVERY_FORM[..1]), photo.join().ok().flatten())
             });
-            let songs = by_popularity(songs_of(&name, &v?), &known);
+            let v = v?;
+            received.fetch_add(v.len(), Ordering::Relaxed);
+            let songs = by_popularity(songs_of(&name, &v), &known);
             Ok((Artist { id: format!("name:{name}"), name, image }, songs))
         };
         let read = &read;
@@ -315,10 +325,29 @@ impl Api {
                 Err(e) => error = Some(e),
             }
         }
-        match error {
-            Some(e) if artists.is_empty() => Err(e),
-            _ => Ok(GenrePage { artists, tracks: genres::mix_of(songs) }),
+        if artists.is_empty() {
+            // Aucun titre par artiste : on se contente de ce que SB'Music trouve avec le nom du style.
+            let tracks = self.tracks_named(g.query, &EVERY_FORM).unwrap_or_else(|e| {
+                error = Some(e);
+                vec![]
+            });
+            received.fetch_add(tracks.len(), Ordering::Relaxed);
+            let groups = genres::groups_of(tracks);
+            let photos: Vec<_> = std::thread::scope(|s| {
+                let jobs: Vec<_> = groups.iter().map(|(name, _)| s.spawn(move || self.artist_photo_by_name(name))).collect();
+                jobs.into_iter().map(|j| j.join().ok().flatten()).collect()
+            });
+            for ((name, l), image) in groups.into_iter().zip(photos) {
+                artists.push(Artist { id: format!("name:{name}"), name, image });
+                songs.push(l);
+            }
         }
+        if artists.is_empty() {
+            let detail = format!("{} playlists, {} artistes, {} titres reçus, version {}", lists.len(), names.len(), received.into_inner(), crate::config::build_number());
+            let message = format!("SB’Music n’a trouvé aucun titre pour ce style. Réessaie plus tard. ({detail})");
+            return Err(error.unwrap_or(ApiError { status: 0, message }));
+        }
+        Ok(GenrePage { artists, tracks: genres::mix_of(songs) })
     }
 
     /// Titres du même album que `t`, trouvés par la recherche (au moins `t`).

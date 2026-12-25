@@ -21,9 +21,12 @@ test('tout attend quand SB’Music le demande', () => {
   q.refused('12');
   q.refused(null); // plus court : ne raccourcit pas la pause
   t = 2000;
+  assert.equal(q.free(), 0);
   assert.equal(q.take(true), 10_000);
   t = 12_000;
+  assert.equal(q.free(), 32);
   assert.equal(q.take(true), 0);
+  assert.equal(q.free(), 31);
 });
 
 test('le compteur affiche les 30 dernières secondes et la pause', () => {

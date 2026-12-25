@@ -214,7 +214,7 @@ async function load(force) {
   } catch (e) {
     console.warn(e);
     if (page.key !== key) return;
-    if (first) $('#page').innerHTML = html`<div class="broken"><button class="ib back" data-act="back" aria-label="Retour">${icon('back')}</button><p>${e.message || 'Erreur'}</p><button class="line" data-act="retry">Réessayer</button></div>`;
+    if (first) $('#page').innerHTML = html`${mine.broken?.()}<div class="broken">${!mine.broken && html`<button class="ib back" data-act="back" aria-label="Retour">${icon('back')}</button>`}<p>${e.message || 'Erreur'}</p><button class="line" data-act="retry">Réessayer</button></div>`;
   }
 }
 

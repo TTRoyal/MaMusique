@@ -19,6 +19,16 @@ class ApiQuota(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) 
         return 0
     }
 
+    /**
+     * Places libres tout de suite pour une page : une page faite de plusieurs recherches s'y
+     * adapte au lieu d'attendre.
+     */
+    @Synchronized
+    fun free(): Int {
+        val t = now()
+        return if (t < pausedUntil) 0 else (LIMIT - KEPT - sent.count { t - it < WINDOW_MS }).coerceAtLeast(0)
+    }
+
     /** Le serveur a répondu 429. */
     @Synchronized
     fun refused(retryAfter: String?) {
