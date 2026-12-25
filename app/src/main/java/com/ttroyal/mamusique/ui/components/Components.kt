@@ -490,3 +490,6 @@ fun InitialAvatar(name: String, size: Dp = 36.dp, onClick: (() -> Unit)? = null)
         Text(name.trim().take(1).uppercase().ifEmpty { "?" }, color = AppColors.OnAccent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
 }
+
+/** « 1 titre », « 12 titres ». */
+fun titles(n: Int): String = "$n titre${if (n > 1) "s" else ""}"

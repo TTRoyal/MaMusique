@@ -17,7 +17,7 @@ import {
   pcTint, prompt, section, seedOf, sheet, sheetItem, shelf, skeleton, tile, titles, toast, trackRow, wide,
 } from './ui.js';
 import { editPlaylist } from './playlist-editor.js';
-import { splitArtists } from './normalize.js';
+import { albumTitle, splitArtists } from './normalize.js';
 import * as looks from './playlists.js';
 
 const { playlistLook } = looks;
@@ -337,7 +337,8 @@ const album = (id) => ({
   key: `album:${id}`,
   async load() {
     const [p, saved] = await Promise.all([api.album(id), none(api.savedAlbums())]);
-    return { ...p, saved: saved.some((a) => a.id === id) };
+    const title = albumTitle(p.album.title, previews.get(`album:${id}`)?.title, p.tracks);
+    return { ...p, album: { ...p.album, title }, saved: saved.some((a) => a.id === id) };
   },
   color: (d) => d.album.image,
   skeleton: () => { const a = previews.get(`album:${id}`); return waiting({ pic: art(a?.image, id, { cls: 'xl', big: wide() }), kind: 'Album', title: a?.title || ' ', sub: a?.artist, tint: pcTint(id) }); },

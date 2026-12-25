@@ -6,9 +6,12 @@ use super::models::*;
 use serde_json::Value;
 
 pub const UNTITLED: &str = "Sans titre";
+/// Titre d'un album dont SB'Music ne donne pas le nom.
+pub const UNNAMED_ALBUM: &str = "Album";
 
+/// Un texte vide compte comme absent : SB'Music envoie parfois `"title": ""`.
 fn get<'a>(o: &'a Value, k: &str) -> Option<&'a Value> {
-    o.get(k).filter(|v| !v.is_null())
+    o.get(k).filter(|v| !v.is_null() && !v.as_str().is_some_and(|s| s.trim().is_empty()))
 }
 
 fn first<'a>(o: &'a Value, keys: &[&str]) -> Option<&'a Value> {
@@ -174,7 +177,7 @@ pub fn artist(o: &Value) -> Artist {
 pub fn album(o: &Value) -> Album {
     Album {
         id: id_of(o),
-        title: name_of(first(o, &["title", "name"])).unwrap_or_else(|| "Album".into()),
+        title: name_of(first(o, &["title", "name"])).unwrap_or_else(|| UNNAMED_ALBUM.into()),
         artist: name_of(first(o, &["artist", "artists"])),
         image: image_of(o),
         year: first(o, &["year", "release_date", "releaseDate", "released_at", "date"]).and_then(|v| match v {
@@ -184,6 +187,15 @@ pub fn album(o: &Value) -> Album {
         }).filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit())),
         kind: str_of(first(o, &["album_type", "albumType", "type"])).filter(|k| !k.is_empty()),
     }
+}
+
+/// Titre affiché d'un album : s'il n'a pas de nom, celui déjà connu à l'ouverture, sinon celui de son seul titre.
+pub fn album_title(title: &str, known: Option<&str>, tracks: &[Track]) -> String {
+    if title != UNNAMED_ALBUM {
+        return title.into();
+    }
+    let single = if let [t] = tracks { Some(t.title.as_str()) } else { None };
+    known.filter(|k| !k.trim().is_empty() && *k != UNNAMED_ALBUM).or(single).unwrap_or(title).into()
 }
 
 pub fn playlist(o: &Value) -> Playlist {
@@ -247,4 +259,27 @@ fn replace_digits(s: &str, prefix: &str, mid: Option<&str>, repl: &str) -> Strin
         return s.to_string();
     }
     format!("{}{}{}", &s[..i], repl, &s[end..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn empty_titles_count_as_missing() {
+        assert_eq!(album(&json!({ "id": "a", "title": "", "name": "GAUCHE DROITE" })).title, "GAUCHE DROITE");
+        assert_eq!(album(&json!({ "id": "a", "title": " " })).title, UNNAMED_ALBUM);
+        assert_eq!(track(&json!({ "id": "t", "title": "GAUCHE DROITE", "album": "" })).album, None);
+        assert_eq!(track(&json!({ "id": "t", "title": "GAUCHE DROITE", "album": { "id": "a", "title": "" } })).album, None);
+    }
+
+    #[test]
+    fn unnamed_album_keeps_the_known_title() {
+        let one = [Track { title: "GAUCHE DROITE".into(), ..Default::default() }];
+        assert_eq!(album_title("Pandemonium", Some("Autre"), &one), "Pandemonium");
+        assert_eq!(album_title(UNNAMED_ALBUM, Some("Connu"), &one), "Connu");
+        assert_eq!(album_title(UNNAMED_ALBUM, Some(""), &one), "GAUCHE DROITE");
+        assert_eq!(album_title(UNNAMED_ALBUM, None, &[]), UNNAMED_ALBUM);
+    }
 }

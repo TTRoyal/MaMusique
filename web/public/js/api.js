@@ -135,7 +135,9 @@ async function albumById(id) {
   const album = n.album(inner);
   album.id ||= id;
   const raw = list.length ? list : n.items(inner?.tracks, ['tracks']);
-  const tracks = raw.map(n.track).filter((t) => t.id).map((t) => ({ ...t, album: t.album || album.title, albumId: t.albumId || album.id, thumbnail: t.thumbnail || album.image, artist: t.artist || album.artist || '' }));
+  const read = raw.map(n.track).filter((t) => t.id);
+  if (album.title === n.UNNAMED_ALBUM) album.title = read.find((t) => t.album)?.album || album.title;
+  const tracks = read.map((t) => ({ ...t, album: t.album || album.title, albumId: t.albumId || album.id, thumbnail: t.thumbnail || album.image, artist: t.artist || album.artist || '' }));
   return { album, tracks };
 }
 

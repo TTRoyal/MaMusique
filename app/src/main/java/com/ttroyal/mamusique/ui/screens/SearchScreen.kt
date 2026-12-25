@@ -67,6 +67,7 @@ import com.ttroyal.mamusique.ui.components.ScreenTitle
 import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.TrackRow
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
+import com.ttroyal.mamusique.ui.components.titles
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import com.ttroyal.mamusique.ui.theme.Manrope
@@ -216,7 +217,7 @@ fun SearchScreen(
             filter == 3 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
                 if (playlists.isEmpty()) item { EmptyText("Aucune de tes playlists ne porte ce nom.") }
                 items(playlists, key = { "pl-" + it.id }) { p ->
-                    ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) { open(Found.OfPlaylist(p)) }
+                    ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { titles(it) }).joinToString(" · ")) { open(Found.OfPlaylist(p)) }
                 }
             }
             r.tracks.isEmpty() && r.artists.isEmpty() && r.albums.isEmpty() && playlists.isEmpty() -> Column(
@@ -259,7 +260,7 @@ fun SearchScreen(
                     if (all && playlists.isNotEmpty()) {
                         item { SectionTitle("Tes playlists") }
                         items(playlists, key = { "pl-" + it.id }) { p ->
-                            ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) { open(Found.OfPlaylist(p)) }
+                            ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { titles(it) }).joinToString(" · ")) { open(Found.OfPlaylist(p)) }
                         }
                     }
                     val none = when {
