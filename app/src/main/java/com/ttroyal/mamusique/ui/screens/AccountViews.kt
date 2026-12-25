@@ -25,9 +25,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -59,7 +59,6 @@ import com.ttroyal.mamusique.ui.theme.AppColors
 internal val UpToDate = Color(0xFF4FB89B)
 
 /** DJ, Fondu ou Aucune, puis la durée ([secs], null quand il n'y en a pas). */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TransitionPicker(labels: List<String>, selected: Int, about: String?, secs: Int?, range: IntRange, onSelect: (Int) -> Unit, onSecs: (Int) -> Unit) {
     Row(
@@ -82,24 +81,28 @@ internal fun TransitionPicker(labels: List<String>, selected: Int, about: String
         Text("Durée", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         Text("${v.toInt()} s", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
     }
-    Slider(
-        value = v,
-        onValueChange = { v = Math.round(it).toFloat() },
-        onValueChangeFinished = { onSecs(v.toInt()) },
-        valueRange = range.first.toFloat()..range.last.toFloat(),
-        modifier = Modifier.semantics { contentDescription = "Durée des transitions en secondes" },
-        thumb = { Box(Modifier.size(20.dp).background(AppColors.Text, CircleShape)) },
-        track = { _ ->
-            val part = (v - range.first) / (range.last - range.first)
-            Canvas(Modifier.fillMaxWidth().height(6.dp)) {
-                // Le curseur laisse la moitié de sa largeur de chaque côté : la barre va jusqu'aux bords.
-                val edge = 10.dp.toPx()
-                val round = CornerRadius(size.height / 2)
-                drawRoundRect(AppColors.ProgressTrack, Offset(-edge, 0f), Size(size.width + 2 * edge, size.height), round)
-                drawRoundRect(AppColors.Accent, Offset(-edge, 0f), Size(edge + size.width * part, size.height), round)
-            }
-        },
-    )
+    Box(contentAlignment = Alignment.Center) {
+        // Barre fine et bouton rond dessinés ici ; le Slider, transparent, gère le doigt et l'accessibilité.
+        val part = (v - range.first) / (range.last - range.first)
+        Canvas(Modifier.fillMaxWidth().height(20.dp)) {
+            val thumb = size.height / 2
+            val bar = 6.dp.toPx()
+            val top = (size.height - bar) / 2
+            val x = thumb + (size.width - 2 * thumb) * part
+            drawRoundRect(AppColors.ProgressTrack, Offset(0f, top), Size(size.width, bar), CornerRadius(bar / 2))
+            drawRoundRect(AppColors.Accent, Offset(0f, top), Size(x, bar), CornerRadius(bar / 2))
+            drawCircle(AppColors.Text, thumb, Offset(x, size.height / 2))
+        }
+        val none = Color.Transparent
+        Slider(
+            value = v,
+            onValueChange = { v = Math.round(it).toFloat() },
+            onValueChangeFinished = { onSecs(v.toInt()) },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            modifier = Modifier.semantics { contentDescription = "Durée des transitions en secondes" },
+            colors = SliderDefaults.colors(thumbColor = none, activeTrackColor = none, inactiveTrackColor = none, activeTickColor = none, inactiveTickColor = none),
+        )
+    }
 }
 
 /** Le nom, et « Compte SB'Music » dessous. */
