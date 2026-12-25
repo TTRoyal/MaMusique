@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flag
@@ -375,6 +376,7 @@ private fun Moment(m: JSONObject) {
         "night" -> Icons.Filled.Bedtime to AppColors.Header
         "loop" -> Icons.Filled.Repeat to Color(0xFF3A2C10)
         "heart" -> Icons.Filled.Favorite to Color(0xFF103A33)
+        "car" -> Icons.Filled.DirectionsCar to Color(0xFF143F52)
         "first" -> Icons.Filled.Flag to AppColors.SurfaceAlt
         else -> Icons.Filled.Event to AppColors.SurfaceAlt
     }
@@ -557,7 +559,12 @@ fun RecapView(d: JSONObject, card: ImageBitmap?, first: Int = 0, onClose: () -> 
         ) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Visual(kind, s, bg, card, small) }
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (kind == "night") Icon(Icons.Filled.Bedtime, null, tint = Gold, modifier = Modifier.size(36.dp))
+                val glyph = when {
+                    kind == "night" -> Icons.Filled.Bedtime
+                    s.optString("icon") == "car" -> Icons.Filled.DirectionsCar
+                    else -> null
+                }
+                if (glyph != null) Icon(glyph, null, tint = Gold, modifier = Modifier.size(36.dp))
                 T(s.optString("title"), titleSize, FontWeight.ExtraBold, line = 1.04f, tight = -.03f, balance = true)
                 val soft = when (kind) { "time" -> Color(0xFFCFE9E2); "loop" -> Sand; else -> AppColors.OnHeaderMuted }
                 T(s.optString("text"), if (small) 15.sp else 17.sp, FontWeight.SemiBold, soft, line = 1.45f)
