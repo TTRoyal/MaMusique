@@ -58,7 +58,7 @@ export function mount(root) {
       <aside class="now panel" id="now" aria-label="En cours"></aside>
       ${party.banner}
       <footer class="bar" id="bar" hidden>
-        <div class="cur"><button class="hit" data-p="open" aria-label="Ouvrir le lecteur"></button><span data-f="art"></span><span class="txt"><b data-f="title"></b><small data-f="artist"></small></span>${likesButtons}</div>
+        <div class="cur"><button class="hit" data-p="open" aria-label="Ouvrir le lecteur"></button><span data-f="art"></span><span class="txt"><b data-f="title" data-p="open" title="Ouvrir le lecteur"></b><small data-f="artist"></small></span>${likesButtons}</div>
         <button class="go mini" data-p="toggle" aria-label="Lecture">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>
         <div class="mid"><div class="ctl">${controls}</div><div class="line"><span data-f="pos"></span><input type="range" min="0" max="1000" value="0" data-f="range" aria-label="Position dans le titre"><span data-f="dur"></span></div></div>
         <div class="end"><button class="ib gone" data-p="openlyrics" aria-label="Paroles" title="Paroles">${icon('lyrics')}</button>${sleepButton}<button class="ib" data-p="panel" title="File d’attente" aria-label="File d’attente">${icon('queue')}</button><button class="ib" data-p="expand" title="Lecteur plein écran" aria-label="Lecteur plein écran">${icon('expand')}</button>
