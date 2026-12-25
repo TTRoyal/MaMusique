@@ -66,6 +66,7 @@ import androidx.core.content.FileProvider
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.reco.trackFrom
+import com.ttroyal.mamusique.profile.Profile
 import com.ttroyal.mamusique.ui.components.ErrorView
 import com.ttroyal.mamusique.ui.components.LocalOpenArtist
 import com.ttroyal.mamusique.ui.components.rememberLoad
@@ -91,7 +92,7 @@ object Bilan {
     private val kept get() = File(app.filesDir, "bilan")
     private val images get() = File(app.cacheDir, "bilan")
 
-    private suspend fun name(): String = myName ?: runCatching { app.api.me().name }.getOrNull().orEmpty().also { if (it.isNotEmpty()) myName = it }
+    private suspend fun name(): String = Profile.chosenName.ifEmpty { null } ?: myName ?: runCatching { app.api.me().name }.getOrNull().orEmpty().also { if (it.isNotEmpty()) myName = it }
 
     private fun path(end: String, vararg params: Pair<String, String>) = "/v1/bilan$end?" +
         (listOf("tz" to ZoneId.systemDefault().id) + params).joinToString("&") { (k, v) -> "$k=${Uri.encode(v)}" }
@@ -160,7 +161,7 @@ fun BilanScreen(first: String, player: PlayerConnection, onBack: () -> Unit, onM
         val seen = visited.indexOf(p)
         if (seen >= 0) while (visited.size > seen + 1) visited.removeAt(visited.lastIndex) else visited.add(p)
     }
-    val load = rememberLoad("bilan:$period") { Bilan.read(period) }
+    val load = rememberLoad("bilan:$period:${Profile.chosenName}") { Bilan.read(period) }
     val state by player.state.collectAsState()
     val openArtist = LocalOpenArtist.current
     var sharing by remember { mutableStateOf(false) }

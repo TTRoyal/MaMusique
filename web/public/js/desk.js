@@ -5,6 +5,7 @@ import * as likes from './likes.js';
 import * as looks from './playlists.js';
 import * as log from './log.js';
 import { forYou, greeting, know, playButton } from './pages.js';
+import { nameOf } from './profile.js';
 import { artistLinks, artistRoute, art, avatar, card, chips, empty, html, icon, pcTint, section, seedOf, shelf, time, titles } from './ui.js';
 
 const enc = encodeURIComponent;
@@ -70,7 +71,7 @@ export function home(d, ctx) {
   ];
   quick.push(...d.playlists.slice(0, 8 - quick.length).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s60'), looks.nameOf(p)]; }));
   return html`
-    <header class="hello"><h1>${greeting()}${d.me?.name && ` ${d.me.name}`}</h1>${chips(['Tout', 'Musique', 'Playlists'], f)}</header>
+    <header class="hello"><h1>${greeting()}${nameOf(d.me) && ` ${nameOf(d.me)}`}</h1>${chips(['Tout', 'Musique', 'Playlists'], f)}</header>
     <ul class="quick">${quick.map(([href, pic, name]) => html`<li><a href="${href}">${pic}<b>${name}</b></a></li>`)}</ul>
     ${forYou(music && picks, music && d.bilan)}
     ${music && recent.length > 0 && section('Récemment écoutés', row(170, recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}

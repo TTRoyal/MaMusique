@@ -302,13 +302,13 @@ impl App {
 }
 
 #[cfg(windows)]
-fn choose_file() -> Option<std::path::PathBuf> {
+pub(super) fn choose_file() -> Option<std::path::PathBuf> {
     rfd::FileDialog::new().set_title("Choisir une image").add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif"]).pick_file()
 }
 
 /// Hors Windows (tests en local) : le fichier donné par MAMUSIQUE_PHOTO.
 #[cfg(not(windows))]
-fn choose_file() -> Option<std::path::PathBuf> {
+pub(super) fn choose_file() -> Option<std::path::PathBuf> {
     std::env::var_os("MAMUSIQUE_PHOTO").map(Into::into)
 }
 

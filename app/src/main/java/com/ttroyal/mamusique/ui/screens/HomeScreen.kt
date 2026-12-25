@@ -58,11 +58,12 @@ import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.playlistCover
+import com.ttroyal.mamusique.profile.Profile
+import com.ttroyal.mamusique.profile.ProfileFace
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.ChipRow
 import com.ttroyal.mamusique.ui.components.EmptyText
 import com.ttroyal.mamusique.ui.components.ErrorView
-import com.ttroyal.mamusique.ui.components.InitialAvatar
 import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.Previews
 import com.ttroyal.mamusique.ui.components.SectionTitle
@@ -77,7 +78,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
 private class HomeData(
-    val name: String?,
     val releases: List<Album>,
     val recent: List<Track>,
     val playlists: List<Playlist>,
@@ -126,7 +126,8 @@ fun HomeScreen(
                 t.artistId?.let { Artist(it, t.artist) }
             }
             val related = async { seed?.let { s -> runCatching { api.relatedArtists(s.id) }.getOrDefault(emptyList()) }.orEmpty() }
-            HomeData(me.await()?.name, releases.await(), recent.await(), playlists.await(), artists, mix.await(), bilan.await(), seed, related.await())
+            me.await()?.let { Profile.account = it }
+            HomeData(releases.await(), recent.await(), playlists.await(), artists, mix.await(), bilan.await(), seed, related.await())
         }
     }
     val data = load.data
@@ -144,7 +145,7 @@ fun HomeScreen(
     var creating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    if (menu) AccountSheet(data.name, onClose = { menu = false }, onSettings = onSettings, onLogout = onLogout)
+    if (menu) AccountSheet(onClose = { menu = false }, onSettings = onSettings, onLogout = onLogout)
 
     // Précharge les premiers albums des nouveautés : leur page s'ouvrira sans attendre.
     LaunchedEffect(data.releases) {
@@ -160,7 +161,7 @@ fun HomeScreen(
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        greeting() + (data.name?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""),
+                        listOf(greeting(), Profile.name).filter { it.isNotEmpty() }.joinToString(" "),
                         style = MaterialTheme.typography.headlineMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -172,7 +173,7 @@ fun HomeScreen(
                     ) { Icon(Icons.Filled.History, "Récemment écoutés", tint = AppColors.Text, modifier = Modifier.size(20.dp)) }
                     Spacer(Modifier.width(10.dp))
                     Box {
-                        InitialAvatar(data.name ?: "?", size = 40.dp) { menu = true }
+                        ProfileFace(40.dp) { menu = true }
                         com.ttroyal.mamusique.ui.components.QuotaBadge(Modifier.matchParentSize())
                     }
                 }

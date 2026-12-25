@@ -285,8 +285,7 @@
   .tabbed section { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; padding: 18px 20px 20px 28px; overflow: hidden auto; } .tabbed section > * { flex: none; }
   .tabbed header { display: flex; align-items: center; justify-content: space-between; height: 44px; } .tabbed header h2 { margin: 0; font-size: 22px; font-weight: 800; } .tabbed .ib { width: 44px; height: 44px; } .tabbed .ib:hover { background: var(--surface2); }
   .tabbed h3 { font-size: 15px; font-weight: 700; } .tabbed .switch { min-height: 60px; } .canals button:not(:disabled):hover { background: var(--surface2); }
-  .leave { display: flex; align-items: center; justify-content: space-between; gap: 16px; } .tabbed .face { width: 56px; height: 56px; font-size: 20px; }
-  .soft { display: inline-flex; align-self: flex-start; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 14px; background: var(--surface2); font-size: 14px; font-weight: 700; } .leave .soft { align-self: center; } .soft:hover { background: var(--track); } .soft .i { width: 18px; height: 18px; }
+  .soft:hover { background: var(--track); } .account .who2 { width: 100%; height: auto; border-radius: 14px; } .account .who2:hover { background: none !important; } .account .who2:hover b { text-decoration: underline; }
   #toast { bottom: 130px; padding: 11px 18px; border-radius: 20px; max-width: 556px; font-size: 13.5px; font-weight: 700; transform: translate(-50%, calc(50% + 12px)); } #toast.show { transform: translate(-50%, 50%); }
 
   /* Radios et podcasts */

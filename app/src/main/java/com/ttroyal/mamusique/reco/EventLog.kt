@@ -194,13 +194,13 @@ object EventLog {
     /** Une seule fois, comme [shareLists] : réunit les réglages d'avant leur partage. */
     private fun shareSettings() {
         // À renommer quand SharedSettings grandit, pour réunir aussi les nouveaux réglages.
-        if (prefs.getBoolean("settingsShared2", false)) return
+        if (prefs.getBoolean("settingsShared3", false)) return
         val known = choices(lines(file)).filterKeys { it.type == "setting" }
         val old = SharedSettings.chosen().filterKeys { Choice("setting", it) !in known }.map { (id, v) -> settingJson(id, v, 1).toString() }
         apply(known.values)
         add(outbox, old)
         add(file, old)
-        prefs.edit().putBoolean("settingsShared2", true).apply()
+        prefs.edit().putBoolean("settingsShared3", true).apply()
     }
 
     /** Ajoute au journal et à ce qui reste à envoyer au serveur. */

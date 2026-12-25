@@ -114,6 +114,9 @@ fn fetch(api: &Api, url: &str, max: u32) -> Option<ColorImage> {
     if let Some(urls) = url.strip_prefix("mosaic:") {
         return mosaic(api, urls, max);
     }
+    if url.starts_with("data:") {
+        return decode(&crate::profile::decode(url)?, max);
+    }
     if url.starts_with("cover:") {
         return decode(&crate::playlists::photo(api, url)?, max);
     }

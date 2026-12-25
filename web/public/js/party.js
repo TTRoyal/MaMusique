@@ -7,6 +7,7 @@ import * as mix from './mix.js';
 import { insertGuest, playOver, resumeAfterCurrent, shift } from './party-queue.js';
 import { isOnAir } from './onair.js';
 import * as player from './player.js';
+import { nameOf } from './profile.js';
 import * as shared from './shared.js';
 import { settings } from './store.js';
 
@@ -91,7 +92,7 @@ export async function start() {
       log.server('/party', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.json()),
     ]);
     setAside();
-    Object.assign(s, { host: me?.name || '', since: Date.now() });
+    Object.assign(s, { host: nameOf(me), since: Date.now() });
     open({ code: made.code, token: made.token, path: made.path, hop: 1, after: 0 });
   } catch (e) {
     console.warn('soirée', e);
