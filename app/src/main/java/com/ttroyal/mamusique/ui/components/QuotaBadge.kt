@@ -4,14 +4,10 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,7 +29,7 @@ import com.ttroyal.mamusique.update.UpdateChannel
 import kotlinx.coroutines.delay
 
 /** Compteur discret des requêtes SB'Music, version Bêta seulement. Même règle que quota.rs (PC) et quota-ui.js (web). */
-private object QuotaDisplay {
+internal object QuotaDisplay {
     val available = UpdateChannel.built == UpdateChannel.DEV || BuildConfig.DEBUG
     private var on by mutableStateOf<Boolean?>(null)
 
@@ -88,28 +84,9 @@ fun QuotaBadge(modifier: Modifier = Modifier) {
     }
 }
 
-/** Ligne du menu de l'avatar : le détail, et la case pour masquer le badge. */
+/** Le détail, pour la ligne des réglages. */
 @Composable
-fun QuotaMenuItem() {
-    if (!QuotaDisplay.available) return
-    val context = LocalContext.current
-    val shown = QuotaDisplay.shown(context)
+internal fun quotaSummary(): String {
     val (count, pause) = quotaUsed()
-    DropdownMenuItem(
-        text = {
-            Column {
-                Text("Compteur de requêtes")
-                Text(
-                    if (pause > 0) "SB'Music demande une pause de ${pauseSeconds(pause)} s"
-                    else "$count sur ${ApiQuota.LIMIT} en 30 s · Bêta seulement",
-                    color = AppColors.TextMuted,
-                    fontSize = 12.sp,
-                )
-            }
-        },
-        trailingIcon = {
-            Checkbox(checked = shown, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = AppColors.Accent, checkmarkColor = AppColors.OnAccent))
-        },
-        onClick = { QuotaDisplay.set(context, !shown) },
-    )
+    return if (pause > 0) "SB'Music demande une pause de ${pauseSeconds(pause)} s" else "$count sur ${ApiQuota.LIMIT} en 30 s · Bêta seulement"
 }

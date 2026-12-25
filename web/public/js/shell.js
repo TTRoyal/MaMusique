@@ -1,4 +1,5 @@
 // Cadre de l'app : navigation, page affichée, mini-lecteur, panneau « En cours », lecteur plein écran.
+import { accountMenu } from './account.js';
 import * as api from './api.js';
 import * as auth from './auth.js';
 import * as bilan from './bilan.js';
@@ -8,19 +9,17 @@ import * as likes from './likes.js';
 import * as log from './log.js';
 import * as lyrics from './lyricsview.js';
 import * as mix from './mix.js';
-import { loadNotes } from './notes.js';
 import * as onair from './onair.js';
 import * as pages from './pages.js';
 import * as party from './party-ui.js';
 import * as player from './deck.js';
 import * as looks from './playlists.js';
-import * as shared from './shared.js';
 import { markSleep, sleepButton, sleepMenu } from './sleep-ui.js';
 import * as quotaUi from './quota-ui.js';
 import { settings } from './store.js';
 import {
   $, HEADER, art, artColor, artistLinks, artistRoute, avatar, empty, fail, fitText, html, icon, linkRow, menu, menuItem, onWide, pcTint, seedOf,
-  sheet, sheetItem, skeleton, time, titles, toast, wide,
+  sheet, skeleton, time, titles, toast, wide,
 } from './ui.js';
 import { waveBar } from './wave.js';
 
@@ -288,7 +287,7 @@ async function onClick(e) {
     case 'back': return history.length > 1 ? history.back() : (location.hash = '#/');
     case 'retry': $('#page').innerHTML = skeleton(); return load(true);
     case 'quota': return wide() ? quotaUi.detail(b) : account();
-    case 'account': return wide() ? accountMenu(b) : account();
+    case 'account': return accountMenu(b, { name: me?.name, leave, onQuality: () => quality(player.current()) });
     case 'newplaylist':
       try {
         const n = await pages.newPlaylist();
@@ -578,10 +577,10 @@ function marks() {
 /** Compte connecté, pour la pastille et le menu. */
 let me = null;
 
-/** Format et débit du titre, sous l'artiste du lecteur plein écran (grand écran, réglage de l'app PC). */
+/** Format et débit du titre, sous l'artiste du lecteur plein écran (réglage « Qualité audio »). */
 async function quality(t) {
   fill('quality', '');
-  if (!t || !wide() || devices.shown() || onair.isOnAir(t) || !settings.get('show_audio_quality', true)) return;
+  if (!t || devices.shown() || onair.isOnAir(t) || !settings.get('show_audio_quality', true)) return;
   const text = await player.quality(t).catch(() => null);
   if (text && player.current()?.id === t.id && !devices.shown()) { fill('quality', text); fit(); }
 }
@@ -648,121 +647,7 @@ function swipeDown(el) {
   el.addEventListener('pointercancel', end);
 }
 
-/* ---------- Compte et réglages ---------- */
-
-let install = null;
-addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); install = e; });
-
-const FADES = {
-  dj: ['DJ', 'Scratch, rembobinage, montée, écho… calés sur la musique.'],
-  fade: ['Fondu', 'Le titre baisse pendant que le suivant monte.'],
-  off: ['Aucune', 'Un titre finit, le suivant commence.'],
-};
-const CHANNELS = { prod: 'Prod', dev: 'Bêta' };
-
-/** Dépliant « Nouveautés » de la version en cours. */
-const whatsNew = (notes) => notes?.length > 0 && html`<details class="news"><summary>Nouveautés</summary><div>${notes.map((v) => html`${v.title && html`<h4>${v.title}</h4>`}<ul>${v.lines.map((l) => html`<li>${l}</li>`)}</ul>`)}</div></details>`;
-
-/** Passe à l'autre version de l'app, servie à la même adresse : ni reconnexion, ni réglage perdu. */
-async function switchChannel(to) {
-  document.cookie = `mm_channel=${to}; Path=/; SameSite=Strict; Max-Age=34560000${location.protocol === 'https:' ? '; Secure' : ''}`;
-  // Les fichiers gardés pour le hors ligne sont ceux de l'autre version.
-  for (const k of await caches.keys()) if (k.startsWith('app-')) await caches.delete(k);
-  await (await navigator.serviceWorker?.getRegistration())?.unregister();
-  location.reload();
-}
-
-/** Menu de la pastille, comme dans l'app PC. */
-function accountMenu(button) {
-  const next = { dj: 'fade', fade: 'off', off: 'dj' };
-  const draw = () => {
-    const { mode, secs } = player.transition();
-    return html`${me?.name && html`<b>${me.name}</b><hr>`}${menuItem('fade', 'album', `Transitions : ${FADES[mode][0]}`, html`title="${FADES[mode][1]}"`)}
-      ${mode !== 'off' && html`<label class="secs"><span>Durée</span><input type="range" min="2" max="20" value="${secs}" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée en secondes"><output>${secs}.0 s</output></label>`}
-      ${menuItem('settings', 'gear', 'Réglages')}${menuItem('logout', 'logout', 'Se déconnecter')}`;
-  };
-  const d = menu(button, draw(), {
-    cls: 'w290',
-    async onClick(what) {
-      if (what === 'fade') { shared.set('transition', next[player.transition().mode]); d.redraw(draw()); return toast(`Transitions : ${FADES[player.transition().mode][0]}`); }
-      d.close();
-      if (what === 'settings') pcSettings(); else await leave();
-    },
-  });
-  d.addEventListener('input', ({ target: t }) => {
-    settings.set('transition_secs', Number(t.value));
-    t.style.setProperty('--v', `${((t.value - 2) / 18) * 100}%`);
-    t.nextElementSibling.textContent = `${t.value}.0 s`;
-  });
-  // Curseur lâché : la durée part vers les autres appareils.
-  d.addEventListener('change', ({ target: t }) => shared.set('transition_secs', Number(t.value)));
-  const off = shared.onReceive(() => d.redraw(draw()));
-  d.addEventListener('close', off);
-}
-
-/** « Réglages » de l'app PC. Le site se met à jour tout seul : pas de jeton GitHub ni de recherche à lancer. */
-function pcSettings() {
-  let version = null, notes = [];
-  const draw = () => html`<h2>Réglages</h2><h3>Lecteur</h3>
-    <label class="tick"><input type="checkbox" ${settings.get('show_audio_quality', true) ? html`checked` : ''}>Afficher la qualité audio (ex. Opus · 48 kHz · 140 kb/s)</label>
-    ${quotaUi.available() && html`<h3>Requêtes SB’Music</h3><label class="tick"><input type="checkbox" data-set="show_quota" ${quotaUi.shown() ? html`checked` : ''}>Afficher le compteur de requêtes</label>
-    <small class="under">40 requêtes possibles toutes les 30 secondes. Ce réglage n’existe que dans la version Bêta.</small>`}
-    <h3>Mises à jour automatiques</h3><p>Le site charge la dernière version à chaque ouverture.</p>
-    ${version && html`<div class="canal"><b>Canal</b>${Object.entries(CHANNELS).map(([id, name]) => html`<button data-do="channel" data-id="${id}" aria-pressed="${String(version.channel === id)}" ${version.channels.includes(id) ? '' : html`disabled`}>${name}</button>`)}</div>
-    <small>${version.channels.includes('prod') ? 'Prod : versions stables (main). Bêta : dernières nouveautés (dev), parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small>`}
-    ${install && html`<button class="soft" data-do="install">${icon('add')}Installer l’app sur cet ordinateur</button>`}
-    ${whatsNew(notes)}
-    ${version && html`<small class="build">MaMusique · build ${version.version} · ${CHANNELS[version.channel]}</small>`}
-    <button class="pill" data-do="close">Fermer</button>`;
-  const d = sheet(draw(), {
-    cls: 'settings',
-    async onClick(what, b) {
-      if (what === 'close') d.close();
-      if (what === 'install') { d.close(); install.prompt(); install = null; }
-      if (what === 'channel' && b.dataset.id !== version.channel) { b.disabled = true; await switchChannel(b.dataset.id); }
-    },
-  });
-  d.addEventListener('change', (e) => { settings.set(e.target.dataset.set || 'show_audio_quality', e.target.checked); quality(player.current()); quotaUi.refresh(); });
-  Promise.all([fetch('/config.json').then((r) => r.json()), loadNotes()]).then(([c, n]) => { if (c.channels) { version = c; notes = n; $('.in', d).innerHTML = draw(); } }).catch(() => {});
-}
-
-function account() {
-  let version = null, notes = [];
-  const draw = () => {
-    const { mode, secs } = player.transition();
-    return html`<h2>Réglages</h2>
-      <a class="item" href="#/party">${icon('party')}<span>Soirée</span></a>
-      ${install && sheetItem('install', 'add', 'Installer l’app sur cet appareil')}
-      <div class="opt"><span>Transitions<small>${FADES[mode][1]}</small></span><div class="seg">${Object.entries(FADES).map(([id, [name]]) => html`<button data-do="fade" data-id="${id}" aria-pressed="${String(mode === id)}">${name}</button>`)}</div></div>
-      ${mode !== 'off' && html`<label class="opt"><span>${mode === 'dj' ? 'Durée des mix superposés' : 'Durée du fondu'} <b id="secs">${secs} s</b></span><input type="range" min="2" max="20" value="${secs}" id="fadesecs" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée en secondes"></label>`}
-      ${quotaUi.available() && html`<div class="opt"><span>Compteur de requêtes<small><span data-quota>${quotaUi.summary()}</span> en 30 s · Bêta seulement</small></span><div class="seg">${[[true, 'Affiché'], [false, 'Masqué']].map(([on, name]) => html`<button data-do="quota" data-id="${String(on)}" aria-pressed="${String(quotaUi.shown() === on)}">${name}</button>`)}</div></div>`}
-      ${version && html`<div class="opt"><span>Version ${version.version}<small>${version.channels.includes('prod') ? 'Prod : version stable. Bêta : dernières nouveautés, parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small></span>
-        <div class="seg">${Object.entries(CHANNELS).map(([id, name]) => html`<button data-do="channel" data-id="${id}" aria-pressed="${String(version.channel === id)}" ${version.channels.includes(id) ? '' : html`disabled`}>${name}</button>`)}</div></div>`}
-      ${whatsNew(notes)}
-      ${sheetItem('logout', 'person', 'Se déconnecter', 'danger')}`;
-  };
-  const d = sheet(draw(), {
-    async onClick(what, b) {
-      if (what === 'channel' && b.dataset.id !== version.channel) { b.disabled = true; await switchChannel(b.dataset.id); }
-      if (what === 'fade') { shared.set('transition', b.dataset.id); $('.in', d).innerHTML = draw(); }
-      if (what === 'quota') { settings.set('show_quota', b.dataset.id === 'true'); $('.in', d).innerHTML = draw(); quotaUi.refresh(); }
-      if (what === 'install') { d.close(); install.prompt(); install = null; }
-      if (what === 'logout') { d.close(); await leave(); }
-    },
-  });
-  // Hors ligne, le choix n'est pas proposé : l'autre version ne pourrait pas se charger.
-  Promise.all([fetch('/config.json').then((r) => r.json()), loadNotes()]).then(([c, n]) => { if (c.channels) { version = c; notes = n; $('.in', d).innerHTML = draw(); } }).catch(() => {});
-  d.addEventListener('input', (e) => {
-    if (e.target.id !== 'fadesecs') return;
-    settings.set('transition_secs', Number(e.target.value));
-    $('#secs', d).textContent = `${e.target.value} s`;
-    e.target.style.setProperty('--v', `${((e.target.value - 2) / 18) * 100}%`);
-  });
-  // Curseur lâché : la durée part vers les autres appareils.
-  d.addEventListener('change', (e) => { if (e.target.id === 'fadesecs') shared.set('transition_secs', Number(e.target.value)); });
-  const off = shared.onReceive(() => { $('.in', d).innerHTML = draw(); });
-  d.addEventListener('close', off);
-}
+/* ---------- Compte ---------- */
 
 export async function leave() {
   await party.leave();

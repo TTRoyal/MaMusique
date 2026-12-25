@@ -1,0 +1,167 @@
+package com.ttroyal.mamusique.ui.screens
+
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ttroyal.mamusique.MaMusiqueApp
+import com.ttroyal.mamusique.player.AudioQuality
+import com.ttroyal.mamusique.player.PlaybackSettings
+import com.ttroyal.mamusique.reco.SharedSettings
+import com.ttroyal.mamusique.ui.components.InitialAvatar
+import com.ttroyal.mamusique.ui.components.QuotaDisplay
+import com.ttroyal.mamusique.ui.components.quotaSummary
+import com.ttroyal.mamusique.ui.theme.AppColors
+import com.ttroyal.mamusique.update.UpdateChannel
+
+// Menu de l'avatar et réglages. Mêmes rubriques et mêmes textes que account.js (web) et account.rs (PC).
+
+private val MODES = listOf(PlaybackSettings.DJ, PlaybackSettings.FADE, PlaybackSettings.OFF)
+private val ABOUT = mapOf(
+    PlaybackSettings.DJ to "Scratch, montée, écho… calés sur la musique.",
+    PlaybackSettings.FADE to "Le titre baisse pendant que le suivant monte.",
+    PlaybackSettings.OFF to "Un titre finit, le suivant commence.",
+)
+
+@Composable
+private fun Transitions(explain: Boolean) {
+    val context: Context = LocalContext.current
+    val received by SharedSettings.received.collectAsState()
+    var changes by remember { mutableStateOf(0) }
+    val mode = remember(received, changes) { PlaybackSettings.transition(context) }
+    val secs = remember(received, changes) { PlaybackSettings.durationSec(context) }
+    TransitionPicker(
+        labels = MODES.map { PlaybackSettings.LABELS.getValue(it) },
+        selected = MODES.indexOf(mode),
+        about = if (explain) ABOUT[mode] else null,
+        secs = secs.takeIf { mode != PlaybackSettings.OFF },
+        range = PlaybackSettings.DURATION_RANGE,
+        onSelect = { PlaybackSettings.setTransition(MODES[it]); changes++ },
+        onSecs = { PlaybackSettings.setDurationSec(it); changes++ },
+    )
+}
+
+/** Le menu de l'avatar, en bas de l'écran. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AccountSheet(name: String?, onClose: () -> Unit, onSettings: () -> Unit, onLogout: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = AppColors.Surface,
+        dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 16.dp).size(36.dp, 4.dp).background(AppColors.ProgressTrack, RoundedCornerShape(2.dp))) },
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 16.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                InitialAvatar(name ?: "?", size = 48.dp)
+                AccountName(name?.takeIf { it.isNotBlank() } ?: "Ton compte")
+                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fermer", tint = AppColors.Text) }
+            }
+            Column(Modifier.fillMaxWidth().background(AppColors.SurfaceAlt, RoundedCornerShape(20.dp)).padding(16.dp)) {
+                Text("Transitions", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 14.dp))
+                Transitions(explain = false)
+            }
+            Column(Modifier.padding(top = 10.dp)) {
+                MenuRow(Icons.Filled.Groups, "Soirée", more = true) { onClose(); MaMusiqueApp.instance.party.screen.value = true }
+                MenuRow(Icons.Filled.Tune, "Réglages", more = true) { onClose(); onSettings() }
+                MenuRow(Icons.AutoMirrored.Filled.Logout, "Se déconnecter") { onClose(); onLogout() }
+            }
+        }
+    }
+}
+
+/** Les réglages, sur une page entière. */
+@Composable
+fun SettingsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    Column(
+        Modifier.fillMaxSize().background(AppColors.Bg).verticalScroll(rememberScrollState()).statusBarsPadding()
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = AppColors.Text) }
+            Text("Réglages", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 4.dp))
+        }
+        SettingsGroup("Transitions") { Transitions(explain = true) }
+        SettingsGroup("Affichage") {
+            SwitchRow("Qualité audio", "Opus · 48 kHz · 140 kb/s", AudioQuality.shown(context)) { AudioQuality.show(context, it) }
+            if (QuotaDisplay.available) SwitchRow("Compteur de requêtes", quotaSummary(), QuotaDisplay.shown(context)) { QuotaDisplay.set(context, it) }
+        }
+        SettingsGroup("Mises à jour") { Updates(context) }
+    }
+}
+
+@Composable
+private fun Updates(context: Context) {
+    val updater = MaMusiqueApp.instance.updater
+    val channel by updater.channel.collectAsState()
+    val status by updater.status.collectAsState()
+    val ready by updater.ready.collectAsState()
+    val installed by updater.installedNotes.collectAsState()
+    val version = "Version ${updater.currentBuild}"
+    val offer = ready?.first
+    val busy = status.startsWith("Recherche") || status.startsWith("Téléchargement du")
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        UpdateRow(
+            title = if (offer != null) "Version ${offer.build} prête" else status.substringBefore(" : "),
+            note = if (offer != null) "Touche Installer dans le bandeau" else status.substringAfter(" : ", version),
+            ok = status == "À jour",
+            icon = if (offer != null) Icons.Filled.Download else Icons.Filled.Sync,
+            onCheck = if (busy) null else ({ updater.checkNow() }),
+        )
+        val channels = listOf(UpdateChannel.PROD, UpdateChannel.DEV)
+        ChoiceCards(listOf(UpdateChannel.PROD.label to "Stable, déjà testée", UpdateChannel.DEV.label to "Nouveautés en avance"), channels.indexOf(channel)) {
+            if (channels[it] != channel) {
+                updater.setChannel(channels[it])
+                Toast.makeText(
+                    context,
+                    if (channels[it] == UpdateChannel.DEV) "Bêta : dernières nouveautés, parfois instables" else "Prod : la prochaine version stable s'installera",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+        // Les nouveautés de la mise à jour trouvée, sinon celles de la version installée.
+        val notes = offer?.notes ?: installed
+        var open by rememberSaveable { mutableStateOf(false) }
+        if (notes.isNotEmpty()) NewsFold("Nouveautés de la version ${offer?.build ?: updater.currentBuild}", notes, open) { open = !open }
+    }
+}

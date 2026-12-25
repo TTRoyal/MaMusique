@@ -11,7 +11,7 @@ use std::time::Duration;
 const AMBER: Color32 = Color32::from_rgb(0xE9, 0xB4, 0x4C);
 const CORAL: Color32 = Color32::from_rgb(0xFF, 0x9A, 0x8A);
 
-fn available() -> bool {
+pub fn available() -> bool {
     built_channel() == Channel::Dev || cfg!(debug_assertions)
 }
 
@@ -86,19 +86,4 @@ pub fn badge(ui: &mut Ui, look: &Look) {
         ui.add(note(format!("Les pages s'arrêtent au repère, à {}. Les {KEPT} dernières requêtes sont gardées pour la musique.", LIMIT - KEPT)));
         ui.add(note("Compté sur cet appareil, sur les 30 dernières secondes.".into()));
     });
-}
-
-/// La case des réglages.
-pub fn setting(ui: &mut Ui) {
-    if !available() {
-        return;
-    }
-    ui.add_space(12.0);
-    ui.label(egui::RichText::new("Requêtes SB'Music").font(bold(14.0)));
-    let mut on = shown();
-    if ui.checkbox(&mut on, "Afficher le compteur de requêtes").changed() {
-        crate::store::settings().set("show_quota", on);
-    }
-    let note = "40 requêtes possibles toutes les 30 secondes. Ce réglage n'existe que dans la version Bêta.";
-    ui.label(egui::RichText::new(note).color(MUTED).font(regular(12.0)));
 }

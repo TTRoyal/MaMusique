@@ -72,7 +72,7 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
 
     val currentBuild: Int get() = BuildConfig.VERSION_CODE
 
-    /** Canal choisi (menu de l'avatar), sinon celui du build installé. */
+    /** Canal choisi (réglages), sinon celui du build installé. */
     val channel = MutableStateFlow(UpdateChannel.of(prefs.getString(KEY_CHANNEL)) ?: UpdateChannel.built)
 
     /** Change de canal : oublie une mise à jour déjà téléchargée et cherche tout de suite. */
@@ -94,10 +94,13 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
     /** Mise à jour téléchargée et prête à installer (null s'il n'y en a pas). */
     val ready = MutableStateFlow<Pair<UpdateInfo, File>?>(null)
 
-    /** Résultat de la dernière vérification, affiché dans le menu de l'avatar. */
+    /** Résultat de la dernière vérification, affiché dans les réglages. */
     val status = MutableStateFlow("Pas encore vérifié")
 
-    /** Recherche demandée depuis le menu. */
+    /** Nouveautés de la version installée, si sa release existe encore. */
+    val installedNotes = MutableStateFlow<List<String>>(emptyList())
+
+    /** Recherche demandée depuis les réglages. */
     fun checkNow() {
         scope.launch { checkAndDownload() }
     }
@@ -148,12 +151,12 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
             status.value = "Recherche…"
             val info = check() ?: return
             if (ready.value?.first?.build == info.build) {
-                status.value = "Build ${info.build} prête à installer"
+                status.value = "Version ${info.build} prête à installer"
                 return
             }
             status.value = "Téléchargement du build ${info.build}…"
             runCatching { download(info) }
-                .onSuccess { ready.value = info to it; status.value = "Build ${info.build} prête à installer" }
+                .onSuccess { ready.value = info to it; status.value = "Version ${info.build} prête à installer" }
                 .onFailure {
                     Log.w(TAG, "Téléchargement de la mise à jour impossible", it)
                     status.value = "Téléchargement impossible : ${it.message}"
@@ -191,20 +194,22 @@ class Updater(private val context: Context, private val http: OkHttpClient) {
                     // Canal décidé par le drapeau « pre-release » de GitHub, pas par le nom du tag :
                     // Prod = releases normales, Bêta = toutes (une prod plus récente vaut aussi pour la bêta).
                     if (o["draft"]?.jsonPrimitive?.content == "true") return@mapNotNull null
-                    if (prodOnly && o["prerelease"]?.jsonPrimitive?.content == "true") return@mapNotNull null
                     val build = Regex("(\\d+)$").find(tag)?.value?.toIntOrNull() ?: return@mapNotNull null
+                    val body = o["body"]?.jsonPrimitive?.content.orEmpty()
+                    if (build == currentBuild) installedNotes.value = releaseNotes(body, "Android", currentBuild - 1)
+                    if (prodOnly && o["prerelease"]?.jsonPrimitive?.content == "true") return@mapNotNull null
                     val asset = (o["assets"] as? JsonArray)?.firstOrNull { a ->
                         (a as? JsonObject)?.get("name")?.jsonPrimitive?.content?.endsWith(".apk") == true
                     } as? JsonObject ?: return@mapNotNull null
                     UpdateInfo(
                         build = build,
-                        notes = releaseNotes(o["body"]?.jsonPrimitive?.content.orEmpty(), "Android", currentBuild),
+                        notes = releaseNotes(body, "Android", currentBuild),
                         assetId = asset["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null,
                         size = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L,
                     )
                 }.maxByOrNull { it.build }.also { best ->
                     etagCache = etag?.let { EtagCache(it, channel.value, best) }
-                    if (best == null || best.build <= currentBuild) status.value = "À jour (build $currentBuild)"
+                    if (best == null || best.build <= currentBuild) status.value = "À jour"
                 }?.takeIf { it.build > currentBuild }
             }
         }.onFailure {

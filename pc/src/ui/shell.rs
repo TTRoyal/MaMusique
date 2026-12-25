@@ -340,61 +340,6 @@ impl App {
         }
     }
 
-    fn avatar_menu(&mut self, ui: &mut Ui) {
-        let name = self.user_name();
-        let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "M".into());
-        let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
-        let img = self.user.as_ref().and_then(|l| l.get()).and_then(|r| r.as_ref().as_ref().ok().and_then(|u| u.image.clone()));
-        if let Some(t) = img.as_deref().and_then(|u| self.images.get(ui.ctx(), u, 128)) {
-            egui::Image::new((t.id(), rect.size())).corner_radius(CornerRadius::same(20)).paint_at(ui, rect);
-        } else {
-            ui.painter().circle_filled(rect.center(), 20.0, ACCENT);
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, initial, extrabold(16.0), ON_ACCENT);
-        }
-        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-        egui::Popup::menu(&resp).show(|ui| {
-            ui.set_min_width(290.0);
-            ui.set_min_width(200.0);
-            if !name.is_empty() {
-                ui.label(egui::RichText::new(&name).font(bold(14.0)));
-                ui.separator();
-            }
-            // Transitions entre les titres : DJ → Fondu → Aucune (comme sur le téléphone).
-            {
-                use crate::player::mixer::Transition;
-                let t = Transition::get();
-                let resp = ui.button(format!("{}  Transitions : {}", ph::VINYL_RECORD, t.label()));
-                let resp = resp.on_hover_text("DJ : scratch, rembobinage, montée, écho… calés sur la musique. Fondu : fondu enchaîné. Aucune : enchaînement simple.");
-                if resp.clicked() {
-                    Transition::set(match t {
-                        Transition::Dj => Transition::Fade,
-                        Transition::Fade => Transition::Off,
-                        Transition::Off => Transition::Dj,
-                    });
-                    self.toast(&format!("Transitions : {}", Transition::get().label()));
-                }
-                if t != Transition::Off {
-                    let mut secs = Transition::seconds();
-                    ui.horizontal(|ui| {
-                        ui.add_space(26.0);
-                        ui.label(egui::RichText::new("Durée").font(regular(13.0)).color(MUTED));
-                        ui.spacing_mut().slider_width = 150.0;
-                        let r = ui.add(egui::Slider::new(&mut secs, 2.0..=20.0).step_by(1.0).suffix(" s"));
-                        if r.changed() || r.drag_stopped() {
-                            Transition::set_seconds(secs, !r.dragged());
-                        }
-                    });
-                }
-            }
-            if ui.button(format!("{}  Réglages", ph::GEAR)).clicked() {
-                self.settings_open = true;
-            }
-            if ui.button(format!("{}  Se déconnecter", ph::SIGN_OUT)).clicked() {
-                self.logout();
-            }
-        });
-    }
-
     /* ---------- Panneau « En cours » ---------- */
 
     fn now_playing_panel(&mut self, ui: &mut Ui, rect: Rect) {
@@ -829,7 +774,7 @@ impl App {
             size -= 4.0;
         }
         let title_g = wrapped(ui, &cur.title, extrabold(size), TEXT, text_w, 2);
-        let quality = if show_audio_quality() { pl.audio_info() } else { None };
+        let quality = if super::account::show_audio_quality() { pl.audio_info() } else { None };
         let up_next: Vec<(usize, Track)> = pl.with_queue(|q| q.up_next().into_iter().map(|(p, t)| (p, t.clone())).collect());
         let head_h = title_g.size().y + 10.0 + 26.0 + if quality.is_some() { 24.0 } else { 0.0 };
         let fixed = head_h + 28.0 + 70.0 + 84.0 + 28.0;
@@ -1144,61 +1089,7 @@ impl App {
                 self.debug_text = None;
             }
         }
-        if self.settings_open {
-            let mut open = true;
-            egui::Modal::new(egui::Id::new("settings")).frame(card_frame(SURFACE, 24, 24)).show(&ctx, |ui| {
-                ui.set_width(440.0);
-                ui.label(egui::RichText::new("Réglages").font(extrabold(20.0)));
-                ui.add_space(12.0);
-                ui.label(egui::RichText::new("Lecteur").font(bold(14.0)));
-                let mut q = show_audio_quality();
-                if ui.checkbox(&mut q, "Afficher la qualité audio (ex. Opus · 48 kHz · 140 kb/s)").changed() {
-                    crate::store::settings().set("show_audio_quality", q);
-                }
-                super::quota::setting(ui);
-                if crate::discord::available() {
-                    ui.add_space(12.0);
-                    ui.label(egui::RichText::new("Discord").font(bold(14.0)));
-                    let mut on = crate::discord::enabled();
-                    if ui.checkbox(&mut on, "Afficher ce que j'écoute sur mon profil Discord").changed() {
-                        crate::discord::set_enabled(on);
-                    }
-                    ui.label(egui::RichText::new("Quand Discord est ouvert sur ce PC. Rien ne s'affiche en pause.").color(MUTED).font(regular(12.0)));
-                }
-                ui.add_space(12.0);
-                ui.label(egui::RichText::new("Mises à jour automatiques").font(bold(14.0)));
-                ui.label(egui::RichText::new(self.updater.status_text()).color(MUTED).font(regular(13.0)));
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Canal").font(bold(13.0)));
-                    let current = crate::config::channel();
-                    for c in [crate::config::Channel::Prod, crate::config::Channel::Dev] {
-                        if ui.selectable_label(current == c, c.label()).clicked() && current != c {
-                            self.updater.set_channel(c);
-                            self.toast(format!("Canal {} : recherche de la dernière version", c.label()));
-                        }
-                    }
-                });
-                ui.label(
-                    egui::RichText::new("Prod : versions stables (main). Bêta : dernières nouveautés (dev), parfois instables.")
-                        .color(MUTED)
-                        .font(regular(12.0)),
-                );
-                ui.add_space(6.0);
-                if ui.button(format!("{}  Chercher une mise à jour", ph::ARROW_CLOCKWISE)).clicked() {
-                    self.updater.check_now();
-                }
-                ui.add_space(12.0);
-                ui.label(egui::RichText::new(format!("MaMusique · build {} · {}", crate::config::build_number(), crate::config::built_channel().label())).color(MUTED).font(regular(12.0)));
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if pill_button(ui, "Fermer", 140.0, true, true).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        open = false;
-                    }
-                });
-            });
-            self.settings_open = open;
-        }
+        self.settings_ui(&ctx);
     }
 
     fn toast_ui(&self, ui: &mut Ui) {
@@ -1385,11 +1276,6 @@ fn wheel_volume(ui: &Ui, rect: Rect, pl: &crate::deck::Deck) {
     if step != 0.0 {
         pl.set_volume((pl.volume() + step).clamp(0.0, 1.0));
     }
-}
-
-/// Réglage « Afficher la qualité audio » dans le lecteur (activé par défaut).
-fn show_audio_quality() -> bool {
-    crate::store::settings().get_bool("show_audio_quality").unwrap_or(true)
 }
 
 /// Durée des fondus au changement de titre (pochette et couleur de fond).

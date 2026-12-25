@@ -35,9 +35,7 @@ object PlaybackSettings {
 
     private fun prefs(c: Context) = c.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
     fun transition(c: Context): Int = prefs(c).getInt("transition", DJ)
-    private fun setTransition(v: Int) = SharedSettings.setTransition(v)
-    /** DJ → Fondu → Aucune → DJ */
-    fun cycle(c: Context): Int = when (transition(c)) { DJ -> FADE; FADE -> OFF; else -> DJ }.also { setTransition(it) }
+    fun setTransition(v: Int) = SharedSettings.setTransition(v)
 
     /** Durée de la transition, en secondes : 2 à 20 s ; par défaut 16 en DJ, 8 en Fondu (comme sur PC). */
     val DURATION_RANGE = 2..20
