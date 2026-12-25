@@ -5,6 +5,7 @@ import * as log from './log.js';
 import * as mix from './mix.js';
 import { hiRes, mainArtist } from './normalize.js';
 import * as onair from './onair.js';
+import { isOutage, outage } from './outage.js';
 import { shared as quota } from './quota.js';
 import { earlySkip, weight } from './reco.js';
 import * as sleep from './sleep.js';
@@ -185,8 +186,9 @@ async function comeBack(track, at) {
       quota.note();
       const res = await fetch(`/stream/${encodeURIComponent(track.id)}?once`, { headers: { Range: 'bytes=0-1' }, signal: AbortSignal.timeout(8000) });
       code = res.status;
+      if (isOutage(code)) outage.report();
       await res.body?.cancel();
-    } catch { /* coupé */ }
+    } catch { outage.report(); }
   }
   if (current() !== track || state.playing) return;
   // Le titre répond de nouveau : deux essais, au cas où ce serait le fichier qui ne se lit pas.

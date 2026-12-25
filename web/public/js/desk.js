@@ -4,6 +4,7 @@ import * as find from './find.js';
 import * as likes from './likes.js';
 import * as looks from './playlists.js';
 import * as log from './log.js';
+import { notice } from './outage-ui.js';
 import { forYou, greeting, know, pickButton, playButton } from './pages.js';
 import { artistLinks, artistRoute, art, avatar, card, chips, empty, html, icon, pcTint, section, seedOf, shelf, time, titles } from './ui.js';
 
@@ -69,7 +70,7 @@ export function home(d, ctx) {
     ['#/liked', iconTile('heart', LIKED, 's60'), 'Titres likés', pickButton('Titres likés', '', 'liked')], ['#/recent', iconTile('history', SURFACE2, 's60'), 'Récemment écoutés'],
   ];
   quick.push(...d.playlists.slice(0, 8 - quick.length).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s60'), looks.nameOf(p), pickButton(looks.nameOf(p), p.id)]; }));
-  return html`
+  return html`${notice()}
     <header class="hello"><h1>${greeting()}${d.me?.name && ` ${d.me.name}`}</h1>${chips(['Tout', 'Musique', 'Playlists'], f)}</header>
     <ul class="quick">${quick.map(([href, pic, name, play]) => html`<li><a href="${href}">${pic}<b>${name}</b></a>${play}</li>`)}</ul>
     ${forYou(music && picks, music && d.bilan)}
