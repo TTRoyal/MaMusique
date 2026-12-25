@@ -3,7 +3,7 @@
 pub mod lyrics;
 pub mod models;
 pub mod normalize;
-mod quota;
+pub mod quota;
 pub mod search;
 
 use crate::auth::Auth;

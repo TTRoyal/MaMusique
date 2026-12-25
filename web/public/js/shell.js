@@ -16,6 +16,7 @@ import * as player from './deck.js';
 import * as looks from './playlists.js';
 import * as shared from './shared.js';
 import { markSleep, sleepButton, sleepMenu } from './sleep-ui.js';
+import * as quotaUi from './quota-ui.js';
 import { settings } from './store.js';
 import {
   $, HEADER, art, artColor, artistLinks, artistRoute, avatar, empty, fail, fitText, html, icon, linkRow, menu, menuItem, onWide, pcTint, seedOf,
@@ -52,7 +53,7 @@ export function mount(root) {
       <div class="mainbox panel">
         <header class="topbar"><button class="disc" data-act="goback" aria-label="Page précédente">${icon('back')}</button><button class="disc" data-act="goforward" aria-label="Page suivante">${icon('forward')}</button>
           <label class="find">${icon('search')}<input type="search" id="topq" placeholder="Artistes, titres, albums…" aria-label="Rechercher" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="wipe" type="button" data-act="wipesearch" aria-label="Effacer">${icon('close')}</button></label>
-          <button class="me" data-act="account" aria-label="Ton compte et réglages"></button></header>
+          ${quotaUi.badge()}<button class="me" data-act="account" aria-label="Ton compte et réglages"></button></header>
         <main id="page" tabindex="-1"></main>
       </div>
       <aside class="now panel" id="now" aria-label="En cours"></aside>
@@ -286,6 +287,7 @@ async function onClick(e) {
       return redraw();
     case 'back': return history.length > 1 ? history.back() : (location.hash = '#/');
     case 'retry': $('#page').innerHTML = skeleton(); return load(true);
+    case 'quota': return wide() ? quotaUi.detail(b) : account();
     case 'account': return wide() ? accountMenu(b) : account();
     case 'newplaylist':
       try {
@@ -703,6 +705,8 @@ function pcSettings() {
   let version = null, notes = [];
   const draw = () => html`<h2>Réglages</h2><h3>Lecteur</h3>
     <label class="tick"><input type="checkbox" ${settings.get('show_audio_quality', true) ? html`checked` : ''}>Afficher la qualité audio (ex. Opus · 48 kHz · 140 kb/s)</label>
+    ${quotaUi.available() && html`<h3>Requêtes SB’Music</h3><label class="tick"><input type="checkbox" data-set="show_quota" ${quotaUi.shown() ? html`checked` : ''}>Afficher le compteur de requêtes</label>
+    <small class="under">40 requêtes possibles toutes les 30 secondes. Ce réglage n’existe que dans la version Bêta.</small>`}
     <h3>Mises à jour automatiques</h3><p>Le site charge la dernière version à chaque ouverture.</p>
     ${version && html`<div class="canal"><b>Canal</b>${Object.entries(CHANNELS).map(([id, name]) => html`<button data-do="channel" data-id="${id}" aria-pressed="${String(version.channel === id)}" ${version.channels.includes(id) ? '' : html`disabled`}>${name}</button>`)}</div>
     <small>${version.channels.includes('prod') ? 'Prod : versions stables (main). Bêta : dernières nouveautés (dev), parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small>`}
@@ -718,7 +722,7 @@ function pcSettings() {
       if (what === 'channel' && b.dataset.id !== version.channel) { b.disabled = true; await switchChannel(b.dataset.id); }
     },
   });
-  d.addEventListener('change', (e) => { settings.set('show_audio_quality', e.target.checked); quality(player.current()); });
+  d.addEventListener('change', (e) => { settings.set(e.target.dataset.set || 'show_audio_quality', e.target.checked); quality(player.current()); quotaUi.refresh(); });
   Promise.all([fetch('/config.json').then((r) => r.json()), loadNotes()]).then(([c, n]) => { if (c.channels) { version = c; notes = n; $('.in', d).innerHTML = draw(); } }).catch(() => {});
 }
 
@@ -731,6 +735,7 @@ function account() {
       ${install && sheetItem('install', 'add', 'Installer l’app sur cet appareil')}
       <div class="opt"><span>Transitions<small>${FADES[mode][1]}</small></span><div class="seg">${Object.entries(FADES).map(([id, [name]]) => html`<button data-do="fade" data-id="${id}" aria-pressed="${String(mode === id)}">${name}</button>`)}</div></div>
       ${mode !== 'off' && html`<label class="opt"><span>${mode === 'dj' ? 'Durée des mix superposés' : 'Durée du fondu'} <b id="secs">${secs} s</b></span><input type="range" min="2" max="20" value="${secs}" id="fadesecs" style="--v:${((secs - 2) / 18) * 100}%" aria-label="Durée en secondes"></label>`}
+      ${quotaUi.available() && html`<div class="opt"><span>Compteur de requêtes<small><span data-quota>${quotaUi.summary()}</span> en 30 s · Bêta seulement</small></span><div class="seg">${[[true, 'Affiché'], [false, 'Masqué']].map(([on, name]) => html`<button data-do="quota" data-id="${String(on)}" aria-pressed="${String(quotaUi.shown() === on)}">${name}</button>`)}</div></div>`}
       ${version && html`<div class="opt"><span>Version ${version.version}<small>${version.channels.includes('prod') ? 'Prod : version stable. Bêta : dernières nouveautés, parfois instables.' : 'Il n’y a pas encore de version Prod.'}</small></span>
         <div class="seg">${Object.entries(CHANNELS).map(([id, name]) => html`<button data-do="channel" data-id="${id}" aria-pressed="${String(version.channel === id)}" ${version.channels.includes(id) ? '' : html`disabled`}>${name}</button>`)}</div></div>`}
       ${whatsNew(notes)}
@@ -740,6 +745,7 @@ function account() {
     async onClick(what, b) {
       if (what === 'channel' && b.dataset.id !== version.channel) { b.disabled = true; await switchChannel(b.dataset.id); }
       if (what === 'fade') { shared.set('transition', b.dataset.id); $('.in', d).innerHTML = draw(); }
+      if (what === 'quota') { settings.set('show_quota', b.dataset.id === 'true'); $('.in', d).innerHTML = draw(); quotaUi.refresh(); }
       if (what === 'install') { d.close(); install.prompt(); install = null; }
       if (what === 'logout') { d.close(); await leave(); }
     },

@@ -26,6 +26,13 @@ class ApiQuota(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) 
         pausedUntil = maxOf(pausedUntil, now() + secs * 1000)
     }
 
+    /** Pour le compteur affiché : requêtes des 30 dernières secondes, et pause restante (ms). */
+    @Synchronized
+    fun used(): Pair<Int, Long> {
+        val t = now()
+        return sent.count { t - it < WINDOW_MS } to (if (pausedUntil > t) pausedUntil - t else 0L)
+    }
+
     companion object {
         const val LIMIT = 40
         const val KEPT = 8

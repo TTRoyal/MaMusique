@@ -213,6 +213,7 @@ fun HomeScreen(
                     Spacer(Modifier.width(10.dp))
                     Box {
                         InitialAvatar(data.name ?: "?", size = 40.dp) { menu = true }
+                        com.ttroyal.mamusique.ui.components.QuotaBadge(Modifier.matchParentSize())
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(
                                 text = { Text("Soirée") },
@@ -228,6 +229,7 @@ fun HomeScreen(
                                     onClick = { menu = false; durationDialog = true },
                                 )
                             }
+                            com.ttroyal.mamusique.ui.components.QuotaMenuItem()
                             val updater = com.ttroyal.mamusique.MaMusiqueApp.instance.updater
                             val channel by updater.channel.collectAsState()
                             DropdownMenuItem(

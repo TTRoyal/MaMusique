@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const LIMIT: usize = 40;
-const KEPT: usize = 8;
+pub const LIMIT: usize = 40;
+pub const KEPT: usize = 8;
 const WINDOW: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
@@ -33,6 +33,17 @@ impl Quota {
         }
         q.sent.push_back(now);
         Ok(())
+    }
+
+    /// Pour le compteur affiché : requêtes des 30 dernières secondes, et pause restante.
+    pub fn used(&self) -> (usize, Duration) {
+        self.used_at(Instant::now())
+    }
+
+    fn used_at(&self, now: Instant) -> (usize, Duration) {
+        let q = self.0.lock().unwrap();
+        let count = q.sent.iter().filter(|t| now.duration_since(**t) < WINDOW).count();
+        (count, q.paused_until.map_or(Duration::ZERO, |t| t.saturating_duration_since(now)))
     }
 
     /// Attend son tour. Faux si la requête n'est plus voulue.
@@ -76,6 +87,19 @@ mod tests {
         // La musique a pris une place : il faut attendre la sortie des deux premières.
         assert_eq!(q.take(false, t + s(30)), Err(Duration::from_millis(100)));
         assert_eq!(q.take(false, t + s(34)), Ok(()));
+    }
+
+    #[test]
+    fn counts_the_last_thirty_seconds() {
+        let (q, t) = (Quota::default(), Instant::now());
+        let s = Duration::from_secs;
+        let _ = q.take(false, t);
+        let _ = q.take(true, t + s(10));
+        assert_eq!(q.used_at(t + s(20)), (2, s(0)));
+        assert_eq!(q.used_at(t + s(30)), (1, s(0)));
+        q.refused_at(Some(8), t + s(30));
+        assert_eq!(q.used_at(t + s(32)), (1, s(6)));
+        assert_eq!(q.used_at(t + s(41)), (0, s(0)));
     }
 
     #[test]

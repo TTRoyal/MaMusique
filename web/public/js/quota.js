@@ -1,7 +1,8 @@
 // Limite de SB'Music : 40 requêtes par 30 s. Les pages en laissent KEPT à la musique, et tout attend
 // quand le serveur demande une pause (429). Mêmes règles que quota.rs (PC) et ApiQuota.kt (Android).
 
-const LIMIT = 40, KEPT = 8, WINDOW = 30_000;
+export const LIMIT = 40, KEPT = 8;
+const WINDOW = 30_000;
 
 export function quota(now = () => performance.now()) {
   let sent = [], pausedUntil = -Infinity;
@@ -20,6 +21,11 @@ export function quota(now = () => performance.now()) {
     /** Le serveur a répondu 429. */
     refused(retryAfter) {
       pausedUntil = Math.max(pausedUntil, now() + Math.min(30, Math.max(1, Number(retryAfter) || 5)) * 1000);
+    },
+    /** Pour le compteur affiché : requêtes des 30 dernières secondes, et pause restante (ms). */
+    used() {
+      const t = now();
+      return { count: sent.filter((x) => t - x < WINDOW).length, pause: Math.max(0, pausedUntil - t) };
     },
     async wait(music) {
       for (let ms; (ms = q.take(music)) > 0;) await new Promise((r) => setTimeout(r, ms));
