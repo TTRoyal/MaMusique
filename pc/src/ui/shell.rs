@@ -165,7 +165,9 @@ impl App {
         match self.lib_tab {
             0 => {
                 let liked_n = self.liked.lock().unwrap().len();
-                if lib_item(ui, &self.images, None, "liked", "Titres likés", &titles(liked_n), false, Some(LIKED), ph::HEART, self.screen == Screen::Liked).clicked() {
+                let resp = lib_item(ui, &self.images, None, "liked", "Titres likés", &titles(liked_n), false, Some(LIKED), ph::HEART, self.screen == Screen::Liked);
+                self.pick_button(ui, lib_art(resp.rect), &Screen::Liked, resp.contains_pointer(), Some(LIB_ROUND));
+                if resp.clicked() {
                     open = Some(Screen::Liked);
                 }
                 if lib_item(ui, &self.images, None, "recent", "Récemment écoutés", "Historique", false, Some(SURFACE2), ph::CLOCK_COUNTER_CLOCKWISE, self.screen == Screen::Recent).clicked() {
@@ -183,6 +185,7 @@ impl App {
                                 let sub = p.count.map(|c| format!("Playlist · {}", titles(c as usize))).unwrap_or_else(|| "Playlist".into());
                                 let active = matches!(&self.screen, Screen::Playlist(id, _) if *id == p.id);
                                 let resp = lib_item(ui, &self.images, cover.as_deref(), &p.id, &p.name, &sub, false, None, ph::PLAYLIST, active);
+                                self.pick_button(ui, lib_art(resp.rect), &Screen::Playlist(p.id.clone(), None), resp.contains_pointer(), Some(LIB_ROUND));
                                 if resp.clicked() {
                                     open = Some(Screen::Playlist(p.id.clone(), Some(p.clone())));
                                 }
@@ -1152,12 +1155,22 @@ fn chip_small(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
 
 /// Élément de la bibliothèque (pochette + titre + sous-titre).
 #[allow(clippy::too_many_arguments)]
+const LIB_ROUND: CornerRadius = CornerRadius::same(10);
+
+/// Place de la pochette dans une ligne de la bibliothèque.
+fn lib_art(row: Rect) -> Rect {
+    Rect::from_min_size(row.min + vec2(6.0, 6.0), Vec2s::sq(48.0))
+}
+
 fn lib_item(ui: &mut Ui, images: &Arc<crate::images::Images>, image: Option<&str>, key: &str, title: &str, sub: &str, round: bool, color: Option<Color32>, icon: &str, active: bool) -> egui::Response {
-    let (r, resp) = hover_row(ui, 60.0, 14, active);
-    let art = Rect::from_min_size(pos2(r.left() + 6.0, r.top() + 6.0), Vec2s::sq(48.0));
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::click());
+    if active || resp.contains_pointer() {
+        ui.painter().rect_filled(r, CornerRadius::same(14), if active { SURFACE2 } else { SURFACE });
+    }
+    let art = lib_art(r);
     match color {
         Some(c) => {
-            ui.painter().rect_filled(art, CornerRadius::same(10), c);
+            ui.painter().rect_filled(art, LIB_ROUND, c);
             icon_char(ui, art.center(), icon, 20.0, TEXT, icon == ph::HEART);
         }
         None if round => avatar_at(ui, images, art, image, key, title),

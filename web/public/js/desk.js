@@ -4,7 +4,7 @@ import * as find from './find.js';
 import * as likes from './likes.js';
 import * as looks from './playlists.js';
 import * as log from './log.js';
-import { forYou, greeting, know, playButton } from './pages.js';
+import { forYou, greeting, know, pickButton, playButton } from './pages.js';
 import { artistLinks, artistRoute, art, avatar, card, chips, empty, html, icon, pcTint, section, seedOf, shelf, time, titles } from './ui.js';
 
 const enc = encodeURIComponent;
@@ -16,7 +16,7 @@ const { playlistLook } = looks;
 const square = (url, seed, glyph) => art(url, seed, { cls: 'fill', big: true, glyph });
 export const albumCard = (a, sub = a.artist, glyph) => { know('album', a); return card(`#/album/${enc(a.id)}`, square(a.image, a.id, glyph), a.title, sub || ' '); };
 export const artistCard = (a) => { know('artist', a); return card(artistRoute(a.id), avatar(a, 'fill'), a.name, 'Artiste'); };
-const playlistCard = (sub) => (p) => { know('playlist', p); return card(`#/playlist/${enc(p.id)}`, playlistLook(p).art('fill', true), looks.nameOf(p), sub || (p.count ? titles(p.count) : 'Playlist')); };
+const playlistCard = (sub) => (p) => { know('playlist', p); return card(`#/playlist/${enc(p.id)}`, html`${playlistLook(p).art('fill', true)}${pickButton(looks.nameOf(p), p.id)}`, looks.nameOf(p), sub || (p.count ? titles(p.count) : 'Playlist')); };
 const trackCard = (list) => (t, i) => card(null, square(t.thumbnail, seedOf(t)), t.title, t.artist || ' ', html`data-act="play" data-l="${list}" data-i="${i}"`);
 const row = (width, items) => html`<div style="--card:${width}px">${shelf(items)}</div>`;
 
@@ -66,12 +66,12 @@ export function home(d, ctx) {
   const picks = d.mix.tracks.filter((t) => !log.isDisliked(t.id));
   ctx.lists = { recent: { tracks: recent, source: 'tes écoutes récentes' }, mix: { tracks: picks, source: 'ton mix du jour' } };
   const quick = [
-    ['#/liked', iconTile('heart', LIKED, 's60'), 'Titres likés'], ['#/recent', iconTile('history', SURFACE2, 's60'), 'Récemment écoutés'],
+    ['#/liked', iconTile('heart', LIKED, 's60'), 'Titres likés', pickButton('Titres likés', '', 'liked')], ['#/recent', iconTile('history', SURFACE2, 's60'), 'Récemment écoutés'],
   ];
-  quick.push(...d.playlists.slice(0, 8 - quick.length).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s60'), looks.nameOf(p)]; }));
+  quick.push(...d.playlists.slice(0, 8 - quick.length).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s60'), looks.nameOf(p), pickButton(looks.nameOf(p), p.id)]; }));
   return html`
     <header class="hello"><h1>${greeting()}${d.me?.name && ` ${d.me.name}`}</h1>${chips(['Tout', 'Musique', 'Playlists'], f)}</header>
-    <ul class="quick">${quick.map(([href, pic, name]) => html`<li><a href="${href}">${pic}<b>${name}</b></a></li>`)}</ul>
+    <ul class="quick">${quick.map(([href, pic, name, play]) => html`<li><a href="${href}">${pic}<b>${name}</b></a>${play}</li>`)}</ul>
     ${forYou(music && picks, music && d.bilan)}
     ${music && recent.length > 0 && section('Récemment écoutés', row(170, recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}
     ${lists && d.playlists.length > 0 && section('Tes playlists', row(170, d.playlists.map(playlistCard())))}

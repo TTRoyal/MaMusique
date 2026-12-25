@@ -6,6 +6,7 @@ pub mod login;
 mod lyrics;
 mod onair;
 pub mod pages;
+mod pick;
 pub mod playlist_editor;
 pub mod decks;
 mod party;

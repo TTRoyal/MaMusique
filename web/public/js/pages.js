@@ -31,13 +31,26 @@ export const know = (kind, x) => { previews.set(`${kind}:${x.id}`, x); return x;
 export const playButton = (source, cls = '', list = 'main') => html`
 <button class="play ${cls}" data-act="playall" data-l="${list}" data-source="${source}" aria-label="Lire ${source}">${icon('play', 'p')}${icon('pause', 'q')}</button>`;
 
+/** Bouton lecture sur la pochette d'une playlist, montré au survol (`.pick` dans app.css). `from` : playlist, liked ou week. */
+export const pickButton = (name, id, from = 'playlist') => html`
+<button class="play pick" data-act="pick" data-from="${from}" data-id="${id}" data-name="${name}" aria-label="Lire ${name}">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>`;
+export const LIKED_SOURCE = 'tes titres likés';
+/** Les titres que lance ce bouton, avec les options de `playQueue`. */
+export async function picked({ from, id, name }) {
+  if (from === 'liked') return { tracks: await likes.tracks(), source: LIKED_SOURCE };
+  if (from === 'week') return { tracks: mix.allowed((await mix.week()).find((w) => w.id === id)?.tracks || []), source: name };
+  const { playlist: p, tracks } = await api.playlist(id);
+  looks.learn(id, tracks);
+  return { tracks, source: `la playlist ${p.name}`, playlist: id };
+}
+
 const glyphTile = (name, color, cls) => html`<span class="art ${cls}" style="background:${color}">${icon(name)}</span>`;
 const LIKED = '#3D78C2';
 const ALT = '#22304A';
 
 const albumCard = (a) => { know('album', a); return card(`#/album/${enc(a.id)}`, art(a.image, a.id, { cls: 'fill', big: true }), a.title, a.artist || a.year || 'Album'); };
 const artistCard = (a) => { know('artist', a); return html`<li class="card person"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 'fill')}<b>${a.name}</b></li>`; };
-const playlistCard = (p) => { know('playlist', p); return card(`#/playlist/${enc(p.id)}`, playlistLook(p).art('fill', true), p.name, p.count ? titles(p.count) : 'Playlist'); };
+const playlistCard = (p) => { know('playlist', p); return card(`#/playlist/${enc(p.id)}`, html`${playlistLook(p).art('fill', true)}${pickButton(p.name, p.id)}`, p.name, p.count ? titles(p.count) : 'Playlist'); };
 const trackCard = (list) => (t, i) => html`<li class="card" data-track="${t.id}"><button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}<b>${t.title}</b><small>${t.artist}</small></li>`;
 
 /* ---------- Playlists de la semaine ---------- */
@@ -63,7 +76,7 @@ export function forYou(picks, announced) {
   const mixCard = picks.length > 0 && html`<li class="card wide"><a class="hit" href="#/mix" aria-label="Ouvrir ton mix du jour"></a>
     <span class="mix"><span class="fan">${[2, 1, 0].map((i) => art(covers[i]?.thumbnail, covers[i] ? seedOf(covers[i]) : `mix${i}`))}</span><span class="names">${names.map((n) => html`<small>${n}</small>`)}</span></span>
     ${playButton('ton mix du jour', '', 'mix')}<b>Ton mix du jour</b><small>${titles(picks.length)} d’après tes écoutes</small></li>`;
-  const cards = [mixCard, announced && bilan.homeCard(announced), ...week.map((w) => card(`#/pourtoi/${w.id}`, forYouCover(w)('fill'), w.name, w.about))].filter(Boolean);
+  const cards = [mixCard, announced && bilan.homeCard(announced), ...week.map((w) => card(`#/pourtoi/${w.id}`, html`${forYouCover(w)('fill')}${pickButton(w.name, w.id, 'week')}`, w.name, w.about))].filter(Boolean);
   return cards.length ? html`<div class="foryou">${section('Pour toi', shelf(cards))}</div>` : '';
 }
 
@@ -93,13 +106,13 @@ const home = {
     const picks = d.mix.tracks.filter((t) => !log.isDisliked(t.id));
     ctx.lists = { recent: { tracks: recent, source: 'tes écoutes récentes' }, mix: { tracks: picks, source: 'ton mix du jour' } };
     const quick = [
-      ['#/liked', glyphTile('heart', LIKED, 's56'), 'Titres likés'], ['#/recent', glyphTile('history', ALT, 's56'), 'Récemment écoutés'],
-      ...d.playlists.slice(0, 6).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s56'), p.name]; }),
+      ['#/liked', glyphTile('heart', LIKED, 's56'), 'Titres likés', pickButton('Titres likés', '', 'liked')], ['#/recent', glyphTile('history', ALT, 's56'), 'Récemment écoutés'],
+      ...d.playlists.slice(0, 6).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s56'), p.name, pickButton(p.name, p.id)]; }),
     ];
     return html`
       <header class="pad top"><h1>${greeting()} ${d.me?.name || ''}</h1><span class="who-me"><button class="me" data-act="account" aria-label="Ton compte et réglages">${(d.me?.name || '?')[0].toUpperCase()}</button>${quotaBadge('on-me')}</span></header>
       ${chips(['Tout', 'Musique', 'Playlists'], f)}
-      <ul class="quick">${quick.map(([href, pic, name]) => html`<li><a href="${href}">${pic}<b>${name}</b></a></li>`)}</ul>
+      <ul class="quick">${quick.map(([href, pic, name, play]) => html`<li><a href="${href}">${pic}<b>${name}</b></a>${play}</li>`)}</ul>
       ${forYou(music && picks, music && d.bilan) || (music && section('Pour toi', empty('Écoute ou aime quelques titres et tes recommandations apparaîtront ici.')))}
       ${music && recent.length > 0 && section('Récemment écoutés', shelf(recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}
       ${music && d.artists.length > 0 && section('Tes artistes préférés', shelf(d.artists.map(artistCard)))}
@@ -135,7 +148,7 @@ function recentItem(s, i, ctx) {
   if (s.kind === 'artist') { const a = know('artist', { ...x, name: s.title }); return { ...item, href: artistRoute(id), pic: (cls) => avatar(a, cls) }; }
   if (s.kind === 'album') { know('album', { ...x, title: s.title, artist: s.by || '' }); return { ...item, href: `#/album/${enc(id)}`, pic: (cls) => art(s.image, id, { cls, big: cls === 'fill' }) }; }
   const p = know('playlist', { ...x, name: s.title });
-  return { ...item, href: `#/playlist/${enc(id)}`, pic: (cls) => playlistLook(p).art(cls, cls === 'fill') };
+  return { ...item, href: `#/playlist/${enc(id)}`, pic: (cls) => html`${playlistLook(p).art(cls, cls === 'fill')}${pickButton(s.title, id)}` };
 }
 /** Le bouton n'apparaît que sur le style en cours (`marks` dans shell.js). */
 const genreTile = (g) => html`<div class="genre" data-style="${g.name}" style="background:${looks.header(g.color, 0.18)}"><a class="hit" href="#/style/${g.id}" aria-label="${g.name}"></a><b>${g.name}</b><span>${looks.drawing(g.motif, '', g.color)}</span><button class="play" data-act="toggle">${icon('play', 'p')}${icon('pause', 'q')}</button></div>`;
@@ -215,7 +228,7 @@ const search = {
 
 const remember = (kind, x, title, by, image, more) => log.add('search', { search: { id: `${kind}:${x.id}`, kind, title, ...(by ? { by } : {}), ...(image ? { image } : {}), ...more }, on: true });
 
-const playlistRow = (p) => { know('playlist', p); return linkRow(`#/playlist/${enc(p.id)}`, playlistLook(p).art('s48'), p.name, ['Playlist', p.count && titles(p.count)].filter(Boolean).join(' · ')); };
+const playlistRow = (p) => { know('playlist', p); return linkRow(`#/playlist/${enc(p.id)}`, html`${playlistLook(p).art('s48')}${pickButton(p.name, p.id)}`, p.name, ['Playlist', p.count && titles(p.count)].filter(Boolean).join(' · ')); };
 
 /* ---------- Bibliothèque ---------- */
 
@@ -234,7 +247,7 @@ const library = {
     return html`<header class="pad top"><h1>Bibliothèque</h1><button class="ib" data-act="newplaylist" aria-label="Nouvelle playlist">${icon('add')}</button></header>
       ${chips(['Playlists', 'Albums', 'Artistes'], f)}
       <ul class="rows">
-      ${(all || f === 0) && [linkRow('#/liked', glyphTile('heart', LIKED, 's48'), 'Titres likés', 'Playlist'), linkRow('#/recent', glyphTile('history', ALT, 's48'), 'Récemment écoutés', 'Historique'), linkRow('#/bilan', glyphTile('bilan', '#2E7D6B', 's48'), 'Bilan', 'Ton mois et ton année en musique'), ...d.playlists.map(playlistRow)]}
+      ${(all || f === 0) && [linkRow('#/liked', html`${glyphTile('heart', LIKED, 's48')}${pickButton('Titres likés', '', 'liked')}`, 'Titres likés', 'Playlist'), linkRow('#/recent', glyphTile('history', ALT, 's48'), 'Récemment écoutés', 'Historique'), linkRow('#/bilan', glyphTile('bilan', '#2E7D6B', 's48'), 'Bilan', 'Ton mois et ton année en musique'), ...d.playlists.map(playlistRow)]}
       ${(all || f === 1) && d.albums.map((a) => { know('album', a); return linkRow(`#/album/${enc(a.id)}`, art(a.image, a.id, { cls: 's48' }), a.title, ['Album', a.artist].filter(Boolean).join(' · ')); })}
       ${(all || f === 2) && d.artists.map((a) => { know('artist', a); return linkRow(artistRoute(a.id), avatar(a, 's48'), a.name, 'Artiste'); })}
       </ul>
@@ -269,7 +282,7 @@ const simple = (key, title, source, load, sub, nothing, now = (tracks) => tracks
   },
 });
 
-const liked = simple('liked', 'Titres likés', 'tes titres likés', likes.tracks, (l) => `Playlist · ${titles(l.length)}`, 'Touche le cœur d’un titre pour le retrouver ici.');
+const liked = simple('liked', 'Titres likés', LIKED_SOURCE, likes.tracks, (l) => `Playlist · ${titles(l.length)}`, 'Touche le cœur d’un titre pour le retrouver ici.');
 const recent = simple('recent', 'Récemment écoutés', 'tes écoutes récentes', api.recentlyPlayed, (l) => titles(l.length), 'Tes prochaines écoutes apparaîtront ici.', withHistory);
 const mixPage = simple('mix', 'Ton mix du jour', 'ton mix du jour', async () => (await mix.mix()).tracks, (l) => `${titles(l.length)} · pour toi`, 'Écoute ou aime quelques titres pour avoir ton mix.');
 

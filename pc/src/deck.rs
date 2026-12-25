@@ -106,6 +106,16 @@ impl Deck {
         self.with_queue(|q| q.current().is_some() && q.playlist.is_none() && q.label == label)
     }
 
+    /// D'où vient la file : le nom de la liste et sa playlist.
+    pub fn origin(&self) -> (String, Option<String>) {
+        self.with_queue(|q| (q.label.clone(), q.playlist.clone()))
+    }
+
+    /// La file vient-elle de cette playlist ?
+    pub fn plays_playlist(&self, id: &str) -> bool {
+        self.with_queue(|q| q.current().is_some() && q.playlist.as_deref() == Some(id))
+    }
+
     pub fn position(&self) -> f64 {
         match self.there() {
             Some((_, s)) => s.position(),
