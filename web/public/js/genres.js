@@ -19,6 +19,11 @@ export const GENRES = [
   ['afro', 'Afro', '#9A5B1E', 'sommets', 'afro', 'Burna Boy|Wizkid|Davido|Rema|Tems|Asake|Black Coffee|Ayra Starr'],
   ['rock', 'Rock', '#4B566B', 'barres', 'rock', 'Queen|AC/DC|Foo Fighters|Arctic Monkeys|Nirvana|Red Hot Chili Peppers|The Rolling Stones|Muse'],
 ].map(([id, name, color, motif, query, usual]) => ({ id, name, color, motif, query, usual: usual.split('|') }));
+/** Les styles du plus au moins écouté (`names`, donnés par le serveur), puis les autres dans l'ordre habituel. */
+export function byTaste(names) {
+  const place = (g) => { const i = names.indexOf(g.name); return i < 0 ? names.length : i; };
+  return [...GENRES].sort((a, b) => place(a) - place(b));
+}
 export const genre = (id) => GENRES.find((g) => g.id === id);
 
 const LISTS = 3;

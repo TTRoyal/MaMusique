@@ -75,6 +75,12 @@ const BROAD: &[(&str, &[&str])] = &[
 /// Un style précis et celui dont il fait partie : cités ensemble, ils disent la même chose.
 const WITHIN: &[(&str, &str)] = &[("Hard techno", "Techno"), ("Indie", "Rock"), ("Post-rock", "Rock"), ("Punk", "Rock"), ("Metal", "Rock")];
 
+/// Styles rangés avec un plus large sur la page de recherche des apps, qui n'en montre que douze.
+const NEAR: &[(&str, &str)] = &[("Electro house", "House"), ("Indie", "Rock"), ("Post-rock", "Rock"), ("Punk", "Rock"), ("Metal", "Rock")];
+pub fn wide(style: &'static str) -> &'static str {
+    NEAR.iter().find(|n| n.0 == style).map_or(style, |n| n.1)
+}
+
 fn named(list: &[(&'static str, &[&str])], tag: &str) -> Option<&'static str> {
     let tag = tag.trim().to_lowercase();
     list.iter().find(|s| s.1.contains(&tag.as_str())).map(|s| s.0)

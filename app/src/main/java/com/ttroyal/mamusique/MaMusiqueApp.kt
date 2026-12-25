@@ -10,6 +10,7 @@ import com.ttroyal.mamusique.auth.AuthManager
 import com.ttroyal.mamusique.auth.TokenStore
 import com.ttroyal.mamusique.update.Updater
 import coil3.request.crossfade
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 
@@ -45,6 +46,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         com.ttroyal.mamusique.api.HiddenPlaylists.init(this)
         com.ttroyal.mamusique.api.LocalFollows.init(this)
         com.ttroyal.mamusique.api.Dislikes.init(this)
+        com.ttroyal.mamusique.api.HeardStyles.init(this)
         com.ttroyal.mamusique.reco.SharedSettings.init(this)
         com.ttroyal.mamusique.reco.EventLog.init(this)
         com.ttroyal.mamusique.onair.OnAir.init(this)
@@ -77,6 +79,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         devices.catchUp = sync::catchUp
         sync.onSent = devices::republish
         sync.start { tokenStore.tokens.value != null }
+        if (tokenStore.tokens.value != null) kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { com.ttroyal.mamusique.api.HeardStyles.ask(server) }
         updater = Updater(this, http)
         updater.startAutoCheck()
     }

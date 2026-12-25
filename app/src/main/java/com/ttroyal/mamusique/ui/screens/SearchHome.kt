@@ -27,8 +27,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,9 +42,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Found
 import com.ttroyal.mamusique.api.Genre
 import com.ttroyal.mamusique.api.Genres
+import com.ttroyal.mamusique.api.HeardStyles
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.PlaylistColors
 import com.ttroyal.mamusique.playlists.playlistCover
@@ -56,13 +60,16 @@ fun SearchHome(player: PlayerConnection, recent: List<Found>, onOpen: (Found) ->
     val st by player.state.collectAsState()
     // Le style en cours ; une playlist du même nom ne compte pas.
     val style = st.source?.takeIf { st.current != null && st.playlist == null }
+    // Rangés à l'ouverture de la page, pas pendant qu'elle est affichée.
+    val styles = remember { Genres.byTaste(HeardStyles.names()) }
+    LaunchedEffect(Unit) { HeardStyles.ask(MaMusiqueApp.instance.server) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         if (recent.isNotEmpty()) {
             item(key = "recentes") { SectionTitle("Recherches récentes", "Effacer", onClear) }
             items(recent, key = { it.key }) { RecentRow(it, { onOpen(it) }, { onRemove(it) }) }
         }
         item(key = "styles") { SectionTitle("Parcourir par style") }
-        items(Genres.ALL.chunked(2), key = { it[0].id }) { pair ->
+        items(styles.chunked(2), key = { it[0].id }) { pair ->
             Row(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { g -> GenreTile(g, Modifier.weight(1f), playing = if (style == g.name) st.isPlaying else null, onToggle = player::toggle) { onGenre(g.id) } }
             }

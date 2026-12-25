@@ -7,7 +7,7 @@ use super::theme::*;
 use super::widgets::*;
 use crate::api::dedup_by;
 use crate::api::models::*;
-use crate::genres::{self, Found, GENRES};
+use crate::genres::{self, Found};
 use crate::playlists::{self, Fade};
 use crate::reco::algo::Weekly;
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
@@ -473,7 +473,14 @@ impl App {
         ui.add_space(8.0);
         const GAP: f32 = 12.0;
         let w = (ui.available_width() - 3.0 * GAP) / 4.0;
-        for line in GENRES.chunks(4) {
+        // Rangés à l'ouverture de la page, pas pendant qu'elle est affichée.
+        let pass = ui.ctx().cumulative_pass_nr();
+        if self.tiles.0 + 2 < pass || self.tiles.1.is_empty() {
+            self.tiles.1 = genres::by_taste(&genres::heard());
+            genres::ask_heard(self.api.clone());
+        }
+        self.tiles.0 = pass;
+        for line in self.tiles.1.clone().chunks(4) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 for g in line {

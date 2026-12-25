@@ -1,7 +1,7 @@
 // Mêmes cas que les tests de pc/src/genres.rs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GENRES, artistsNow, artistsOf, groupsOf, listsFor, mixOf, recentSearches, songsIn } from '../public/js/genres.js';
+import { GENRES, artistsNow, artistsOf, byTaste, groupsOf, listsFor, mixOf, recentSearches, songsIn } from '../public/js/genres.js';
 
 test('playlists d’un style : celles qui portent son nom, assez longues', () => {
   const p = (id, title, nb_tracks) => ({ id, title, nb_tracks });
@@ -52,4 +52,10 @@ test('recherches récentes : dernière d’abord, retirées ou effacées exclues
 
 test('chaque style a huit artistes de secours', () => {
   for (const g of GENRES) assert.equal(new Set(g.usual).size, 8, g.id);
+});
+
+test('styles : les plus écoutés d’abord, les autres dans l’ordre habituel', () => {
+  const ids = (names) => byTaste(names).map((g) => g.id);
+  assert.deepEqual(ids(['Rap', 'Dance', 'Techno']).slice(0, 4), ['rap', 'techno', 'hard-techno', 'house']);
+  assert.deepEqual(ids([]), GENRES.map((g) => g.id));
 });

@@ -305,6 +305,8 @@ async fn bilan() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     assert_eq!((&style["title"], &style["styles"][0]["text"]), (&json!("Techno"), &json!("A")));
+    let ranked: Value = api.http.get(format!("{}/v1/styles", api.url)).bearer_auth(&pc).send().await.unwrap().json().await.unwrap();
+    assert_eq!(ranked, json!({ "styles": ["Techno"] }));
     let b: Value = get("?period=2026-11&tz=Europe/Paris").await.unwrap().json().await.unwrap();
     assert_eq!(b["enough"], false);
     let b: Value = get("?period=2026&name=Zo%C3%A9").await.unwrap().json().await.unwrap();
