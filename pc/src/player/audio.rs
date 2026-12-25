@@ -1,7 +1,7 @@
 //! Moteur audio : décode l'Ogg/Opus (opus-pure, 100 % Rust) en PCM 48 kHz stéréo
 //! pendant la lecture, et l'envoie à la carte son via cpal (rééchantillonnage linéaire si besoin).
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use super::output::Output;
 use opus_pure::{MAX_PACKET_SAMPLES, OggOpusReader, Trim};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -168,11 +168,11 @@ const BACK: (f64, f64) = (0.35 * RATE, 0.2 * RATE);
 /// Quand on se déplace dans le titre : juste de quoi éviter un claquement.
 const SEEK: (f64, f64) = (0.2 * RATE, 0.1 * RATE);
 
-struct Play {
+pub(super) struct Play {
     source: Option<Arc<Source>>,
     /// Position en trames 48 kHz.
     pos: f64,
-    playing: bool,
+    pub(super) playing: bool,
     volume: f32,
     /// Baisse du minuteur de sommeil (0 à 1), à part du volume choisi.
     dim: f32,
@@ -223,44 +223,22 @@ fn sample(pcm: &[i16], pos: f64) -> Option<(f32, f32)> {
 pub struct Engine {
     play: Arc<Mutex<Play>>,
     ended: Arc<AtomicBool>,
-    stream_ok: Arc<AtomicBool>,
-    stream: Mutex<Option<cpal::Stream>>,
+    output: Output,
     /// Compteur de chargements : ignore un décodage arrivé après un autre.
     generation: AtomicU64,
 }
 
-// cpal::Stream n'est pas Send sur toutes les plateformes ; il n'est touché que sous Mutex.
-unsafe impl Send for Engine {}
-unsafe impl Sync for Engine {}
-
 impl Engine {
     pub fn new(volume: f32) -> Arc<Self> {
-        let e = Arc::new(Engine {
-            play: Arc::new(Mutex::new(Play::new(volume))),
-            ended: Arc::new(AtomicBool::new(false)),
-            stream_ok: Arc::new(AtomicBool::new(false)),
-            stream: Mutex::new(None),
-            generation: AtomicU64::new(0),
-        });
-        e.ensure_stream();
-        e
+        let play = Arc::new(Mutex::new(Play::new(volume)));
+        let ended = Arc::new(AtomicBool::new(false));
+        let output = Output::start(play.clone(), ended.clone());
+        Arc::new(Engine { play, ended, output, generation: AtomicU64::new(0) })
     }
 
-    /// (Re)crée la sortie audio si elle n'existe pas ou a planté (casque débranché…).
-    fn ensure_stream(&self) {
-        if self.stream_ok.load(Ordering::Relaxed) {
-            return;
-        }
-        let mut slot = self.stream.lock().unwrap();
-        *slot = None;
-        match build_stream(self.play.clone(), self.ended.clone(), self.stream_ok.clone()) {
-            Ok(s) => {
-                let _ = s.play();
-                *slot = Some(s);
-                self.stream_ok.store(true, Ordering::Relaxed);
-            }
-            Err(e) => eprintln!("audio: {e}"),
-        }
+    /// La musique devrait s'entendre, mais aucune sortie audio ne marche.
+    pub fn output_lost(&self) -> bool {
+        self.output.lost()
     }
 
     /// Charge un fichier .ogg et commence à le décoder ; démarre à `start` secondes.
@@ -297,7 +275,6 @@ impl Engine {
     }
 
     fn install(&self, src: Arc<Source>, start: f64, autoplay: bool) {
-        self.ensure_stream();
         let _old;
         let _ghost;
         {
@@ -312,6 +289,9 @@ impl Engine {
             p.pos = (start.max(0.0) * RATE).floor();
             p.playing = autoplay;
             p.overlay = None;
+        }
+        if autoplay {
+            self.output.check();
         }
         self.ended.store(false, Ordering::Relaxed);
         self.generation.fetch_add(1, Ordering::Relaxed);
@@ -431,10 +411,10 @@ impl Engine {
     }
 
     pub fn set_playing(&self, on: bool) {
-        if on {
-            self.ensure_stream();
-        }
         self.play.lock().unwrap().playing = on;
+        if on {
+            self.output.check();
+        }
     }
 
     pub fn is_playing(&self) -> bool {
@@ -772,7 +752,7 @@ fn soft_clip(x: f32) -> f32 {
 }
 
 /// Remplit `out` : le titre en cours, ou le mix pendant une transition, plus le titre qu'on quitte.
-fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, ended: &AtomicBool) {
+pub(super) fn render_into(p: &mut Play, out: &mut [f32], out_channels: usize, step: f64, ended: &AtomicBool) {
     let vol = p.volume * p.volume * p.dim; // courbe plus naturelle
     let mut rest = &mut *out;
     while p.playing && !rest.is_empty() {
@@ -884,66 +864,6 @@ fn put(frame: &mut [f32], (l, r): (f32, f32), gain: f32) {
         frame[0] = soft_clip(frame[0] + l);
         frame[1] = soft_clip(frame[1] + r);
     }
-}
-
-fn build_stream(play: Arc<Mutex<Play>>, ended: Arc<AtomicBool>, ok: Arc<AtomicBool>) -> Result<cpal::Stream, String> {
-    let host = cpal::default_host();
-    let device = host.default_output_device().ok_or("aucune sortie audio")?;
-    let supported = device.default_output_config().map_err(|e| e.to_string())?;
-    let format = supported.sample_format();
-    let config: cpal::StreamConfig = supported.into();
-    let out_channels = config.channels as usize;
-    let step = RATE / config.sample_rate as f64;
-    let err_ok = ok.clone();
-    let err_fn = move |e: cpal::Error| {
-        eprintln!("audio: {e}");
-        err_ok.store(false, Ordering::Relaxed);
-    };
-
-    // Remplit `out` (f32 entrelacé, out_channels) ; renvoyé à chaque format de sortie.
-    let render = move |out: &mut [f32]| {
-        out.fill(0.0);
-        // Verrou bloquant : l'interface et le mixeur ne le tiennent que quelques microsecondes ;
-        // try_lock sautait tout le tampon (silence) dès qu'ils le tenaient, surtout pendant les transitions.
-        let Ok(mut guard) = play.lock() else { return };
-        render_into(&mut guard, out, out_channels, step, &ended);
-    };
-
-    let stream = match format {
-        cpal::SampleFormat::F32 => device.build_output_stream(config.clone(), move |d: &mut [f32], _| render(d), err_fn, None),
-        cpal::SampleFormat::I16 => {
-            let mut buf = Vec::new();
-            device.build_output_stream(
-                config.clone(),
-                move |d: &mut [i16], _| {
-                    buf.resize(d.len(), 0.0);
-                    render(&mut buf);
-                    for (o, s) in d.iter_mut().zip(&buf) {
-                        *o = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
-                    }
-                },
-                err_fn,
-                None,
-            )
-        }
-        cpal::SampleFormat::U16 => {
-            let mut buf = Vec::new();
-            device.build_output_stream(
-                config.clone(),
-                move |d: &mut [u16], _| {
-                    buf.resize(d.len(), 0.0);
-                    render(&mut buf);
-                    for (o, s) in d.iter_mut().zip(&buf) {
-                        *o = ((s.clamp(-1.0, 1.0) + 1.0) * 32767.5) as u16;
-                    }
-                },
-                err_fn,
-                None,
-            )
-        }
-        f => return Err(format!("format audio non géré : {f:?}")),
-    };
-    stream.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

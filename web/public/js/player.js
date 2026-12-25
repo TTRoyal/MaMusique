@@ -9,6 +9,7 @@ import { shared as quota } from './quota.js';
 import { earlySkip, weight } from './reco.js';
 import * as sleep from './sleep.js';
 import { settings } from './store.js';
+import { watcher } from './stuck.js';
 import { shift } from './party-queue.js';
 
 const AUDIO_CACHE = 'audio-v1';
@@ -203,6 +204,23 @@ async function comeBack(track, at) {
   clearTimeout(back.timer);
   back.timer = setTimeout(() => { if (current() === track && !state.playing && state.error) start(track, pendingSeek); }, Math.min(30_000, 2000 * 2 ** back.tries++));
 }
+
+/** Son figé ou chargement sans fin, souvent en sortie de veille : on relance au même endroit. */
+const stuck = watcher();
+setInterval(() => {
+  const t = current(), a = deck.audio, radioOn = onair.isRadio(t);
+  const heard = radioOn ? a.currentTime : position();
+  const loaded = a.buffered.length ? a.buffered.end(a.buffered.length - 1) : 0;
+  const what = stuck({ playing: state.playing && !!t, loading: state.loading, radio: radioOn, heard, sign: [t?.key, heard, loaded, a.readyState, state.loading].join() });
+  if (!what) return;
+  console.warn('lecture figée', what);
+  if (what === 'again') return radioOn ? reconnect() : void start(t, heard);
+  stopFade();
+  deck.audio.pause();
+  pendingSeek = heard;
+  Object.assign(state, { playing: false, loading: false, error: navigator.onLine ? 'La lecture ne démarre pas. Appuie sur lecture pour réessayer.' : 'Tu es hors ligne.' });
+  emit();
+}, 1000);
 
 /* ---------- Radios et podcasts ---------- */
 
