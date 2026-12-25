@@ -7,6 +7,7 @@ use super::theme::*;
 use super::widgets::*;
 use crate::api::dedup_by;
 use crate::api::models::*;
+use crate::genres::{self, Found, GENRES};
 use crate::playlists::{self, Fade};
 use crate::reco::algo::Weekly;
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
@@ -46,6 +47,7 @@ impl App {
             Screen::Recent => self.recent_page(ui),
             Screen::Mix => self.mix_page(ui),
             Screen::ForYou(id) => self.for_you_page(ui, &id),
+            Screen::Genre(id) => self.genre_page(ui, &id),
             Screen::Party => self.party_page(ui),
             Screen::Radios => self.radios_page(ui),
             Screen::Podcasts => self.podcasts_page(ui),
@@ -365,8 +367,7 @@ impl App {
             }
         }
         let Some((_, load)) = self.search.clone() else {
-            ui.add_space(30.0);
-            center_message(ui, "Cherche un titre, un artiste, un album ou une de tes playlists.", None);
+            self.before_typing(ui);
             return;
         };
         ui.horizontal(|ui| {
@@ -434,6 +435,7 @@ impl App {
             let items: Vec<CardItem> = r.artists.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.name.clone(), sub: "Artiste".into(), round: true }).collect();
             if let Some(i) = self.card_row(ui, "sart", &items, 150.0) {
                 let a = r.artists[i].clone();
+                genres::remember(&Found::Artist(a.clone()));
                 self.open(Screen::Artist(a.id.clone(), Some(a)));
             }
         }
@@ -442,6 +444,7 @@ impl App {
             let items: Vec<CardItem> = r.albums.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.title.clone(), sub: a.artist.clone().unwrap_or_default(), round: false }).collect();
             if let Some(i) = self.card_row(ui, "salb", &items, 150.0) {
                 let a = r.albums[i].clone();
+                genres::remember(&Found::Album { id: a.id.clone(), title: a.title.clone(), artist: a.artist.clone(), image: a.image.clone() });
                 self.open(Screen::Album(a.id.clone(), Some(a)));
             }
         }
@@ -450,9 +453,130 @@ impl App {
             let items: Vec<CardItem> = d.playlists.iter().map(|p| CardItem { key: p.id.clone(), image: self.playlist_look(&p.id, p.image.as_deref()).0, title: p.name.clone(), sub: "Playlist".into(), round: false }).collect();
             if let Some(i) = self.card_row(ui, "spl", &items, 150.0) {
                 let p = d.playlists[i].clone();
+                genres::remember(&Found::Playlist { id: p.id.clone(), name: p.name.clone(), image: p.image.clone() });
                 self.open(Screen::Playlist(p.id.clone(), Some(p)));
             }
         }
+    }
+
+    /// Page de recherche avant la frappe : recherches récentes, puis les styles à parcourir.
+    fn before_typing(&mut self, ui: &mut Ui) {
+        let hidden = crate::api::hidden_playlists();
+        let recent: Vec<Found> = genres::recent().into_iter().filter(|f| !matches!(f, Found::Playlist { id, .. } if hidden.contains(id))).collect();
+        if !recent.is_empty() {
+            if section_title(ui, "Recherches récentes", Some("Effacer")) {
+                genres::forget(genres::ALL);
+            }
+            self.recent_row(ui, &recent);
+        }
+        section_title(ui, "Parcourir par style", None);
+        ui.add_space(8.0);
+        const GAP: f32 = 12.0;
+        let w = (ui.available_width() - 3.0 * GAP) / 4.0;
+        for line in GENRES.chunks(4) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                for g in line {
+                    let (r, resp) = ui.allocate_exact_size(vec2(w, 104.0), Sense::click());
+                    let color = playlists::parse_hex(g.color).unwrap_or(SURFACE);
+                    let bg = playlists::tile(color);
+                    ui.painter().rect_filled(r, CornerRadius::same(18), if resp.hovered() { mix_c(bg, 0.06) } else { bg });
+                    let corner = Rect::from_min_max(pos2(r.right() - r.height(), r.top()), r.max);
+                    if let Some(t) = self.images.get(ui.ctx(), &format!("tile:{}:{}", g.motif, g.color), 208) {
+                        ui.painter().image(t.id(), corner, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    }
+                    let name = wrapped(ui, g.name, extrabold(16.0), TEXT, (w - 28.0) * 0.62, 3);
+                    ui.painter().galley(r.min + vec2(14.0, 12.0), name, TEXT);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.open(Screen::Genre(g.id.into()));
+                    }
+                }
+            });
+            ui.add_space(GAP - ui.spacing().item_spacing.y);
+        }
+    }
+
+    fn recent_row(&mut self, ui: &mut Ui, recent: &[Found]) {
+        let (mut opened, mut dropped) = (None, None);
+        egui::ScrollArea::horizontal().id_salt(("row", "recherches")).auto_shrink([false, true]).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for f in recent {
+                    let with = |kind: &str, by: Option<&String>| by.filter(|b| !b.is_empty()).map_or(kind.to_string(), |b| format!("{kind} · {b}"));
+                    let item = match f {
+                        Found::Artist(a) => CardItem { key: a.id.clone(), image: a.image.clone(), title: a.name.clone(), sub: "Artiste".into(), round: true },
+                        Found::Album { id, title, artist, image } => CardItem { key: id.clone(), image: image.clone(), title: title.clone(), sub: with("Album", artist.as_ref()), round: false },
+                        Found::Playlist { id, name, image } => CardItem { key: id.clone(), image: self.playlist_look(id, image.as_deref()).0, title: name.clone(), sub: "Playlist".into(), round: false },
+                        Found::Track(t) => CardItem { key: t.album_id.clone().unwrap_or_else(|| t.id.clone()), image: t.thumbnail.clone(), title: t.title.clone(), sub: with("Titre", Some(&t.artist)), round: false },
+                    };
+                    let card = self.card(ui, &item, 140.0);
+                    let x = Rect::from_center_size(card.rect.right_top() + vec2(-34.0, 34.0), Vec2s::sq(32.0));
+                    let xr = ui.interact(x, ui.id().with(("retirer", f.key())), Sense::click());
+                    if card.contains_pointer() {
+                        ui.painter().circle_filled(x.center(), 16.0, if xr.hovered() { TRACK } else { SURFACE2 });
+                        icon_char(ui, x.center(), ph::X, 14.0, TEXT, false);
+                    }
+                    if xr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Retirer").clicked() {
+                        dropped = Some(f.key());
+                    } else if card.clicked() {
+                        opened = Some(f.clone());
+                    }
+                }
+            });
+        });
+        if let Some(key) = dropped {
+            genres::forget(&key);
+        }
+        if let Some(f) = opened {
+            genres::remember(&f);
+            match f {
+                Found::Artist(a) => self.open(Screen::Artist(a.id.clone(), Some(a))),
+                Found::Album { id, title, artist, image } => self.open(Screen::Album(id.clone(), Some(Album { id, title, artist, image, ..Default::default() }))),
+                Found::Playlist { id, name, image } => self.open(Screen::Playlist(id.clone(), Some(Playlist { id, name, image, count: None }))),
+                Found::Track(t) => {
+                    let title = t.title.clone();
+                    self.play_tracks(vec![t], 0, &title);
+                }
+            }
+        }
+    }
+
+    /// Page d'un style : les artistes du jour et leurs titres.
+    fn genre_page(&mut self, ui: &mut Ui, id: &str) {
+        let Some(g) = genres::genre(id) else { return };
+        let day = crate::reco::today();
+        if self.genres.get(id).is_none_or(|(d, _)| *d != day) {
+            let api = self.api.clone();
+            self.genres.insert(id.into(), (day, Load::spawn(&self.ctx, move || api.genre(g, day).map_err(|e| e.message))));
+        }
+        let res = self.genres[id].1.get();
+        let no = crate::api::disliked();
+        let page = res.as_ref().and_then(|r| r.as_ref().as_ref().ok()).filter(|p| !p.artists.is_empty());
+        let tracks: Vec<Track> = page.iter().flat_map(|p| &p.tracks).filter(|t| !no.contains(&t.id)).cloned().collect();
+        let sub = if page.is_some() { format!("{} titres · nouveau choix chaque jour", tracks.len()) } else { String::new() };
+        let color = playlists::parse_hex(g.color).map(playlists::header);
+        self.collection_header(ui, id, Some(&format!("drawn:{}::{}", g.motif, g.color)), "Style", g.name, &sub, "", color, false);
+        let Some(page) = page else {
+            match res.as_ref().map(|r| r.as_ref()) {
+                None => spinner(ui),
+                Some(r) => {
+                    let e = r.as_ref().err().map_or("Ce style ne répond pas pour le moment. Réessaie plus tard.".to_string(), |e| first_line(e));
+                    if center_message(ui, &e, Some("Réessayer")) {
+                        self.genres.remove(id);
+                    }
+                }
+            }
+            return;
+        };
+        self.play_buttons(ui, &tracks, g.name, |_, _| {});
+        section_title(ui, "Artistes", None);
+        let items: Vec<CardItem> = page.artists.iter().map(|a| CardItem { key: a.id.clone(), image: a.image.clone(), title: a.name.clone(), sub: "Artiste".into(), round: true }).collect();
+        if let Some(i) = self.card_row(ui, id, &items, 150.0) {
+            let a = page.artists[i].clone();
+            self.open(Screen::Artist(a.id.clone(), Some(a)));
+        }
+        section_title(ui, "Titres", None);
+        self.track_list(ui, &tracks, g.name, true, None, true);
     }
 
     fn best_result(&mut self, ui: &mut Ui, r: &SearchResults, w: f32) {
@@ -469,6 +593,9 @@ impl App {
             tag(ui, pos2(r_card.left() + 22.0, nr.bottom() + 12.0), "Artiste");
             ui.painter().rect_filled(play, CornerRadius::same(18), ACCENT);
             icon_char(ui, play.center(), egui_phosphor::fill::PLAY, 22.0, ON_ACCENT, true);
+            if pr.clicked() || resp.clicked() {
+                genres::remember(&Found::Artist(a.clone()));
+            }
             if pr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 let api = self.api.clone();
                 let play = self.starter();
@@ -494,6 +621,7 @@ impl App {
             ui.painter().rect_filled(play, CornerRadius::same(18), ACCENT);
             icon_char(ui, play.center(), egui_phosphor::fill::PLAY, 22.0, ON_ACCENT, true);
             if pr.clicked() || resp.clicked() {
+                genres::remember(&Found::Track(t));
                 self.play_tracks(r.tracks.clone(), 0, "ta recherche");
             }
         }
@@ -1176,7 +1304,12 @@ impl App {
         if let Some((i, a)) = action {
             let t = tracks[i].clone();
             match a {
-                RowAction::Play => self.play_playlist(tracks.to_vec(), i, label_src, self.open_playlist()),
+                RowAction::Play => {
+                    if self.screen == Screen::Search {
+                        genres::remember(&Found::Track(t));
+                    }
+                    self.play_playlist(tracks.to_vec(), i, label_src, self.open_playlist());
+                }
                 RowAction::PlayNext => {
                     self.play_after(t);
                     self.toast("Sera lu ensuite");

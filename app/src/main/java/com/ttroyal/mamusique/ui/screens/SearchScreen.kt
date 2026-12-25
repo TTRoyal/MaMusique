@@ -48,9 +48,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.api.SbApi
+import com.ttroyal.mamusique.api.Found
+import com.ttroyal.mamusique.api.HiddenPlaylists
 import com.ttroyal.mamusique.api.Playlist
+import com.ttroyal.mamusique.api.RecentSearches
 import com.ttroyal.mamusique.api.SearchExtras
 import com.ttroyal.mamusique.api.SearchResults
+import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.playlistCover
@@ -67,7 +71,9 @@ import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import com.ttroyal.mamusique.ui.theme.Manrope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** Le « meilleur résultat » mis en avant en haut de la recherche. */
 private sealed interface Best {
@@ -92,6 +98,7 @@ fun SearchScreen(
     onAlbum: (String) -> Unit,
     onArtist: (String) -> Unit,
     onPlaylist: (String) -> Unit,
+    onGenre: (String) -> Unit,
 ) {
     val state by player.state.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
@@ -102,6 +109,23 @@ fun SearchScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var playlists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
     val mine = rememberLoad("myPlaylists") { api.myPlaylists() }
+
+    val recent by RecentSearches.list.collectAsState()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { RecentSearches.load() } }
+    // Un résultat ouvert ou lancé rejoint les recherches récentes.
+    val open: (Found) -> Unit = { f ->
+        RecentSearches.add(f)
+        when (f) {
+            is Found.OfArtist -> { Previews.artists[f.a.id] = f.a; onArtist(f.a.id) }
+            is Found.OfAlbum -> { Previews.albums[f.a.id] = f.a; onAlbum(f.a.id) }
+            is Found.OfPlaylist -> { Previews.playlists[f.p.id] = f.p; onPlaylist(f.p.id) }
+            is Found.OfTrack -> player.playQueue(listOf(f.t), 0, source = f.t.title)
+        }
+    }
+    val play: (List<Track>, Int) -> Unit = { tracks, i ->
+        RecentSearches.add(Found.OfTrack(tracks[i]))
+        player.playQueue(tracks, i, source = "Recherche « ${query.trim()} »")
+    }
 
     // Playlists : les tiennes dont le nom correspond, plus celles que l'API trouve.
     LaunchedEffect(query, filter, mine.data) {
@@ -175,20 +199,24 @@ fun SearchScreen(
             }
         }
         Spacer(Modifier.height(14.dp))
-        ChipRow(listOf("Titres", "Albums", "Artistes", "Playlists"), filter, { filter = it })
-        Spacer(Modifier.height(6.dp))
+        if (query.isNotEmpty()) {
+            ChipRow(listOf("Titres", "Albums", "Artistes", "Playlists"), filter, { filter = it })
+            Spacer(Modifier.height(6.dp))
+        }
 
         val r = results
         when {
+            query.trim().length < 2 -> SearchHome(
+                recent.filter { it !is Found.OfPlaylist || it.p.id !in HiddenPlaylists.ids() },
+                onOpen = open, onRemove = RecentSearches::remove, onClear = RecentSearches::clear, onGenre = onGenre,
+            )
             error != null -> EmptyText(error!!)
             r == null && loading -> Column { repeat(6) { TrackRowSkeleton() } }
-            r == null -> EmptyText("Tape au moins 2 lettres pour chercher.")
+            r == null -> Unit // la recherche part dans un instant
             filter == 3 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
                 if (playlists.isEmpty()) item { EmptyText("Aucune de tes playlists ne porte ce nom.") }
                 items(playlists, key = { "pl-" + it.id }) { p ->
-                    ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
-                        Previews.playlists[p.id] = p; onPlaylist(p.id)
-                    }
+                    ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) { open(Found.OfPlaylist(p)) }
                 }
             }
             r.tracks.isEmpty() && r.artists.isEmpty() && r.albums.isEmpty() && playlists.isEmpty() -> Column(
@@ -206,38 +234,32 @@ fun SearchScreen(
                 val best = if (filter == null) bestResult(query, r) else null
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
                     if (best != null) item {
-                        BestCard(best, r, onPlay = { i -> player.playQueue(r.tracks, i, source = "Recherche « ${query.trim()} »") }, onAlbum = onAlbum, onArtist = onArtist)
+                        BestCard(best, r, onPlay = { i -> play(r.tracks, i) }, onOpen = open)
                     }
                     val all = filter == null
                     // « Tout » montre un aperçu de chaque type ; les filtres donnent la liste complète.
                     if ((all || filter == 2) && r.artists.isNotEmpty()) {
                         if (all) item { SectionTitle("Artistes") }
                         items(if (all) r.artists.take(3) else r.artists, key = { "ar-" + it.id }) { a ->
-                            ResultRow(a.image, a.name, "Artiste", round = true) {
-                                Previews.artists[a.id] = a; onArtist(a.id)
-                            }
+                            ResultRow(a.image, a.name, "Artiste", round = true) { open(Found.OfArtist(a)) }
                         }
                     }
                     if ((all || filter == 0) && r.tracks.isNotEmpty()) {
                         if (all) item { SectionTitle("Titres") }
                         itemsIndexed(if (all) r.tracks.take(6) else r.tracks) { i, t ->
-                            TrackRow(t, onClick = { player.playQueue(r.tracks, i, source = "Recherche « ${query.trim()} »") }, active = state.current?.id == t.id, subtitlePrefix = "Titre")
+                            TrackRow(t, onClick = { play(r.tracks, i) }, active = state.current?.id == t.id, subtitlePrefix = "Titre")
                         }
                     }
                     if ((all || filter == 1) && r.albums.isNotEmpty()) {
                         if (all) item { SectionTitle("Albums") }
                         items(if (all) r.albums.take(5) else r.albums, key = { "al-" + it.id }) { a ->
-                            ResultRow(a.image, a.title, listOfNotNull("Album", a.artist).joinToString(" · ")) {
-                                Previews.albums[a.id] = a; onAlbum(a.id)
-                            }
+                            ResultRow(a.image, a.title, listOfNotNull("Album", a.artist).joinToString(" · ")) { open(Found.OfAlbum(a)) }
                         }
                     }
                     if (all && playlists.isNotEmpty()) {
                         item { SectionTitle("Tes playlists") }
                         items(playlists, key = { "pl-" + it.id }) { p ->
-                            ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) {
-                                Previews.playlists[p.id] = p; onPlaylist(p.id)
-                            }
+                            ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { "$it titres" }).joinToString(" · ")) { open(Found.OfPlaylist(p)) }
                         }
                     }
                     val none = when {
@@ -269,7 +291,7 @@ private fun ResultRow(image: String?, title: String, subtitle: String, round: Bo
 }
 
 @Composable
-private fun BestCard(best: Best, r: SearchResults, onPlay: (Int) -> Unit, onAlbum: (String) -> Unit, onArtist: (String) -> Unit) {
+private fun BestCard(best: Best, r: SearchResults, onPlay: (Int) -> Unit, onOpen: (Found) -> Unit) {
     val (image, title, subtitle, round) = when (best) {
         is Best.OfArtist -> Quad(best.a.image, best.a.name, "Artiste", true)
         is Best.OfAlbum -> Quad(best.a.image, best.a.title, listOfNotNull("Album", best.a.artist).joinToString(" · "), false)
@@ -283,8 +305,8 @@ private fun BestCard(best: Best, r: SearchResults, onPlay: (Int) -> Unit, onAlbu
             .background(AppColors.Surface)
             .clickable {
                 when (best) {
-                    is Best.OfArtist -> { Previews.artists[best.a.id] = best.a; onArtist(best.a.id) }
-                    is Best.OfAlbum -> { Previews.albums[best.a.id] = best.a; onAlbum(best.a.id) }
+                    is Best.OfArtist -> onOpen(Found.OfArtist(best.a))
+                    is Best.OfAlbum -> onOpen(Found.OfAlbum(best.a))
                     is Best.OfTrack -> onPlay(best.index)
                 }
             }

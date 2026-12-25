@@ -33,6 +33,8 @@ object PlaylistColors {
     }
 
     fun header(c: Int) = ColorUtils.blendARGB(c, DARK, 0.48f)
+    /** Fond d'une tuile de style (page Recherche). */
+    fun tile(c: Int) = ColorUtils.blendARGB(c, DARK, 0.18f)
     fun playerBar(c: Int) = ColorUtils.blendARGB(c, DARK, 0.40f)
 
     /**

@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.api.Dislikes
+import com.ttroyal.mamusique.api.Genres
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayHistory
@@ -333,6 +334,33 @@ fun ForYouScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () ->
     CollectionPage(load, info, onBack, tracks = tracks, player = player, source = w?.name) {
         if (w == null) item { EmptyText("Cette playlist n’est plus proposée.") }
         else trackList(tracks, player, numbered = false, source = w.name)
+    }
+}
+
+/** Page d'un style : ses artistes du jour et leurs titres. */
+@Composable
+fun GenreScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit, onArtist: (String) -> Unit) {
+    val g = Genres.ALL.firstOrNull { it.id == id } ?: return
+    val load = rememberLoad("style:$id") { Genres.page(api, g) }
+    val no by Dislikes.ids.collectAsState()
+    val tracks = remember(load.data, no) { load.data?.tracks.orEmpty().filter { it.id !in no } }
+    val info = HeaderInfo(
+        image = g.cover,
+        title = g.name,
+        subtitle = listOfNotNull("Style", load.data?.let { "${tracks.size} titres · nouveau choix chaque jour" }).joinToString(" · "),
+        header = PlaylistColors.parse(g.color)?.let { Color(PlaylistColors.header(it)) },
+    )
+    CollectionPage(load, info, onBack, tracks = tracks, player = player, source = g.name) { page ->
+        item { SectionTitle("Artistes") }
+        item {
+            LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(page.artists, key = { it.id }) { a ->
+                    CoverCard(a.image, a.name, null, size = 132, round = true) { Previews.artists[a.id] = a; onArtist(a.id) }
+                }
+            }
+        }
+        item { SectionTitle("Titres") }
+        trackList(tracks, player, numbered = false, source = g.name)
     }
 }
 

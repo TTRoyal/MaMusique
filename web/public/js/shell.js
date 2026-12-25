@@ -104,6 +104,7 @@ export function mount(root) {
     if (type === 'hide' || type === 'follow') { stale('library', 'home'); sideLibrary(true); }
     if (type === 'station' || type === 'show' || (type === 'listen' && ['home', 'recent'].includes(page?.key))) redraw();
     if (type === 'episode' && location.hash.startsWith('#/podcast')) redraw();
+    if (type === 'search' && page?.key === 'search') redraw();
     if (type === 'playlist') looks.changed();
     render();
   });
@@ -258,6 +259,7 @@ async function sideLibrary(fresh) {
 async function onClick(e) {
   const p = e.target.closest('[data-p]');
   if (p) return playerAction(p.dataset.p, p);
+  page.picked?.(ctx, e.target);
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const list = ctx.lists?.[b.dataset.l || 'main'];

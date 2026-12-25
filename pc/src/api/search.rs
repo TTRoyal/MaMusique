@@ -7,6 +7,7 @@
 use super::models::*;
 use super::{Api, R, clean_artist_name, dedup_by, enc, split_artists};
 use super::normalize as n;
+use crate::genres::{self, Genre, GenrePage};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -254,6 +255,48 @@ impl Api {
         let id = get(format!("https://api.deezer.com/search/artist?q={}&limit=10", enc(name))).and_then(|v| public_id(&v, name));
         let top = id.and_then(|id| get(format!("https://api.deezer.com/artist/{id}/top?limit=100")));
         top.map(|v| ranked_titles(&v)).unwrap_or_default()
+    }
+
+    /// Page d'un style : ses artistes du jour et leurs titres (une recherche SB'Music par artiste).
+    pub fn genre(&self, g: &Genre, day: i64) -> R<GenrePage> {
+        let get = |url: String| -> Option<Value> { self.http.get(url).timeout(Duration::from_secs(6)).send().ok()?.json().ok() };
+        let found = get(format!("https://api.deezer.com/search/playlist?q={}&limit=25", enc(g.query))).unwrap_or_default();
+        let ids = genres::lists_for(&found, g.query);
+        let lists: Vec<_> = std::thread::scope(|s| {
+            let jobs: Vec<_> = ids.iter().map(|id| s.spawn(move || get(format!("https://api.deezer.com/playlist/{id}/tracks?limit=100")))).collect();
+            jobs.into_iter().filter_map(|j| j.join().ok().flatten()).map(|v| genres::songs_in(&v)).collect()
+        });
+        let known: Vec<String> = lists.iter().flatten().map(|s| s.0.clone()).collect();
+        let names = genres::artists_of(&lists, day);
+        let read = |raw: &str| -> R<(Artist, Vec<Track>)> {
+            let name = clean_artist_name(raw);
+            let (v, image) = std::thread::scope(|s| {
+                let photo = s.spawn(|| self.artist_photo_by_name(&name));
+                (self.get(&format!("/search?q={}&type=track&limit=50", enc(&name))), photo.join().ok().flatten())
+            });
+            let songs = by_popularity(songs_of(&name, &n::search_results(&v?).tracks), &known);
+            Ok((Artist { id: format!("name:{name}"), name, image }, songs))
+        };
+        let read = &read;
+        let found: Vec<_> = std::thread::scope(|s| {
+            let jobs: Vec<_> = names.iter().map(|name| s.spawn(move || read(name))).collect();
+            jobs.into_iter().filter_map(|j| j.join().ok()).collect()
+        });
+        let (mut artists, mut songs, mut error) = (vec![], vec![], None);
+        for r in found {
+            match r {
+                Ok((a, l)) if !l.is_empty() => {
+                    artists.push(a);
+                    songs.push(l);
+                }
+                Ok(_) => {}
+                Err(e) => error = Some(e),
+            }
+        }
+        match error {
+            Some(e) if artists.is_empty() => Err(e),
+            _ => Ok(GenrePage { artists, tracks: genres::mix_of(songs) }),
+        }
     }
 
     /// Titres du même album que `t`, trouvés par la recherche (au moins `t`).

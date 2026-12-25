@@ -8,6 +8,7 @@
 //!     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
 //!     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}   (tous les réglages, voir playlists.rs)
 //!     {…,"type":"setting","at":<ms>,"setting":{"id":"transition"},"value":"dj"}   (réglages communs, voir shared.rs)
+//!     {…,"type":"search","at":<ms>,"search":{"id":"artist:…","kind":"artist|album|track|playlist","title":"…","by":"…","image":"…","track":{…}},"on":true}   (résultat de recherche ouvert, voir genres.rs)
 //!     {…,"type":"episode","at":<ms>,"track":{…},"position":<s>,"duration":<s>}   (où tu en es dans un épisode de podcast)
 
 use super::algo::{End, Listen};
@@ -186,6 +187,7 @@ fn choice(o: &Value) -> Option<Choice> {
         "show" => Some(("show", s("show", "id")?)),
         "setting" => Some(("setting", s("setting", "id")?)),
         "episode" => Some(("episode", s("track", "id")?)),
+        "search" => Some(("search", s("search", "id")?)),
         _ => None,
     }
 }
@@ -236,6 +238,10 @@ pub fn apply(list: &[Value]) {
                 if let Ok(s) = serde_json::from_value(o["show"].clone()) {
                     crate::onair::receive_show(s, is_on(o));
                 }
+                continue;
+            }
+            Some(("search", _)) => {
+                crate::genres::receive(o);
                 continue;
             }
             Some(("episode", _)) => {
@@ -368,16 +374,30 @@ pub fn episode(t: &Track, position: f64, duration: f64, at: i64) {
     super::sync::wake();
 }
 
+/// Résultat de recherche ouvert (`on`), ou retiré des recherches récentes.
+pub fn search(what: Value, on: bool) {
+    let o = json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "search", "at": now_ms(), "search": what, "on": on });
+    append(o.clone());
+    crate::genres::receive(&o);
+    super::sync::wake();
+}
+
+/// Les recherches déjà dans le journal, une par résultat.
+pub fn search_events() -> Vec<Value> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    choices(lines(&file()).iter().map(String::as_str)).into_iter().filter(|(c, _)| c.0 == "search").map(|(_, o)| o).collect()
+}
+
 /// Les positions déjà dans le journal, les plus récentes seulement.
 pub fn episode_events() -> Vec<Value> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     choices(lines(&file()).iter().map(String::as_str)).into_iter().filter(|(c, _)| c.0 == "episode").map(|(_, o)| o).collect()
 }
 
-/// Oublie les positions remplacées par une plus récente.
-fn drop_old_episodes(all: &mut Vec<String>) {
-    let parsed = |l: &String| serde_json::from_str::<Value>(l).ok().filter(|o| o["type"] == "episode");
-    let latest: HashSet<String> = choices(all.iter().map(String::as_str)).into_iter().filter(|(c, _)| c.0 == "episode").map(|(_, o)| o["uid"].to_string()).collect();
+/// Oublie les positions et les recherches remplacées par une plus récente.
+fn drop_replaced(all: &mut Vec<String>) {
+    let parsed = |l: &String| serde_json::from_str::<Value>(l).ok().filter(|o| o["type"] == "episode" || o["type"] == "search");
+    let latest: HashSet<String> = choices(all.iter().map(String::as_str)).into_iter().filter(|(c, _)| matches!(c.0, "episode" | "search")).map(|(_, o)| o["uid"].to_string()).collect();
     all.retain(|l| parsed(l).is_none_or(|o| latest.contains(&o["uid"].to_string())));
 }
 
@@ -430,7 +450,7 @@ pub fn read() -> Snapshot {
         dates.sort_unstable();
         let from = dates[dates.len().saturating_sub(KEEP)..].first().copied().unwrap_or(0);
         all.retain(|l| at(l).is_none_or(|a| a >= from));
-        drop_old_episodes(&mut all);
+        drop_replaced(&mut all);
         let _ = replace(&file(), &all);
     }
     parse(all.iter().map(String::as_str))
@@ -463,7 +483,7 @@ mod tests {
         let e = |uid: &str, id: &str, at: i64| json!({ "uid": uid, "type": "episode", "at": at, "track": { "id": id }, "position": 1.0 }).to_string();
         let other = r#"{"uid":"x","type":"nouveau"}"#.to_string();
         let mut all = vec![e("1", "podcast:a", 5), e("2", "podcast:a", 9), other.clone(), e("3", "podcast:a", 7), e("4", "podcast:b", 1)];
-        drop_old_episodes(&mut all);
+        drop_replaced(&mut all);
         assert_eq!(all, [e("2", "podcast:a", 9), other, e("4", "podcast:b", 1)]);
     }
 

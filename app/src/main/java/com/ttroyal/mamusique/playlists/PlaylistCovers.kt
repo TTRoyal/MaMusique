@@ -56,6 +56,12 @@ object PlaylistCovers {
         Motif("disque", "Disque", "M100 -10a110 110 0 1 0 0 220 110 110 0 0 0 0-220zM100 20a80 80 0 1 1 0 160 80 80 0 0 1 0-160z", "M100 42a58 58 0 1 0 0 116 58 58 0 0 0 0-116z"),
         Motif("bandes", "Bandes", "M-20 110L110 -20H160L-20 160z", "M40 200L200 40V90L90 200z"),
     )
+    /** Motifs des styles de la page Recherche, absents de l'éditeur. */
+    private val EXTRA = listOf(
+        Motif("barres", "", "M20 200V120H52V200zM116 200V60H148V200z", "M68 200V90H100V200zM164 200V100H196V200z"),
+        Motif("sommets", "", "M0 200L70 70L140 200z", "M80 200L145 100L210 200z"),
+        Motif("damier", "", "M0 0H100V100H0zM100 100H200V200H100z", "M100 50a50 50 0 1 0 0 100a50 50 0 0 0 0-100z"),
+    )
     val ICONS = listOf(
         CoverIcon("note", "Note", "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"),
         CoverIcon("route", "Voiture", "M3 17v-5l2-6h14l2 6v5zM3 12h18M5 17v2M19 17v2M7 14.5h.01M17 14.5h.01"),
@@ -109,7 +115,7 @@ object PlaylistCovers {
         val canvas = Canvas(out)
         canvas.drawColor(base)
         canvas.scale(side / 200f, side / 200f)
-        val shapes = MOTIFS.firstOrNull { it.key == motif } ?: MOTIFS[0]
+        val shapes = (MOTIFS + EXTRA).firstOrNull { it.key == motif } ?: MOTIFS[0]
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         for ((d, dark) in listOf(shapes.light to 0.22f, shapes.dark to 0.42f)) {
             if (d.isEmpty()) continue

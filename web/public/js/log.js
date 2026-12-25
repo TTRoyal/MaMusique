@@ -1,6 +1,7 @@
 // Journal des écoutes et des choix (« Je n'aime pas », artistes suivis, playlists), au format commun
 // décrit dans pc/src/reco/log.rs, partagé avec les autres appareils par le serveur MaMusique.
 import * as auth from './auth.js';
+import { recentSearches } from './genres.js';
 import { cleanName, recentTracks } from './normalize.js';
 import { kv, settings, tx } from './store.js';
 
@@ -25,6 +26,7 @@ function choiceKey(e) {
     case 'playlist': return e.playlist?.id && `playlist:${e.playlist.id}`;
     case 'station': return e.station?.id && `station:${e.station.id}`;
     case 'show': return e.show?.id && `show:${e.show.id}`;
+    case 'search': return e.search?.id && `search:${e.search.id}`;
     case 'setting': return e.setting?.id && `setting:${e.setting.id}`;
     case 'episode': return e.track?.id && `episode:${e.track.id}`;
     case 'follow': return e.artist?.name && `follow:${cleanName(e.artist.name).toLowerCase()}`;
@@ -48,8 +50,8 @@ export async function init() {
   all.forEach(take);
   listens.sort((a, b) => a.at - b.at);
   const old = listens.splice(0, Math.max(0, listens.length - KEEP));
-  // Les positions d'épisode remplacées par une plus récente ne servent plus.
-  old.push(...all.filter((e) => e.type === 'episode' && choices.get(choiceKey(e)) !== e));
+  // Les positions d'épisode et les recherches remplacées par une plus récente ne servent plus.
+  old.push(...all.filter((e) => (e.type === 'episode' || e.type === 'search') && choices.get(choiceKey(e)) !== e));
   if (old.length) await tx('events', 'readwrite', (s) => { old.forEach((e) => s.delete(e.uid)); });
 }
 
@@ -87,6 +89,8 @@ export const isFollowed = (name) => choices.get(`follow:${cleanName(name).toLowe
 /** Radios gardées et podcasts suivis, le dernier ajouté d'abord. */
 export const stations = () => active('station').sort((a, b) => b.at - a.at).map((e) => e.station);
 export const shows = () => active('show').sort((a, b) => b.at - a.at).map((e) => e.show);
+/** Recherches récentes, tous appareils confondus : `{ id, kind, title, by, image, track }`. */
+export const searches = () => recentSearches([...choices.values()].filter((e) => e.type === 'search'));
 /** Dernière position connue de chaque épisode de podcast, tous appareils confondus. */
 export const episodes = () => [...choices.values()].filter((e) => e.type === 'episode');
 export const isKept = (id) => choices.get(`station:${id}`)?.on === true;

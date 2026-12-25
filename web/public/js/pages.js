@@ -4,6 +4,7 @@ import * as api from './api.js';
 import * as bilan from './bilan.js';
 import * as desk from './desk.js';
 import * as find from './find.js';
+import { ALL, GENRES, genre } from './genres.js';
 import * as likes from './likes.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
@@ -119,17 +120,51 @@ function best(q, r) {
   return t && { pic: art(t.thumbnail, t.id, { cls: 's84' }), title: t.title, sub: `Titre · ${t.artist}` };
 }
 
+/* ---------- Recherche avant la frappe ---------- */
+
+const ABOUT = { artist: 'Artiste', album: 'Album', track: 'Titre', playlist: 'Playlist' };
+/** Ce qu'une recherche récente montre et ouvre. `cls` : taille de l'image. */
+function recentItem(s, i, ctx) {
+  const id = s.id.slice(s.kind.length + 1), x = { id, image: s.image || null };
+  const item = { title: s.title, sub: [ABOUT[s.kind], s.kind !== 'artist' && s.by].filter(Boolean).join(' · ') };
+  if (s.kind === 'track') {
+    ctx.lists[`recent${i}`] = { tracks: [s.track], source: s.title };
+    return { ...item, attrs: html`data-act="play" data-l="recent${i}" data-i="0"`, pic: (cls) => art(s.image, seedOf(s.track), { cls, big: cls === 'fill' }) };
+  }
+  if (s.kind === 'artist') { const a = know('artist', { ...x, name: s.title }); return { ...item, href: artistRoute(id), pic: (cls) => avatar(a, cls) }; }
+  if (s.kind === 'album') { know('album', { ...x, title: s.title, artist: s.by || '' }); return { ...item, href: `#/album/${enc(id)}`, pic: (cls) => art(s.image, id, { cls, big: cls === 'fill' }) }; }
+  const p = know('playlist', { ...x, name: s.title });
+  return { ...item, href: `#/playlist/${enc(id)}`, pic: (cls) => playlistLook(p).art(cls, cls === 'fill') };
+}
+const genreTile = (g) => html`<a class="genre" href="#/style/${g.id}" style="background:${looks.header(g.color, 0.18)}"><b>${g.name}</b><span>${looks.drawing(g.motif, '', g.color)}</span></a>`;
+
+/** Recherches récentes, puis les styles à parcourir. */
+function beforeTyping(ctx) {
+  ctx.lists = {};
+  const big = wide();
+  const recent = log.searches().filter((s) => ABOUT[s.kind] && !log.isHidden(s.id.slice(9)) && (s.kind !== 'track' || s.track?.id)).map((s, i) => {
+    const r = recentItem(s, i, ctx);
+    const hit = r.href ? html`<a class="hit" href="${r.href}" aria-label="${r.title}"></a>` : html`<button class="hit" ${r.attrs} aria-label="Lire ${r.title}"></button>`;
+    const drop = html`<button class="${big ? 'disc' : 'ib'} unsee" data-act="forget" data-id="${s.id}" title="Retirer" aria-label="Retirer ${r.title}">${icon('close')}</button>`;
+    return big ? html`<li class="card">${hit}${r.pic('fill')}<b>${r.title}</b><small>${r.sub}</small>${drop}</li>`
+      : html`<li class="row">${hit}${r.pic('s46')}<span class="txt"><b>${r.title}</b><small>${r.sub}</small></span>${drop}</li>`;
+  });
+  return html`<div class="before">${recent.length > 0 && section('Recherches récentes', html`<ul class="${big ? 'shelf' : 'rows'}">${recent}</ul>`, html`<button data-act="forget" data-id="${ALL}">Effacer</button>`)}
+    ${section('Parcourir par style', html`<div class="genres">${GENRES.map(genreTile)}</div>`)}</div>`;
+}
+
 const search = {
   key: 'search', live: true,
   load: async () => null,
   // Sur grand écran, le champ est dans la barre du haut.
   view: (_, ctx) => wide() ? html`<div id="results" aria-live="polite">${search.results(ctx)}</div>` : html`
-    <div class="pad stick"><h1>Recherche</h1><label class="find">${icon('search')}<input type="search" id="q" value="${ctx.query || ''}" placeholder="Titres, artistes, albums, playlists" aria-label="Rechercher" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
+    <div class="pad stick asking"><h1>Recherche</h1><label class="find">${icon('search')}<input type="search" id="q" value="${ctx.query || ''}" placeholder="Titres, artistes, albums, playlists" aria-label="Rechercher" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
     ${chips(['Titres', 'Albums', 'Artistes', 'Playlists'], ctx.filter ?? null)}</div><div id="results" aria-live="polite">${search.results(ctx)}</div>`,
   results(ctx) {
+    const q = (ctx.query || '').trim();
+    if (q.length < 2) return beforeTyping(ctx);
     if (wide()) return desk.results(ctx);
-    const q = (ctx.query || '').trim(), r = ctx.found, f = ctx.filter ?? null;
-    if (q.length < 2) return empty('Tape au moins 2 lettres pour chercher.');
+    const r = ctx.found, f = ctx.filter ?? null;
     if (ctx.error) return empty(ctx.error);
     if (!r) return skeleton(6);
     const all = f === null;
@@ -150,7 +185,22 @@ const search = {
     const local = mine.filter((p) => find.matches(p.name, q));
     return { ...r, playlists: api.uniq([...local, ...more]) };
   },
+  /** Un résultat vient d'être ouvert ou lancé : il rejoint les recherches récentes. */
+  picked(ctx, el) {
+    const b = el.closest('#results a[href], #results [data-act="play"], #results [data-act="playartist"]');
+    // Le nom d'artiste ou d'album écrit dans la ligne d'un titre ne compte pas.
+    if (!b || (b.matches('a') && b.closest('.track'))) return;
+    if (b.dataset.act === 'play') {
+      const t = ctx.lists[b.dataset.l || 'main'].tracks[b.dataset.i];
+      return remember('track', t, t.title, t.artist, t.thumbnail, { track: log.trackJson(t) });
+    }
+    const [, kind, raw] = b.dataset.act ? ['', 'artist', enc(b.dataset.id)] : /^#\/(artist|album|playlist)\/(.+)$/.exec(b.getAttribute('href')) || [];
+    if (!kind) return;
+    const id = decodeURIComponent(raw), x = previews.get(`${kind}:${id}`) || (id.startsWith('name:') && { id, name: id.slice(5) });
+    if (x) remember(kind, x, x.name || x.title, kind === 'album' && x.artist, x.image);
+  },
   acts: {
+    forget(_, b) { log.add('search', { search: { id: b.dataset.id }, on: false }); },
     kind(ctx, b) { ctx.kind = Number(b.dataset.i); ctx.redraw(); },
     async playartist(_, b) {
       try {
@@ -160,6 +210,8 @@ const search = {
     },
   },
 };
+
+const remember = (kind, x, title, by, image, more) => log.add('search', { search: { id: `${kind}:${x.id}`, kind, title, ...(by ? { by } : {}), ...(image ? { image } : {}), ...more }, on: true });
 
 const playlistRow = (p) => { know('playlist', p); return linkRow(`#/playlist/${enc(p.id)}`, playlistLook(p).art('s48'), p.name, ['Playlist', p.count && titles(p.count)].filter(Boolean).join(' · ')); };
 
@@ -197,10 +249,10 @@ export const head = ({ pic, kind, title, sub, description, buttons, color }) => 
   <div class="acts">${buttons}</div></header>`;
 const shuffleButton = html`<button class="ib" data-act="shuffle" aria-label="Lecture aléatoire">${icon('shuffle')}</button>`;
 
-function trackPage(ctx, { tracks, source, playlist = null, numbered, before, after, none: nothing, ...h }) {
+function trackPage(ctx, { tracks, source, playlist = null, numbered, before, lead, after, none: nothing, ...h }) {
   ctx.lists = { main: { tracks, source, playlist } };
   return html`${head({ ...h, buttons: html`${before}${shuffleButton}<span class="grow"></span>${playButton(source)}` })}
-    ${tracks.length ? html`<ul class="rows">${tracks.map((t, i) => trackRow(t, i, { numbered }))}</ul>` : nothing}${after}`;
+    ${lead}${tracks.length ? html`<ul class="rows">${tracks.map((t, i) => trackRow(t, i, { numbered }))}</ul>` : nothing}${after}`;
 }
 export const waiting = (h) => html`${wide() ? desk.head(h) : head(h)}${skeleton()}`;
 
@@ -256,6 +308,26 @@ const pourtoi = (id) => ({
     },
   },
 });
+/** Page d'un style : les artistes du jour et leurs titres. */
+const style = (id) => {
+  const g = genre(id);
+  if (!g) return search;
+  const tint = looks.header(g.color);
+  const top = { pic: html`<span class="art xl">${looks.drawing(g.motif, '', g.color)}</span>`, kind: 'Style', title: g.name, tint, color: tint };
+  return {
+    key: `style:${id}`,
+    load: () => api.style(g, mix.dayNumber()),
+    color: () => ({ fixed: tint }),
+    skeleton: () => waiting(top),
+    view(d, ctx) {
+      const tracks = mix.allowed(d.tracks), big = wide();
+      const lead = html`${section('Artistes', big ? html`<div style="--card:150px">${shelf(d.artists.map(desk.artistCard))}</div>` : shelf(d.artists.map(artistCard)))}<header class="sec"><h2>Titres</h2></header>`;
+      const page = { ...top, tracks, source: g.name, sub: `${titles(tracks.length)} · nouveau choix chaque jour`, lead };
+      return big ? desk.trackPage(ctx, page) : trackPage(ctx, { ...page, none: empty('Aucun titre.') });
+    },
+  };
+};
+
 /** « Mix Ninho (21/12) » : deux semaines enregistrées ne se confondent pas. */
 const savedName = (w) => `${w.name} (${new Date(mix.mondayOf(mix.dayNumber()) * 86_400_000).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' })})`;
 
@@ -435,7 +507,7 @@ const artist = (id) => ({
 });
 
 const FIXED = { '': home, search, library, liked, recent, mix: mixPage, party, radios, podcasts, get bilan() { return bilan.page(); } };
-const WITH_ID = { bilan: bilan.page, album, playlist, pourtoi, artist, podcast };
+const WITH_ID = { bilan: bilan.page, album, playlist, pourtoi, style, artist, podcast };
 export function route(hash) {
   const [name = '', id] = hash.replace(/^#?\/?/, '').split('/');
   let decoded;
