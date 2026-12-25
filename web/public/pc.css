@@ -215,7 +215,7 @@
   .cur .txt b { font-size: 14px; cursor: pointer; } .cur .txt small { margin-top: 3px; font-size: 12.5px; }
   .likes { display: flex; gap: 4px; margin-left: 6px; position: relative; z-index: 2; } .likes .ib:hover { background: rgb(255 255 255 / .063); } .likes .on { color: #5AB8FF; }
   .bar.none .cur { left: 24px; } .bar.none .cur [data-f="art"], .bar.none .likes { display: none; }
-  .bar.none .cur .txt { max-width: max(120px, calc((100vw - 16px) * .25 - 24px)); margin: 0; } .bar.none .cur .txt b { font-weight: 700; } .bar.none .cur .txt small { white-space: nowrap; }
+  .bar.none .cur .txt { max-width: max(120px, calc((100vw - 16px) * .25 - 24px)); margin: 0; } .bar.none .cur .txt b { font-weight: 700; pointer-events: none; } .bar.none .cur .txt small { white-space: nowrap; }
   .bar.none .mid { opacity: 1; pointer-events: auto; } .bar.none .end [data-p] { display: inline-grid; } .bar.none .end input { display: block; } .bar.none .end .gone { display: none; }
   .mid { position: absolute; left: 50%; top: 10px; display: block; width: clamp(360px, calc((100vw - 16px) * .42), 620px); transform: translateX(-50%); }
   .mid .ctl { justify-content: center; gap: 16px; }
