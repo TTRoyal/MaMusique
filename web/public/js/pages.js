@@ -110,8 +110,8 @@ const home = {
     const picks = d.mix.tracks.filter((t) => !log.isDisliked(t.id));
     ctx.lists = { recent: { tracks: recent, source: 'tes écoutes récentes' }, mix: { tracks: picks, source: 'ton mix du jour' } };
     const quick = [
-      ['#/liked', glyphTile('heart', LIKED, 's56'), 'Titres likés', pickButton('Titres likés', '', 'liked')], ['#/recent', glyphTile('history', ALT, 's56'), 'Récemment écoutés'],
-      ...d.playlists.slice(0, 6).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s56'), p.name, pickButton(p.name, p.id)]; }),
+      ['#/liked', glyphTile('heart', LIKED, 's56'), 'Titres likés', pickButton('Titres likés', '', 'liked')],
+      ...homerows.shortcuts(d.playlists).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s56'), p.name, pickButton(p.name, p.id)]; }),
     ];
     return html`${notice()}
       <header class="pad top"><h1>${greeting()} ${nameOf(d.me)}</h1><span class="who-me"><button class="me" data-act="account" style="${faceStyle()}" aria-label="Ton compte et réglages">${face(d.me)}</button>${quotaBadge('on-me')}</span></header>

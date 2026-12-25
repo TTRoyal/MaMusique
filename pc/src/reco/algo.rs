@@ -46,6 +46,8 @@ pub struct Listen {
     pub played: f64,
     pub duration: f64,
     pub end: End,
+    /// La playlist d'où vient le titre.
+    pub playlist: Option<String>,
 }
 
 impl Listen {
@@ -464,7 +466,7 @@ mod tests {
         Track { id: id.into(), title: format!("Titre {id}"), artist: artist.into(), duration: Some(200.0), ..Default::default() }
     }
     fn heard(id: &str, artist: &str, days: i64, played: f64, end: End) -> Listen {
-        Listen { track: t(id, artist), at: NOW - days * DAY, played, duration: 200.0, end }
+        Listen { track: t(id, artist), at: NOW - days * DAY, played, duration: 200.0, end, playlist: None }
     }
     fn library() -> Vec<Track> {
         (0..60).map(|i| t(&format!("k{i}"), &format!("Artiste {}", i % 12))).collect()

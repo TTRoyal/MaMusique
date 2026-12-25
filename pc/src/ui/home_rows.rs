@@ -8,7 +8,7 @@ use super::pages::{CardItem, play_icon};
 use super::shell::{Vec2s, first_line};
 use super::theme::*;
 use super::widgets::*;
-use crate::api::models::{Album, AlbumPage, Artist, Track};
+use crate::api::models::{Album, AlbumPage, Artist, Playlist, Track};
 use crate::home_rows::{self, Release, Song};
 use crate::onair;
 use egui::{CornerRadius, CursorIcon, Rect, Sense, Ui, pos2, vec2};
@@ -30,6 +30,8 @@ pub struct Started {
 pub struct HomeRows {
     /// L'album à reprendre, et pour quel état du journal il a été cherché.
     album: Option<(String, Load<Option<Started>>)>,
+    /// Playlists écoutées, la dernière d'abord ; lues avec l'album.
+    heard: Arc<Mutex<Vec<String>>>,
     /// Le dernier trouvé, montré pendant qu'on cherche à nouveau.
     started: Option<Started>,
     albums: Arc<Mutex<HashMap<String, Arc<AlbumPage>>>>,
@@ -56,11 +58,19 @@ impl App {
     fn started_album(&mut self) -> Option<Started> {
         let state = format!("{}:{}", crate::player::history::version(), self.player.current().map(|t| t.id).unwrap_or_default());
         if self.rows.album.as_ref().is_none_or(|(s, _)| *s != state) {
-            let (api, albums) = (self.api.clone(), self.rows.albums.clone());
+            let (api, albums, heard, first) = (self.api.clone(), self.rows.albums.clone(), self.rows.heard.clone(), self.rows.album.is_none());
+            if first {
+                // Tout de suite, pour que les raccourcis ne bougent pas une fois affichés.
+                *heard.lock().unwrap() = home_rows::heard_playlists(&crate::reco::log::read().listens);
+            }
+            let ctx = self.ctx.clone();
             let load = Load::spawn(&self.ctx, move || {
                 // Le titre d'avant est noté juste après le changement.
                 std::thread::sleep(Duration::from_millis(500));
-                let Some(last) = home_rows::last_of_album(&crate::reco::log::read().listens, crate::reco::log::now_ms()) else { return Ok(None) };
+                let listens = crate::reco::log::read().listens;
+                *heard.lock().unwrap() = home_rows::heard_playlists(&listens);
+                ctx.request_repaint();
+                let Some(last) = home_rows::last_of_album(&listens, crate::reco::log::now_ms()) else { return Ok(None) };
                 let id = last.album_id.clone().unwrap_or_default();
                 let known = albums.lock().unwrap().get(&id).cloned();
                 let page = match known {
@@ -80,6 +90,15 @@ impl App {
             self.rows.started = r.as_ref().as_ref().ok().cloned().flatten();
         }
         self.rows.started.clone()
+    }
+
+    /// Les playlists des raccourcis, après « Titres likés ».
+    pub(super) fn shortcut_lists(&mut self) -> Vec<Playlist> {
+        self.started_album();
+        let playing = self.player.origin().1;
+        let mut l = home_rows::heard_first(self.my_playlists(), &self.rows.heard.lock().unwrap(), playing.as_deref());
+        l.truncate(7);
+        l
     }
 
     pub(super) fn resume_section(&mut self, ui: &mut Ui) {

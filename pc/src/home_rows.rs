@@ -1,12 +1,28 @@
 //! Rangées de l'accueil : ce qu'on peut reprendre, les sorties de tes artistes et le top du moment.
 //! Mêmes règles que web/public/js/homerows.js et api/HomeRows.kt : les modifier ensemble.
 
-use crate::api::models::{Album, SearchResults, Track};
+use crate::api::models::{Album, Playlist, SearchResults, Track};
 use crate::api::search::{fold, plays, song_key};
 use crate::reco::algo::Listen;
 use chrono::{Datelike, NaiveDate, Weekday};
 use serde_json::Value;
 use std::collections::HashSet;
+
+/* ---------- Raccourcis ---------- */
+
+/// Identifiants des playlists écoutées, la dernière d'abord.
+pub fn heard_playlists(listens: &[Listen]) -> Vec<String> {
+    let mut heard: Vec<(i64, &String)> = listens.iter().filter(|l| l.played >= HEARD).filter_map(|l| Some((l.at, l.playlist.as_ref()?))).collect();
+    heard.sort_by_key(|h| std::cmp::Reverse(h.0));
+    let mut seen = HashSet::new();
+    heard.into_iter().filter(|h| seen.insert(h.1)).map(|h| h.1.clone()).collect()
+}
+
+/// Les playlists écoutées passent devant (`playing`, qui joue, la première), les autres gardent leur ordre.
+pub fn heard_first(mut playlists: Vec<Playlist>, heard: &[String], playing: Option<&str>) -> Vec<Playlist> {
+    playlists.sort_by_key(|p| if playing == Some(p.id.as_str()) { 0 } else { 1 + heard.iter().position(|id| *id == p.id).unwrap_or(heard.len()) });
+    playlists
+}
 
 /* ---------- Reprendre ---------- */
 
@@ -206,9 +222,19 @@ mod tests {
     }
 
     #[test]
+    fn last_playlists_first() {
+        let e = |at: i64, id: Option<&str>, played: f64| Listen { track: t("1", "1", "X", ""), at, played, duration: 200.0, end: End::Done, playlist: id.map(str::to_string) };
+        let heard = heard_playlists(&[e(1, Some("a"), 200.0), e(4, Some("b"), 200.0), e(3, Some("a"), 200.0), e(5, Some("c"), 10.0), e(6, None, 200.0)]);
+        assert_eq!(heard, ["b", "a"]);
+        let order = |playing| heard_first(["x", "a", "y", "b"].map(|id| Playlist { id: id.into(), ..Default::default() }).to_vec(), &heard, playing).into_iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(order(None), ["b", "a", "x", "y"]);
+        assert_eq!(order(Some("a")), ["a", "b", "x", "y"]);
+    }
+
+    #[test]
     fn album_to_resume() {
         let now = 100 * 86_400_000;
-        let e = |id: &str, album: &str, ago: i64, played: f64| Listen { track: Track { album_id: Some(album.into()), ..t(id, id, "X", "A") }, at: now - ago * 60_000, played, duration: 200.0, end: End::Done };
+        let e = |id: &str, album: &str, ago: i64, played: f64| Listen { track: Track { album_id: Some(album.into()), ..t(id, id, "X", "A") }, at: now - ago * 60_000, played, duration: 200.0, end: End::Done, playlist: None };
         let last = |l: &[Listen]| last_of_album(l, now).map(|t| t.id);
         assert_eq!(last(&[e("1", "a", 50, 200.0), e("2", "a", 40, 200.0), e("3", "b", 30, 200.0)]).as_deref(), Some("2"));
         assert_eq!(last(&[e("1", "a", 50, 200.0), e("1", "a", 40, 200.0), e("3", "b", 30, 200.0)]), None);

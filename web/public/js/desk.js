@@ -69,9 +69,9 @@ export function home(d, ctx) {
   const picks = d.mix.tracks.filter((t) => !log.isDisliked(t.id));
   ctx.lists = { recent: { tracks: recent, source: 'tes écoutes récentes' }, mix: { tracks: picks, source: 'ton mix du jour' } };
   const quick = [
-    ['#/liked', iconTile('heart', LIKED, 's60'), 'Titres likés', pickButton('Titres likés', '', 'liked')], ['#/recent', iconTile('history', SURFACE2, 's60'), 'Récemment écoutés'],
+    ['#/liked', iconTile('heart', LIKED, 's60'), 'Titres likés', pickButton('Titres likés', '', 'liked')],
+    ...homerows.shortcuts(d.playlists).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s60'), looks.nameOf(p), pickButton(looks.nameOf(p), p.id)]; }),
   ];
-  quick.push(...d.playlists.slice(0, 8 - quick.length).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s60'), looks.nameOf(p), pickButton(looks.nameOf(p), p.id)]; }));
   return html`${notice()}
     <header class="hello"><h1>${greeting()}${nameOf(d.me) && ` ${nameOf(d.me)}`}</h1>${chips(['Tout', 'Musique', 'Playlists'], f)}</header>
     <ul class="quick">${quick.map(([href, pic, name, play]) => html`<li><a href="${href}">${pic}<b>${name}</b></a>${play}</li>`)}</ul>

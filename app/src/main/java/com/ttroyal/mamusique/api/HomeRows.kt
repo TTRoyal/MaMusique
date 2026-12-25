@@ -21,6 +21,18 @@ object HomeRows {
     private fun JsonObject.text(k: String) = (this[k] as? JsonPrimitive)?.content?.ifEmpty { null }
     private fun JsonObject.cover() = text("cover_xl") ?: text("cover_big")
 
+    /* ---------- Raccourcis ---------- */
+
+    /** Identifiants des playlists écoutées, la dernière d'abord. */
+    fun heardPlaylists(listens: List<Listen>): List<String> =
+        listens.filter { it.playlist != null && it.played >= HEARD }.sortedByDescending { it.at }.mapNotNull { it.playlist }.distinct()
+
+    /** Les playlists écoutées passent devant ([playing], qui joue, la première), les autres gardent leur ordre. */
+    fun heardFirst(playlists: List<Playlist>, heard: List<String>, playing: String?): List<Playlist> {
+        val order = (listOfNotNull(playing) + heard).distinct()
+        return playlists.sortedBy { p -> order.indexOf(p.id).let { if (it < 0) order.size else it } }
+    }
+
     /* ---------- Reprendre ---------- */
 
     const val RESUME = 3

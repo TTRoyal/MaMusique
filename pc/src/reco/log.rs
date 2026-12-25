@@ -88,8 +88,12 @@ fn listen_json(l: &Listen) -> Value {
         End::Skip => "skip",
         End::Stop => "stop",
     };
-    json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "listen", "at": l.at, "track": track_json(&l.track),
-        "played": r(l.played), "duration": r(l.duration), "end": end })
+    let mut o = json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "listen", "at": l.at, "track": track_json(&l.track),
+        "played": r(l.played), "duration": r(l.duration), "end": end });
+    if let Some(id) = &l.playlist {
+        o["playlist"] = json!({ "id": id });
+    }
+    o
 }
 
 fn outbox() -> PathBuf {
@@ -434,7 +438,7 @@ fn parse<'a>(lines: impl Iterator<Item = &'a str> + Clone) -> Snapshot {
                 Some("skip") => End::Skip,
                 _ => End::Stop,
             };
-            Some(Listen { track: o.get("track").and_then(track_from)?, at: o.get("at").and_then(Value::as_i64).unwrap_or(0), played: num("played"), duration: num("duration"), end })
+            Some(Listen { track: o.get("track").and_then(track_from)?, at: o.get("at").and_then(Value::as_i64).unwrap_or(0), played: num("played"), duration: num("duration"), end, playlist: o["playlist"]["id"].as_str().map(str::to_string) })
         })
         .collect();
     Snapshot { listens, disliked: choices(lines).into_values().filter(is_on).filter_map(|o| track_from(o.get("track")?)).collect() }
@@ -464,11 +468,12 @@ mod tests {
     #[test]
     fn reads_back_both_formats() {
         let t = Track { id: "1".into(), title: "É".into(), artist: "A".into(), album_id: Some("x".into()), duration: Some(180.5), ..Default::default() };
-        let l = Listen { track: t.clone(), at: 1_797_948_000_000, played: 12.34, duration: 180.5, end: End::Skip };
+        let l = Listen { track: t.clone(), at: 1_797_948_000_000, played: 12.34, duration: 180.5, end: End::Skip, playlist: Some("p".into()) };
         let android = r#"{"v":1,"uid":"u","device":"android","type":"dislike","at":5,"track":{"id":"2","title":"B","artist":"C"},"on":true}"#;
         let text = format!("{}\nligne abîmée\n{android}", listen_json(&l));
         let s = parse(text.lines());
         assert_eq!(s.listens.len(), 1);
+        assert_eq!(s.listens[0].playlist.as_deref(), Some("p"));
         assert_eq!((&s.listens[0].track, s.listens[0].at, s.listens[0].played, s.listens[0].end), (&t, l.at, 12.3, End::Skip));
         assert_eq!(s.disliked[0].id, "2");
         assert_eq!(uid().len(), 36);

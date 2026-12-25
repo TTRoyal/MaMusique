@@ -4,6 +4,20 @@ import { fold, plays, songKey } from './find.js';
 
 const DAY = 86_400_000;
 
+/* ---------- Raccourcis ---------- */
+
+/** Identifiants des playlists écoutées, la dernière d'abord ; `playing` : celle qui joue, pas encore au journal. */
+export function heardPlaylists(listens, playing) {
+  const heard = listens.filter((e) => e.playlist?.id && e.played >= HEARD).sort((a, b) => b.at - a.at).map((e) => e.playlist.id);
+  return [...new Set(playing ? [playing, ...heard] : heard)];
+}
+
+/** Les playlists écoutées passent devant, les autres gardent leur ordre. */
+export function heardFirst(playlists, heard) {
+  const place = (p) => { const i = heard.indexOf(p.id); return i < 0 ? heard.length : i; };
+  return [...playlists].sort((a, b) => place(a) - place(b));
+}
+
 /* ---------- Reprendre ---------- */
 
 export const RESUME = 3;
