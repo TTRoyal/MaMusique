@@ -1,6 +1,7 @@
 //! Mise en page principale : barre latérale, contenu, panneau « En cours », barre de lecture.
 
 use super::app::{App, NameDialog, Screen};
+use super::pages::{album_screen, artist_screen};
 use super::theme::*;
 use super::widgets::*;
 use crate::api::models::*;
@@ -222,8 +223,10 @@ impl App {
                     Ok(list) => {
                         for a in list {
                             let active = matches!(&self.screen, Screen::Album(id, _) if *id == a.id);
-                            if lib_item(ui, &self.images, a.image.as_deref(), &a.id, &a.title, a.artist.as_deref().unwrap_or("Album"), false, None, ph::MUSIC_NOTES, active).clicked() {
-                                open = Some(Screen::Album(a.id.clone(), Some(a.clone())));
+                            let resp = lib_item(ui, &self.images, a.image.as_deref(), &a.id, &a.title, a.artist.as_deref().unwrap_or("Album"), false, None, ph::MUSIC_NOTES, active);
+                            self.pick_button(ui, lib_art(resp.rect), &album_screen(a), resp.contains_pointer(), Some(LIB_ROUND));
+                            if resp.clicked() {
+                                open = Some(album_screen(a));
                             }
                         }
                     }
@@ -241,8 +244,10 @@ impl App {
                     Ok(list) => {
                         for a in list {
                             let active = matches!(&self.screen, Screen::Artist(id, _) if *id == a.id);
-                            if lib_item(ui, &self.images, a.image.as_deref(), &a.id, &a.name, "Artiste", true, None, ph::USER, active).clicked() {
-                                open = Some(Screen::Artist(a.id.clone(), Some(a.clone())));
+                            let resp = lib_item(ui, &self.images, a.image.as_deref(), &a.id, &a.name, "Artiste", true, None, ph::USER, active);
+                            self.pick_button(ui, lib_art(resp.rect), &artist_screen(a), resp.contains_pointer(), Some(CornerRadius::same(24)));
+                            if resp.clicked() {
+                                open = Some(artist_screen(a));
                             }
                         }
                     }

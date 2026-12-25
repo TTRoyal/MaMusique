@@ -6,7 +6,7 @@ import * as likes from './likes.js';
 import * as looks from './playlists.js';
 import * as log from './log.js';
 import { notice } from './outage-ui.js';
-import { forYou, greeting, know, pickButton, playButton } from './pages.js';
+import { forYou, greeting, know, pickButton, playButton, trackPick } from './pages.js';
 import { nameOf } from './profile.js';
 import { artistLinks, artistRoute, art, avatar, card, chips, empty, html, icon, pcTint, section, seedOf, shelf, time, titles } from './ui.js';
 
@@ -17,10 +17,10 @@ const { playlistLook } = looks;
 /* ---------- Cartes ---------- */
 
 const square = (url, seed, glyph) => art(url, seed, { cls: 'fill', big: true, glyph });
-export const albumCard = (a, sub = a.artist, glyph) => { know('album', a); return card(`#/album/${enc(a.id)}`, square(a.image, a.id, glyph), a.title, sub || ' '); };
-export const artistCard = (a) => { know('artist', a); return card(artistRoute(a.id), avatar(a, 'fill'), a.name, 'Artiste'); };
+export const albumCard = (a, sub = a.artist, glyph) => { know('album', a); return card(`#/album/${enc(a.id)}`, html`${square(a.image, a.id, glyph)}${pickButton(a.title, a.id, 'album')}`, a.title, sub || ' '); };
+export const artistCard = (a) => { know('artist', a); return card(artistRoute(a.id), html`${avatar(a, 'fill')}${pickButton(a.name, a.id, 'artist')}`, a.name, 'Artiste'); };
 const playlistCard = (sub) => (p) => { know('playlist', p); return card(`#/playlist/${enc(p.id)}`, html`${playlistLook(p).art('fill', true)}${pickButton(looks.nameOf(p), p.id)}`, looks.nameOf(p), sub || (p.count ? titles(p.count) : 'Playlist')); };
-const trackCard = (list) => (t, i) => card(null, square(t.thumbnail, seedOf(t)), t.title, t.artist || ' ', html`data-act="play" data-l="${list}" data-i="${i}"`);
+const trackCard = (list) => (t, i) => card(null, html`${square(t.thumbnail, seedOf(t))}${trackPick(t, list, i)}`, t.title, t.artist || ' ', html`data-act="play" data-l="${list}" data-i="${i}"`);
 const row = (width, items) => html`<div style="--card:${width}px">${shelf(items)}</div>`;
 
 /* ---------- Listes de titres ---------- */

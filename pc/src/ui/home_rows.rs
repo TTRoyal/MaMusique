@@ -4,7 +4,7 @@
 use super::app::{App, Screen};
 use super::load::Load;
 use super::onair::{minutes, share_line};
-use super::pages::{CardItem, play_icon};
+use super::pages::{CardItem, album_screen, play_icon};
 use super::shell::{Vec2s, first_line};
 use super::theme::*;
 use super::widgets::*;
@@ -174,10 +174,9 @@ impl App {
         if let Some(news) = news {
             section_title(ui, "Nouveautés de tes artistes", None);
             let items: Vec<CardItem> = news.iter().map(|r| CardItem { key: home_rows::release_id(r), image: r.image.clone(), title: r.title.clone(), sub: format!("{} · {}", r.artist, home_rows::when(r.day, day)), round: false }).collect();
-            if let Some(i) = self.card_row(ui, "sorties", &items, 170.0) {
-                let r = &news[i];
-                let id = home_rows::release_id(r);
-                self.open(Screen::Album(id.clone(), Some(Album { id, title: r.title.clone(), artist: Some(r.artist.clone()), image: r.image.clone(), ..Default::default() })));
+            let screens: Vec<Screen> = news.iter().map(|r| album_screen(&Album { id: home_rows::release_id(r), title: r.title.clone(), artist: Some(r.artist.clone()), image: r.image.clone(), ..Default::default() })).collect();
+            if let Some(i) = self.play_row(ui, "sorties", &items, &screens, 170.0) {
+                self.open(screens[i].clone());
             }
         }
         if section_title(ui, "Tes styles", Some("Tout voir")) {
@@ -214,15 +213,20 @@ impl App {
             if !ui.is_rect_visible(r) {
                 continue;
             }
-            let here = current.is_some() && current == self.rows.found.lock().unwrap().get(&s.key()).and_then(|t| Some(t.as_ref()?.id.clone()));
+            let known = self.rows.found.lock().unwrap().get(&s.key()).and_then(|t| Some(t.as_ref()?.id.clone())).unwrap_or_default();
+            let here = current.as_ref() == Some(&known);
             let resp = ui.interact(r, ui.id().with(("top", i)), Sense::click());
-            if resp.hovered() {
+            let over = resp.contains_pointer();
+            if over {
                 ui.painter().rect_filled(r, CornerRadius::same(14), SURFACE);
             }
             let place = galley(ui, &(i + 1).to_string(), extrabold(15.0), if i < 3 { ACCENT } else { MUTED }, 24.0);
             ui.painter().galley(pos2(r.left() + 16.0, r.center().y) - place.size() / 2.0, place, MUTED);
             let art = Rect::from_min_size(pos2(r.left() + 38.0, r.center().y - 22.0), Vec2s::sq(44.0));
             artwork_at(ui, &self.images, art, s.image.as_deref(), &s.title, 10.0, false, ph::MUSIC_NOTES);
+            if self.track_button(ui, art, &known, over, false, Some(CornerRadius::same(10))) {
+                clicked = Some((i, false));
+            }
             let x = art.right() + 12.0;
             let tw = r.right() - x - if busy == Some(i) { 44.0 } else { 12.0 };
             text_at(ui, pos2(x, r.center().y - 19.0), &s.title, bold(14.0), if here { ACCENT } else { TEXT }, tw);

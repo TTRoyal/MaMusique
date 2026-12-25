@@ -281,11 +281,11 @@ const here = (a) => { if (a.getAttribute('href') === location.hash) a.setAttribu
 async function sideRows(fresh) {
   if (shelf === 1) {
     const albums = await kept('albums', fresh, api.savedAlbums);
-    return albums.length ? albums.map((a) => { pages.know('album', a); return linkRow(`#/album/${encodeURIComponent(a.id)}`, art(a.image, a.id, { cls: 's48' }), a.title, a.artist || 'Album'); }) : 'Aucun album enregistré';
+    return albums.length ? albums.map((a) => { pages.know('album', a); return linkRow(`#/album/${encodeURIComponent(a.id)}`, html`${art(a.image, a.id, { cls: 's48' })}${pages.pickButton(a.title, a.id, 'album')}`, a.title, a.artist || 'Album'); }) : 'Aucun album enregistré';
   }
   if (shelf === 2) {
     const artists = await kept('artists', fresh, api.followedArtists);
-    return artists.length ? artists.map((a) => { pages.know('artist', a); return html`<li class="row who"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 's48')}<span class="txt"><b>${a.name}</b><small>Artiste</small></span></li>`; }) : 'Aucun artiste suivi';
+    return artists.length ? artists.map((a) => { pages.know('artist', a); return html`<li class="row who"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 's48')}${pages.pickButton(a.name, a.id, 'artist')}<span class="txt"><b>${a.name}</b><small>Artiste</small></span></li>`; }) : 'Aucun artiste suivi';
   }
   likes.learn();
   const tileOf = (name, color) => html`<span class="art s48 sign" style="background:${color}">${icon(name)}</span>`;
@@ -310,16 +310,26 @@ async function sideLibrary(fresh) {
   markPicks();
 }
 
-/* ---------- Lire une playlist depuis sa pochette ---------- */
+/* ---------- Lire depuis une pochette ---------- */
 
 /** Le bouton dont on attend les titres. */
 let starting = null;
 const pickKey = (b) => `${b.dataset.from}:${b.dataset.id}`;
 /** Est-ce cette liste qui est dans le lecteur ? */
-const isPicked = ({ from, id, name }) => !!player.current() && (from === 'playlist' ? player.state.playlist === id : !player.state.playlist && player.state.source === (from === 'liked' ? pages.LIKED_SOURCE : name));
+function isPicked({ from, id, name }) {
+  const now = player.current(), { source, playlist } = player.state;
+  if (!now) return false;
+  if (from === 'track') return now.id === id;
+  if (from === 'playlist') return playlist === id;
+  return !playlist && source === (from === 'liked' ? pages.LIKED_SOURCE : from === 'album' ? `l’album ${name}` : name);
+}
 
 async function pick(b) {
   if (isPicked(b.dataset)) return player.toggle();
+  if (b.dataset.from === 'track') {
+    const { tracks, source, playlist } = ctx.lists[b.dataset.l];
+    return player.playQueue(tracks, Number(b.dataset.i), { source, playlist });
+  }
   const mine = pickKey(b), { source, playlist } = player.state;
   if (starting === mine) return;
   starting = mine;
@@ -328,9 +338,9 @@ async function pick(b) {
     const { tracks, ...options } = await pages.picked(b.dataset);
     // Une autre lecture a été demandée entre-temps.
     if (starting !== mine || player.state.source !== source || player.state.playlist !== playlist) return;
-    if (!tracks.length) return toast('Cette playlist est vide');
+    if (!tracks.length) return toast(options.playlist ? 'Cette playlist est vide' : 'Aucun titre à lire ici');
     await playList(tracks, options);
-  } catch (e) { fail(e, 'Impossible de lire cette playlist'); } finally {
+  } catch (e) { fail(e, 'Impossible de lancer la lecture'); } finally {
     if (starting === mine) starting = null;
     markPicks();
   }
@@ -340,7 +350,8 @@ const playList = (tracks, options) => player.playQueue(tracks, 0, { ...options, 
 
 function markPicks() {
   document.querySelectorAll('.pick').forEach((b) => {
-    const on = player.state.playing && isPicked(b.dataset);
+    const here = isPicked(b.dataset), on = player.state.playing && here;
+    b.classList.toggle('ispicked', here);
     b.classList.toggle('on', on);
     b.classList.toggle('busy', starting === pickKey(b));
     b.setAttribute('aria-label', `${on ? 'Mettre en pause' : 'Lire'} ${b.dataset.name}`);
@@ -668,12 +679,6 @@ function marks() {
   });
   document.querySelectorAll('#page .on-air').forEach((el) => el.classList.toggle('playing', s.playing && el.dataset.track === id));
   document.querySelectorAll('#page [data-source]').forEach((b) => b.classList.toggle('on', s.playing && s.source === b.dataset.source));
-  document.querySelectorAll('#page [data-style]').forEach((tile) => {
-    const here = !!id && !s.playlist && s.source === tile.dataset.style, b = tile.querySelector('.play');
-    b.hidden = !here;
-    b.classList.toggle('on', here && s.playing);
-    b.setAttribute('aria-label', `${s.playing ? 'Mettre en pause' : 'Reprendre'} ${tile.dataset.style}`);
-  });
 }
 
 /** Compte connecté, pour la pastille et le menu. */
