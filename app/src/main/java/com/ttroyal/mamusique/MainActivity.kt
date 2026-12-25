@@ -46,6 +46,7 @@ import com.ttroyal.mamusique.ui.components.NavTab
 import com.ttroyal.mamusique.ui.components.PillNavBar
 import com.ttroyal.mamusique.ui.screens.LikedScreen
 import com.ttroyal.mamusique.ui.screens.ForYouScreen
+import com.ttroyal.mamusique.ui.screens.GenreScreen
 import com.ttroyal.mamusique.ui.screens.MixScreen
 import com.ttroyal.mamusique.ui.screens.RecentScreen
 import com.ttroyal.mamusique.ui.components.TrackActionsHost
