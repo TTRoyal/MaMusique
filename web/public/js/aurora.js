@@ -47,6 +47,8 @@ export function aurora(layers, w, h, t, x, on, bg) {
   const base = new Float64Array(n), tall = new Float64Array(n), gain = new Float64Array(n), ratio = w / h, blink = t * 1.3;
   for (let px = 0; px < w; px++) {
     const u = (px + 0.5) / w, near = Math.exp(-(((u - x) / 0.11) ** 2)) * on, dim = 1 - on * 0.42 * (1 - near);
+    // Près des bords et du haut, la lumière se fond dans la nuit : jamais de coupure nette.
+    const edge = ramp(0, 0.1, u) * ramp(0, 0.1, 1 - u);
     for (let a = 0; a < n; a++) {
       const wave = Math.sin(u * 9 + t * 0.5 + a * 1.9) * 0.5 + Math.sin(u * 21 - t * 0.35 + a) * 0.25;
       const p = Math.min(0.996, Math.max(0.004, u + wave * 0.03 + (a - 1.5) * 0.03)) * 256 - 0.5, i = Math.min(254, Math.max(0, Math.floor(p))), f = Math.min(1, Math.max(0, p - i));
@@ -54,14 +56,14 @@ export function aurora(layers, w, h, t, x, on, bg) {
       const fold = u * ratio + Math.sin(u * 13 + t * 0.3 + a * 2) * 0.08 + wave * 0.06, ray = 0.8 + 0.35 * cloud(fold * 16 + a * 5, t * 0.22);
       base[a] = 0.25 + (1.5 - a) * 0.035 + wave * 0.05;
       tall[a] = (0.045 + v * 1.15) * (1 + 0.4 * near) * (0.9125 + 0.15 * ray);
-      gain[a] = (0.3 + v * 2.3) * ray * (1 + 0.6 * near) * dim;
+      gain[a] = (0.3 + v * 2.3) * ray * (1 + 0.6 * near) * dim * edge;
     }
     const sx = u * ratio * 46, si = Math.floor(sx), sf = sx - si;
     for (let py = 0; py < h; py++) {
-      const q = (h - py - 0.5) / h;
+      const q = (h - py - 0.5) / h, lid = ramp(0, 0.28, 1 - q);
       let red = 0, green = 0, blue = 0;
       for (let a = 0; a < n; a++) {
-        const d = q - base[a], m = (d < 0 ? read(UNDER, -d, 0.1) : read(OVER, d / tall[a], 4)) * gain[a], c = colors[a];
+        const d = q - base[a], m = (d < 0 ? read(UNDER, -d, 0.1) : read(OVER, d / tall[a], 4)) * gain[a] * lid, c = colors[a];
         red += c[0] * m; green += c[1] * m; blue += c[2] * m;
       }
       if (q > 0.35) {

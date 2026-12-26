@@ -84,6 +84,8 @@ pub fn aurora(layers: &[([u8; 3], [f64; 24])], w: usize, h: usize, t: f64, x: f6
         let u = (px as f64 + 0.5) / w as f64;
         let near = (-((u - x) / 0.11).powi(2)).exp() * on;
         let dim = 1.0 - on * 0.42 * (1.0 - near);
+        // Près des bords et du haut, la lumière se fond dans la nuit : jamais de coupure nette.
+        let edge = ramp(0.0, 0.1, u) * ramp(0.0, 0.1, 1.0 - u);
         for a in 0..n {
             let k = a as f64;
             let wave = (u * 9.0 + t * 0.5 + k * 1.9).sin() * 0.5 + (u * 21.0 - t * 0.35 + k).sin() * 0.25;
@@ -95,16 +97,17 @@ pub fn aurora(layers: &[([u8; 3], [f64; 24])], w: usize, h: usize, t: f64, x: f6
             let ray = 0.8 + 0.35 * cloud(fold * 16.0 + k * 5.0, t * 0.22);
             base[a] = 0.25 + (1.5 - k) * 0.035 + wave * 0.05;
             tall[a] = (0.045 + v * 1.15) * (1.0 + 0.4 * near) * (0.9125 + 0.15 * ray);
-            gain[a] = (0.3 + v * 2.3) * ray * (1.0 + 0.6 * near) * dim;
+            gain[a] = (0.3 + v * 2.3) * ray * (1.0 + 0.6 * near) * dim * edge;
         }
         let sx = u * ratio * 46.0;
         let (si, sf) = (sx.floor(), sx - sx.floor());
         for py in 0..h {
             let q = (h as f64 - py as f64 - 0.5) / h as f64;
+            let lid = ramp(0.0, 0.28, 1.0 - q);
             let mut c = [0.0; 3];
             for a in 0..n {
                 let d = q - base[a];
-                let m = if d < 0.0 { read(under, -d, 0.1) } else { read(over, d / tall[a], 4.0) } * gain[a];
+                let m = if d < 0.0 { read(under, -d, 0.1) } else { read(over, d / tall[a], 4.0) } * gain[a] * lid;
                 (0..3).for_each(|i| c[i] += colors[a][i] * m);
             }
             if q > 0.35 {
@@ -151,7 +154,7 @@ mod tests {
         assert!(veils(&layers)[2][40] < 1e-6);
     }
 
-    const SAMPLES: [(usize, usize); 7] = [(4, 4), (74, 12), (74, 40), (74, 46), (74, 58), (20, 44), (40, 30)];
-    const CALM: [[u8; 3]; 7] = [[4, 7, 22], [17, 39, 66], [150, 204, 239], [160, 205, 240], [4, 7, 22], [25, 47, 82], [12, 24, 47]];
-    const LIT: [[u8; 3]; 7] = [[4, 7, 22], [47, 96, 137], [196, 238, 252], [175, 241, 252], [4, 7, 22], [44, 49, 98], [7, 21, 38]];
+    const SAMPLES: [(usize, usize); 7] = [(4, 4), (74, 12), (74, 40), (74, 46), (74, 58), (3, 46), (40, 30)];
+    const CALM: [[u8; 3]; 7] = [[4, 7, 22], [15, 33, 57], [150, 204, 239], [160, 205, 240], [4, 7, 22], [19, 27, 56], [12, 24, 47]];
+    const LIT: [[u8; 3]; 7] = [[4, 7, 22], [39, 79, 118], [196, 238, 252], [175, 241, 252], [4, 7, 22], [21, 28, 60], [7, 21, 38]];
 }

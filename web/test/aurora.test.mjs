@@ -14,9 +14,9 @@ test('les voiles : la part de chaque artiste, adoucie, le plus écouté d’abor
 });
 
 // Les mêmes points que server/src/aurora.rs, pc/src/aurora.rs et le banc Android.
-const SAMPLES = [[4, 4], [74, 12], [74, 40], [74, 46], [74, 58], [20, 44], [40, 30]];
-const CALM = [[4, 7, 22], [17, 39, 66], [150, 204, 239], [160, 205, 240], [4, 7, 22], [25, 47, 82], [12, 24, 47]];
-const LIT = [[4, 7, 22], [47, 96, 137], [196, 238, 252], [175, 241, 252], [4, 7, 22], [44, 49, 98], [7, 21, 38]];
+const SAMPLES = [[4, 4], [74, 12], [74, 40], [74, 46], [74, 58], [3, 46], [40, 30]];
+const CALM = [[4, 7, 22], [15, 33, 57], [150, 204, 239], [160, 205, 240], [4, 7, 22], [19, 27, 56], [12, 24, 47]];
+const LIT = [[4, 7, 22], [39, 79, 118], [196, 238, 252], [175, 241, 252], [4, 7, 22], [21, 28, 60], [7, 21, 38]];
 test('l’image : la nuit en haut, la lumière au-dessus de l’horizon', () => {
   const at = (img, x, y) => [...img.slice((y * 96 + x) * 4, (y * 96 + x) * 4 + 3)];
   const calm = aurora(layers, 96, 64, 4, 0.5, 0, '#040716'), lit = aurora(layers, 96, 64, 9.5, 0.77, 1, '#040716');

@@ -124,11 +124,7 @@ pub fn render(c: &Card) -> Option<Vec<u8>> {
     let row = aw as usize * 4;
     for (j, line) in img.chunks_exact(row).enumerate() {
         let at = ((y as usize + j) * w as usize + x as usize) * 4;
-        // En haut de la case, la lumière se fond dans la nuit au lieu d'être coupée net.
-        let fade = (j as f64 / (f64::from(ah) * 0.3)).min(1.0);
-        for (to, from) in map.data_mut()[at..at + row].chunks_exact_mut(4).zip(line.chunks_exact(4)) {
-            (0..3).for_each(|i| to[i] = (f64::from(night[i]) + (f64::from(from[i]) - f64::from(night[i])) * fade * fade * (3.0 - 2.0 * fade)) as u8);
-        }
+        map.data_mut()[at..at + row].copy_from_slice(line);
     }
     resvg::render(&tree, tiny_skia::Transform::identity(), &mut map.as_mut());
     map.encode_png().ok()
