@@ -4,7 +4,7 @@
 const VERSION = '__VERSION__'; // empreinte de tous les fichiers, mise par server.mjs
 const CACHE = `app-${VERSION}`;
 const FILES = ['/', '/app.css', '/playlists.css', '/pc.css', '/party.css', '/bilan.css', '/outage.css', '/app.webmanifest', '/radios/logos.txt', '/manrope.woff2', '/manrope-ext.woff2', '/icons/192.png', '/icons/logo.svg',
-  ...['account', 'api', 'aurora', 'auth', 'bilan', 'deck', 'decks', 'desk', 'devices', 'dj', 'dj-mix', 'dj-worker', 'find', 'genres', 'homerows', 'homerows-ui', 'icons', 'icons-pc', 'likes', 'log', 'lyrics', 'lyricsview', 'main', 'mix', 'normalize', 'notes', 'onair', 'onair-pages', 'outage', 'outage-ui', 'pages', 'party', 'party-queue', 'party-ui', 'playback', 'player', 'playlist-editor', 'playlists', 'profile', 'qr', 'quota', 'quota-ui', 'reco', 'shared', 'shell', 'sleep', 'sleep-ui', 'store', 'stuck', 'ui', 'wave'].map((n) => `/js/${n}.js`)];
+  ...['account', 'api', 'aurora', 'auth', 'bilan', 'deck', 'decks', 'desk', 'devices', 'dj', 'dj-mix', 'dj-worker', 'find', 'genres', 'homerows', 'homerows-ui', 'icons', 'icons-pc', 'likes', 'log', 'lyrics', 'lyricsview', 'main', 'mix', 'normalize', 'notes', 'onair', 'onair-pages', 'outage', 'outage-ui', 'pages', 'party', 'party-queue', 'party-ui', 'playback', 'player', 'playlist-editor', 'playlists', 'profile', 'qr', 'quota', 'quota-ui', 'reco', 'shared', 'shell', 'sleep', 'sleep-ui', 'store', 'stuck', 'tab-icons', 'ui', 'wave'].map((n) => `/js/${n}.js`)];
 
 self.addEventListener('install', (e) => e.waitUntil((async () => {
   const cache = await caches.open(CACHE);

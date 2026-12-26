@@ -26,6 +26,7 @@ import {
   $, HEADER, art, artColor, artistLinks, artistRoute, avatar, empty, fail, fitText, html, icon, linkRow, menu, menuItem, onWide, pcTint, seedOf,
   sheet, skeleton, time, titles, toast, wide,
 } from './ui.js';
+import { tabIcon } from './tab-icons.js';
 import { waveBar } from './wave.js';
 
 const TABS = [['', 'home', 'Accueil'], ['search', 'search', 'Recherche'], ['radios', 'radio', 'Radios'], ['podcasts', 'podcast', 'Podcasts'], ['library', 'library', 'Bibliothèque']];
@@ -35,7 +36,7 @@ const scrolls = new Map();
 let ctx = null;
 let page = null;
 
-const nav = (cls, tabs = TABS) => html`<nav class="${cls}" aria-label="Navigation">${tabs.map(([r, i, l]) => html`<a href="#/${r}" data-tab="${r}">${icon(i)}<span>${l}</span></a>`)}</nav>`;
+const nav = (cls, tabs = TABS, draw = icon) => html`<nav class="${cls}" aria-label="Navigation">${tabs.map(([r, i, l]) => html`<a href="#/${r}" data-tab="${r}">${draw(i)}<span>${l}</span></a>`)}</nav>`;
 const controls = html`
   <button class="ib" data-p="shuffle" aria-label="Lecture aléatoire">${icon('shuffle')}</button>
   <button class="ib big" data-p="previous" aria-label="Précédent">${icon('prev')}</button>
@@ -61,6 +62,7 @@ export function mount(root) {
         <main id="page" tabindex="-1"></main>
       </div>
       <aside class="now panel" id="now" aria-label="En cours"></aside>
+      <div class="dock" id="dock">
       ${party.banner}
       <footer class="bar" id="bar" hidden>
         <div class="cur"><button class="hit" data-p="open" aria-label="Ouvrir le lecteur"></button><span data-f="art"></span><span class="txt"><b data-f="title" data-p="open" title="Ouvrir le lecteur"></b><small data-f="artist"></small></span>${likesButtons}</div>
@@ -70,7 +72,8 @@ export function mount(root) {
           <button class="ib" data-p="mute" title="Couper le son" aria-label="Couper le son">${volumeIcons}</button><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"></div>
         <span class="thin"><i data-f="thin"></i></span>
       </footer>
-      ${nav('tabs')}
+      ${nav('tabs', TABS, tabIcon)}
+      </div>
     </div>
     <div class="full" id="full" role="dialog" aria-modal="true" aria-label="Lecteur" hidden></div>`;
   $('#full').innerHTML = html`
@@ -96,6 +99,8 @@ export function mount(root) {
   root.addEventListener('input', onInput);
   $('#topq').addEventListener('focus', () => { if (page?.key !== 'search') location.hash = '#/search'; });
   addEventListener('resize', fit);
+  // Sur téléphone, la page passe derrière le mini-lecteur et les onglets : on lui dit leur hauteur.
+  new ResizeObserver(([e]) => document.body.style.setProperty('--dock', `${Math.round(e.borderBoxSize[0].blockSize)}px`)).observe($('#dock'));
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && filled) { filled = false; if (!$('#full').hidden) playerAction('close'); } });
   document.addEventListener('keydown', onKey);
   $('#page').addEventListener('scroll', (e) => { if (shownHash !== null) scrolls.set(shownHash, e.target.scrollTop); }, { passive: true });
@@ -223,6 +228,9 @@ async function show() {
   document.querySelectorAll('[data-tab]').forEach((a) => {
     if (a.dataset.tab === shownHash.replace(/^#?\/?/, '').split('/')[0]) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
+  const at = TABS.findIndex(([r]) => $(`.tabs [data-tab="${r}"]`).hasAttribute('aria-current'));
+  $('.tabs').classList.toggle('off', at < 0); // page de détail : aucun onglet ouvert
+  if (at >= 0) $('.tabs').style.setProperty('--at', at);
   if (!history.state?.full) fullscreen(false);
   page = next;
   document.querySelectorAll('#lib a').forEach(here);
@@ -711,6 +719,7 @@ async function tint(t) {
   const color = own ? looks.header(own) : wide() ? pcTint(seedOf(t)) : await artColor(t?.thumbnail);
   if (mine !== tinting) return;
   looks.paint($('#bar'), own);
+  looks.paint($('.tabs'), own);
   looks.paint($('#full'), own);
   waveColors = own ? [looks.vivid(own), looks.lighter(looks.vivid(own)), 'rgb(255 255 255 / .22)'] : wide() ? ['#5AB8FF', '#9BE7FF', 'rgb(255 255 255 / .22)'] : undefined;
   fullColor = color;

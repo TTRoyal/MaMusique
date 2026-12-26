@@ -85,6 +85,7 @@ import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberArtworkColor
 import com.ttroyal.mamusique.ui.components.rememberLoad
+import com.ttroyal.mamusique.ui.components.pagePadding
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import com.ttroyal.mamusique.ui.theme.Manrope
@@ -116,7 +117,7 @@ fun RadiosScreen(player: PlayerConnection) {
     }
     Column(Modifier.fillMaxSize()) {
         FinderHeader("Radios", "Chercher une radio…", text, { text = it }, RADIO_GENRES.map { it.first }, genre) { genre = it }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding()) {
             if (q.isEmpty() && genre == 0 && mine.isNotEmpty()) {
                 item(key = "mine") {
                     SectionTitle("Tes radios")
@@ -181,7 +182,7 @@ fun PodcastsScreen(player: PlayerConnection, onShow: (Show) -> Unit) {
     }
     Column(Modifier.fillMaxSize()) {
         FinderHeader("Podcasts", "Chercher un podcast…", text, { text = it }, PODCAST_GENRES.map { it.first }, genre) { genre = it }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding()) {
             if (q.isEmpty() && genre == 0) {
                 if (started.isNotEmpty()) item(key = "resume") {
                     SectionTitle("Reprendre")
@@ -225,7 +226,7 @@ fun ShowScreen(id: String, preview: Show?, player: PlayerConnection, onBack: () 
     val show = page?.show ?: preview ?: Show(id, "Podcast")
     val followed = shows.any { it.id == id }
     val header by rememberArtworkColor(show.image)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding()) {
         item(key = "header") {
             Column(
                 Modifier.fillMaxWidth().background(header).statusBarsPadding().padding(bottom = 18.dp),

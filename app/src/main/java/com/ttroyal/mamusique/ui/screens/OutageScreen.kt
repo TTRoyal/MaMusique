@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.outage.Outage
 import com.ttroyal.mamusique.outage.Up
+import com.ttroyal.mamusique.ui.components.LocalDock
 import com.ttroyal.mamusique.ui.theme.AppColors
 import kotlinx.coroutines.delay
 
@@ -79,7 +80,7 @@ fun PartyOutage(onHome: () -> Unit) = OutagePage(
 @Composable
 private fun OutagePage(title: String, text: String, second: String, onSecond: () -> Unit, modifier: Modifier = Modifier, amber: Boolean = false) {
     val s by Outage.state.collectAsState()
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 40.dp, bottom = 24.dp)) {
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 40.dp, bottom = LocalDock.current + 24.dp)) {
         if (amber) StoppedWave(Amber, AmberLight) else StoppedWave(AppColors.Accent, BlueLight)
         Column(Modifier.padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(30.dp))

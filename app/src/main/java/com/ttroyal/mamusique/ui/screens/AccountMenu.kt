@@ -57,6 +57,7 @@ import com.ttroyal.mamusique.profile.ProfileFace
 import com.ttroyal.mamusique.reco.SharedSettings
 import com.ttroyal.mamusique.ui.components.QuotaDisplay
 import com.ttroyal.mamusique.ui.components.quotaSummary
+import com.ttroyal.mamusique.ui.components.LocalDock
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.update.UpdateChannel
 import kotlinx.coroutines.CancellationException
@@ -138,7 +139,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     Column(
         Modifier.fillMaxSize().background(AppColors.Bg).verticalScroll(rememberScrollState()).statusBarsPadding()
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = LocalDock.current + 24.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = AppColors.Text) }

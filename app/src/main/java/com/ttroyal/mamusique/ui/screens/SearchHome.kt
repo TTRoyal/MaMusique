@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +51,7 @@ import com.ttroyal.mamusique.playlists.PlaylistColors
 import com.ttroyal.mamusique.playlists.playlistCover
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.SectionTitle
+import com.ttroyal.mamusique.ui.components.pagePadding
 import com.ttroyal.mamusique.ui.theme.AppColors
 
 /** Page Recherche avant la frappe : les recherches récentes, puis les styles à parcourir. */
@@ -60,7 +60,7 @@ fun SearchHome(player: PlayerConnection, recent: List<Found>, onOpen: (Found) ->
     // Rangés à l'ouverture de la page, pas pendant qu'elle est affichée.
     val styles = remember { Genres.byTaste(HeardStyles.names()) }
     LaunchedEffect(Unit) { HeardStyles.ask(MaMusiqueApp.instance.server) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding()) {
         if (recent.isNotEmpty()) {
             item(key = "recentes") { SectionTitle("Recherches récentes", "Effacer", onClear) }
             items(recent, key = { it.key }) { RecentRow(it, { onOpen(it) }, { onRemove(it) }) }

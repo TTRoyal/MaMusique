@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,6 +67,8 @@ import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.TrackRow
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.titles
+import com.ttroyal.mamusique.ui.components.pagePadding
+import com.ttroyal.mamusique.ui.components.LocalDock
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import com.ttroyal.mamusique.ui.theme.Manrope
@@ -214,14 +215,14 @@ fun SearchScreen(
             error != null -> EmptyText(error!!)
             r == null && loading -> Column { repeat(6) { TrackRowSkeleton() } }
             r == null -> Unit // la recherche part dans un instant
-            filter == 3 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+            filter == 3 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(top = 8.dp)) {
                 if (playlists.isEmpty()) item { EmptyText("Aucune de tes playlists ne porte ce nom.") }
                 items(playlists, key = { "pl-" + it.id }) { p ->
                     ResultRow(playlistCover(p), p.name, listOfNotNull("Playlist", p.count?.let { titles(it) }).joinToString(" · ")) { open(Found.OfPlaylist(p)) }
                 }
             }
             r.tracks.isEmpty() && r.artists.isEmpty() && r.albums.isEmpty() && playlists.isEmpty() -> Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = LocalDock.current),
             ) {
                 EmptyText("Aucun résultat.")
                 // Diagnostic (builds de debug) : la réponse brute de l'API.
@@ -233,7 +234,7 @@ fun SearchScreen(
             }
             else -> {
                 val best = if (filter == null) bestResult(query, r) else null
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(top = 8.dp)) {
                     if (best != null) item {
                         BestCard(best, r, onPlay = { i -> play(r.tracks, i) }, onOpen = open)
                     }
