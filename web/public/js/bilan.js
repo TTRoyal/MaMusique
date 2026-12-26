@@ -5,7 +5,7 @@ import * as player from './deck.js';
 import * as log from './log.js';
 import { nameOf } from './profile.js';
 import { kv } from './store.js';
-import { NIGHT, PEAK, aurora, best, share as part, span, ticks } from './aurora.js';
+import { NIGHT, STILL, aurora, best, share as part, span, told } from './aurora.js';
 import { $, art, artistRoute, card, fail, html, icon, section, sheet, toast, wide } from './ui.js';
 
 export const TAB = ['bilan', 'bilan', 'Bilan'];
@@ -55,8 +55,8 @@ function cardOf(period, format) {
 /* ---------- L'aurore ---------- */
 
 /**
- * `<mm-aurora>` : l'image seule dans une case ; avec `chart`, le graphique entier (échelle, heures,
- * heure pointée, légende chiffrée). Mêmes mesures que `aurora_chart` (pc/src/ui/bilan.rs) et `AuroraChart` (BilanViews.kt).
+ * `<mm-aurora>` : l'image seule dans une case ; avec `chart`, l'aurore vivante (elle ondule), le temps lu en grand,
+ * les heures et la légende chiffrée. Mêmes mesures que `aurora_chart` (pc/src/ui/bilan.rs) et `AuroraChart` (BilanViews.kt).
  */
 class Aurora extends HTMLElement {
   connectedCallback() {
@@ -64,44 +64,72 @@ class Aurora extends HTMLElement {
     this.chart = this.hasAttribute('chart');
     this.hour = null;
     const label = 'Aurore : temps écouté heure par heure, une couleur par artiste';
-    this.innerHTML = this.chart ? html`<div class="plot" tabindex="0" role="group" aria-label="${label}. Flèches gauche et droite pour lire une heure."><canvas></canvas><svg aria-hidden="true"></svg></div><ul class="legend" aria-live="polite"></ul>` : html`<canvas role="img" aria-label="${label}"></canvas>`;
+    this.innerHTML = this.chart ? html`<div class="plot" tabindex="0" role="group" aria-label="${label}. Flèches gauche et droite pour lire une heure."><canvas aria-hidden="true"></canvas><p class="told" aria-live="polite"><b></b><span></span></p><p class="hrs" aria-hidden="true">${['Minuit', '6 h', '12 h', '18 h'].map((h, i) => html`<span style="left:${i * 25}%">${h}</span>`)}</p></div><ul class="legend"></ul>` : html`<canvas role="img" aria-label="${label}"></canvas>`;
     const box = this.chart ? $('.plot', this) : this;
     this.watch = new ResizeObserver(() => this.draw());
     this.watch.observe(box);
     if (!this.chart) return;
-    const point = (e) => { const r = box.getBoundingClientRect(); this.pick(Math.max(0, Math.min(23, Math.floor((e.clientX - r.left) / r.width * 24)))); };
+    Object.assign(this, { t: STILL, x: 0.7, to: 0.7, on: 0, last: 0, seen: false });
+    this.still = matchMedia('(prefers-reduced-motion: reduce)');
+    this.eye = new IntersectionObserver(([e]) => { this.seen = e.isIntersecting; if (this.seen) this.run(); });
+    this.eye.observe(box);
+    const point = (e) => { const r = box.getBoundingClientRect(), u = Math.max(0, Math.min(0.999, (e.clientX - r.left) / r.width)); if (this.hour === null && this.on < 0.05) this.x = u; this.to = u; this.pick(Math.floor(u * 24)); };
     box.addEventListener('pointermove', point);
     box.addEventListener('pointerdown', point);
     box.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && this.pick(null));
     box.addEventListener('blur', () => this.pick(null));
     box.addEventListener('keydown', (e) => {
       const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (step) { e.preventDefault(); e.stopPropagation(); this.pick(this.hour === null ? best(this.layers) : (this.hour + step + 24) % 24); } else if (e.key === 'Escape' && this.hour !== null) { e.stopPropagation(); this.pick(null); }
+      if (step) { e.preventDefault(); e.stopPropagation(); const h = this.hour === null ? best(this.layers) : (this.hour + step + 24) % 24; this.to = (h + 0.5) / 24; this.pick(h); } else if (e.key === 'Escape' && this.hour !== null) { e.stopPropagation(); this.pick(null); }
     });
+    this.say();
   }
-  disconnectedCallback() { this.watch?.disconnect(); }
-  pick(hour) { if (hour !== this.hour) { this.hour = hour; this.mark(); } }
+  disconnectedCallback() { this.watch?.disconnect(); this.eye?.disconnect(); cancelAnimationFrame(this.frame); }
+  pick(hour) { if (hour !== this.hour) { this.hour = hour; this.say(); } if (this.still?.matches) this.draw(); }
+  /** L'aurore ondule tant qu'elle est à l'écran, vingt-cinq images par seconde au plus. */
+  run() {
+    cancelAnimationFrame(this.frame);
+    const loop = (now) => {
+      if (!this.seen || !this.isConnected) return;
+      this.frame = requestAnimationFrame(loop);
+      const dt = Math.min(100, now - this.last);
+      if (dt < 38) return;
+      this.last = now;
+      if (this.still.matches) return;
+      this.t += dt / 1000;
+      this.x += (this.to - this.x) * (1 - Math.exp(-dt / 110));
+      this.on += ((this.hour === null ? 0 : 1) - this.on) * (1 - Math.exp(-dt / 240));
+      this.paint();
+    };
+    this.frame = requestAnimationFrame(loop);
+  }
   draw() {
-    const c = $('canvas', this), w = c.clientWidth, h = c.clientHeight, k = Math.min(2, devicePixelRatio || 1);
+    const c = $('canvas', this), w = c.clientWidth, h = c.clientHeight;
     if (!w || !h) return;
+    // L'aurore est floue par nature : en mouvement, un point d'image par point d'écran suffit, et moins sur un grand bloc.
+    const k = this.chart ? Math.min(1, Math.sqrt(110000 / (w * h))) : Math.min(2, devicePixelRatio || 1);
     c.width = Math.round(w * k); c.height = Math.round(h * k);
-    c.getContext('2d').putImageData(new ImageData(aurora(this.layers, c.width, c.height, k, this.dataset.bg || NIGHT), c.width, c.height), 0, 0);
-    if (this.chart) this.mark();
+    if (this.chart && this.still.matches) { this.x = this.to; this.on = this.hour === null ? 0 : 1; }
+    this.paint();
+    if (this.chart) this.say();
   }
-  mark() {
-    const l = this.layers, c = $('canvas', this), w = c.clientWidth, h = c.clientHeight, max = l[0].max, at = this.hour ?? best(l), bg = this.dataset.bg || NIGHT;
-    const y = (v) => h * (1 - v * PEAK), x = (at + 0.5) / 24 * w, top = y(l[0].v[at]), text = [this.hour !== null && `${at} h`, max && span(l[0].v[at] * max)].filter(Boolean).join(' · ');
-    $('svg', this).innerHTML = html`${max && ticks(max).map((s) => html`<line class="tick" x2="${w}" y1="${y(s / max)}" y2="${y(s / max)}"/><text y="${y(s / max) - 6}">${span(s)}</text>`)}
-      ${this.hour !== null && html`<rect width="${at / 24 * w}" height="${h}" fill="${bg}" opacity=".5"/><rect x="${(at + 1) / 24 * w}" width="${w - (at + 1) / 24 * w}" height="${h}" fill="${bg}" opacity=".5"/><line class="head" x1="${x}" x2="${x}" y1="${top}" y2="${h}"/><circle cx="${x}" cy="${top}" r="5" stroke="${bg}"/>`}
-      <line class="base" x2="${w}" y1="${h}" y2="${h}"/>${text && html`<text class="val" stroke="${bg}" x="${Math.min(w - 44, Math.max(44, x))}" y="${Math.max(14, top - 12)}">${text}</text>`}
-      ${Array.from({ length: w < 420 ? 4 : 8 }, (_, i) => i * (w < 420 ? 6 : 3)).map((n) => html`<text class="hr" x="${(n + 0.5) / 24 * w}" y="${h + 18}">${n} h</text>`)}`;
-    $('.legend', this).innerHTML = html`${l.map((layer, i) => html`<li><i style="background:${layer.color}"></i><span>${layer.name}</span>${max && html`<b>${span(part(l, i, this.hour))}</b>`}</li>`).reverse()}`;
+  paint() {
+    const c = $('canvas', this);
+    if (!c.width || !c.height) return;
+    const img = this.chart ? aurora(this.layers, c.width, c.height, this.t, this.x, this.on, this.dataset.bg || NIGHT) : aurora(this.layers, c.width, c.height, STILL, 0, 0, this.dataset.bg || NIGHT);
+    c.getContext('2d').putImageData(new ImageData(img, c.width, c.height), 0, 0);
+  }
+  say() {
+    const l = this.layers, [big, small] = told(l, this.hour);
+    $('.told b', this).textContent = big;
+    $('.told span', this).textContent = small;
+    $('.legend', this).innerHTML = html`${l.map((layer, i) => html`<li><i style="background:${layer.color}"></i><span>${layer.name}</span>${l[0].max && html`<b>${span(part(l, i, this.hour))}</b>`}</li>`).reverse()}`;
   }
 }
 if (globalThis.customElements && !customElements.get('mm-aurora')) customElements.define('mm-aurora', Aurora);
 
 /** Une première lueur, pour la page d'un bilan qui n'a pas encore assez d'écoutes. */
-const FIRST_LIGHT = { color: '#4A8FE0', v: Array.from({ length: 24 }, (_, h) => ({ 19: 0.4, 20: 1, 21: 0.5 })[h] ?? 0) };
+const FIRST_LIGHT = { color: '#4696FF', v: Array.from({ length: 24 }, (_, h) => ({ 19: 0.4, 20: 1, 21: 0.5 })[h] ?? 0) };
 /** `chart` : le graphique entier. `bg` : fond sur lequel l'aurore est posée. */
 const print = (layers, { chart = false, bg = '' } = {}) => html`<mm-aurora ${chart ? html`chart` : ''} data-l="${JSON.stringify(layers)}" data-bg="${bg}"></mm-aurora>`;
 

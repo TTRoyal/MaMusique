@@ -235,9 +235,7 @@ fn section(ui: &mut Ui, title: &str) {
 /* ---------- L'aurore ---------- */
 
 /// Fond des cases qui montrent une aurore.
-const NIGHT: Color32 = Color32::from_rgb(0x0A, 0x13, 0x30);
-/// Sous le graphique, la ligne des heures.
-const PLOT_LABELS: f32 = 26.0;
+const NIGHT: Color32 = Color32::from_rgb(0x04, 0x07, 0x16);
 
 type Layers = Vec<([u8; 3], [f64; 24])>;
 /// Couleur et valeurs cumulées de chaque couche, de la plus large à la plus étroite.
@@ -261,7 +259,7 @@ fn aurora_tex(ui: &Ui, layers: &[Value], size: Vec2, bg: Color32) -> egui::Textu
         kept.clear();
     }
     let make = || {
-        let img = crate::aurora::aurora(&values(layers), w, h, f64::from(k), [bg.r(), bg.g(), bg.b()]);
+        let img = crate::aurora::aurora(&values(layers), w, h, crate::aurora::STILL, 0.0, 0.0, [bg.r(), bg.g(), bg.b()]);
         ui.ctx().load_texture("aurora", egui::ColorImage::from_rgba_unmultiplied([w, h], &img), egui::TextureOptions::LINEAR)
     };
     kept.entry(key).or_insert_with(make).clone()
@@ -271,7 +269,7 @@ fn aurora_tex(ui: &Ui, layers: &[Value], size: Vec2, bg: Color32) -> egui::Textu
 fn first_light() -> Value {
     let mut v = [0.0; 24];
     (v[19], v[20], v[21]) = (0.4, 1.0, 0.5);
-    serde_json::json!({ "color": "#4A8FE0", "v": v })
+    serde_json::json!({ "color": "#4696FF", "v": v })
 }
 
 /// L'aurore seule, dans une case arrondie.
@@ -290,53 +288,85 @@ fn span(secs: f64) -> String {
     }
 }
 
-/// Les repères de l'échelle, en secondes : deux ou trois lignes rondes sous l'heure la plus écoutée.
-fn ticks(max: f64) -> Vec<f64> {
-    let size = [5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 180.0, 360.0, 720.0, 1440.0, 2880.0].into_iter().map(|m| m * 60.0).find(|s| max / s < 3.5).unwrap_or(5760.0 * 60.0);
-    (1..).map(|i| size * f64::from(i)).take_while(|s| *s <= max).collect()
-}
-
 /// Secondes d'une couche à une heure, ou sur toute la période. Les couches sont cumulées.
 fn part(v: &Layers, max: f64, i: usize, hour: Option<usize>) -> f64 {
     let at = |h: usize| (v[i].1[h] - v.get(i + 1).map_or(0.0, |l| l.1[h])) * max;
     hour.map_or_else(|| (0..24).map(at).sum(), at)
 }
 
-/// Le graphique : l'aurore, son échelle, les heures, et l'heure sous la souris, qu'il rend.
-/// `rect` compte la ligne des heures. Mêmes mesures que `mm-aurora` (bilan.js) et `AuroraChart` (BilanViews.kt).
+/// Ce qu'on lit en grand au-dessus de l'aurore : le total, ou l'heure pointée et l'artiste qui y
+/// domine. Sans durée de l'heure la plus écoutée (ancien serveur), pas de temps.
+fn told(layers: &[Value], hour: Option<usize>) -> (String, String) {
+    let (v, max) = (values(layers), peak(layers));
+    let Some(hour) = hour else {
+        return if max > 0.0 { (span(v[0].1.iter().sum::<f64>() * max), "au total".into()) } else { Default::default() };
+    };
+    let own = |i: usize| v[i].1[hour] - v.get(i + 1).map_or(0.0, |l| l.1[hour]);
+    let lead = (1..v.len()).fold(0, |lead, i| if own(i) > if lead > 0 { own(lead) } else { 0.0 } { i } else { lead });
+    let secs = v[0].1[hour] * max;
+    let big = if max <= 0.0 { String::new() } else if secs < 30.0 { "Silence".into() } else { span(secs) };
+    let mostly = if lead > 0 { format!(", surtout {}", text(&layers[lead], "name")) } else { String::new() };
+    (big, format!("de {hour}\u{a0}h à {}\u{a0}h{mostly}", (hour + 1) % 24))
+}
+
+/// L'aurore vivante d'un graphique : son image du moment, l'endroit pointé et sa force.
+#[derive(Default)]
+struct Live {
+    tex: Option<egui::TextureHandle>,
+    t: f64,
+    x: f64,
+    to: f64,
+    on: f64,
+    last: f64,
+}
+
+/// Le graphique : l'aurore qui ondule, le temps lu en grand, les heures ; rend l'heure sous la souris.
+/// Mêmes mesures que `mm-aurora` (bilan.js) et `AuroraChart` (BilanViews.kt).
 fn aurora_chart(ui: &Ui, rect: Rect, layers: &[Value], bg: Color32, id: &str) -> Option<usize> {
     let v = values(layers);
-    let total = v.first()?.1;
-    let plot = Rect::from_min_max(rect.min, rect.max - vec2(0.0, PLOT_LABELS));
-    let tex = aurora_tex(ui, layers, plot.size(), bg);
-    let p = ui.painter();
-    p.image(tex.id(), plot, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    v.first()?;
     let resp = ui.interact(rect, ui.id().with(("aurora", id)), Sense::hover());
-    let hour = resp.hover_pos().map(|q| (((q.x - plot.left()) / plot.width() * 24.0).floor() as isize).clamp(0, 23) as usize);
-    let (max, soft) = (peak(layers), ON_HEADER_MUTED);
-    let y = |v: f64| plot.bottom() - plot.height() * (v * crate::aurora::PEAK) as f32;
-    let col = |h: usize| plot.left() + h as f32 / 24.0 * plot.width();
-    for s in ticks(max) {
-        let line = y(s / max);
-        p.extend(Shape::dashed_line(&[pos2(plot.left(), line), pos2(plot.right(), line)], Stroke::new(1.0, soft.gamma_multiply(0.26)), 2.0, 6.0));
-        p.text(pos2(plot.left(), line - 5.0), Align2::LEFT_BOTTOM, span(s), semibold(12.5), soft);
+    let at = resp.hover_pos().map(|q| f64::from(((q.x - rect.left()) / rect.width()).clamp(0.0, 0.999)));
+    let hour = at.map(|u| (u * 24.0) as usize);
+    let live = ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<Live>>>(resp.id).clone());
+    let mut live = live.lock().unwrap_or_else(|e| e.into_inner());
+    // L'aurore est floue par nature : un point d'image par point d'écran suffit, et moins sur un grand bloc.
+    let k = (110_000.0 / (rect.width() * rect.height())).sqrt().min(1.0);
+    let size = [(rect.width() * k).round().max(1.0) as usize, (rect.height() * k).round().max(1.0) as usize];
+    let now = ui.input(|i| i.time);
+    let dt = ((now - live.last) * 1000.0).min(100.0);
+    if live.tex.as_ref().is_none_or(|t| t.size() != size) || dt >= 38.0 {
+        if live.tex.is_none() {
+            (live.t, live.x, live.to) = (crate::aurora::STILL, 0.7, 0.7);
+        }
+        if let Some(u) = at {
+            if live.on < 0.05 {
+                live.x = u;
+            }
+            live.to = u;
+        }
+        live.last = now;
+        live.t += dt / 1000.0;
+        live.x += (live.to - live.x) * (1.0 - (-dt / 110.0).exp());
+        live.on += (if at.is_some() { 1.0 } else { 0.0 } - live.on) * (1.0 - (-dt / 240.0).exp());
+        let img = egui::ColorImage::from_rgba_unmultiplied(size, &crate::aurora::aurora(&v, size[0], size[1], live.t, live.x, live.on, [bg.r(), bg.g(), bg.b()]));
+        match &mut live.tex {
+            Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+            None => live.tex = Some(ui.ctx().load_texture("aurora", img, egui::TextureOptions::LINEAR)),
+        }
     }
-    let at = hour.unwrap_or_else(|| (0..24).fold(0, |b, h| if total[h] > total[b] { h } else { b }));
-    let (x, top) = (col(at) + plot.width() / 48.0, y(total[at]));
-    if hour.is_some() {
-        let dim = bg.gamma_multiply(0.5);
-        p.rect_filled(Rect::from_min_max(plot.min, pos2(col(at), plot.bottom())), 0, dim);
-        p.rect_filled(Rect::from_min_max(pos2(col(at + 1), plot.top()), plot.max), 0, dim);
-        p.line_segment([pos2(x, top), pos2(x, plot.bottom())], Stroke::new(1.5, TEXT.gamma_multiply(0.8)));
-        p.circle(pos2(x, top), 5.0, TEXT, Stroke::new(2.0, bg));
+    // Vingt-cinq images par seconde au plus, tant que le graphique est à l'écran.
+    if ui.is_rect_visible(rect) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
     }
-    p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0, soft.gamma_multiply(0.45)));
-    let label: Vec<String> = [hour.map(|h| format!("{h}\u{a0}h")), (max > 0.0).then(|| span(total[at] * max))].into_iter().flatten().collect();
-    if !label.is_empty() {
-        p.text(pos2(x.clamp(plot.left() + 44.0, plot.right() - 44.0), (top - 8.0).max(plot.top() + 18.0)), Align2::CENTER_BOTTOM, label.join(" · "), extrabold(15.0), TEXT);
+    if let Some(t) = &live.tex {
+        egui::Image::new((t.id(), rect.size())).corner_radius(CornerRadius::same(20)).paint_at(ui, rect);
     }
-    for h in (0..24).step_by(if plot.width() < 420.0 { 6 } else { 3 }) {
-        p.text(pos2(col(h) + plot.width() / 48.0, rect.bottom() - 4.0), Align2::CENTER_BOTTOM, format!("{h}\u{a0}h"), semibold(12.5), soft);
+    let (p, (big, small)) = (ui.painter(), told(layers, hour));
+    p.text(rect.min + vec2(22.0, 18.0), Align2::LEFT_TOP, big, extrabold(32.0), Color32::WHITE);
+    p.text(rect.min + vec2(22.0, 60.0), Align2::LEFT_TOP, small, semibold(14.0), Color32::from_rgb(0xD5, 0xE0, 0xF5));
+    for (i, h) in ["Minuit", "6\u{a0}h", "12\u{a0}h", "18\u{a0}h"].into_iter().enumerate() {
+        p.text(pos2(rect.left() + 22.0 + i as f32 * (rect.width() - 44.0) / 4.0, rect.bottom() - 12.0), Align2::LEFT_BOTTOM, h, semibold(13.0), Color32::from_rgb(0xC3, 0xD3, 0xEE));
     }
     hour
 }
@@ -659,7 +689,7 @@ fn hero(ui: &mut Ui, d: &Value, playing: bool, act: &mut Option<Do>) {
     let stacked = w <= 640.0;
     let inner = w - px * 2.0;
     let draw_w = if stacked { inner } else { (inner - gap) / 2.0 };
-    let plot_h = if stacked { 270.0 } else { 330.0 };
+    let plot_h = if stacked { 300.0 } else { 360.0 };
     let say_w = if stacked { inner } else { inner - draw_w - gap };
     let layers = list(d, "print");
 
@@ -1114,7 +1144,7 @@ impl App {
             },
             _ => {
                 // Comme sur le site : le graphique, puis sa légende.
-                let (layers, bg, h) = (list(s, "print"), color(text(s, "bg")), 380.0_f32.min(r.height() - 80.0));
+                let (layers, bg, h) = (list(s, "print"), color(text(s, "bg")), 400.0_f32.min(r.height() - 80.0));
                 let plot = Rect::from_center_size(c - vec2(0.0, 30.0), vec2(520.0, h));
                 let hour = aurora_chart(ui, plot, layers, bg, "recap");
                 legend(ui, pos2(plot.left(), plot.bottom() + 14.0), plot.width(), layers, hour, true);

@@ -1,105 +1,123 @@
 package com.ttroyal.mamusique.ui.components
 
-import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
+import kotlin.math.pow
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * L'aurore du bilan : le temps écouté heure par heure, une bande de lumière par artiste.
+ * L'aurore du bilan : le temps écouté heure par heure, un voile de lumière par artiste, au-dessus de l'horizon.
  * Même calcul, point par point, que web/public/js/aurora.js, pc/src/aurora.rs et server/src/aurora.rs.
  */
 object Aurora {
-    /** Hauteur de l'heure la plus écoutée, en part de la hauteur de l'image : le reste est pour la lueur. */
-    const val PEAK = 0.84
+    /** L'instant des images fixes (cases). */
+    const val STILL = 4.0
 
     /** Une couche : sa couleur (0xRRGGBB) et ses 24 valeurs cumulées, l'heure la plus écoutée valant 1. */
     class Layer(val color: Int, val v: DoubleArray)
 
-    /** Courbe douce qui passe par chaque heure sans la dépasser (cubique monotone, minuit rejoint 23 h). */
-    class Smooth(private val v: DoubleArray) {
-        private val m = DoubleArray(24) { i ->
-            val a = v[i] - v[(i + 23) % 24]
-            val b = v[(i + 1) % 24] - v[i]
-            if (a * b <= 0) 0.0 else 2 * a * b / (a + b)
-        }
+    private fun fract(x: Double) = x - floor(x)
+    private fun hash(x: Double, y: Double): Double {
+        val a = fract(x * 123.34)
+        val b = fract(y * 456.21)
+        val d = a * (a + 45.32) + b * (b + 45.32)
+        return fract((a + d) * (b + d))
+    }
+    private fun noise(x: Double, y: Double): Double {
+        val i = floor(x); val j = floor(y)
+        val u = x - i; val v = y - j
+        val s = u * u * (3 - 2 * u); val t = v * v * (3 - 2 * v)
+        val a = hash(i, j); val b = hash(i + 1, j); val c = hash(i, j + 1); val d = hash(i + 1, j + 1)
+        return a + (b - a) * s + (c + (d - c) * s - a - (b - a) * s) * t
+    }
+    private fun cloud(x: Double, y: Double) = noise(x, y) * 0.55 + noise(x * 2.1 + 3.7, y * 2.1 + 3.7) * 0.3 + noise(x * 4.3 + 9.1, y * 4.3 + 9.1) * 0.15
+    private fun ramp(a: Double, b: Double, x: Double): Double { val t = ((x - a) / (b - a)).coerceIn(0.0, 1.0); return t * t * (3 - 2 * t) }
 
-        fun at(u: Double): Double {
-            val x = ((u * 24 - 0.5) % 24 + 24) % 24
-            val i = floor(x).toInt() % 24
-            val t = x - floor(x)
-            val j = (i + 1) % 24
-            val a = t * t
-            val b = a * t
-            return max(0.0, (2 * b - 3 * a + 1) * v[i] + (b - 2 * a + t) * m[i] + (3 * a - 2 * b) * v[j] + (b - a) * m[j])
+    // Les trois courbes du voile, calculées une fois : sous l'horizon, au-dessus, et l'éclat final.
+    private fun table(to: Double, f: (Double) -> Double) = DoubleArray(513) { f(it / 512.0 * to) }
+    private val UNDER = table(0.1) { exp(-it * it / 0.0011) }
+    private val OVER = table(4.0) { exp(-it.pow(1.25) * 1.9) }
+    private val SHINE = table(6.0) { 1 - exp(-it * 1.55) }
+    private fun read(tab: DoubleArray, x: Double, to: Double): Double {
+        val p = min(511.999, x / to * 512)
+        val i = p.toInt()
+        return tab[i] + (tab[i + 1] - tab[i]) * (p - i)
+    }
+
+    /** La part de chaque artiste, heure par heure, adoucie : 256 points par couche, l'artiste le plus écouté d'abord. */
+    fun veils(layers: List<Layer>): List<DoubleArray> = layers.indices.reversed().map { n ->
+        val own = DoubleArray(24) { max(0.0, layers[n].v[it] - (layers.getOrNull(n + 1)?.v?.get(it) ?: 0.0)) }
+        DoubleArray(256) { i ->
+            val h = i / 256.0 * 24
+            var v = 0.0
+            var w = 0.0
+            for (j in floor(h).toInt() - 3..floor(h).toInt() + 3) {
+                val g = exp(-((h - j - 0.5) / 1.15).pow(2))
+                v += own[(j + 24) % 24] * g
+                w += g
+            }
+            min(0.5, v / w)
         }
     }
 
-    private fun hash(n: Double): Double { val x = sin(n * 127.1) * 43758.5453; return x - floor(x) }
-    private fun noise(x: Double): Double { val i = floor(x); val f = x - i; return hash(i) + (hash(i + 1) - hash(i)) * (f * f * (3 - 2 * f)) }
-    private fun step(t: Double): Double { val x = ((t + 0.6) / 1.2).coerceIn(0.0, 1.0); return x * x * (3 - 2 * x) }
-    private fun byte(v: Double) = (v * 255).roundToInt().coerceIn(0, 255)
-
     /**
-     * L'image, en points ARGB opaques sur [bg] (0xRRGGBB), ligne du haut d'abord. [layers] : de la plus
-     * large à la plus étroite. [k] : points de l'image par point d'écran.
+     * L'image, en points ARGB opaques sur [bg] (0xRRGGBB), ligne du haut d'abord. [layers] : de la plus large à la
+     * plus étroite. [t] : l'instant, en secondes (l'aurore ondule). [x] : l'endroit pointé, de 0 à 1, et [on] sa
+     * force, de 0 (rien de pointé) à 1 : la lumière monte là et baisse ailleurs. [out] : un tableau à réutiliser.
      */
-    fun pixels(layers: List<Layer>, w: Int, h: Int, k: Double, bg: Int): IntArray {
+    fun pixels(layers: List<Layer>, w: Int, h: Int, t: Double, x: Double, on: Double, bg: Int, out: IntArray = IntArray(w * h)): IntArray {
         val n = layers.size
-        val out = IntArray(w * h) { bg or (0xFF shl 24) }
-        if (n == 0) return out
-        val curves = layers.reversed().map { Smooth(it.v) }
+        val data = veils(layers)
         val colors = layers.reversed().map { c -> DoubleArray(3) { (c.color shr (16 - 8 * it) and 0xFF) / 255.0 } }
         val back = DoubleArray(3) { (bg shr (16 - 8 * it) and 0xFF) / 255.0 }
-        val glow = DoubleArray(3) { colors[n - 1][it] + (1 - colors[n - 1][it]) * 0.15 }
-        val px = h * PEAK
-        val c = DoubleArray(n)
-        val sum = DoubleArray(3)
-        for (x in 0 until w) {
-            val u = (x + 0.5) / w
-            val r = x / (437.5 * k)
-            val rays = 0.5 * noise(r * 46) + 0.32 * noise(r * 110) + 0.18 * noise(r * 230)
-            for (i in 0 until n) c[i] = max(curves[i].at(u), if (i > 0) c[i - 1] else 0.0)
-            val top = c[n - 1]
-            if (top < 0.004) continue
-            val slope = (curves[n - 1].at(u + 1.5 / w) - top) * px / 1.5
-            val lean = 1 / sqrt(1 + slope * slope)
-            val rows = min(h, ceil(top * px + 64 * k).toInt())
-            for (j in 0 until rows) {
-                val y = j + 0.5
-                var a = 0.0
-                var cover = 0.0
-                sum.fill(0.0)
-                for (i in 0 until n) {
-                    val b = c[i]
-                    if ((b - a) * px > 0.4) {
-                        val low = (y - a * px) * lean
-                        val high = (b * px - y) * lean
-                        val m = step(low - if (i > 0) 0.9 * k else 0.0) * step(high)
-                        if (m > 0) {
-                            val t = ((y / px - a) / (b - a)).coerceIn(0.0, 1.0)
-                            val up = max(high, 0.0)
-                            val body = 0.46 + 0.42 * t * t + 0.42 * (rays - 0.35) * (0.35 + 0.65 * t)
-                            val rim = exp(-up / (1.6 * k)) * 0.75 + exp(-up / (7 * k)) * 0.28
-                            val p = colors[i]
-                            for (ch in 0..2) sum[ch] += (p[ch] * body + (p[ch] + (1 - p[ch]) * 0.28) * rim) * m
-                            cover += m
-                        }
-                    }
-                    a = b
+        val base = DoubleArray(n); val tall = DoubleArray(n); val gain = DoubleArray(n)
+        val ratio = w.toDouble() / h
+        val blink = t * 1.3
+        for (px in 0 until w) {
+            val u = (px + 0.5) / w
+            val near = exp(-((u - x) / 0.11).pow(2)) * on
+            val dim = 1 - on * 0.42 * (1 - near)
+            for (a in 0 until n) {
+                val wave = sin(u * 9 + t * 0.5 + a * 1.9) * 0.5 + sin(u * 21 - t * 0.35 + a) * 0.25
+                val p = (u + wave * 0.03 + (a - 1.5) * 0.03).coerceIn(0.004, 0.996) * 256 - 0.5
+                val i = floor(p).toInt().coerceIn(0, 254)
+                val f = (p - i).coerceIn(0.0, 1.0)
+                val v = data[a][i] + (data[a][i + 1] - data[a][i]) * f
+                val fold = u * ratio + sin(u * 13 + t * 0.3 + a * 2) * 0.08 + wave * 0.06
+                val ray = 0.8 + 0.35 * cloud(fold * 16 + a * 5, t * 0.22)
+                base[a] = 0.25 + (1.5 - a) * 0.035 + wave * 0.05
+                tall[a] = (0.045 + v * 1.15) * (1 + 0.4 * near) * (0.9125 + 0.15 * ray)
+                gain[a] = (0.3 + v * 2.3) * ray * (1 + 0.6 * near) * dim
+            }
+            val sx = u * ratio * 46
+            val si = floor(sx)
+            val sf = sx - si
+            for (py in 0 until h) {
+                val q = (h - py - 0.5) / h
+                var red = 0.0; var green = 0.0; var blue = 0.0
+                for (a in 0 until n) {
+                    val d = q - base[a]
+                    val m = (if (d < 0) read(UNDER, -d, 0.1) else read(OVER, d / tall[a], 4.0)) * gain[a]
+                    val c = colors[a]
+                    red += c[0] * m; green += c[1] * m; blue += c[2] * m
                 }
-                val o = (y - top * px) * lean
-                val halo = if (o > 0) exp(-o / (9 * k)) * 0.26 * (0.5 + rays) else 0.0
-                val mix = min(1.0, cover)
-                val div = max(1.0, cover)
-                var argb = 0xFF
-                for (ch in 0..2) argb = argb shl 8 or byte(back[ch] + (sum[ch] / div - back[ch]) * mix + glow[ch] * halo)
-                out[(h - 1 - j) * w + x] = argb
+                if (q > 0.35) {
+                    val sy = q * 46
+                    val sj = floor(sy)
+                    val r = hash(si, sj)
+                    if (r >= 0.9) {
+                        val dx = sf - hash(si + 7, sj + 7) * 0.7 - 0.15
+                        val dy = sy - sj - hash(si + 13, sj + 13) * 0.7 - 0.15
+                        val s = (1 - ramp(0.0, 0.075, sqrt(dx * dx + dy * dy))) * (0.35 + 0.45 * sin(blink + r * 90)) * ramp(0.35, 0.9, q) * 0.6
+                        red += 0.8 * s; green += 0.88 * s; blue += s
+                    }
+                }
+                fun byte(c: Double, b: Double) = ((b + read(SHINE, max(0.0, c), 6.0) * (1 - b)) * 255).toInt()
+                out[py * w + px] = (0xFF shl 24) or (byte(red, back[0]) shl 16) or (byte(green, back[1]) shl 8) or byte(blue, back[2])
             }
         }
         return out
@@ -115,16 +133,24 @@ object Aurora {
         }
     }
 
-    /** Les repères de l'échelle, en secondes : deux ou trois lignes rondes sous l'heure la plus écoutée. */
-    fun ticks(max: Double): List<Double> {
-        val size = listOf(5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880).map { it * 60.0 }.firstOrNull { max / it < 3.5 } ?: (5760 * 60.0)
-        return generateSequence(size) { it + size }.takeWhile { it <= max }.toList()
-    }
-
     /** Secondes de la couche [i] à une heure, ou sur toute la période. Les couches sont cumulées. */
     fun part(layers: List<Layer>, max: Double, i: Int, hour: Int?): Double {
         fun at(h: Int) = (layers[i].v[h] - (layers.getOrNull(i + 1)?.v?.get(h) ?: 0.0)) * max
         return hour?.let(::at) ?: (0 until 24).sumOf(::at)
+    }
+
+    /**
+     * Ce qu'on lit en grand au-dessus de l'aurore : le total, ou l'heure pointée et l'artiste qui y domine.
+     * Sans [max] (ancien serveur), pas de durée.
+     */
+    fun told(layers: List<Layer>, names: List<String>, max: Double, hour: Int?): Pair<String, String> {
+        if (hour == null) return if (max > 0) span(layers[0].v.sum() * max) to "au total" else "" to ""
+        fun own(i: Int) = layers[i].v[hour] - (layers.getOrNull(i + 1)?.v?.get(hour) ?: 0.0)
+        var lead = 0
+        for (i in 1 until layers.size) if (own(i) > (if (lead > 0) own(lead) else 0.0)) lead = i
+        val secs = layers[0].v[hour] * max
+        val big = if (max <= 0) "" else if (secs < 30) "Silence" else span(secs)
+        return big to "de $hour\u00a0h à ${(hour + 1) % 24}\u00a0h" + if (lead > 0) ", surtout ${names[lead]}" else ""
     }
 
     /** L'heure la plus écoutée. */
