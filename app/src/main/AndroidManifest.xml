@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Mises à jour installées depuis les releases GitHub -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Pas de mise en veille : Android Auto doit toujours pouvoir joindre MaMusique -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Savoir si le téléphone est relié à Android Auto (auto/CarLink.kt) -->
     <queries>

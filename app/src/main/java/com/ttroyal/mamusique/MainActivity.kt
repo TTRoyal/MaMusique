@@ -102,8 +102,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Une fois, quand on est connecté : demande à Android de ne pas mettre MaMusique en veille.
+     * Sinon le téléphone l'endort quand on ne s'en sert pas, et Android Auto, qui ne la joint plus,
+     * la retire de sa liste jusqu'à son prochain redémarrage.
+     */
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun askNoBatteryLimit() {
+        if (app.tokenStore.tokens.value == null) return
+        val prefs = getSharedPreferences("home", MODE_PRIVATE)
+        if (prefs.getBoolean("battery_asked", false)) return
+        val power = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        if (power.isIgnoringBatteryOptimizations(packageName)) return
+        prefs.edit().putBoolean("battery_asked", true).apply()
+        runCatching {
+            startActivity(
+                android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                    .setData(android.net.Uri.parse("package:$packageName")),
+            )
+        }
+    }
+
     override fun onStart() {
         super.onStart()
+        askNoBatteryLimit()
         app.devices.setForeground(true)
         app.updater.setForeground(true)
         com.ttroyal.mamusique.outage.Outage.setForeground(true)
