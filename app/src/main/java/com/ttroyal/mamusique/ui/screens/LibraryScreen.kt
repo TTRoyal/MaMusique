@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,6 +59,7 @@ import com.ttroyal.mamusique.ui.components.ScreenTitle
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.components.titles
+import com.ttroyal.mamusique.ui.components.pagePadding
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import kotlinx.coroutines.async
@@ -109,7 +109,7 @@ fun LibraryScreen(
             data == null && load.loading -> Column(Modifier.padding(top = 12.dp)) { repeat(8) { TrackRowSkeleton() } }
             load.error != null -> ErrorView(load.error, load.reload)
             data != null -> PullToRefreshBox(isRefreshing = load.loading, onRefresh = load.reload) {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(top = 8.dp)) {
                     item {
                         Text("Récents", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.TextMuted, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
                     }

@@ -72,6 +72,7 @@ import com.ttroyal.mamusique.ui.components.SkeletonBox
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.components.titles
+import com.ttroyal.mamusique.ui.components.pagePadding
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import com.ttroyal.mamusique.reco.Mix
@@ -163,7 +164,7 @@ fun HomeScreen(
     val lists = filter != 1
 
     PullToRefreshBox(isRefreshing = load.loading, onRefresh = { PageCache.invalidate("mix"); load.reload() }, modifier = Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(top = 16.dp)) {
             item { OutageNotice() }
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -91,6 +91,7 @@ import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberArtworkColor
 import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.components.titles
+import com.ttroyal.mamusique.ui.components.pagePadding
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import kotlinx.coroutines.launch
@@ -406,7 +407,7 @@ private fun <T> CollectionPage(
         }
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), userScrollEnabled = data != null) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(), userScrollEnabled = data != null) {
         item {
             Header(info, headerColor, onBack, tracks, player, source, liked, onToggleLike, menu)
         }

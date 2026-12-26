@@ -1,6 +1,5 @@
 package com.ttroyal.mamusique.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -47,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
@@ -69,7 +67,7 @@ import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.player.PlayerUiState
 import com.ttroyal.mamusique.playlists.PlaylistCovers
-import com.ttroyal.mamusique.playlists.rememberPlayerLook
+import com.ttroyal.mamusique.playlists.PlaylistLook
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import com.ttroyal.mamusique.ui.theme.formatDuration
@@ -351,13 +349,11 @@ fun PlayPauseIcon(playing: Boolean, loading: Boolean, tint: Color, icon: Dp, loa
     )
 }
 
-/** Mini-lecteur en carte arrondie bleu nuit, au-dessus de la barre d'onglets. */
+/** Mini-lecteur : le haut de la carte du bas (Dock.kt). */
 @Composable
-fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onOpen: () -> Unit) {
+fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, look: PlaylistLook, onOpen: () -> Unit) {
     val track = state.current ?: return
     var progress by remember { mutableFloatStateOf(0f) }
-    val look = rememberPlayerLook(state.playlist)
-    val tint by animateColorAsState(look.playerBar ?: AppColors.MiniPlayer, tween(450), label = "miniPlayer")
     LaunchedEffect(track.id, state.isPlaying) {
         while (true) {
             val d = player.durationMs()
@@ -366,18 +362,11 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onOpen: () -> Uni
             delay(500)
         }
     }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
-            .clip(RoundedCornerShape(AppShapes.Card))
-            .background(tint)
-            .clickable(onClick = onOpen),
-    ) {
-        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
+        Row(Modifier.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
-                Artwork(track.thumbnail, 40.dp, radius = 14.dp, seed = track.id)
-                DjMini(40.dp, 14.dp, look.accent ?: AppColors.Accent)
+                Artwork(track.thumbnail, 44.dp, radius = 13.dp, seed = track.id)
+                DjMini(44.dp, 13.dp, look.accent ?: AppColors.Accent)
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -398,15 +387,14 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onOpen: () -> Uni
                 Icon(Icons.Filled.SkipNext, "Titre suivant", tint = if (state.hasNext) AppColors.Text else AppColors.MiniPlayerMuted.copy(alpha = 0.5f), modifier = Modifier.size(24.dp))
             }
         }
-        // Fine barre de progression en bas de la carte.
+        // Fine barre de progression, juste au-dessus des onglets.
         ProgressLine(
             progress,
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+            Modifier.fillMaxWidth(),
             height = 3.dp,
             color = AppColors.Text,
             track = if (look.playerBar != null) AppColors.Text.copy(alpha = 0.2f) else AppColors.ProgressTrack,
         )
-        Spacer(Modifier.height(5.dp))
     }
 }
 
@@ -415,34 +403,6 @@ fun MiniPlayer(state: PlayerUiState, player: PlayerConnection, onOpen: () -> Uni
 fun ProgressLine(fraction: Float, modifier: Modifier = Modifier, height: Dp = 4.dp, color: Color = AppColors.Accent, track: Color = AppColors.ProgressTrack) {
     Box(modifier.height(height).clip(CircleShape).background(track)) {
         Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(height).clip(CircleShape).background(color))
-    }
-}
-
-data class NavTab(val route: String, val label: String, val icon: ImageVector)
-
-/** Barre d'onglets : l'onglet actif est une pilule avec son libellé, les autres une icône. */
-@Composable
-fun PillNavBar(tabs: List<NavTab>, current: String?, onSelect: (NavTab) -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier.fillMaxWidth().background(AppColors.Bg).padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        tabs.forEach { tab ->
-            val selected = tab.route == current
-            Row(
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (selected) AppColors.SurfaceAlt else AppColors.Bg)
-                    .clickable(role = Role.Tab) { onSelect(tab) }
-                    .padding(horizontal = 13.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(tab.icon, contentDescription = if (selected) null else tab.label, tint = if (selected) AppColors.Text else AppColors.TextMuted, modifier = Modifier.size(22.dp))
-                if (selected) Text(tab.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
     }
 }
 

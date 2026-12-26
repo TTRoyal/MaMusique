@@ -33,7 +33,7 @@
 .pguest { border-radius: 18px; } .pguest.open { background: var(--surface); } .pguest > div { display: grid; gap: 10px; padding: 0 14px 14px; } .pguest > div small { color: var(--muted); font-size: 13px; }
 .pface { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 6px 10px 6px 8px; border-radius: 18px; text-align: left; } .pface .txt b { font-weight: 800; } .pface > .i { color: var(--muted); }
 .pswitch { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 52px; font-weight: 600; cursor: pointer; } [data-s="people"] > .pswitch { margin-top: 12px; }
-.pbanner { display: flex; align-items: center; gap: 12px; margin: 0 10px 6px; padding: 12px 16px; border-radius: 18px; background: var(--surface2); } .pbanner .i { color: var(--accent); } .pbanner b { flex: 1; font-weight: 700; } .pbanner small { color: var(--muted); font-size: 13px; } .pbanner .err { display: block; color: var(--danger); }
+.pbanner { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; padding: 12px 16px; border-radius: 18px; background: var(--surface2); } .pbanner .i { color: var(--accent); } .pbanner b { flex: 1; font-weight: 700; } .pbanner small { color: var(--muted); font-size: 13px; } .pbanner .err { display: block; color: var(--danger); }
 .pbadge { margin-left: auto; padding: 1px 8px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font: 700 12px/20px Manrope, sans-serif; }
 
 /* Grand écran : la page Soirée de l'app PC, avec son panneau de droite (QR code et invités, ou les étapes). */

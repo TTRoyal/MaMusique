@@ -10,17 +10,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Podcasts
-import androidx.compose.material.icons.filled.Radio
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -40,10 +33,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.ttroyal.mamusique.player.PlayerConnection
-import com.ttroyal.mamusique.ui.components.MiniPlayer
+import com.ttroyal.mamusique.ui.components.BottomDock
+import com.ttroyal.mamusique.ui.components.Dock
+import com.ttroyal.mamusique.ui.components.LocalDock
 import com.ttroyal.mamusique.update.UpdateBanner
 import com.ttroyal.mamusique.ui.components.NavTab
-import com.ttroyal.mamusique.ui.components.PillNavBar
+import com.ttroyal.mamusique.ui.components.TabIcons
 import com.ttroyal.mamusique.ui.screens.LikedScreen
 import com.ttroyal.mamusique.ui.screens.ForYouScreen
 import com.ttroyal.mamusique.ui.screens.GenreScreen
@@ -155,11 +150,11 @@ private object Routes {
 }
 
 private val tabs = listOf(
-    NavTab(Routes.HOME, "Accueil", Icons.Filled.Home),
-    NavTab(Routes.SEARCH, "Recherche", Icons.Filled.Search),
-    NavTab(Routes.RADIOS, "Radios", Icons.Filled.Radio),
-    NavTab(Routes.PODCASTS, "Podcasts", Icons.Filled.Podcasts),
-    NavTab(Routes.LIBRARY, "Bibliothèque", Icons.Filled.LibraryMusic),
+    NavTab(Routes.HOME, "Accueil", TabIcons.Home),
+    NavTab(Routes.SEARCH, "Recherche", TabIcons.Search),
+    NavTab(Routes.RADIOS, "Radios", TabIcons.Radio),
+    NavTab(Routes.PODCASTS, "Podcasts", TabIcons.Podcasts),
+    NavTab(Routes.LIBRARY, "Bibliothèque", TabIcons.Library),
 )
 
 /** Les onglets principaux ont leur contenu sous la barre d'état ; les pages de détail la colorent. */
@@ -224,19 +219,13 @@ private fun MainApp(app: MaMusiqueApp) {
     androidx.compose.runtime.CompositionLocalProvider(com.ttroyal.mamusique.ui.components.LocalOpenArtist provides openArtist, com.ttroyal.mamusique.ui.components.LocalOpenShow provides toShow) {
     TrackActionsHost(api, player, onAlbum = toAlbumClosing, onArtist = toArtistClosing) {
     Box(Modifier.fillMaxSize()) {
+    // La page défile derrière la carte du bas : on lui donne sa hauteur.
+    var dock by remember { androidx.compose.runtime.mutableStateOf(0.dp) }
     Scaffold(
         containerColor = AppColors.Bg,
         contentWindowInsets = WindowInsets(0),
-        bottomBar = {
-            Column(Modifier.background(AppColors.Bg).navigationBarsPadding()) {
-                // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
-                UpdateBanner(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
-                com.ttroyal.mamusique.party.PartyBanner(app.party, Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp))
-                MiniPlayer(playerState, player) { playerOpen = true }
-                PillNavBar(tabs, current = route, onSelect = { pages.clear(); nav.switchTab(it.route) })
-            }
-        },
     ) { padding ->
+      androidx.compose.runtime.CompositionLocalProvider(LocalDock provides dock) {
       Box(Modifier.fillMaxSize().padding(padding)) {
         NavHost(
             navController = nav,
@@ -294,6 +283,13 @@ private fun MainApp(app: MaMusiqueApp) {
             }
         }
       }
+      }
+    }
+    BottomDock(Modifier.align(Alignment.BottomCenter), onHeight = { dock = it }) {
+        // Mise à jour : bandeau visible sur toutes les pages (au-dessus du mini-lecteur).
+        UpdateBanner(Modifier.padding(bottom = 8.dp))
+        com.ttroyal.mamusique.party.PartyBanner(app.party, Modifier.padding(bottom = 8.dp))
+        Dock(tabs, route, playerState, player, onOpenPlayer = { playerOpen = true }, onSelect = { pages.clear(); nav.switchTab(it.route) })
     }
     androidx.compose.animation.AnimatedVisibility(
         visible = playerOpen,

@@ -80,6 +80,7 @@ import com.ttroyal.mamusique.ui.components.SkeletonBox
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberArtworkColor
 import com.ttroyal.mamusique.ui.components.rememberLoad
+import com.ttroyal.mamusique.ui.components.pagePadding
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.formatDuration
 import kotlinx.coroutines.launch
@@ -148,7 +149,7 @@ fun ArtistScreen(
     val playingHere = state.source == source && state.queue.isNotEmpty() && state.isPlaying
 
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = pagePadding()) {
             item {
                 ArtistHeader(
                     id = id, name = name, image = image, color = headerColor,

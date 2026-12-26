@@ -70,6 +70,7 @@ import com.ttroyal.mamusique.profile.Profile
 import com.ttroyal.mamusique.ui.components.ErrorView
 import com.ttroyal.mamusique.ui.components.LocalOpenArtist
 import com.ttroyal.mamusique.ui.components.rememberLoad
+import com.ttroyal.mamusique.ui.components.LocalDock
 import com.ttroyal.mamusique.ui.theme.AppColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -168,7 +169,7 @@ fun BilanScreen(first: String, player: PlayerConnection, onBack: () -> Unit, onM
     val d = load.data
 
     key(period) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = LocalDock.current), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = 640.dp)) {
                 BilanTop(d, back, go)
                 when {
