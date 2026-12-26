@@ -1,103 +1,124 @@
-//! L'aurore du bilan : le temps écouté heure par heure, une bande de lumière par artiste.
-//! Même calcul, point par point, que web/public/js/aurora.js, server/src/aurora.rs et ui/components/Aurora.kt.
+//! L'aurore du bilan : le temps écouté heure par heure, un voile de lumière par artiste, au-dessus de l'horizon.
+//! Même calcul, point par point, que web/public/js/aurora.js, pc/src/aurora.rs et ui/components/Aurora.kt.
 
-/// Hauteur de l'heure la plus écoutée, en part de la hauteur de l'image : le reste est pour la lueur.
-pub const PEAK: f64 = 0.84;
+use std::sync::LazyLock;
 
-/// Courbe douce qui passe par chaque heure sans la dépasser (cubique monotone, minuit rejoint 23 h).
-pub struct Smooth {
-    v: [f64; 24],
-    m: [f64; 24],
-}
+/// L'instant des images fixes (cases, image à partager).
+pub const STILL: f64 = 4.0;
 
-impl Smooth {
-    pub fn new(v: [f64; 24]) -> Self {
-        let d: [f64; 24] = std::array::from_fn(|i| v[(i + 1) % 24] - v[i]);
-        let m = std::array::from_fn(|i| {
-            let (a, b) = (d[(i + 23) % 24], d[i]);
-            if a * b <= 0.0 { 0.0 } else { 2.0 * a * b / (a + b) }
-        });
-        Self { v, m }
-    }
-
-    pub fn at(&self, u: f64) -> f64 {
-        let x = (u * 24.0 - 0.5).rem_euclid(24.0);
-        let (i, t) = (x.floor() as usize % 24, x - x.floor());
-        let (j, a, b) = ((i + 1) % 24, t * t, t * t * t);
-        ((2.0 * b - 3.0 * a + 1.0) * self.v[i] + (b - 2.0 * a + t) * self.m[i] + (3.0 * a - 2.0 * b) * self.v[j] + (b - a) * self.m[j]).max(0.0)
-    }
-}
-
-fn hash(n: f64) -> f64 {
-    let x = (n * 127.1).sin() * 43758.5453;
+fn fract(x: f64) -> f64 {
     x - x.floor()
 }
 
-fn noise(x: f64) -> f64 {
-    let (i, f) = (x.floor(), x - x.floor());
-    hash(i) + (hash(i + 1.0) - hash(i)) * (f * f * (3.0 - 2.0 * f))
+fn hash(x: f64, y: f64) -> f64 {
+    let (a, b) = (fract(x * 123.34), fract(y * 456.21));
+    let d = a * (a + 45.32) + b * (b + 45.32);
+    fract((a + d) * (b + d))
 }
 
-fn step(t: f64) -> f64 {
-    let x = ((t + 0.6) / 1.2).clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
+fn noise(x: f64, y: f64) -> f64 {
+    let (i, j) = (x.floor(), y.floor());
+    let (u, v) = (x - i, y - j);
+    let (s, t) = (u * u * (3.0 - 2.0 * u), v * v * (3.0 - 2.0 * v));
+    let (a, b, c, d) = (hash(i, j), hash(i + 1.0, j), hash(i, j + 1.0), hash(i + 1.0, j + 1.0));
+    a + (b - a) * s + (c + (d - c) * s - a - (b - a) * s) * t
 }
 
-/// L'image, en RGBA opaque sur `bg`, ligne du haut d'abord. `layers` : couleur et valeurs cumulées,
-/// de la plus large à la plus étroite, l'heure la plus écoutée valant 1. `k` : points de l'image par
-/// point d'écran.
-pub fn aurora(layers: &[([u8; 3], [f64; 24])], w: usize, h: usize, k: f64, bg: [u8; 3]) -> Vec<u8> {
+fn cloud(x: f64, y: f64) -> f64 {
+    noise(x, y) * 0.55 + noise(x * 2.1 + 3.7, y * 2.1 + 3.7) * 0.3 + noise(x * 4.3 + 9.1, y * 4.3 + 9.1) * 0.15
+}
+
+fn ramp(a: f64, b: f64, x: f64) -> f64 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn table(f: impl Fn(f64) -> f64, to: f64) -> [f64; 513] {
+    std::array::from_fn(|i| f(i as f64 / 512.0 * to))
+}
+
+/// Les trois courbes du voile, calculées une fois : sous l'horizon, au-dessus, et l'éclat final.
+static UNDER: LazyLock<[f64; 513]> = LazyLock::new(|| table(|d| (-d * d / 0.0011).exp(), 0.1));
+static OVER: LazyLock<[f64; 513]> = LazyLock::new(|| table(|z| (-z.powf(1.25) * 1.9).exp(), 4.0));
+static SHINE: LazyLock<[f64; 513]> = LazyLock::new(|| table(|c| 1.0 - (-c * 1.55).exp(), 6.0));
+
+fn read(tab: &[f64; 513], x: f64, to: f64) -> f64 {
+    let p = (x / to * 512.0).min(511.999);
+    let i = p as usize;
+    tab[i] + (tab[i + 1] - tab[i]) * (p - i as f64)
+}
+
+/// La part de chaque artiste, heure par heure, adoucie : 256 points par couche, l'artiste le plus
+/// écouté d'abord. `layers` : valeurs cumulées, de la plus large à la plus étroite (l'heure la plus
+/// écoutée vaut 1).
+pub fn veils(layers: &[([u8; 3], [f64; 24])]) -> Vec<[f64; 256]> {
+    let one = |n: usize| -> [f64; 256] {
+        let own: [f64; 24] = std::array::from_fn(|h| (layers[n].1[h] - layers.get(n + 1).map_or(0.0, |l| l.1[h])).max(0.0));
+        std::array::from_fn(|i| {
+            let h = i as f64 / 256.0 * 24.0;
+            let (mut v, mut w) = (0.0, 0.0);
+            for j in h.floor() as i32 - 3..=h.floor() as i32 + 3 {
+                let g = (-((h - f64::from(j) - 0.5) / 1.15).powi(2)).exp();
+                v += own[(j + 24) as usize % 24] * g;
+                w += g;
+            }
+            (v / w).min(0.5)
+        })
+    };
+    (0..layers.len()).rev().map(one).collect()
+}
+
+/// L'image, en RGBA opaque sur `bg`, ligne du haut d'abord. `t` : l'instant, en secondes (l'aurore
+/// ondule). `x` : l'endroit pointé, de 0 à 1, et `on` sa force, de 0 (rien de pointé) à 1 : la
+/// lumière monte là et baisse ailleurs.
+pub fn aurora(layers: &[([u8; 3], [f64; 24])], w: usize, h: usize, t: f64, x: f64, on: f64, bg: [u8; 3]) -> Vec<u8> {
     let unit = |c: [u8; 3]| c.map(|v| f64::from(v) / 255.0);
     let n = layers.len();
-    let curves: Vec<Smooth> = layers.iter().rev().map(|l| Smooth::new(l.1)).collect();
+    let data = veils(layers);
     let colors: Vec<[f64; 3]> = layers.iter().rev().map(|l| unit(l.0)).collect();
-    let (back, px) = (unit(bg), h as f64 * PEAK);
-    let mut out: Vec<u8> = (0..w * h).flat_map(|_| [bg[0], bg[1], bg[2], 255]).collect();
-    if n == 0 {
-        return out;
-    }
-    let glow = colors[n - 1].map(|v| v + (1.0 - v) * 0.15);
-    let mut c = vec![0.0; n];
-    for x in 0..w {
-        let (u, r) = ((x as f64 + 0.5) / w as f64, x as f64 / (437.5 * k));
-        let rays = 0.5 * noise(r * 46.0) + 0.32 * noise(r * 110.0) + 0.18 * noise(r * 230.0);
-        for i in 0..n {
-            c[i] = curves[i].at(u).max(if i > 0 { c[i - 1] } else { 0.0 });
+    let (back, ratio, blink) = (unit(bg), w as f64 / h as f64, t * 1.3);
+    let (under, over, shine) = (&*UNDER, &*OVER, &*SHINE);
+    let mut out = vec![255; w * h * 4];
+    let (mut base, mut tall, mut gain) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+    for px in 0..w {
+        let u = (px as f64 + 0.5) / w as f64;
+        let near = (-((u - x) / 0.11).powi(2)).exp() * on;
+        let dim = 1.0 - on * 0.42 * (1.0 - near);
+        for a in 0..n {
+            let k = a as f64;
+            let wave = (u * 9.0 + t * 0.5 + k * 1.9).sin() * 0.5 + (u * 21.0 - t * 0.35 + k).sin() * 0.25;
+            let p = (u + wave * 0.03 + (k - 1.5) * 0.03).clamp(0.004, 0.996) * 256.0 - 0.5;
+            let i = (p.floor().max(0.0) as usize).min(254);
+            let f = (p - i as f64).clamp(0.0, 1.0);
+            let v = data[a][i] + (data[a][i + 1] - data[a][i]) * f;
+            let fold = u * ratio + (u * 13.0 + t * 0.3 + k * 2.0).sin() * 0.08 + wave * 0.06;
+            let ray = 0.8 + 0.35 * cloud(fold * 16.0 + k * 5.0, t * 0.22);
+            base[a] = 0.25 + (1.5 - k) * 0.035 + wave * 0.05;
+            tall[a] = (0.045 + v * 1.15) * (1.0 + 0.4 * near) * (0.9125 + 0.15 * ray);
+            gain[a] = (0.3 + v * 2.3) * ray * (1.0 + 0.6 * near) * dim;
         }
-        let top = c[n - 1];
-        if top < 0.004 {
-            continue;
-        }
-        let slope = (curves[n - 1].at(u + 1.5 / w as f64) - top) * px / 1.5;
-        let lean = 1.0 / (1.0 + slope * slope).sqrt();
-        let rows = h.min((top * px + 64.0 * k).ceil() as usize);
-        for j in 0..rows {
-            let y = j as f64 + 0.5;
-            let (mut a, mut sum, mut cover) = (0.0, [0.0; 3], 0.0);
-            for i in 0..n {
-                let b = c[i];
-                if (b - a) * px > 0.4 {
-                    let (low, high) = ((y - a * px) * lean, (b * px - y) * lean);
-                    let m = step(low - if i > 0 { 0.9 * k } else { 0.0 }) * step(high);
-                    if m > 0.0 {
-                        let (t, up) = (((y / px - a) / (b - a)).clamp(0.0, 1.0), high.max(0.0));
-                        let body = 0.46 + 0.42 * t * t + 0.42 * (rays - 0.35) * (0.35 + 0.65 * t);
-                        let rim = (-up / (1.6 * k)).exp() * 0.75 + (-up / (7.0 * k)).exp() * 0.28;
-                        for (s, p) in sum.iter_mut().zip(colors[i]) {
-                            *s += (p * body + (p + (1.0 - p) * 0.28) * rim) * m;
-                        }
-                        cover += m;
-                    }
+        let sx = u * ratio * 46.0;
+        let (si, sf) = (sx.floor(), sx - sx.floor());
+        for py in 0..h {
+            let q = (h as f64 - py as f64 - 0.5) / h as f64;
+            let mut c = [0.0; 3];
+            for a in 0..n {
+                let d = q - base[a];
+                let m = if d < 0.0 { read(under, -d, 0.1) } else { read(over, d / tall[a], 4.0) } * gain[a];
+                (0..3).for_each(|i| c[i] += colors[a][i] * m);
+            }
+            if q > 0.35 {
+                let sy = q * 46.0;
+                let sj = sy.floor();
+                let r = hash(si, sj);
+                if r >= 0.9 {
+                    let (dx, dy) = (sf - hash(si + 7.0, sj + 7.0) * 0.7 - 0.15, sy - sj - hash(si + 13.0, sj + 13.0) * 0.7 - 0.15);
+                    let s = (1.0 - ramp(0.0, 0.075, dx.hypot(dy))) * (0.35 + 0.45 * (blink + r * 90.0).sin()) * ramp(0.35, 0.9, q) * 0.6;
+                    c = [c[0] + 0.8 * s, c[1] + 0.88 * s, c[2] + s];
                 }
-                a = b;
             }
-            let o = (y - top * px) * lean;
-            let halo = if o > 0.0 { (-o / (9.0 * k)).exp() * 0.26 * (0.5 + rays) } else { 0.0 };
-            let (mix, div, at) = (cover.min(1.0), cover.max(1.0), ((h - 1 - j) * w + x) * 4);
-            for ch in 0..3 {
-                // Même arrondi que le Uint8ClampedArray du site.
-                out[at + ch] = ((back[ch] + (sum[ch] / div - back[ch]) * mix + glow[ch] * halo) * 255.0).round().clamp(0.0, 255.0) as u8;
-            }
+            let at = (py * w + px) * 4;
+            (0..3).for_each(|i| out[at + i] = ((back[i] + read(shine, c[i].max(0.0), 6.0) * (1.0 - back[i])) * 255.0) as u8);
         }
     }
     out
@@ -118,15 +139,19 @@ mod tests {
         let mut total = [0.0; 24];
         (9..23).for_each(|h| total[h] = ((h * 7) % 10) as f64 / 10.0 + 0.1);
         total[18] = 1.0;
-        let layers = [(rgb("#4A8FE0"), total), (rgb("#8B6CF6"), total.map(|v| v * 0.5)), (rgb("#1FAF8A"), total.map(|v| v * 0.2))];
-        let img = aurora(&layers, 96, 64, 1.0, rgb("#0A1330"));
-        let at = |x: usize, y: usize| [img[(y * 96 + x) * 4], img[(y * 96 + x) * 4 + 1], img[(y * 96 + x) * 4 + 2]];
-        for (x, y, want) in SAMPLES {
-            let got = at(x, y);
-            assert!(got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1), "({x}, {y}) : {got:?} au lieu de {want:?}");
+        let layers = [(rgb("#1EBEEB"), total), (rgb("#965AFF"), total.map(|v| v * 0.5)), (rgb("#4696FF"), total.map(|v| v * 0.2))];
+        for (t, x, on, want) in [(4.0, 0.5, 0.0, CALM), (9.5, 0.77, 1.0, LIT)] {
+            let img = aurora(&layers, 96, 64, t, x, on, rgb("#040716"));
+            for ((x, y), want) in SAMPLES.into_iter().zip(want) {
+                let got = [img[(y * 96 + x) * 4], img[(y * 96 + x) * 4 + 1], img[(y * 96 + x) * 4 + 2]];
+                assert!(got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1), "({x}, {y}) : {got:?} au lieu de {want:?}");
+            }
         }
-        assert_eq!(Smooth::new(total).at(18.5 / 24.0), 1.0);
+        assert_eq!(aurora(&[], 2, 2, 4.0, 0.0, 0.0, rgb("#040716"))[..4], [4, 7, 22, 255]);
+        assert!(veils(&layers)[2][40] < 1e-6);
     }
 
-    const SAMPLES: [(usize, usize, [u8; 3]); 6] = [(4, 4, [10, 19, 48]), (74, 12, [87, 140, 207]), (74, 40, [202, 169, 255]), (74, 58, [91, 255, 215]), (74, 62, [41, 113, 103]), (40, 60, [10, 20, 46])];
+    const SAMPLES: [(usize, usize); 7] = [(4, 4), (74, 12), (74, 40), (74, 46), (74, 58), (20, 44), (40, 30)];
+    const CALM: [[u8; 3]; 7] = [[4, 7, 22], [17, 39, 66], [150, 204, 239], [160, 205, 240], [4, 7, 22], [25, 47, 82], [12, 24, 47]];
+    const LIT: [[u8; 3]; 7] = [[4, 7, 22], [47, 96, 137], [196, 238, 252], [175, 241, 252], [4, 7, 22], [44, 49, 98], [7, 21, 38]];
 }

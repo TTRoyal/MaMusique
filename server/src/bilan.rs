@@ -17,7 +17,7 @@ const ENOUGH: f64 = 30.0 * 60.0;
 /// Une écoute compte à partir de 30 s, ou de la moitié d'un titre très court.
 const HEARD: f64 = 30.0;
 /// Couleurs des trois premiers artistes, puis de tous les autres.
-const COLORS: [&str; 4] = ["#1FAF8A", "#8B6CF6", "#D9569E", "#4A8FE0"];
+const COLORS: [&str; 4] = ["#4696FF", "#965AFF", "#28E6AA", "#1EBEEB"];
 const OTHERS: usize = 3;
 /// Couleurs des quatre premiers styles, puis du reste.
 const STYLE_COLORS: [&str; 5] = ["#5AB8FF", "#E9B44C", "#4FB89B", "#E07F6A", "#5A73A3"];
@@ -691,7 +691,7 @@ impl Stats<'_> {
         if let Some(a) = self.artists.first() {
             let title = if self.share_of_top() >= 0.15 { format!("{} est partout chez toi", a.name) } else { format!("Ton artiste de l’année : {}", a.name) };
             let p = self.proportion().map_or(String::new(), |p| format!(", {p}"));
-            out.push(json!({ "kind": "artist", "bg": "#1D3A66", "title": title, "text": format!("En vert, sa place dans ton empreinte : {}, {}{p}.", duration(a.secs), count(a.tracks, "titre")), "print": self.print(&[3, 0]) }));
+            out.push(json!({ "kind": "artist", "bg": "#1D3A66", "title": title, "text": format!("En bleu, sa place dans ton empreinte : {}, {}{p}.", duration(a.secs), count(a.tracks, "titre")), "print": self.print(&[3, 0]) }));
         }
 
         if let Some(styles) = self.style() {

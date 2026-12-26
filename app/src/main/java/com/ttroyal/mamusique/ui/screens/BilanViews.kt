@@ -1,6 +1,5 @@
 package com.ttroyal.mamusique.ui.screens
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,12 +51,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,20 +68,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,13 +95,15 @@ import com.ttroyal.mamusique.ui.components.Aurora
 import com.ttroyal.mamusique.ui.components.auroraBitmap
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
-import com.ttroyal.mamusique.ui.theme.Manrope
+import kotlin.math.exp
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
-import kotlin.math.min
 
 // Dessin du bilan d'écoute. Le serveur envoie les chiffres et les phrases (server/src/bilan.rs) ;
 // mesures communes avec web/public/bilan.css (téléphone).
@@ -143,7 +143,7 @@ private fun T(
 /* ---------- L'aurore ---------- */
 
 /** Fond des cases qui montrent une aurore. */
-private val Night = Color(0xFF0A1330)
+private val Night = Color(0xFF040716)
 private const val AURORA = "Aurore : temps écouté heure par heure, une couleur par artiste"
 
 private fun auroraLayers(layers: List<JSONObject>) = layers.map { l ->
@@ -155,18 +155,41 @@ private fun auroraLayers(layers: List<JSONObject>) = layers.map { l ->
 private fun peakOf(layers: List<JSONObject>) = layers.firstOrNull()?.optDouble("max", 0.0) ?: 0.0
 
 /** Une première lueur, pour la page d'un bilan qui n'a pas encore assez d'écoutes. */
-private val FirstLight = listOf(JSONObject().put("color", "#4A8FE0").put("v", JSONArray(List(24) { mapOf(19 to 0.4, 20 to 1.0, 21 to 0.5)[it] ?: 0.0 })))
+private val FirstLight = listOf(JSONObject().put("color", "#4696FF").put("v", JSONArray(List(24) { mapOf(19 to 0.4, 20 to 1.0, 21 to 0.5)[it] ?: 0.0 })))
 
-/** L'image de l'aurore, calculée à la taille de la case sans bloquer l'affichage. */
+/**
+ * L'image de l'aurore, calculée à la taille de la case sans bloquer l'affichage. Avec [pointed] (l'endroit touché,
+ * de 0 à 1, ou rien), elle vit : elle ondule, et la lumière monte là où le doigt se pose.
+ */
 @Composable
-private fun AuroraImage(layers: List<Aurora.Layer>, bg: Color, modifier: Modifier) {
+private fun AuroraImage(layers: List<Aurora.Layer>, bg: Color, modifier: Modifier, pointed: State<Float?>? = null) {
     BoxWithConstraints(modifier) {
         if (!constraints.hasBoundedWidth || !constraints.hasBoundedHeight) return@BoxWithConstraints
-        val k = LocalDensity.current.density.coerceAtMost(2f)
+        // L'aurore est floue par nature : en mouvement, un point d'image par point d'écran suffit, et moins sur un grand bloc.
+        val k = if (pointed == null) LocalDensity.current.density.coerceAtMost(2f) else sqrt(110_000f / (maxWidth.value * maxHeight.value)).coerceAtMost(1f)
         val w = (maxWidth.value * k).roundToInt()
         val h = (maxHeight.value * k).roundToInt()
-        val image by produceState<ImageBitmap?>(null, layers, w, h, bg) {
-            value = if (w > 0 && h > 0) withContext(Dispatchers.Default) { auroraBitmap(layers, w, h, k.toDouble(), bg.toArgb() and 0xFFFFFF) } else null
+        val back = bg.toArgb() and 0xFFFFFF
+        val image by produceState<ImageBitmap?>(null, layers, w, h, bg, pointed) {
+            if (w <= 0 || h <= 0) return@produceState
+            var t = Aurora.STILL
+            var x = 0.7
+            var on = 0.0
+            var last = 0L
+            do {
+                value = withContext(Dispatchers.Default) { auroraBitmap(layers, w, h, t, x, on, back) }
+                if (pointed == null) break
+                // Vingt images par seconde au plus, et seulement tant que l'écran s'affiche.
+                delay(30)
+                val now = withFrameNanos { it }
+                val dt = if (last == 0L) 50.0 else ((now - last) / 1e6).coerceAtMost(100.0)
+                last = now
+                val to = pointed.value?.toDouble()
+                if (to != null && on < 0.05) x = to
+                t += dt / 1000
+                x += ((to ?: x) - x) * (1 - exp(-dt / 110))
+                on += ((if (to != null) 1.0 else 0.0) - on) * (1 - exp(-dt / 240))
+            } while (true)
         }
         image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
     }
@@ -180,64 +203,39 @@ private fun AuroraTile(layers: List<JSONObject>, modifier: Modifier, corner: Dp 
 }
 
 /**
- * Le graphique entier : l'aurore, son échelle, les heures, l'heure touchée et la légende chiffrée.
- * Mêmes mesures que `mm-aurora` (bilan.js) et `aurora_chart` (pc/src/ui/bilan.rs).
+ * Le graphique entier : l'aurore qui ondule, le temps lu en grand, les heures et la légende chiffrée.
+ * Toucher une heure la fait monter ; elle reste choisie. Mêmes mesures que `mm-aurora` (bilan.js) et `aurora_chart` (pc/src/ui/bilan.rs).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AuroraChart(json: List<JSONObject>, bg: Color, modifier: Modifier = Modifier, height: Dp = 270.dp) {
+private fun AuroraChart(json: List<JSONObject>, bg: Color, modifier: Modifier = Modifier, height: Dp = 300.dp) {
     val layers = remember(json) { auroraLayers(json) }
     if (layers.isEmpty()) return
     val peak = remember(json) { peakOf(json) }
-    var hour by remember(json) { mutableStateOf<Int?>(null) }
-    val measurer = rememberTextMeasurer()
+    val names = remember(json) { json.map { it.optString("name") } }
+    val pointed = remember(json) { mutableStateOf<Float?>(null) }
+    val hour = pointed.value?.let { (it * 24).toInt().coerceIn(0, 23) }
+    val (big, small) = Aurora.told(layers, names, peak, hour)
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Box(
-            Modifier.fillMaxWidth().height(height).clearAndSetSemantics { contentDescription = AURORA }
+            Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(20.dp)).background(bg).clearAndSetSemantics { contentDescription = "$AURORA. $big $small" }
                 .pointerInput(json) {
                     awaitEachGesture {
                         var touch = awaitFirstDown(requireUnconsumed = false)
                         while (true) {
-                            hour = (touch.position.x / size.width * 24).toInt().coerceIn(0, 23)
+                            pointed.value = (touch.position.x / size.width).coerceIn(0f, .999f)
                             touch = awaitPointerEvent().changes.firstOrNull { it.pressed } ?: break
                         }
                     }
                 },
         ) {
-            AuroraImage(layers, bg, Modifier.fillMaxWidth().height(height - 26.dp))
-            Canvas(Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height - 26.dp.toPx()
-                val total = layers[0].v
-                val soft = AppColors.OnHeaderMuted
-                fun y(v: Double) = h * (1 - v * Aurora.PEAK).toFloat()
-                fun label(s: String, weight: FontWeight, sp: Float, color: Color) = measurer.measure(s, TextStyle(fontFamily = Manrope, fontWeight = weight, fontSize = sp.sp, color = color))
-                for (s in Aurora.ticks(peak)) {
-                    val line = y(s / peak)
-                    drawLine(soft.copy(alpha = .26f), Offset(0f, line), Offset(w, line), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 6.dp.toPx())))
-                    val t = label(Aurora.span(s), FontWeight.SemiBold, 12.5f, soft)
-                    drawText(t, topLeft = Offset(0f, line - 4.dp.toPx() - t.size.height))
-                }
-                val at = hour ?: Aurora.best(layers)
-                val x = (at + .5f) / 24 * w
-                val top = y(total[at])
-                if (hour != null) {
-                    drawRect(bg.copy(alpha = .5f), Offset.Zero, Size(at / 24f * w, h))
-                    drawRect(bg.copy(alpha = .5f), Offset((at + 1) / 24f * w, 0f), Size(w - (at + 1) / 24f * w, h))
-                    drawLine(AppColors.Text.copy(alpha = .8f), Offset(x, top), Offset(x, h), 1.5.dp.toPx())
-                    drawCircle(bg, 6.dp.toPx(), Offset(x, top))
-                    drawCircle(AppColors.Text, 5.dp.toPx(), Offset(x, top))
-                }
-                drawLine(soft.copy(alpha = .45f), Offset(0f, h), Offset(w, h), 1.dp.toPx())
-                val said = listOfNotNull(hour?.let { "$it\u00a0h" }, if (peak > 0) Aurora.span(total[at] * peak) else null).joinToString(" · ")
-                if (said.isNotEmpty()) {
-                    val t = label(said, FontWeight.ExtraBold, 15f, AppColors.Text)
-                    drawText(t, topLeft = Offset((x - t.size.width / 2f).coerceIn(0f, (w - t.size.width).coerceAtLeast(0f)), (top - 8.dp.toPx() - t.size.height).coerceAtLeast(0f)))
-                }
-                for (n in 0 until 24 step (if (w < 420.dp.toPx()) 6 else 3)) {
-                    val t = label("$n\u00a0h", FontWeight.SemiBold, 12.5f, soft)
-                    drawText(t, topLeft = Offset((n + .5f) / 24 * w - t.size.width / 2f, size.height - 3.dp.toPx() - t.size.height))
-                }
+            AuroraImage(layers, bg, Modifier.fillMaxSize(), pointed)
+            Column(Modifier.padding(start = 22.dp, top = 14.dp, end = 22.dp)) {
+                T(big, 32.sp, FontWeight.ExtraBold, Color.White, lines = 1)
+                T(small, 14.sp, FontWeight.SemiBold, Color(0xFFD5E0F5), lines = 2)
+            }
+            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 12.dp)) {
+                for (h in listOf("Minuit", "6\u00a0h", "12\u00a0h", "18\u00a0h")) T(h, 13.sp, FontWeight.SemiBold, Color(0xFFC3D3EE), Modifier.weight(1f), lines = 1)
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -690,6 +688,6 @@ private fun Visual(kind: String, s: JSONObject, bg: Color, card: ImageBitmap?, s
         }
         "card" -> if (card == null) CircularProgressIndicator(color = AppColors.Accent)
         else Image(card, "Ta carte à partager", Modifier.fillMaxHeight(.95f).aspectRatio(card.width.toFloat() / card.height, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(24.dp)), contentScale = ContentScale.Fit)
-        else -> AuroraChart(remember(s) { s.list("print") }, bg, Modifier.widthIn(max = 460.dp), if (small) 220.dp else 270.dp)
+        else -> AuroraChart(remember(s) { s.list("print") }, bg, Modifier.widthIn(max = 460.dp), if (small) 250.dp else 300.dp)
     }
 }

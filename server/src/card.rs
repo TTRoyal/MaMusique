@@ -42,7 +42,7 @@ fn text(x: f64, y: f64, size: f64, weight: u32, color: &str, anchor: &str, s: &s
 
 const LIGHT: &str = "#F2F6FF";
 const SOFT: &str = "#C3D3EE";
-const BG: &str = "#0A1330";
+const BG: &str = "#040716";
 
 /// Coupe un texte trop long (largeur moyenne d'une lettre : 0,56 fois sa taille).
 fn fit(s: &str, size: f64, width: f64) -> String {
@@ -70,32 +70,29 @@ fn lines(s: &str, max: usize) -> Vec<String> {
 
 /// Case de l'aurore : (x, y, largeur, hauteur).
 fn place(square: bool) -> (u32, u32, u32, u32) {
-    if square { (72, 250, 450, 470) } else { (84, 330, 912, 720) }
+    if square { (0, 160, 1080, 500) } else { (0, 300, 1080, 880) }
 }
 
 fn svg(c: &Card) -> (String, u32, u32) {
     let (h, margin) = if c.square { (1080.0, 72.0) } else { (1920.0, 84.0) };
-    let mut s = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="{h}"><rect width="1080" height="{h}" fill="{BG}"/>"##);
+    let mut s = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="{h}">"##);
     let top = if c.square { 72.0 } else { 96.0 };
     // Logo : la note de l'app, dans son carré.
     let _ = write!(s, r##"<rect x="{margin}" y="{top}" width="64" height="64" rx="20" fill="#5AB8FF"/><path transform="translate({} {}) scale(1.75)" d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z" fill="#07111D"/>"##, margin + 11.0, top + 11.0);
     s += &text(margin + 82.0, top + 46.0, 38.0, 800, LIGHT, "start", "MaMusique");
     s += &text(1080.0 - margin, top + 46.0, 38.0, 700, SOFT, "end", &c.when);
 
-    // Sous l'aurore, posée par `render` : la ligne de base et, en story, les heures.
-    let (x, y, w, tall) = place(c.square);
-    let _ = write!(s, r#"<rect x="{x}" y="{}" width="{w}" height="2" fill="{SOFT}" fill-opacity=".45"/>"#, y + tall);
-    if !c.square {
-        for hour in [0, 6, 12, 18] {
-            s += &text(f64::from(x) + (f64::from(hour) + 0.5) / 24.0 * f64::from(w), f64::from(y + tall) + 50.0, 30.0, 700, SOFT, "middle", &format!("{hour}\u{a0}h"));
-        }
+    // Sur l'aurore, posée avant par `render` : les heures, comme dans l'app.
+    let (_, y, _, tall) = place(c.square);
+    for (i, hour) in ["Minuit", "6\u{a0}h", "12\u{a0}h", "18\u{a0}h"].into_iter().enumerate() {
+        s += &text(margin + i as f64 * (1080.0 - 2.0 * margin) / 4.0, f64::from(y + tall) - 28.0, 30.0, 700, SOFT, "start", hour);
     }
 
     if c.square {
-        let t = lines(&c.title, 13);
-        let size = if t.iter().any(|l| l.chars().count() > 14) { 48.0 } else { 66.0 };
+        let t = lines(&c.title, 24);
+        let size = if t.len() > 1 { 50.0 } else { 62.0 };
         for (i, l) in t.iter().enumerate() {
-            s += &text(570.0, 470.0 - (t.len() as f64 - 1.0) * size * 0.54 + i as f64 * size * 1.08 + size * 0.35, size, 800, LIGHT, "start", &fit(l, size, 440.0));
+            s += &text(margin, 760.0 - (t.len() as f64 - 1.0) * size * 0.5 + i as f64 * size * 1.08, size, 800, LIGHT, "start", &fit(l, size, 936.0));
         }
     } else {
         let t = lines(&c.title, 17);
@@ -118,16 +115,22 @@ pub fn render(c: &Card) -> Option<Vec<u8>> {
     let opt = usvg::Options { fontdb: FONTS.clone(), font_family: "Manrope".into(), ..Default::default() };
     let tree = usvg::Tree::from_str(&svg, &opt).map_err(|e| tracing::error!("carte : {e}")).ok()?;
     let mut map = tiny_skia::Pixmap::new(w, h)?;
-    resvg::render(&tree, tiny_skia::Transform::identity(), &mut map.as_mut());
+    let night = aurora::rgb(BG);
+    map.fill(tiny_skia::Color::from_rgba8(night[0], night[1], night[2], 255));
     let max = c.layers.first().map_or(1.0, |l| l.1.iter().copied().fold(1.0, f64::max));
     let layers: Vec<_> = c.layers.iter().map(|(color, v)| (aurora::rgb(color), v.map(|s| s / max))).collect();
     let (x, y, aw, ah) = place(c.square);
-    let img = aurora::aurora(&layers, aw as usize, ah as usize, f64::from(aw) / 380.0, aurora::rgb(BG));
+    let img = aurora::aurora(&layers, aw as usize, ah as usize, aurora::STILL, 0.0, 0.0, aurora::rgb(BG));
     let row = aw as usize * 4;
     for (j, line) in img.chunks_exact(row).enumerate() {
         let at = ((y as usize + j) * w as usize + x as usize) * 4;
-        map.data_mut()[at..at + row].copy_from_slice(line);
+        // En haut de la case, la lumière se fond dans la nuit au lieu d'être coupée net.
+        let fade = (j as f64 / (f64::from(ah) * 0.3)).min(1.0);
+        for (to, from) in map.data_mut()[at..at + row].chunks_exact_mut(4).zip(line.chunks_exact(4)) {
+            (0..3).for_each(|i| to[i] = (f64::from(night[i]) + (f64::from(from[i]) - f64::from(night[i])) * fade * fade * (3.0 - 2.0 * fade)) as u8);
+        }
     }
+    resvg::render(&tree, tiny_skia::Transform::identity(), &mut map.as_mut());
     map.encode_png().ok()
 }
 
@@ -140,7 +143,7 @@ mod tests {
         for square in [false, true] {
             let mut v = [0.0; 24];
             (14..22).for_each(|h| v[h] = 10.0 + h as f64);
-            let c = Card { title: "L’empreinte de <Camille>".into(), when: "2026".into(), text: "6 h 29 de musique, surtout le soir".into(), rows: vec![("A & B".into(), "1 h 35".into()); 3], layers: vec![("#4A8FE0", v), ("#1FAF8A", v.map(|s| s * 0.4))], square };
+            let c = Card { title: "L’empreinte de <Camille>".into(), when: "2026".into(), text: "6 h 29 de musique, surtout le soir".into(), rows: vec![("A & B".into(), "1 h 35".into()); 3], layers: vec![("#1EBEEB", v), ("#4696FF", v.map(|s| s * 0.4))], square };
             let png = render(&c).unwrap();
             assert_eq!(&png[1..4], b"PNG");
             if let Ok(dir) = std::env::var("CARD_DIR") {
