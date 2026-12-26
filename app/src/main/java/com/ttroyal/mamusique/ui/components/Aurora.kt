@@ -81,6 +81,8 @@ object Aurora {
             val u = (px + 0.5) / w
             val near = exp(-((u - x) / 0.11).pow(2)) * on
             val dim = 1 - on * 0.42 * (1 - near)
+            // Près des bords et du haut, la lumière se fond dans la nuit : jamais de coupure nette.
+            val edge = ramp(0.0, 0.1, u) * ramp(0.0, 0.1, 1 - u)
             for (a in 0 until n) {
                 val wave = sin(u * 9 + t * 0.5 + a * 1.9) * 0.5 + sin(u * 21 - t * 0.35 + a) * 0.25
                 val p = (u + wave * 0.03 + (a - 1.5) * 0.03).coerceIn(0.004, 0.996) * 256 - 0.5
@@ -91,17 +93,18 @@ object Aurora {
                 val ray = 0.8 + 0.35 * cloud(fold * 16 + a * 5, t * 0.22)
                 base[a] = 0.25 + (1.5 - a) * 0.035 + wave * 0.05
                 tall[a] = (0.045 + v * 1.15) * (1 + 0.4 * near) * (0.9125 + 0.15 * ray)
-                gain[a] = (0.3 + v * 2.3) * ray * (1 + 0.6 * near) * dim
+                gain[a] = (0.3 + v * 2.3) * ray * (1 + 0.6 * near) * dim * edge
             }
             val sx = u * ratio * 46
             val si = floor(sx)
             val sf = sx - si
             for (py in 0 until h) {
                 val q = (h - py - 0.5) / h
+                val lid = ramp(0.0, 0.28, 1 - q)
                 var red = 0.0; var green = 0.0; var blue = 0.0
                 for (a in 0 until n) {
                     val d = q - base[a]
-                    val m = (if (d < 0) read(UNDER, -d, 0.1) else read(OVER, d / tall[a], 4.0)) * gain[a]
+                    val m = (if (d < 0) read(UNDER, -d, 0.1) else read(OVER, d / tall[a], 4.0)) * gain[a] * lid
                     val c = colors[a]
                     red += c[0] * m; green += c[1] * m; blue += c[2] * m
                 }
