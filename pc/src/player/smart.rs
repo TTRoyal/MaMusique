@@ -39,7 +39,10 @@ const AHEAD: usize = 60;
 impl Player {
     /// L'écoute en cours est terminée : à appeler avant de changer de titre.
     pub(super) fn end_listen(&self, end: End) {
-        self.note_episode(true);
+        // En pause, sa place est déjà notée, et un autre appareil a pu avancer depuis.
+        if self.is_playing() {
+            self.note_episode(true);
+        }
         self.end_air();
         let mut s = self.smart.lock().unwrap();
         let Some((track, played, duration)) = s.listening.take() else { return };

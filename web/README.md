@@ -45,6 +45,7 @@ Une station ou un épisode circule comme un titre, avec un id `radio:…` ou `po
 Toute fonction qui touche aux titres SB'Music doit les laisser de côté : `isOnAir()` de `onair.js`.
 Partagés par le journal : favoris (`station`, `show`) et position dans chaque épisode (`episode`), envoyée à la
 pause, au changement, à la fermeture et toutes les 2 min. La plus récente gagne, et un épisode en pause s'y place.
+Un épisode lancé pendant qu'un autre appareil le joue continue où il en est là-bas (`live`).
 
 ## Mode DJ
 

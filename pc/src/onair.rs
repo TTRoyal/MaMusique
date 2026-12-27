@@ -404,7 +404,7 @@ pub fn init() {
     }
     // Ce qui n'est pas parti : épisodes d'avant le partage, ou app fermée brutalement.
     let ids: Vec<String> = progress().keys().cloned().collect();
-    ids.iter().for_each(|id| share(id));
+    ids.iter().for_each(|id| share(id, 5.0));
 }
 
 pub fn my_stations() -> Vec<Station> {
@@ -511,7 +511,7 @@ pub fn note(t: &Track, position: f64, duration: f64, settled: bool) {
     {
         let mut p = progress();
         let old = p.get(&t.id);
-        if old.is_none_or(|o| (o.position - position).abs() >= 3.0) {
+        if old.is_none_or(|o| (o.position - position).abs() >= if settled { 0.5 } else { 3.0 }) {
             let sent = old.and_then(|o| o.sent);
             store(&mut p, Progress { track: t.clone(), position, duration, at: crate::player::now_ms(), sent });
         }
@@ -519,15 +519,25 @@ pub fn note(t: &Track, position: f64, duration: f64, settled: bool) {
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if settled || last.as_ref().is_none_or(|(id, at)| *id != t.id || at.elapsed() >= SHARE_EVERY) {
         *last = Some((t.id.clone(), Instant::now()));
-        share(&t.id);
+        share(&t.id, if settled { 0.5 } else { 5.0 });
     }
 }
 
-/// Envoie aux autres appareils où tu en es, s'ils ne le savent pas déjà.
-fn share(id: &str) {
+/// Un autre appareil joue l'épisode `t` et en est là maintenant : plus frais que le journal, qui ne le dit pas en continu.
+pub fn live(t: &Track, position: f64, duration: f64) {
+    if !t.is_podcast() || position <= 0.0 {
+        return;
+    }
+    let mut p = progress();
+    let sent = p.get(&t.id).and_then(|o| o.sent);
+    store(&mut p, Progress { track: t.clone(), position, duration, at: crate::player::now_ms(), sent });
+}
+
+/// Envoie aux autres appareils où tu en es, s'ils ne le savent pas déjà à `least` secondes près.
+fn share(id: &str, least: f64) {
     let p = {
         let mut all = progress();
-        let Some(p) = all.get_mut(id).filter(|p| p.sent.is_none_or(|s| (s - p.position).abs() >= 5.0)) else { return };
+        let Some(p) = all.get_mut(id).filter(|p| p.sent.is_none_or(|s| (s - p.position).abs() >= least)) else { return };
         p.sent = Some(p.position);
         let p = p.clone();
         crate::store::write_json(PROGRESS, &*all);
@@ -563,7 +573,7 @@ pub fn progress_of(id: &str) -> Option<Progress> {
 
 /// Où reprendre un épisode : là où tu l'as laissé, ou au début s'il est fini.
 pub fn resume_at(id: &str) -> f64 {
-    progress_of(id).filter(|p| !p.done()).map_or(0.0, |p| (p.position - 2.0).max(0.0))
+    progress_of(id).filter(|p| !p.done()).map_or(0.0, |p| p.position)
 }
 
 /// Épisodes commencés, le plus récent d'abord.
@@ -629,11 +639,14 @@ mod tests {
         assert_eq!(progress_of("podcast:a").unwrap().position, 10.0);
         assert!(!take_moved("podcast:a"));
         receive_progress(t("a"), 60.0, 100.0, 51);
-        assert_eq!(resume_at("podcast:a"), 58.0);
+        assert_eq!(resume_at("podcast:a"), 60.0);
         // Le lecteur, resté à 10 s, ne doit pas effacer ce qu'il n'a pas encore rattrapé.
         note(&t("a"), 10.0, 100.0, false);
         assert_eq!(progress_of("podcast:a").unwrap().position, 60.0);
         assert!(take_moved("podcast:a") && !take_moved("podcast:a"));
+        live(&t("a"), 63.5, 100.0);
+        assert_eq!(resume_at("podcast:a"), 63.5);
+        progress().get_mut("podcast:a").unwrap().at = 51;
         receive_progress(t("a"), 80.0, 100.0, 52);
         assert!(started().is_empty() && resume_at("podcast:a") == 0.0);
         take_moved("podcast:a");

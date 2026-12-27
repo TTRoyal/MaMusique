@@ -274,6 +274,8 @@ function noteEpisode(when) {
   const t = deck.track;
   if (onair.isPodcast(t) && !pendingSeek) onair.note(t, deck.audio.currentTime, Number.isFinite(deck.audio.duration) ? deck.audio.duration : t.duration || 0, when);
 }
+/** On quitte l'épisode. Déjà en pause, sa place est notée, et un autre appareil a pu avancer depuis. */
+const leaveEpisode = () => { if (!deck.audio.paused) noteEpisode({ settled: true }); };
 // Un autre appareil a avancé dans l'épisode en pause ici : on se place au même endroit.
 onair.whenMoved((id) => { if (current()?.id === id && !state.playing) seek(onair.resumeAt(id)); });
 
@@ -676,7 +678,7 @@ function fadeAway() {
 }
 
 function go(pos, at = 0) {
-  noteEpisode({ settled: true });
+  leaveEpisode();
   // Le dernier titre reste même coupé : `sift` décide de la suite.
   if (!party) while (pos + 1 < state.queue.length && cuts.why(state.queue[pos])) state.queue.splice(pos, 1);
   const soft = heard();
@@ -790,6 +792,7 @@ export function seek(secs) {
   setVolume(deck);
   if (deck.track?.key === current().key && deck.audio.readyState > 0) deck.audio.currentTime = at;
   else pendingSeek = at;
+  if (deck.audio.paused) noteEpisode({ settled: true });
   // Pendant un mix, le titre suivant attendait encore.
   if (state.playing && deck.track && deck.audio.paused && !state.loading) play(deck);
   save();
@@ -815,7 +818,7 @@ export function setRepeat(mode) {
 }
 /** Joue ici la file envoyée par un autre appareil, déjà dans l'ordre de lecture. */
 export function take({ queue, index, position: at, playing: on, shuffle, repeat, source, playlist }) {
-  noteEpisode({ settled: true });
+  leaveEpisode();
   endListen('stop');
   stopFade();
   skipped = [];

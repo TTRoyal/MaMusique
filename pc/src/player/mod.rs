@@ -355,6 +355,10 @@ impl Player {
     /// Reprend la lecture d'un autre de tes appareils.
     pub fn take(self: &Arc<Self>, queue: Queue, position: f64, playing: bool) {
         self.end_listen(End::Stop);
+        // `position` est plus fraîche que celle du journal : `follow_episode` ne doit pas y revenir.
+        if let Some(t) = queue.current() {
+            crate::onair::take_moved(&t.id);
+        }
         *self.queue.lock().unwrap() = queue;
         self.load_current(position, playing);
     }
@@ -493,16 +497,14 @@ impl Player {
 
     pub fn seek(&self, secs: f64) {
         self.mix_reset();
-        if let Some(t) = self.current().filter(|t| t.is_on_air()) {
-            if t.is_radio() {
-                return;
-            }
-            if !self.engine.in_memory(secs) {
-                self.open_stream(&t, secs, self.wants_play());
-                return;
-            }
+        match self.current().filter(|t| t.is_on_air()) {
+            Some(t) if t.is_radio() => return,
+            Some(t) if !self.engine.in_memory(secs) => self.open_stream(&t, secs, self.wants_play()),
+            _ => self.engine.seek(secs),
         }
-        self.engine.seek(secs);
+        if !self.wants_play() {
+            self.note_episode(true);
+        }
     }
 
     /// Reprend le titre au début, en douceur.

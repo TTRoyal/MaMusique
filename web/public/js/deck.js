@@ -5,6 +5,7 @@
 import * as cuts from './cuts.js';
 import * as devices from './devices.js';
 import * as log from './log.js';
+import * as onair from './onair.js';
 import * as player from './player.js';
 import { EMPTY, comesHere, expect, pack, positionOf } from './playback.js';
 import * as sleep from './sleep.js';
@@ -78,7 +79,11 @@ export function playQueue(tracks, index = 0, options = {}) {
   if (!tracks.length) return;
   if (!t || !remote(t, 'start')) {
     // Aléatoire, répétition et minuteur suivent la musique.
-    if (t) Object.assign(player.state, { shuffle: t.s.shuffle, repeat: t.s.repeat });
+    if (t) {
+      Object.assign(player.state, { shuffle: t.s.shuffle, repeat: t.s.repeat });
+      // Le même épisode, lancé d'ici : il continue où il en est là-bas.
+      onair.live(t.s.track, positionOf(t.s), t.s.track?.duration);
+    }
     devices.soundHere();
     const started = player.playQueue(tracks, index, options);
     if (t) player.setSleep(t.s.sleep);

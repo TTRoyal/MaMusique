@@ -15,6 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.onair.isRadioId
 import com.ttroyal.mamusique.party.PartyHost
@@ -531,6 +532,8 @@ class Devices(private val context: Context, private val server: MaServer, privat
         if (s.queue.isEmpty()) return
         memory.source = s.source
         loaded = true
+        // La place reçue est plus fraîche que celle du journal : OnAirPlayer.follow ne doit pas y revenir.
+        s.track?.let { OnAir.takeMoved(it.id) }
         p.repeatMode = s.repeat
         p.shuffleModeEnabled = s.shuffle
         p.setMediaItems(s.queue.map { it.toMediaItem(auto = it.id in s.auto, playlist = s.playlist, chosen = it.id in s.chosen) }, s.index, (s.position() * 1000).toLong())

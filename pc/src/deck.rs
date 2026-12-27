@@ -211,6 +211,11 @@ impl Deck {
             // Aléatoire, répétition et minuteur suivent la musique.
             let mut q = self.here.queue.lock().unwrap();
             (q.shuffle, q.repeat) = (s.shuffle, s.repeat);
+            drop(q);
+            // Le même épisode, lancé d'ici : il continue où il en est là-bas.
+            if let Some(t) = &s.track {
+                crate::onair::live(t, s.position(), s.duration());
+            }
         }
         self.local(|p| p.play_from(tracks, index, label, playlist, chosen));
         if let Some((_, s)) = there {

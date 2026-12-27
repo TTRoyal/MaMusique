@@ -105,23 +105,30 @@ function store() {
 export function note(t, position, duration, { settled = false, closing = false } = {}) {
   if (!isPodcast(t) || position < 5) return;
   const old = progress[t.id];
-  if (!old || Math.abs(old.position - position) >= 3) {
+  if (!old || Math.abs(old.position - position) >= (settled ? 0.5 : 3)) {
     progress[t.id] = { track: log.trackJson(t), position, duration, at: Date.now(), sent: old?.sent };
     store();
   }
   if (settled || lastShared.id !== t.id || Date.now() - lastShared.at >= SHARE_EVERY) {
     lastShared = { id: t.id, at: Date.now() };
-    share(progress[t.id], closing);
+    share(progress[t.id], { closing, least: settled ? 0.5 : 5 });
   }
 }
 
 const tenth = (x) => Math.round(x * 10) / 10;
-/** Envoie aux autres appareils où tu en es, s'ils ne le savent pas déjà. */
-function share(p, closing = false) {
-  if (Math.abs((p.sent ?? -5) - p.position) < 5) return;
+/** Envoie aux autres appareils où tu en es, s'ils ne le savent pas déjà à `least` secondes près. */
+function share(p, { closing = false, least = 5 } = {}) {
+  if (Math.abs((p.sent ?? -5) - p.position) < least) return;
   p.sent = p.position;
   settings.set('episodes', progress);
   log.add('episode', { at: p.at, track: p.track, position: tenth(p.position), duration: tenth(p.duration || 0) }, { closing }).catch((e) => console.warn('épisode', e));
+}
+
+/** Un autre appareil joue l'épisode `t` et en est là maintenant : plus frais que le journal, qui ne le dit pas en continu. */
+export function live(t, position, duration = 0) {
+  if (!isPodcast(t) || !(position > 0)) return;
+  progress[t.id] = { track: log.trackJson(t), position, duration, at: Date.now(), sent: progress[t.id]?.sent };
+  store();
 }
 
 /** Reprend du journal ce que les autres appareils ont écouté : la position la plus récente gagne. */
@@ -142,7 +149,7 @@ export function init() {
 }
 
 /** Là où tu l'as laissé, ou au début s'il est fini. */
-export const resumeAt = (id) => { const p = progress[id]; return p && !isDone(p) ? Math.max(0, p.position - 2) : 0; };
+export const resumeAt = (id) => { const p = progress[id]; return p && !isDone(p) ? p.position : 0; };
 export function forget() { progress = {}; settings.set('episodes', null); }
 
 /* ---------- Textes ---------- */
