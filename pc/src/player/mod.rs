@@ -17,6 +17,7 @@ use crate::api::models::Track;
 use crate::reco::algo::End;
 use audio::Engine;
 use cache::StreamCache;
+use crate::reco::cuts::Cuts;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -50,6 +51,9 @@ pub struct Queue {
     /// Titres déplacés par toi : les ajouts des invités ne passent pas devant.
     #[serde(default)]
     pub placed: HashSet<String>,
+    /// Titres lancés exprès pendant que leur style est coupé : ils passent quand même.
+    #[serde(default)]
+    pub chosen: HashSet<String>,
 }
 
 impl Queue {
@@ -73,8 +77,33 @@ impl Queue {
         self.tracks = tracks;
         self.auto.clear();
         self.placed.clear();
+        self.chosen.clear();
+        // Un titre seul est toujours lancé exprès.
+        if self.tracks.len() == 1 {
+            self.choose_current();
+        }
         self.label = label.to_string();
         self.playlist = playlist.map(str::to_string);
+    }
+    pub fn choose_current(&mut self) {
+        self.chosen.extend(self.current().map(|t| t.id.clone()));
+    }
+    pub fn choose(&mut self, t: Track) -> Track {
+        self.chosen.insert(t.id.clone());
+        t
+    }
+    /// Le style coupé qui fera sauter le titre en position `at`.
+    pub fn cut_by(&self, at: usize, cuts: &Cuts) -> Option<String> {
+        self.order.get(at).and_then(|i| self.tracks.get(*i)).filter(|t| !self.chosen.contains(&t.id)).and_then(|t| cuts.why(t))
+    }
+    /// Retire les titres coupés à partir de `at`, jusqu'au premier qui passe. `keep_last` : pas le tout
+    /// dernier, `cut_step` décide alors de la suite. Vrai si la file a changé.
+    fn drop_cut(&mut self, at: usize, keep_last: bool, cuts: &Cuts) -> bool {
+        let n = self.order.len();
+        while at + usize::from(keep_last) < self.order.len() && self.cut_by(at, cuts).is_some() {
+            self.order.remove(at);
+        }
+        self.order.len() != n
     }
     pub fn put_next(&mut self, t: Track) {
         self.order.insert((self.pos + 1).min(self.order.len()), self.tracks.len());
@@ -151,6 +180,14 @@ pub struct Player {
     sleep: Mutex<Option<sleep::Sleep>>,
     /// La lecture était lancée la dernière fois qu'on a regardé le minuteur.
     sleep_heard: AtomicBool,
+}
+
+/// Tout ce qui suit est d'un style coupé.
+const ALL_CUT: &str = "La suite est d'un style que tu as coupé. Appuie sur lecture pour l'écouter quand même.";
+
+/// Les styles coupés ; une soirée joue tout.
+fn cuts_now() -> Cuts {
+    if crate::party::active() { Cuts::default() } else { Cuts::now() }
 }
 
 pub fn now_ms() -> u64 {
@@ -293,16 +330,25 @@ impl Player {
     }
 
     pub fn play_queue(self: &Arc<Self>, tracks: Vec<Track>, index: usize, label: &str) {
-        self.play_from(tracks, index, label, None);
+        self.play_from(tracks, index, label, None, false);
     }
 
-    /// Comme `play_queue`, en disant de quelle playlist viennent les titres.
-    pub fn play_from(self: &Arc<Self>, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<&str>) {
+    /// Comme `play_queue`, en disant de quelle playlist viennent les titres. `chosen` : le premier est
+    /// lancé exprès, il passe même si son style est coupé.
+    pub fn play_from(self: &Arc<Self>, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<&str>, chosen: bool) {
         if tracks.is_empty() {
             return;
         }
         self.end_listen(End::Stop);
-        self.queue.lock().unwrap().start(tracks, index, label, playlist);
+        {
+            let mut q = self.queue.lock().unwrap();
+            q.start(tracks, index, label, playlist);
+            if chosen {
+                q.choose_current();
+            }
+            let at = q.pos;
+            q.drop_cut(at, true, &cuts_now());
+        }
         self.load_current(0.0, true);
     }
 
@@ -349,6 +395,7 @@ impl Player {
             self.play_queue(vec![t], 0, "");
             return;
         }
+        let t = q.choose(t);
         q.put_next(t);
         drop(q);
         self.save(true);
@@ -361,6 +408,7 @@ impl Player {
             self.play_queue(vec![t], 0, "");
             return;
         }
+        let t = q.choose(t);
         q.put_last(t);
         drop(q);
         self.save(true);
@@ -397,6 +445,7 @@ impl Player {
                 return;
             }
             q.pos = order_pos;
+            q.choose_current();
         }
         self.load_current(0.0, true);
     }
@@ -412,7 +461,14 @@ impl Player {
             }
             return;
         }
-        if matches!(*self.status.lock().unwrap(), Status::Error(_)) {
+        let error = match &*self.status.lock().unwrap() {
+            Status::Error(e) => Some(e == ALL_CUT),
+            _ => None,
+        };
+        if let Some(cut) = error {
+            if cut {
+                self.queue.lock().unwrap().choose_current();
+            }
             let pos = self.position();
             self.load_current(pos, true);
             return;
@@ -488,6 +544,13 @@ impl Player {
                 return;
             }
             q.pos -= 1;
+            // Des titres joués avant d'être coupés : on remonte au premier qui passe.
+            let cuts = cuts_now();
+            while q.pos > 0 && q.cut_by(q.pos, &cuts).is_some() {
+                let at = q.pos;
+                q.order.remove(at);
+                q.pos -= 1;
+            }
         }
         self.load_current(0.0, true);
     }
@@ -530,6 +593,8 @@ impl Player {
                 self.save(true);
                 return;
             }
+            let at = q.pos;
+            q.drop_cut(at, true, &cuts_now());
         }
         self.load_current(0.0, true);
     }
@@ -645,6 +710,7 @@ impl Player {
     pub fn tick(self: &Arc<Self>) {
         self.follow_episode();
         self.sleep_step();
+        self.cut_step();
         self.mix_step();
         if self.current().is_some_and(|t| t.is_on_air()) {
             self.stream_step();

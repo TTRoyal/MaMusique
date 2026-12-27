@@ -4,14 +4,33 @@ use super::app::App;
 use super::theme::*;
 use super::widgets::*;
 use crate::api::models::Track;
+use crate::reco::cuts::{self, Cuts};
 use egui::{CornerRadius, CursorIcon, Rect, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ph;
 use serde_json::json;
+use std::collections::HashMap;
 
 impl App {
     /// `up_next` : les titres à venir, avec leur position dans l'ordre de lecture.
     pub fn queue_list(&mut self, ui: &mut Ui, up_next: &[(usize, Track)]) {
         egui::ScrollArea::vertical().id_salt("queue").auto_shrink([false, false]).show(ui, |ui| self.queue_rows(ui, up_next, false));
+    }
+
+    /// Titres à venir qui seront sautés, par position : « Sauté · Hard techno ». Une soirée joue tout.
+    pub fn queue_cuts(&self, up_next: &[(usize, Track)]) -> HashMap<usize, String> {
+        let cuts = Cuts::now();
+        if cuts.is_empty() || crate::party::active() || self.devices.shown().is_some_and(|d| d.party.is_some()) {
+            return HashMap::new();
+        }
+        let ahead: Vec<Track> = up_next.iter().take(60).map(|(_, t)| t.clone()).collect();
+        if cuts::unknown(&ahead) {
+            let (api, ctx) = (self.api.clone(), self.ctx.clone());
+            std::thread::spawn(move || {
+                cuts::learn(&api, &ahead);
+                ctx.request_repaint();
+            });
+        }
+        self.player.with_queue(|q| up_next.iter().filter_map(|(p, _)| Some((*p, format!("Sauté · {}", q.cut_by(*p, &cuts)?)))).collect())
     }
 
     /// `page` : lignes larges de la page Soirée, où les suggestions ont leur propre titre.
@@ -21,6 +40,7 @@ impl App {
         let remote = remote.filter(|d| page || self.devices.shown().is_some_and(|s| s.id == d.id));
         let by = v.added;
         let split = self.first_auto(up_next, remote.as_ref());
+        let cuts = self.queue_cuts(up_next);
         let (mut jump, mut remove, mut moved) = (None, None, None);
         ui.spacing_mut().item_spacing.y = 0.0;
         let shown = up_next.len().min(200);
@@ -57,12 +77,13 @@ impl App {
             let right = r.right() - if page { 46.0 } else { 8.0 };
             let tw = right - 44.0 - who_w - x;
             let (title, sub) = if page { (14.0, 13.0) } else { (13.0, 12.0) };
-            text_at(ui, pos2(x, mid - 19.0), &t.title, bold(title), TEXT, tw);
+            let cut = cuts.get(pos);
+            text_at(ui, pos2(x, mid - 19.0), &t.title, bold(title), if cut.is_some() { MUTED } else { TEXT }, tw);
             let mut sx = x;
             if let (Some((_, name)), false) = (who, page) {
                 sx = text_at(ui, pos2(x, mid + 1.0), &format!("{name} · "), bold(sub), ACCENT, tw - 40.0).right();
             }
-            text_at(ui, pos2(sx, mid + 1.0), &t.artist, regular(sub), MUTED, x + tw - sx);
+            text_at(ui, pos2(sx, mid + 1.0), cut.unwrap_or(&t.artist), regular(sub), MUTED, x + tw - sx);
             if let (Some((guest, name)), true) = (who, page) {
                 let face = Rect::from_min_size(pos2(right - 44.0 - who_w + 8.0, mid - 12.0), vec2(24.0, 24.0));
                 avatar_at(ui, &self.images, face, None, guest, name);

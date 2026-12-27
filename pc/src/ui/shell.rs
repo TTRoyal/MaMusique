@@ -961,6 +961,7 @@ impl App {
             let list = Rect::from_min_max(pos2(card.left() + 12.0, card.top() + 48.0), pos2(card.right() - 6.0, card.bottom() - 12.0));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list).layout(egui::Layout::top_down(egui::Align::Min)));
             child.set_clip_rect(list);
+            let cuts = self.queue_cuts(&up_next);
             let mut jump: Option<usize> = None;
             egui::ScrollArea::vertical().id_salt("fp_queue").auto_shrink([false, false]).show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -976,8 +977,9 @@ impl App {
                     let a = Rect::from_min_size(pos2(row.left() + 6.0, row.top() + 7.0), Vec2s::sq(40.0));
                     artwork_at(ui, &self.images, a, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 10.0, false, ph::MUSIC_NOTES);
                     let tw = row.width() - 120.0;
-                    text_at(ui, pos2(a.right() + 12.0, row.top() + 9.0), &t.title, bold(14.0), TEXT, tw);
-                    text_at(ui, pos2(a.right() + 12.0, row.top() + 28.0), &t.artist, regular(12.0), MUTED, tw);
+                    let cut = cuts.get(order_pos);
+                    text_at(ui, pos2(a.right() + 12.0, row.top() + 9.0), &t.title, bold(14.0), if cut.is_some() { MUTED } else { TEXT }, tw);
+                    text_at(ui, pos2(a.right() + 12.0, row.top() + 28.0), cut.unwrap_or(&t.artist), regular(12.0), MUTED, tw);
                     if let Some(d) = t.duration {
                         ui.painter().text(pos2(row.right() - 8.0, row.center().y), Align2::RIGHT_CENTER, format_secs(d), regular(12.0), MUTED);
                     }

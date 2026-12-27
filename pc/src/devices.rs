@@ -40,6 +40,8 @@ pub struct Playback {
     pub queue: Vec<Track>,
     pub index: usize,
     auto: HashSet<String>,
+    /// Voir `Queue::chosen`.
+    chosen: HashSet<String>,
     /// D'où vient la file (« Depuis … »).
     label: String,
     /// Playlist d'où vient la file (pour ses réglages).
@@ -71,6 +73,7 @@ impl Playback {
             queue,
             index: q.pos,
             auto: q.auto,
+            chosen: q.chosen,
             label: q.label,
             playlist: q.playlist,
             used: now_ms(),
@@ -93,6 +96,7 @@ impl Playback {
             label: self.label.clone(),
             playlist: self.playlist.clone(),
             auto: self.auto.clone(),
+            chosen: self.chosen.clone(),
             ..Default::default()
         }
     }
@@ -106,6 +110,9 @@ impl Playback {
             let mut v = track_json(t);
             if self.auto.contains(&t.id) {
                 v["auto"] = json!(true);
+            }
+            if self.chosen.contains(&t.id) {
+                v["chosen"] = json!(true);
             }
             v
         };
@@ -159,6 +166,7 @@ impl Playback {
                 });
             }
         }
+        let marked = |key: &str| lines.iter().filter(|l| l[key] == true).filter_map(|l| l["id"].as_str().map(str::to_string)).collect();
         let now = Instant::now();
         Some(Playback {
             playing: v["playing"] == true,
@@ -170,7 +178,8 @@ impl Playback {
             track,
             queue,
             index,
-            auto: lines.iter().filter(|l| l["auto"] == true).filter_map(|l| l["id"].as_str().map(str::to_string)).collect(),
+            auto: marked("auto"),
+            chosen: marked("chosen"),
             label: v["source"].as_str().unwrap_or("").to_string(),
             playlist: v["playlist"].as_str().map(str::to_string),
             used: v["used"].as_u64().unwrap_or(0),

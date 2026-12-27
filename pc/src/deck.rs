@@ -194,7 +194,7 @@ impl Deck {
     }
 
     /// `playlist` : celle d'où viennent les titres, pour ses réglages.
-    pub fn play_from(&self, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<&str>) {
+    pub fn play_from(&self, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<&str>, chosen: bool) {
         if tracks.is_empty() {
             return;
         }
@@ -202,6 +202,9 @@ impl Deck {
         if let (Some((d, s)), Some((_, _))) = (&there, self.remote(Act::Start)) {
             let mut q = Queue { shuffle: s.shuffle, repeat: s.repeat, ..Default::default() };
             q.start(tracks, index, label, playlist);
+            if chosen {
+                q.choose_current();
+            }
             return self.devices.send(&d.id, json!({ "action": "take", "state": s.with(q, true, 0.0).json() }));
         }
         if let Some((_, s)) = &there {
@@ -209,7 +212,7 @@ impl Deck {
             let mut q = self.here.queue.lock().unwrap();
             (q.shuffle, q.repeat) = (s.shuffle, s.repeat);
         }
-        self.local(|p| p.play_from(tracks, index, label, playlist));
+        self.local(|p| p.play_from(tracks, index, label, playlist, chosen));
         if let Some((_, s)) = there {
             self.here.set_sleep(s.sleep);
         }
@@ -220,13 +223,19 @@ impl Deck {
     }
 
     pub fn play_next(&self, t: Track) {
-        if !self.edit(|q| q.put_next(t.clone())) {
+        if !self.edit(|q| {
+            let t = q.choose(t.clone());
+            q.put_next(t);
+        }) {
             self.local(|p| p.play_next(t));
         }
     }
 
     pub fn enqueue(&self, t: Track) {
-        if !self.edit(|q| q.put_last(t.clone())) {
+        if !self.edit(|q| {
+            let t = q.choose(t.clone());
+            q.put_last(t);
+        }) {
             self.local(|p| p.enqueue(t));
         }
     }
@@ -249,6 +258,7 @@ impl Deck {
             return;
         }
         q.pos = at;
+        q.choose_current();
         let s = s.with(q, true, 0.0);
         match self.remote(Act::Start) {
             Some(_) => self.devices.send(&d.id, json!({ "action": "take", "state": s.json() })),

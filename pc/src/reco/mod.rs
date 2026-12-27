@@ -4,6 +4,7 @@
 //! Même fonctionnement que app/…/reco/Recommender.kt.
 
 pub mod algo;
+pub mod cuts;
 pub mod log;
 pub mod pause;
 pub mod sync;
@@ -379,7 +380,8 @@ pub fn next(api: &Api, history: &[Track], queue: &[Track], exclude: HashSet<Stri
     let seed = format!("radio:{}", log::now_ms());
     let lib = library(api, history);
     let mut p = profile(&lib);
-    let mut from: Vec<Track> = if avoid.is_empty() { queue.iter().rev().take(3).filter(|t| !p.rejected(t)).cloned().collect() } else { vec![] };
+    let cut = cuts::Cuts::now();
+    let mut from: Vec<Track> = if avoid.is_empty() { queue.iter().rev().take(3).filter(|t| !p.rejected(t) && cut.why(t).is_none()).cloned().collect() } else { vec![] };
     if from.is_empty() {
         from = p.seeds(3, &seed, &avoid);
     }
@@ -402,6 +404,14 @@ pub fn next(api: &Api, history: &[Track], queue: &[Track], exclude: HashSet<Stri
     let close: HashSet<String> = from.iter().chain(near.iter()).map(main_artist).collect();
     let (same, other): (Vec<Track>, Vec<Track>) = p.known.iter().cloned().partition(|t| close.contains(&main_artist(t)));
     let cands = candidates(&recs, 0.8).chain(candidates(&near, 0.6)).chain(candidates(&same, 0.8)).chain(candidates(&other, 0.0)).collect();
-    let rules = Rules { size: algo::RADIO_SIZE, share: discovery_percent() / 100.0, exclude, avoid_artists: avoid, previous: queue.last().map(main_artist), ..Default::default() };
-    compose(&p, cands, &seed, &rules)
+    // Des styles coupés : on en choisit plus, pour qu'il en reste assez.
+    let size = algo::RADIO_SIZE * if cut.is_empty() { 1 } else { 4 };
+    let rules = Rules { size, share: discovery_percent() / 100.0, exclude, avoid_artists: avoid, previous: queue.last().map(main_artist), ..Default::default() };
+    let mut tracks = compose(&p, cands, &seed, &rules);
+    if !cut.is_empty() {
+        cuts::learn(api, &tracks);
+        tracks.retain(|t| cut.why(t).is_none());
+        tracks.truncate(algo::RADIO_SIZE);
+    }
+    tracks
 }

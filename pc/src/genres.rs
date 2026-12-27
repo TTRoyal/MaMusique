@@ -55,12 +55,22 @@ pub fn by_taste(names: &[String]) -> Vec<&'static Genre> {
 }
 
 const HEARD: &str = "heard_styles";
+const EVERY: &str = "all_styles";
 static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Les styles du plus au moins écouté, selon la dernière réponse du serveur.
 pub fn heard() -> Vec<String> {
+    names(HEARD)
+}
+
+/// Tous les styles connus, les plus écoutés devant.
+pub fn all() -> Vec<String> {
+    names(EVERY)
+}
+
+fn names(key: &str) -> Vec<String> {
     let s = crate::store::settings();
-    s.get(HEARD).and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| Some(v.as_str()?.to_string())).collect()
+    s.get(key).and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| Some(v.as_str()?.to_string())).collect()
 }
 
 /// Les redemande, au plus toutes les dix minutes : l'ordre sert à la prochaine ouverture de la page.
@@ -71,7 +81,12 @@ pub fn ask_heard(api: Arc<Api>) {
     }
     *asked = Some(Instant::now());
     std::thread::spawn(move || match crate::server::call(&api, reqwest::Method::GET, "/v1/styles", None, 20) {
-        Ok(v) if v["styles"].is_array() => crate::store::settings().set(HEARD, v["styles"].clone()),
+        Ok(v) if v["styles"].is_array() => {
+            crate::store::settings().set(HEARD, v["styles"].clone());
+            if v["all"].is_array() {
+                crate::store::settings().set(EVERY, v["all"].clone());
+            }
+        }
         _ => *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = None,
     });
 }

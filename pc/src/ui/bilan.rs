@@ -452,7 +452,7 @@ impl App {
                 let list = tracks(&d["soundtrack"]);
                 if self.player.is_source(&list) { self.player.toggle() } else { self.play_tracks(list, 0, &source) }
             }
-            Some(Do::Title(i)) => self.play_tracks(list(&d, "titles").iter().filter_map(|t| track_from(&t["track"])).collect(), i, &source),
+            Some(Do::Title(i)) => self.play_row_of(list(&d, "titles").iter().filter_map(|t| track_from(&t["track"])).collect(), i, &source, None),
             Some(Do::Artist(n)) => self.open_artist_name(&n),
             Some(Do::Mix) => self.open(Screen::Mix),
             None => {}

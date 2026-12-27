@@ -115,11 +115,11 @@ impl App {
 
     /// Lance une lecture depuis une page : dans la soirée si c'est elle qu'on contrôle, sinon dans le lecteur montré.
     pub fn starter(&self) -> impl Fn(Vec<Track>, usize, &str) + Send + 'static {
-        self.starter_from(None)
+        self.starter_from(None, false)
     }
 
     /// Comme `starter`, en disant de quelle playlist viennent les titres.
-    fn starter_from(&self, playlist: Option<String>) -> impl Fn(Vec<Track>, usize, &str) + Send + 'static {
+    fn starter_from(&self, playlist: Option<String>, chosen: bool) -> impl Fn(Vec<Track>, usize, &str) + Send + 'static {
         let (devices, player) = (self.devices.clone(), self.player.clone());
         move |tracks, index, label| match devices.shown().filter(|d| d.party.is_some()) {
             Some(d) => {
@@ -129,7 +129,7 @@ impl App {
                 devices.send_party(&d, json!({ "action": "party_play", "tracks": near, "index": index - from }));
             }
             None if crate::party::active() => player.play_in_party(tracks, index),
-            None => player.play_from(tracks, index, label, playlist.as_deref()),
+            None => player.play_from(tracks, index, label, playlist.as_deref(), chosen),
         }
     }
 
@@ -138,7 +138,12 @@ impl App {
     }
 
     pub fn play_playlist(&self, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<String>) {
-        self.starter_from(playlist)(tracks, index, label);
+        self.starter_from(playlist, false)(tracks, index, label);
+    }
+
+    /// Une ligne touchée : ce titre-là passe même si son style est coupé.
+    pub fn play_row_of(&self, tracks: Vec<Track>, index: usize, label: &str, playlist: Option<String>) {
+        self.starter_from(playlist, true)(tracks, index, label);
     }
 
     /// Titre à lire juste après celui en cours.

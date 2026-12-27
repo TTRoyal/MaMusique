@@ -6,6 +6,7 @@ use super::theme::*;
 use super::widgets::*;
 use crate::config::{self, Channel};
 use crate::player::mixer::Transition;
+use crate::reco::cuts;
 use crate::{playlists, profile};
 use egui::{Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use egui_phosphor::regular as ph;
@@ -106,6 +107,65 @@ fn pause(ui: &mut Ui) {
     if switch(ui, "Pause des recommandations", "Rien n'est noté jusqu'à 5 h", on) {
         crate::reco::pause::set(!on);
     }
+}
+
+/// Couper des styles : l'interrupteur, puis le choix des styles quand il est mis.
+fn cutting(ui: &mut Ui) {
+    let (on, picked) = (cuts::on(), cuts::chosen());
+    let note = if picked.is_empty() { "Leurs titres sont sautés jusqu'à 5 h".into() } else { format!("{} · jusqu'à 5 h", picked.join(", ")) };
+    if switch(ui, "Couper des styles", &note, on) {
+        cuts::set(!on);
+    }
+    if !on {
+        return;
+    }
+    // Tous les styles, tant que ce menu reste ouvert.
+    let (key, frame) = (ui.id().with("all_styles"), ui.ctx().cumulative_frame_nr());
+    let every = ui.data(|d| d.get_temp::<u64>(key)).is_some_and(|seen| seen + 2 >= frame);
+    if every {
+        ui.data_mut(|d| d.insert_temp(key, frame));
+    }
+    let all = crate::genres::all();
+    let list = cuts::offer(&all, every, &picked, 8);
+    if list.is_empty() {
+        label(ui, "La liste des styles arrive dès que tu es en ligne.", regular(13.0), MUTED);
+    }
+    let more = list.len() < all.len();
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        ui.horizontal_wrapped(|ui| {
+            for name in &list {
+                if chip(ui, name, Some(picked.contains(name))) {
+                    cuts::toggle(name);
+                }
+            }
+            if more && chip(ui, "Tous les styles", None) {
+                ui.data_mut(|d| d.insert_temp(key, frame));
+            }
+        });
+    });
+    ui.add_space(12.0);
+}
+
+/// Un style à choisir ; sans état, un simple bouton.
+fn chip(ui: &mut Ui, text: &str, on: Option<bool>) -> bool {
+    let ink = match on {
+        Some(true) => ON_ACCENT,
+        Some(false) => TEXT,
+        None => MUTED,
+    };
+    let g = galley(ui, text, bold(13.0), ink, 240.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 36.0), Sense::click());
+    let resp = hand(resp);
+    let fill = match on {
+        Some(true) => ACCENT,
+        _ if resp.hovered() => TRACK,
+        Some(false) => SURFACE2,
+        None => Color32::TRANSPARENT,
+    };
+    ui.painter().rect_filled(r, CornerRadius::same(12), fill);
+    ui.painter().galley(r.center() - g.size() / 2.0, g, ink);
+    resp.clicked()
 }
 
 /// Curseur avec sa valeur en face du nom. Rend la nouvelle valeur, et vrai quand il est lâché.
@@ -271,6 +331,8 @@ impl App {
         let frame = card_frame(SURFACE, 24, 8).shadow(egui::Shadow { offset: [0, 16], blur: 48, spread: 0, color: Color32::from_black_alpha(140) });
         egui::Popup::menu(&hand(resp)).gap(8.0).frame(frame).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_width(304.0);
+            let tall = ui.ctx().content_rect().height() - 96.0;
+            egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -287,8 +349,11 @@ impl App {
                 transitions(ui, false);
             });
             ui.add_space(4.0);
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, pause);
-            let row = |ui: &mut Ui, glyph: &str, text: &str, more: bool| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
+                    pause(ui);
+                    cutting(ui);
+                });
+                let row = |ui: &mut Ui, glyph: &str, text: &str, more: bool| {
                 let (r, resp) = ui.allocate_exact_size(vec2(304.0, 48.0), Sense::click());
                 let resp = hand(resp);
                 if resp.hovered() {
@@ -309,6 +374,7 @@ impl App {
                 ui.close();
                 self.logout();
             }
+            });
         });
     }
 
@@ -352,6 +418,12 @@ impl App {
                         label(ui, "Transitions entre les titres", bold(15.0), TEXT);
                         ui.add_space(16.0);
                         transitions(ui, true);
+                        ui.add_space(28.0);
+                        label(ui, "Styles", bold(15.0), TEXT);
+                        cutting(ui);
+                        label(ui, "Un titre que tu lances toi-même passe quand même.", regular(13.0), MUTED);
+                        ui.add_space(4.0);
+                        label(ui, "Tout revient seul à 5 h du matin.", regular(13.0), MUTED);
                         ui.add_space(28.0);
                         label(ui, "Recommandations", bold(15.0), TEXT);
                         ui.add_space(16.0);
