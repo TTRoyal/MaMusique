@@ -215,7 +215,10 @@ private fun AuroraChart(json: List<JSONObject>, bg: Color, modifier: Modifier = 
     val names = remember(json) { json.map { it.optString("name") } }
     val pointed = remember(json) { mutableStateOf<Float?>(null) }
     val hour = pointed.value?.let { (it * 24).toInt().coerceIn(0, 23) }
-    val (big, small) = Aurora.told(layers, names, peak, hour)
+    // Une année : le serveur nomme chaque tranche et donne les repères (les mois) à poser sous l'aurore.
+    val slots = remember(json) { json.firstOrNull()?.optJSONArray("slots")?.let { a -> List(a.length()) { a.optString(it) } } }
+    val ticks = remember(json) { json.firstOrNull()?.optJSONArray("ticks")?.let { a -> List(a.length()) { (a.optJSONArray(it)?.optDouble(0, 0.0) ?: 0.0).toFloat() to (a.optJSONArray(it)?.optString(1) ?: "") } } }
+    val (big, small) = Aurora.told(layers, names, peak, hour, slots)
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Box(
             Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(20.dp)).background(bg).clearAndSetSemantics { contentDescription = "$AURORA. $big $small" }
@@ -234,8 +237,14 @@ private fun AuroraChart(json: List<JSONObject>, bg: Color, modifier: Modifier = 
                 T(big, 32.sp, FontWeight.ExtraBold, Color.White, lines = 1)
                 T(small, 14.sp, FontWeight.SemiBold, Color(0xFFD5E0F5), lines = 2)
             }
-            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 12.dp)) {
-                for (h in listOf("Minuit", "6\u00a0h", "12\u00a0h", "18\u00a0h")) T(h, 13.sp, FontWeight.SemiBold, Color(0xFFC3D3EE), Modifier.weight(1f), lines = 1)
+            if (ticks != null) {
+                BoxWithConstraints(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(bottom = 12.dp)) {
+                    for ((u, name) in ticks) T(name, 13.sp, FontWeight.SemiBold, Color(0xFFC3D3EE), Modifier.offset(x = (maxWidth * u).coerceAtLeast(22.dp)), lines = 1)
+                }
+            } else {
+                Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 12.dp)) {
+                    for (h in listOf("Minuit", "6\u00a0h", "12\u00a0h", "18\u00a0h")) T(h, 13.sp, FontWeight.SemiBold, Color(0xFFC3D3EE), Modifier.weight(1f), lines = 1)
+                }
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {

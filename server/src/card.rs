@@ -12,6 +12,8 @@ pub struct Card {
     pub rows: Vec<(String, String)>,
     /// Couches de l'aurore (couleur, secondes cumulées par heure), de la plus large à la plus étroite.
     pub layers: Vec<(&'static str, [f64; 24])>,
+    /// Repères sous l'aurore d'une année (place de 0 à 1, nom) ; sans eux, les heures de la journée.
+    pub ticks: Option<Vec<(f64, &'static str)>>,
     pub square: bool,
 }
 
@@ -84,8 +86,13 @@ fn svg(c: &Card) -> (String, u32, u32) {
 
     // Sur l'aurore, posée avant par `render` : les heures, comme dans l'app.
     let (_, y, _, tall) = place(c.square);
-    for (i, hour) in ["Minuit", "6\u{a0}h", "12\u{a0}h", "18\u{a0}h"].into_iter().enumerate() {
-        s += &text(margin + i as f64 * (1080.0 - 2.0 * margin) / 4.0, f64::from(y + tall) - 28.0, 30.0, 700, SOFT, "start", hour);
+    match &c.ticks {
+        Some(ticks) => ticks.iter().for_each(|(u, name)| s += &text((u * 1080.0).max(margin), f64::from(y + tall) - 28.0, 30.0, 700, SOFT, "start", name)),
+        None => {
+            for (i, hour) in ["Minuit", "6\u{a0}h", "12\u{a0}h", "18\u{a0}h"].into_iter().enumerate() {
+                s += &text(margin + i as f64 * (1080.0 - 2.0 * margin) / 4.0, f64::from(y + tall) - 28.0, 30.0, 700, SOFT, "start", hour);
+            }
+        }
     }
 
     if c.square {
@@ -139,7 +146,7 @@ mod tests {
         for square in [false, true] {
             let mut v = [0.0; 24];
             (14..22).for_each(|h| v[h] = 10.0 + h as f64);
-            let c = Card { title: "L’empreinte de <Camille>".into(), when: "2026".into(), text: "6 h 29 de musique, surtout le soir".into(), rows: vec![("A & B".into(), "1 h 35".into()); 3], layers: vec![("#1EBEEB", v), ("#4696FF", v.map(|s| s * 0.4))], square };
+            let c = Card { title: "L’empreinte de <Camille>".into(), when: "2026".into(), text: "6 h 29 de musique, surtout le soir".into(), rows: vec![("A & B".into(), "1 h 35".into()); 3], layers: vec![("#1EBEEB", v), ("#4696FF", v.map(|s| s * 0.4))], ticks: square.then(|| vec![(0.083, "Janv."), (0.5, "Juil.")]), square };
             let png = render(&c).unwrap();
             assert_eq!(&png[1..4], b"PNG");
             if let Ok(dir) = std::env::var("CARD_DIR") {

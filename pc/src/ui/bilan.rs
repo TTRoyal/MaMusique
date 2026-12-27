@@ -306,7 +306,11 @@ fn told(layers: &[Value], hour: Option<usize>) -> (String, String) {
     let secs = v[0].1[hour] * max;
     let big = if max <= 0.0 { String::new() } else if secs < 30.0 { "Silence".into() } else { span(secs) };
     let mostly = if lead > 0 { format!(", surtout {}", text(&layers[lead], "name")) } else { String::new() };
-    (big, format!("de {hour}\u{a0}h à {}\u{a0}h{mostly}", (hour + 1) % 24))
+    // L'aurore d'une année : le serveur donne le nom de chaque tranche (« du 14 au 31 décembre »).
+    match layers[0]["slots"][hour].as_str() {
+        Some(when) => (big, format!("{when}{mostly}")),
+        None => (big, format!("de {hour}\u{a0}h à {}\u{a0}h{mostly}", (hour + 1) % 24)),
+    }
 }
 
 /// L'aurore vivante d'un graphique : son image du moment, l'endroit pointé et sa force.
@@ -327,8 +331,15 @@ fn aurora_chart(ui: &Ui, rect: Rect, layers: &[Value], bg: Color32, id: &str) ->
     let (p, (big, small)) = (ui.painter(), told(layers, hour));
     p.text(rect.min + vec2(22.0, 18.0), Align2::LEFT_TOP, big, extrabold(32.0), Color32::WHITE);
     p.text(rect.min + vec2(22.0, 60.0), Align2::LEFT_TOP, small, semibold(14.0), Color32::from_rgb(0xD5, 0xE0, 0xF5));
-    for (i, h) in ["Minuit", "6\u{a0}h", "12\u{a0}h", "18\u{a0}h"].into_iter().enumerate() {
-        p.text(pos2(rect.left() + 22.0 + i as f32 * (rect.width() - 44.0) / 4.0, rect.bottom() - 12.0), Align2::LEFT_BOTTOM, h, semibold(13.0), Color32::from_rgb(0xC3, 0xD3, 0xEE));
+    let tick = |x: f32, name: &str| p.text(pos2(x, rect.bottom() - 12.0), Align2::LEFT_BOTTOM, name, semibold(13.0), Color32::from_rgb(0xC3, 0xD3, 0xEE));
+    match layers[0]["ticks"].as_array() {
+        // Une année : les mois, à leur place.
+        Some(ticks) => ticks.iter().for_each(|t| {
+            tick((rect.left() + t[0].as_f64().unwrap_or(0.0) as f32 * rect.width()).max(rect.left() + 22.0), t[1].as_str().unwrap_or(""));
+        }),
+        None => ["Minuit", "6\u{a0}h", "12\u{a0}h", "18\u{a0}h"].into_iter().enumerate().for_each(|(i, h)| {
+            tick(rect.left() + 22.0 + i as f32 * (rect.width() - 44.0) / 4.0, h);
+        }),
     }
     hour
 }
