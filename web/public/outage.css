@@ -1,6 +1,8 @@
 /* Pages de panne : la vague du lecteur s'arrête. Mesures communes avec pc/src/ui/outage.rs. */
-.outage { --c1: var(--accent); --c2: #9BE7FF; --stop: 62%; --deep: var(--bg); padding: 40px 0 24px; }
+.outage { position: relative; --c1: var(--accent); --c2: #9BE7FF; --stop: 62%; --deep: var(--bg); padding: 40px 0 24px; }
 .outage.amber { --c1: #E9B44C; --c2: #F6D999; }
+/* À la même place que sur l'accueil. */
+.outage > .who-me { position: absolute; top: 20px; right: var(--pad); z-index: 1; }
 .o-wave { position: relative; height: 128px; background: linear-gradient(var(--track), var(--track)) 0 calc(100% - 11px) / 100% 6px no-repeat; }
 .o-wave span { position: absolute; inset: 0 auto 0 0; width: var(--stop); overflow: hidden; background: linear-gradient(var(--c1), var(--c1)) 0 calc(100% - 11px) / 100% 6px no-repeat; }
 .o-wave svg { position: absolute; right: 0; bottom: 0; display: block; }

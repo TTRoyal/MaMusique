@@ -60,7 +60,6 @@ import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.playlistCover
 import com.ttroyal.mamusique.profile.Profile
-import com.ttroyal.mamusique.profile.ProfileFace
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.ChipRow
 import com.ttroyal.mamusique.ui.components.EmptyText
@@ -149,11 +148,9 @@ fun HomeScreen(
     val forYou = rememberLoad("week") { loadWeek() }.data.orEmpty()
     // Filtre : 0 = Tout, 1 = Musique, 2 = Playlists
     var filter by rememberSaveable { mutableStateOf(0) }
-    var menu by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    if (menu) AccountSheet(onClose = { menu = false }, onSettings = onSettings, onLogout = onLogout)
 
     // Précharge les premiers albums des nouveautés : leur page s'ouvrira sans attendre.
     LaunchedEffect(data.releases) {
@@ -182,10 +179,7 @@ fun HomeScreen(
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.History, "Récemment écoutés", tint = AppColors.Text, modifier = Modifier.size(20.dp)) }
                     Spacer(Modifier.width(10.dp))
-                    Box {
-                        ProfileFace(40.dp) { menu = true }
-                        com.ttroyal.mamusique.ui.components.QuotaBadge(Modifier.matchParentSize())
-                    }
+                    ProfileButton(onSettings, onLogout)
                 }
             }
             item {

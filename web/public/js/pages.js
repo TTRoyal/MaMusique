@@ -13,8 +13,8 @@ import { podcast, podcasts, radios } from './onair-pages.js';
 import { page as party } from './party-ui.js';
 import * as player from './deck.js';
 import { notice } from './outage-ui.js';
-import { face, faceStyle, nameOf } from './profile.js';
-import { badge as quotaBadge } from './quota-ui.js';
+import { nameOf } from './profile.js';
+import { meButton } from './account.js';
 import {
   HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, menu, menuItem,
   pcTint, prompt, section, seedOf, sheet, sheetItem, shelf, skeleton, styleBadge, tile, titles, toast, trackRow, wide,
@@ -123,7 +123,7 @@ const home = {
       ...homerows.shortcuts(d.playlists).map((p) => { know('playlist', p); return [`#/playlist/${enc(p.id)}`, playlistLook(p).art('s56'), p.name, pickButton(p.name, p.id)]; }),
     ];
     return html`${notice()}
-      <header class="pad top"><h1>${greeting()} ${nameOf(d.me)}</h1><span class="who-me"><button class="me" data-act="account" style="${faceStyle()}" aria-label="Ton compte et réglages">${face(d.me)}</button>${quotaBadge('on-me')}</span></header>
+      <header class="pad top"><h1>${greeting()} ${nameOf(d.me)}</h1>${meButton(d.me)}</header>
       ${chips(['Tout', 'Musique', 'Playlists'], f)}
       <ul class="quick">${quick.map(([href, pic, name, play]) => html`<li><a href="${href}">${pic}<b>${name}</b></a>${play}</li>`)}</ul>
       ${forYou(music && picks, music && d.bilan) || (music && section('Pour toi', empty('Écoute ou aime quelques titres et tes recommandations apparaîtront ici.')))}

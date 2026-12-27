@@ -215,6 +215,22 @@ private fun MainApp(app: MaMusiqueApp) {
     val toBilan: (String) -> Unit = { push("bilan:$it") }
     val toSearch: () -> Unit = { pages.clear(); nav.switchTab(Routes.SEARCH) }
     val toRadios: () -> Unit = { pages.clear(); nav.switchTab(Routes.RADIOS) }
+    val toSettings: () -> Unit = { push("reglages") }
+    val logout: () -> Unit = {
+        app.party.stopHere()
+        Bilan.forget()
+        com.ttroyal.mamusique.profile.Profile.account = null
+        com.ttroyal.mamusique.api.HeardStyles.forget()
+        com.ttroyal.mamusique.ui.screens.HomeRowsData.forget()
+        app.reco.forgetWeek()
+        app.server.forget()
+        app.devices.clear()
+        player.stopAndClear()
+        PageCache.clear()
+        activity?.let(app.auth::logout)
+    }
+    // Aussi sur la page de panne.
+    val profile: @Composable () -> Unit = { com.ttroyal.mamusique.ui.screens.ProfileButton(toSettings, logout) }
     androidx.activity.compose.BackHandler(pages.any { !it.closing }) { popPage() }
 
     // Lecteur plein écran : panneau par-dessus l'app (pas une page de navigation), pour que
@@ -261,9 +277,8 @@ private fun MainApp(app: MaMusiqueApp) {
             popExitTransition = { fadeOut(tween(150)) },
         ) {
             composable(Routes.HOME) {
-                TabRoot { NeedsMusic(toRadios) {
-                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onGenre = toGenre, onSearch = toSearch, onSettings = { push("reglages") },
-                        onLogout = { app.party.stopHere(); Bilan.forget(); com.ttroyal.mamusique.profile.Profile.account = null; com.ttroyal.mamusique.api.HeardStyles.forget(); com.ttroyal.mamusique.ui.screens.HomeRowsData.forget(); app.reco.forgetWeek(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); activity?.let(app.auth::logout) })
+                TabRoot { NeedsMusic(toRadios, profile) {
+                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onGenre = toGenre, onSearch = toSearch, onSettings = toSettings, onLogout = logout)
                 } }
             }
             composable(Routes.SEARCH) {
@@ -272,9 +287,9 @@ private fun MainApp(app: MaMusiqueApp) {
                 com.ttroyal.mamusique.ui.components.SwipeDownPage(
                     closing = leaving, onRequestClose = { leaving = true },
                     onClosed = { nav.switchTab(Routes.HOME) }, animateIn = false,
-                ) { TabRoot { NeedsMusic(toRadios) { SearchScreen(api, player, toAlbum, toArtist, toPlaylist, toGenre) } } }
+                ) { TabRoot { NeedsMusic(toRadios, profile) { SearchScreen(api, player, toAlbum, toArtist, toPlaylist, toGenre) } } }
             }
-            composable(Routes.LIBRARY) { TabRoot { NeedsMusic(toRadios) { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked, onRecent = toRecent, onBilan = { toBilan("") }) } } }
+            composable(Routes.LIBRARY) { TabRoot { NeedsMusic(toRadios, profile) { LibraryScreen(api, toPlaylist, toAlbum, toArtist, onLiked = toLiked, onRecent = toRecent, onBilan = { toBilan("") }) } } }
             composable(Routes.RADIOS) { TabRoot { RadiosScreen(player) } }
             composable(Routes.PODCASTS) { TabRoot { PodcastsScreen(player, toShow) } }
         }
@@ -289,7 +304,7 @@ private fun MainApp(app: MaMusiqueApp) {
                     val back: () -> Unit = { page.closing = true }
                     val r = page.route
                     // Page faite avec SB'Music, sous la barre d'état quand il est en panne.
-                    @Composable fun Music(content: @Composable () -> Unit) = NeedsMusic(toRadios, content)
+                    @Composable fun Music(content: @Composable () -> Unit) = NeedsMusic(toRadios, profile, content)
                     when {
                         r.startsWith("album:") -> Music { AlbumScreen(r.removePrefix("album:"), api, player, back, toArtist) }
                         r.startsWith("artist:") -> Music { ArtistScreen(r.removePrefix("artist:"), api, player, back, toAlbum, toArtist) }
