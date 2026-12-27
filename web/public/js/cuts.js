@@ -9,6 +9,8 @@ import { settings } from './store.js';
 /** Réglages partagés : les styles choisis, séparés par « | » et gardés pour la prochaine fois, et la fin
  *  de la coupure (ms), 0 quand il n'y en a pas. */
 export const STYLES = 'muted_styles', UNTIL = 'styles_pause_until';
+/** Réglage partagé : montrer le style des titres, sur les pochettes et dans les listes. */
+export const SHOW = 'show_style';
 /** Le serveur cherche un style inconnu en quelques secondes : on redemande ensuite. */
 const AGAIN_MS = 45_000;
 
@@ -25,7 +27,7 @@ const listeners = new Set();
 /** `fn(rules)` : le choix a changé (`rules`), ou des styles viennent d'arriver. */
 export const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 const changed = (rules) => listeners.forEach((fn) => fn(rules));
-shared.onReceive((key) => { if (key === STYLES || key === UNTIL) changed(true); });
+shared.onReceive((key) => { if (key === STYLES || key === UNTIL) changed(true); else if (key === SHOW) changed(false); });
 
 const known = new Map();
 const asked = new Map();
@@ -38,14 +40,17 @@ export function why(t) {
   return known.get(t.id)?.find((s) => cut.includes(s)) || null;
 }
 
-/** Le style de ce titre, montré dans le lecteur : le plus précis d'abord. Rien s'il n'est pas trouvé. */
-export const styleOf = (t) => (t && !isOnAir(t) && known.get(t.id)?.[0]) || '';
+export const shown = () => settings.get(SHOW, true);
+export const show = (on) => { shared.set(SHOW, on); changed(false); };
+/** Le style de ce titre, à montrer : le plus précis d'abord. Rien s'il n'est pas trouvé, ou si le réglage est coupé. */
+export const styleOf = (t) => (t && shown() && !isOnAir(t) && known.get(t.id)?.[0]) || '';
 /** Le serveur a-t-il déjà répondu pour ce titre ? */
 export const isKnown = (t) => isOnAir(t) || known.has(t.id);
 
 /** Demande au serveur les styles pas encore connus de ces titres. Sans réponse, ils passent. `show` : pour les montrer, même si rien n'est coupé. */
 export async function learn(tracks, show = false) {
-  if ((!show && (!on() || !chosen().length)) || !navigator.onLine) return;
+  if (!(show && shown()) && !(on() && chosen().length)) return;
+  if (!navigator.onLine) return;
   const now = Date.now();
   const ask = [...new Map(tracks.filter((t) => !isOnAir(t) && !known.has(t.id) && !(asked.get(t.id) > now - AGAIN_MS)).map((t) => [t.id, t])).values()].slice(0, 1500);
   if (!ask.length) return;

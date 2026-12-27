@@ -17,7 +17,7 @@ import { face, faceStyle, nameOf } from './profile.js';
 import { badge as quotaBadge } from './quota-ui.js';
 import {
   HEADER, artistRoute, art, avatar, card, chips, confirm, empty, fail, headerColor, html, icon, linkRow, menu, menuItem,
-  pcTint, prompt, section, seedOf, sheet, sheetItem, shelf, skeleton, tile, titles, toast, trackRow, wide,
+  pcTint, prompt, section, seedOf, sheet, sheetItem, shelf, skeleton, styleBadge, tile, titles, toast, trackRow, wide,
 } from './ui.js';
 import { editPlaylist } from './playlist-editor.js';
 import { albumTitle, splitArtists } from './normalize.js';
@@ -63,7 +63,7 @@ const ALT = '#22304A';
 const albumCard = (a) => { know('album', a); return card(`#/album/${enc(a.id)}`, html`${art(a.image, a.id, { cls: 'fill', big: true })}${pickButton(a.title, a.id, 'album')}`, a.title, a.artist || a.year || 'Album'); };
 const artistCard = (a) => { know('artist', a); return html`<li class="card person"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 'fill')}${pickButton(a.name, a.id, 'artist')}<b>${a.name}</b></li>`; };
 const playlistCard = (p) => { know('playlist', p); return card(`#/playlist/${enc(p.id)}`, html`${playlistLook(p).art('fill', true)}${pickButton(p.name, p.id)}`, p.name, p.count ? titles(p.count) : 'Playlist'); };
-const trackCard = (list) => (t, i) => html`<li class="card" data-track="${t.id}"><button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}${trackPick(t, list, i)}<b>${t.title}</b><small>${t.artist}</small></li>`;
+const trackCard = (list) => (t, i) => html`<li class="card" data-track="${t.id}"><button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}${styleBadge(t)}${trackPick(t, list, i)}<b>${t.title}</b><small>${t.artist}</small></li>`;
 
 /* ---------- Playlists de la semaine ---------- */
 

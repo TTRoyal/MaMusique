@@ -69,8 +69,10 @@ import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.Previews
 import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.SkeletonBox
+import com.ttroyal.mamusique.ui.components.StyleTag
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberLoad
+import com.ttroyal.mamusique.ui.components.rememberStyle
 import com.ttroyal.mamusique.ui.components.titles
 import com.ttroyal.mamusique.ui.components.pagePadding
 import com.ttroyal.mamusique.ui.theme.AppColors
@@ -228,7 +230,7 @@ fun HomeScreen(
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         itemsIndexed(recentShown, key = { i, t -> "${t.id}-$i" }) { i, t ->
-                            CoverCard(t.thumbnail, t.title, t.artist, active = state.current?.id == t.id, size = 120) {
+                            CoverCard(t.thumbnail, t.title, t.artist, active = state.current?.id == t.id, size = 120, track = t) {
                                 player.playQueue(recentShown, i, source = "tes écoutes récentes", chosen = true)
                             }
                         }
@@ -387,12 +389,15 @@ private fun NewPlaylistCard(onClick: () -> Unit) {
 }
 
 @Composable
-fun CoverCard(image: String?, title: String, subtitle: String?, active: Boolean = false, size: Int = 140, round: Boolean = false, onClick: () -> Unit) {
+fun CoverCard(image: String?, title: String, subtitle: String?, active: Boolean = false, size: Int = 140, round: Boolean = false, track: Track? = null, onClick: () -> Unit) {
     Column(
         Modifier.width(size.dp).clickable(onClick = onClick),
         horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start,
     ) {
-        Artwork(image, size.dp, round = round, seed = title)
+        Box {
+            Artwork(image, size.dp, round = round, seed = title)
+            if (track != null) StyleTag(rememberStyle(track), size.dp, small = true)
+        }
         Spacer(Modifier.height(6.dp))
         Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (active) AppColors.AccentText else AppColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         subtitle?.takeIf { it.isNotBlank() }?.let { Text(it, color = AppColors.TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }

@@ -18,11 +18,15 @@ impl App {
 
     /// Style du titre en cours, demandé au serveur s'il n'est pas encore connu.
     pub fn style_of(&self, t: &Track) -> Option<String> {
-        let one = std::slice::from_ref(t);
-        if cuts::unknown(one) {
-            self.learn_styles(one.to_vec());
-        }
+        self.want_styles(std::slice::from_ref(t));
         cuts::style(t)
+    }
+
+    /// Demande au serveur les styles pas encore connus de ces titres, pour les montrer.
+    pub fn want_styles(&self, tracks: &[Track]) {
+        if cuts::shown() && cuts::unknown(tracks) {
+            self.learn_styles(tracks.to_vec());
+        }
     }
 
     fn learn_styles(&self, tracks: Vec<Track>) {

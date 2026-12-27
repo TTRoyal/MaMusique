@@ -561,6 +561,10 @@ fn view(ui: &mut Ui) {
     if switch(ui, "Qualité audio", "Opus · 48 kHz · 140 kb/s", on) {
         crate::shared::set("show_audio_quality", !on);
     }
+    let on = crate::reco::cuts::shown();
+    if switch(ui, "Style des titres", "Sur les pochettes et dans les listes", on) {
+        crate::shared::set(crate::reco::cuts::SHOW, !on);
+    }
     if super::quota::available() {
         let on = super::quota::shown();
         if switch(ui, "Compteur de requêtes", "En Bêta, à côté de l'avatar", on) {

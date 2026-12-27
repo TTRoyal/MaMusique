@@ -10,6 +10,7 @@ use crate::api::models::*;
 use crate::genres::{self, Found};
 use crate::playlists::{self, Fade};
 use crate::reco::algo::Weekly;
+use crate::reco::cuts;
 use egui::{Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ph;
 use std::time::Duration;
@@ -152,7 +153,9 @@ impl App {
                 self.open(Screen::Recent);
             }
             let items: Vec<CardItem> = recent.iter().map(|t| CardItem { key: t.album_id.clone().unwrap_or(t.id.clone()), image: t.thumbnail.clone(), title: t.title.clone(), sub: t.artist.clone(), round: false }).collect();
+            self.want_styles(&recent);
             let tracks = |app: &mut App, ui: &mut Ui, i: usize, art: Rect, over: bool| {
+                style_tag(ui, art, cuts::style(&recent[i]), 12.0, 24.0);
                 if app.track_button(ui, art, &recent[i].id, over, false, None) {
                     app.play_row_of(recent.clone(), i, "tes écoutes récentes", None);
                 }
@@ -1238,6 +1241,7 @@ impl App {
         let current = self.player.current().map(|t| t.id);
         let playlists = self.my_playlists();
         let mut action: Option<(usize, RowAction)> = None;
+        self.want_styles(tracks);
         for (i, t) in tracks.iter().enumerate() {
             let is_cur = current.as_deref() == Some(t.id.as_str());
             let (r, resp) = hover_row(ui, 60.0, 14, false);
@@ -1257,7 +1261,9 @@ impl App {
             let art = Rect::from_min_size(pos2(x, r.top() + 8.0), Vec2s::sq(44.0));
             artwork_at(ui, &self.images, art, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 10.0, false, ph::MUSIC_NOTES);
             x = art.right() + 14.0;
-            let right_w = 150.0;
+            // Place du style : gardée même quand il est inconnu, pour que les colonnes restent alignées.
+            let style_w = if cuts::shown() && r.width() > 560.0 { 136.0 } else { 0.0 };
+            let right_w = 150.0 + style_w;
             let album_w = if show_album && r.width() > 700.0 { (r.width() * 0.28).min(280.0) } else { 0.0 };
             let tw = r.right() - x - right_w - album_w - 12.0;
             text_at(ui, pos2(x, r.top() + 11.0), &t.title, bold(14.5), if is_cur { accent } else { TEXT }, tw);
@@ -1287,6 +1293,12 @@ impl App {
                         }
                     }
                 }
+            }
+            if let Some(style) = cuts::style(t).filter(|_| style_w > 0.0) {
+                let g = galley(ui, &style, bold(12.0), TEXT, style_w - 28.0);
+                let pill = Rect::from_min_size(pos2(r.right() - 146.0 - g.size().x - 18.0, r.center().y - 12.0), vec2(g.size().x + 18.0, 24.0));
+                ui.painter().rect_filled(pill, CornerRadius::same(12), SURFACE2);
+                ui.painter().galley(pill.center() - g.size() / 2.0, g, TEXT);
             }
             // Cœur + durée + menu
             let liked = self.is_liked(t);
