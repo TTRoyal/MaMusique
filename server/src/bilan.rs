@@ -17,7 +17,7 @@ const ENOUGH: f64 = 30.0 * 60.0;
 /// Une écoute compte à partir de 30 s, ou de la moitié d'un titre très court.
 const HEARD: f64 = 30.0;
 /// Couleurs des trois premiers artistes, puis de tous les autres.
-const COLORS: [&str; 4] = ["#4696FF", "#965AFF", "#28E6AA", "#1EBEEB"];
+const COLORS: [&str; 4] = ["#4696FF", "#965AFF", "#28E6AA", "#5F8FC4"];
 const OTHERS: usize = 3;
 /// Couleurs des quatre premiers styles, puis du reste.
 const STYLE_COLORS: [&str; 5] = ["#5AB8FF", "#E9B44C", "#4FB89B", "#E07F6A", "#5A73A3"];
