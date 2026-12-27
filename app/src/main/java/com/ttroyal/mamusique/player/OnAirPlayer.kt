@@ -111,7 +111,10 @@ internal class OnAirPlayer(private val player: ExoPlayer) : Player.Listener {
     }
 
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
-        if (old.mediaItem?.mediaId != new.mediaItem?.mediaId) old.mediaItem?.let { note(it, old.positionMs, settled = true) }
+        val moved = old.mediaItem?.mediaId == new.mediaItem?.mediaId
+        // Quitté en pause : sa place est déjà notée, et un autre appareil a pu avancer depuis.
+        if (!moved && player.playWhenReady) old.mediaItem?.let { note(it, old.positionMs, settled = true) }
+        if (moved && reason == Player.DISCONTINUITY_REASON_SEEK && !player.playWhenReady) note(settled = true)
     }
 
     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {

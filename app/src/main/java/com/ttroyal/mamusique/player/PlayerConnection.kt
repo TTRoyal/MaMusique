@@ -10,6 +10,7 @@ import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.devices.Act
 import com.ttroyal.mamusique.devices.Playback
+import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.isOnAirId
 import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.onair.isRadioId
@@ -178,6 +179,8 @@ class PlayerConnection(context: Context) {
         }
         // La répétition et le minuteur suivent la musique.
         val from = devices.shown.value?.state
+        // Le même épisode, lancé d'ici : il continue où il en est là-bas.
+        from?.track?.let { OnAir.live(it, from.position(), from.duration) }
         devices.soundHere()
         // Le titre en cours s'efface en douceur avant de laisser la place.
         devices.leave {

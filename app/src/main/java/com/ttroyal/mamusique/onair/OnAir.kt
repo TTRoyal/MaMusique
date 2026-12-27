@@ -307,7 +307,7 @@ object OnAir {
                 runCatching { EventLog.apply(EventLog.episodes()) }.onSuccess { prefs.edit().putBoolean("episodesShared", true).apply() }
             }
             // Ce qui n'est pas parti : épisodes d'avant le partage, ou app fermée brutalement.
-            _progress.value.keys.forEach(::share)
+            _progress.value.keys.forEach { share(it) }
         }
     }
 
@@ -350,19 +350,25 @@ object OnAir {
     fun note(t: Track, position: Double, duration: Double, settled: Boolean) {
         if (!t.isPodcast || position < 5 || t.id in _moved.value) return
         val old = _progress.value[t.id]
-        if (old == null || kotlin.math.abs(old.position - position) >= 3) store(Progress(t, position, duration, System.currentTimeMillis(), old?.sent))
+        if (old == null || kotlin.math.abs(old.position - position) >= if (settled) 0.5 else 3.0) store(Progress(t, position, duration, System.currentTimeMillis(), old?.sent))
         val now = SystemClock.elapsedRealtime()
         if (settled || lastShared?.let { (id, at) -> id != t.id || now - at >= SHARE_EVERY } != false) {
             lastShared = t.id to now
-            share(t.id)
+            share(t.id, if (settled) 0.5 else 5.0)
         }
     }
 
-    /** Envoie aux autres appareils où tu en es, s'ils ne le savent pas déjà. */
+    /** Un autre appareil joue l'épisode [t] et en est là maintenant : plus frais que le journal, qui ne le dit pas en continu. */
     @Synchronized
-    private fun share(id: String) {
+    fun live(t: Track, position: Double, duration: Double) {
+        if (t.isPodcast && position > 0) store(Progress(t, position, duration, System.currentTimeMillis(), _progress.value[t.id]?.sent))
+    }
+
+    /** Envoie aux autres appareils où tu en es, s'ils ne le savent pas déjà à [least] secondes près. */
+    @Synchronized
+    private fun share(id: String, least: Double = 5.0) {
         val p = _progress.value[id] ?: return
-        if (p.sent != null && kotlin.math.abs(p.sent - p.position) < 5) return
+        if (p.sent != null && kotlin.math.abs(p.sent - p.position) < least) return
         store(p.copy(sent = p.position))
         EventLog.episode(p)
     }
@@ -389,7 +395,7 @@ object OnAir {
     }
 
     /** Où reprendre un épisode : là où tu l'as laissé, ou au début s'il est fini. */
-    fun resumeAt(id: String): Double = _progress.value[id]?.takeIf { !it.done }?.let { (it.position - 2).coerceAtLeast(0.0) } ?: 0.0
+    fun resumeAt(id: String): Double = _progress.value[id]?.takeIf { !it.done }?.position ?: 0.0
 }
 
 /** Épisodes commencés, le plus récent d'abord. */
