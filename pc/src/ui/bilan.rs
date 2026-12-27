@@ -821,18 +821,21 @@ fn note(ui: &mut Ui, s: &str) {
 
 fn year(ui: &mut Ui, d: &Value, act: &mut Option<Do>) {
     let w = ui.available_width();
-    let (side, gap) = if w > 640.0 { (230.0, 36.0) } else { (150.0, 24.0) };
-    let tw = w - 60.0 - side - gap; // 12 px pris sur la marge : « prêt » tient sur la ligne, comme sur le site
-    let title = headline(ui, text(&d["recap"], "title"), if w > 640.0 { 40.0 } else { 30.0 }, ON_ACCENT, tw, 1.1, -0.02);
-    let body = para(ui, text(&d["recap"], "text"), semibold(16.0), ON_ACCENT, tw, 1.5, 0.0, false);
+    // Le bandeau du récap : l'aurore en est le fond, à droite (au-dessus du texte quand la place manque),
+    // et se fond dans la nuit sur ses bords. Comme `.brecap` sur le site.
+    let wide = w > 640.0;
+    let (px, tw) = if wide { (44.0, w * 0.46 - 44.0) } else { (20.0, w - 40.0) };
+    let title = headline(ui, text(&d["recap"], "title"), if wide { 40.0 } else { 28.0 }, TEXT, tw, 1.1, -0.02);
+    let body = para(ui, text(&d["recap"], "text"), semibold(if wide { 16.0 } else { 14.0 }), ON_HEADER_MUTED, tw, 1.5, 0.0, false);
     let th = title.size().y + 10.0 + body.size().y + 20.0 + 48.0;
-    let (r, _) = ui.allocate_exact_size(vec2(w, th.max(side) + 56.0), Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::same(24), ACCENT);
-    aurora_tile(ui, Rect::from_min_size(pos2(r.left() + 36.0, r.center().y - side / 2.0), Vec2::splat(side)), list(d, "print"), 18);
-    let (x, mut y) = (r.left() + 36.0 + side + gap, r.center().y - th / 2.0);
+    let (r, _) = ui.allocate_exact_size(vec2(w, if wide { (th + 80.0).max(270.0) } else { th + 216.0 }), Sense::hover());
+    ui.painter().rect_filled(r, CornerRadius::same(24), NIGHT);
+    let sky = if wide { Rect::from_min_max(pos2(r.left() + w * 0.4, r.top()), r.max) } else { Rect::from_min_size(r.min, vec2(w, 210.0)) };
+    egui::Image::new((aurora_tex(ui, list(d, "print"), sky.size(), NIGHT).id(), sky.size())).corner_radius(CornerRadius::same(24)).paint_at(ui, sky);
+    let (x, mut y) = (r.left() + px, if wide { r.center().y - th / 2.0 } else { r.top() + 196.0 });
     y += put(ui, pos2(x, y), title) + 10.0;
     y += put(ui, pos2(x, y), body) + 20.0;
-    if button(ui, "recap", pos2(x, y), fill::PLAY, "Lancer le récap", ON_ACCENT, TEXT).clicked() {
+    if button(ui, "recap", pos2(x, y), fill::PLAY, "Lancer le récap", ACCENT, ON_ACCENT).clicked() {
         *act = Some(Do::Recap);
     }
     ui.add_space(24.0);
