@@ -144,6 +144,21 @@ impl Auth {
         self.save(None);
     }
 
+    /// Déconnexion demandée : annule aussi l'accès de MaMusique chez SB'Music.
+    /// Sans réseau, tant pis : les tokens sont déjà effacés d'ici.
+    pub fn sign_out(&self) {
+        let old = self.inner.lock().unwrap().clone();
+        self.logout();
+        let Some(old) = old else { return };
+        let http = self.http.clone();
+        std::thread::spawn(move || {
+            let cid = config::client_id();
+            for token in old.refresh_token.iter().chain([&old.access_token]) {
+                let _ = http.post(config::REVOKE_URL).form(&[("token", token.as_str()), ("client_id", &cid)]).send();
+            }
+        });
+    }
+
     /// Token valide (rafraîchi s'il expire dans moins d'une minute).
     pub fn access_token(&self) -> Option<String> {
         let t = self.inner.lock().unwrap().clone()?;

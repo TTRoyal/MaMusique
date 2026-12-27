@@ -4,6 +4,8 @@ import { kv, settings } from './store.js';
 
 const AUTHORIZE = 'https://sb-music.com/oauth/authorize';
 const PROVIDER = 'https://sb-music.com/auth/oidc/login';
+/** Ferme la session du compte SB dans ce navigateur (adresse publiée par id.sblow.fr). */
+const SIGN_OUT = 'https://id.sblow.fr/logout';
 const SCOPES = [
   'user-read-profile', 'user-library-read', 'user-library-modify', 'playlist-read-private', 'playlist-read-collaborative',
   'playlist-modify', 'playlist-modify-public', 'user-read-recently-played', 'user-top-read', 'user-follow-read',
@@ -74,11 +76,15 @@ export async function login() {
  * ensuite vers une app : l'autorisation (`login`) se demande après, la session étant ouverte.
  */
 export function openProvider(id) {
+  return popup(PROVIDER + (id ? `?idp=${id}` : ''));
+}
+
+function popup(url) {
   const width = 520;
   const height = 720;
   const place = matchMedia('(pointer: fine)').matches
     ? `popup,width=${width},height=${height},left=${screenX + (outerWidth - width) / 2},top=${screenY + (outerHeight - height) / 2}` : '';
-  return window.open(PROVIDER + (id ? `?idp=${id}` : ''), 'sb-login', place);
+  return window.open(url, 'sb-login', place);
 }
 
 class Rejected extends Error {}
@@ -145,4 +151,38 @@ export async function token() {
   return (await refresh(tokens.access)) || tokens?.access || null;
 }
 
-export const logout = () => save(null);
+/**
+ * Déconnexion demandée. À appeler dans le clic, sinon le navigateur bloque la fenêtre : seule une page
+ * ouverte chez SB peut fermer la session du compte SB, notre site n'a pas accès à ses cookies.
+ * Rend une fonction à appeler une fois le reste rangé : elle attend la fin et referme la fenêtre.
+ */
+export function signOut() {
+  const win = popup(SIGN_OUT);
+  const old = tokens;
+  return async () => {
+    // Sinon le prochain essai irait droit à l'autorisation, avec le même compte.
+    settings.set('sb_session', null);
+    await save(null);
+    await Promise.all([revoke(old), closed(win)]);
+  };
+}
+
+/** Annule l'accès de MaMusique au compte. Sans réseau, tant pis : les jetons sont déjà effacés d'ici. */
+async function revoke(old) {
+  await Promise.all([old?.refresh, old?.access].filter(Boolean).map((token) => fetch('/sb/revoke', {
+    method: 'POST', body: new URLSearchParams({ token, client_id: clientId() }), signal: AbortSignal.timeout(5000),
+  }).catch(() => {})));
+}
+
+/** Referme la fenêtre dès que la page de SB est arrivée (elle devient alors illisible pour nous). */
+async function closed(win) {
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (const end = now() + 8000; win && !win.closed && now() < end; await pause(100)) {
+    try { void win.location.href; } catch {
+      await pause(600);
+      win.close();
+      return;
+    }
+  }
+  // Pas arrivée à temps : on la laisse ouverte, elle peut encore finir.
+}

@@ -2,6 +2,7 @@ package com.ttroyal.mamusique.auth
 
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -54,7 +55,11 @@ class AuthManager(
         val url = Uri.parse(Config.PROVIDER_LOGIN_URL).buildUpon()
             .apply { provider.idp?.let { appendQueryParameter("idp", it) } }
             .build()
-        // Barre « Continuer dans MaMusique » sous la page : ramène l'app devant, ce qui ferme l'onglet.
+        openTab(activity, url, activity.getString(R.string.login_continue))
+    }
+
+    /** Onglet du navigateur, avec sous la page une barre qui ramène l'app devant, ce qui ferme l'onglet. */
+    private fun openTab(activity: Activity, url: Uri, label: String) {
         val back = PendingIntent.getActivity(
             activity, 0,
             Intent(activity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -62,7 +67,7 @@ class AuthManager(
         )
         CustomTabsIntent.Builder()
             .setSecondaryToolbarViews(
-                RemoteViews(activity.packageName, R.layout.login_continue_bar),
+                RemoteViews(activity.packageName, R.layout.login_continue_bar).apply { setTextViewText(R.id.login_continue, label) },
                 intArrayOf(R.id.login_continue),
                 back,
             )
@@ -131,10 +136,22 @@ class AuthManager(
         }
     }
 
-    /** Déconnexion demandée : la prochaine connexion laisse choisir le compte. */
-    fun logout() {
+    /**
+     * Déconnexion demandée : annule l'accès de MaMusique, puis ferme la session du compte SB.
+     * Elle est dans le navigateur, dont l'app ne peut pas effacer les cookies : il faut y ouvrir la page.
+     */
+    fun logout(activity: Activity) {
+        val old = tokenStore.tokens.value
         authInfo.edit().putBoolean(SB_SESSION, false).apply()
+        pending.edit().clear().apply()
         tokenStore.save(null)
+        // Sans réseau, tant pis : les jetons sont déjà effacés d'ici.
+        listOfNotNull(old?.refreshToken, old?.accessToken).forEach { OAuth.revoke(http, it) }
+        try {
+            openTab(activity, Uri.parse(Config.SIGN_OUT_URL), activity.getString(R.string.logout_back))
+        } catch (e: ActivityNotFoundException) {
+            _error.value = "Aucun navigateur trouvé : la session du compte SB est restée ouverte."
+        }
     }
 
     /** Scopes demandés lors de la dernière connexion. */

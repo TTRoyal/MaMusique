@@ -8,6 +8,11 @@ object Config {
     const val PROVIDER_LOGIN_URL = "https://sb-music.com/auth/oidc/login"
     const val TOKEN_URL = "https://sb-music.com/oauth/token"
 
+    const val REVOKE_URL = "https://sb-music.com/oauth/revoke"
+
+    /** Ferme la session du compte SB dans le navigateur (adresse publiée par id.sblow.fr). */
+    const val SIGN_OUT_URL = "https://id.sblow.fr/logout"
+
     /** Schéma natif en domaine inversé, exigé par le dashboard SB'Music. */
     const val REDIRECT_SCHEME = "com.mamusique.app"
 
