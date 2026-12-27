@@ -178,6 +178,10 @@ fun SettingsScreen(onBack: () -> Unit) {
             Text("Réglages", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 4.dp))
         }
         SettingsGroup("Profil") { ProfileSettings(context) }
+        SettingsGroup("Affichage") {
+            SwitchRow("Qualité audio", "Opus · 48 kHz · 140 kb/s", AudioQuality.shown) { AudioQuality.show(it) }
+            if (QuotaDisplay.available) SwitchRow("Compteur de requêtes", quotaSummary(), QuotaDisplay.shown) { QuotaDisplay.set(it) }
+        }
         SettingsGroup("Transitions") { Transitions(explain = true) }
         SettingsGroup("Styles") {
             StyleCut()
@@ -193,10 +197,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                 "Rien n'entre dans « Récemment écoutés » ni dans ton bilan. Tout reprend seul à 5 h du matin.",
                 color = AppColors.TextMuted, fontSize = 13.sp, lineHeight = 19.sp,
             )
-        }
-        SettingsGroup("Affichage") {
-            SwitchRow("Qualité audio", "Opus · 48 kHz · 140 kb/s", AudioQuality.shown) { AudioQuality.show(it) }
-            if (QuotaDisplay.available) SwitchRow("Compteur de requêtes", quotaSummary(), QuotaDisplay.shown) { QuotaDisplay.set(it) }
         }
         SettingsGroup("Mises à jour") { Updates(context) }
     }

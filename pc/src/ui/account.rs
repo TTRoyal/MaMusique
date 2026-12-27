@@ -17,17 +17,17 @@ const MODES: [Transition; 3] = [Transition::Dj, Transition::Fade, Transition::Of
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tab {
-    Play,
-    View,
-    Update,
     Me,
+    View,
+    Play,
+    Update,
 }
 
 const TABS: [(Tab, &str, &str); 4] = [
-    (Tab::Play, ph::MUSIC_NOTES, "Lecture"),
-    (Tab::View, ph::EYE, "Affichage"),
-    (Tab::Update, ph::ARROWS_CLOCKWISE, "Mises à jour"),
     (Tab::Me, ph::USER, "Profil"),
+    (Tab::View, ph::EYE, "Affichage"),
+    (Tab::Play, ph::MUSIC_NOTES, "Lecture"),
+    (Tab::Update, ph::ARROWS_CLOCKWISE, "Mises à jour"),
 ];
 
 /// Photo préparée, ou pourquoi ça n'a pas marché (vide : fenêtre fermée sans choisir).
@@ -367,7 +367,7 @@ impl App {
                 resp.clicked()
             };
             if row(ui, ph::SLIDERS_HORIZONTAL, "Réglages", true) {
-                self.settings = Some(Tab::Play);
+                self.settings = Some(TABS[0].0);
                 ui.close();
             }
             if row(ui, ph::SIGN_OUT, "Se déconnecter", false) {
