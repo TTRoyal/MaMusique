@@ -53,8 +53,9 @@ mm-aurora[chart] { aspect-ratio: auto; overflow: visible; border-radius: 0; back
 .bstyle ul { display: grid; gap: 12px; margin: 18px 0 0; padding: 0; list-style: none; } .bstyle li { display: flex; align-items: center; gap: 10px; } .bstyle li span { flex: 1; min-width: 0; } .bstyle b { display: block; font-size: 14px; font-weight: 700; } .bstyle small { display: block; overflow: hidden; font-size: 12.5px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; } .bstyle em { font-size: 14px; font-style: normal; }
 .bnote { max-width: 720px; font-size: 13px; line-height: 1.55; color: var(--muted); }
 
-.brecap { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 0 12px; padding: 20px; border-radius: 28px; background: var(--accent); color: var(--on-accent); text-align: center; }
-.brecap mm-aurora { width: 200px; } .brecap > div { width: 100%; } .brecap h2 { font-size: 28px; line-height: 1.12; letter-spacing: -.02em; } .brecap p { margin: 8px 0 14px; font-size: 14px; line-height: 1.5; font-weight: 600; } .brecap .bbtn { width: 100%; }
+.brecap { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; margin: 0 12px; padding: 196px 20px 20px; border-radius: 28px; background: #040716; text-align: center; }
+/* L'aurore est le fond du bandeau : elle se fond dans la nuit sur ses bords, sans cadre. */
+.brecap mm-aurora { position: absolute; left: 0; top: 0; width: 100%; height: 210px; aspect-ratio: auto; border-radius: 0; background: none; } .brecap > div { position: relative; width: 100%; } .brecap p { color: var(--mini-muted); } .brecap h2 { font-size: 28px; line-height: 1.12; letter-spacing: -.02em; } .brecap p { margin: 8px 0 14px; font-size: 14px; line-height: 1.5; font-weight: 600; } .brecap .bbtn { width: 100%; }
 .under { margin: -10px 0 14px; font-size: 14px; line-height: 1.45; color: var(--muted); }
 .prints { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 12px; text-align: center; }
 .prints a, .prints .none { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 14px; border-radius: 20px; }
@@ -106,10 +107,10 @@ mm-aurora[chart] { aspect-ratio: auto; overflow: visible; border-radius: 0; back
   .bbody { gap: 40px; padding: 32px 0 8px; } .two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; }
   .moments { grid-template-columns: repeat(4, minmax(0, 1fr)); } .bars { height: 206px; } .bstyle { padding: 22px; }
   .brow:hover { background: var(--surface); }
-  .brecap { flex-direction: row; gap: 36px; margin: 0; padding: 28px 36px; border-radius: 24px; text-align: left; } .brecap mm-aurora { width: 230px; flex: none; } .brecap h2 { font-size: 40px; line-height: 1.1; } .brecap p { margin: 10px 0 20px; font-size: 16px; } .brecap .bbtn { width: auto; padding: 0 22px; }
+  .brecap { flex-direction: row; min-height: 270px; margin: 0; padding: 40px 44px; border-radius: 24px; text-align: left; } .brecap mm-aurora { left: 40%; width: 60%; height: 100%; } .brecap > div { max-width: 46%; } .brecap h2 { font-size: 40px; line-height: 1.1; } .brecap p { margin: 10px 0 20px; font-size: 16px; } .brecap .bbtn { width: auto; padding: 0 22px; }
   .prints { grid-template-columns: repeat(6, minmax(0, 1fr)); } .prints a:hover { background: var(--mini); }
   @container (max-width: 900px) { .bhero { gap: 28px; padding: 24px; } .say h2 { font-size: 38px; } .moments { grid-template-columns: repeat(2, minmax(0, 1fr)); } .prints { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  @container (max-width: 640px) { .bhero { flex-direction: column-reverse; } .say { width: 100%; } .two { grid-template-columns: minmax(0, 1fr); } .brecap { flex-direction: column; text-align: center; } .prints { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @container (max-width: 640px) { .bhero { flex-direction: column-reverse; } .say { width: 100%; } .two { grid-template-columns: minmax(0, 1fr); } .brecap { flex-direction: column; min-height: 0; padding: 196px 20px 20px; text-align: center; } .brecap mm-aurora { left: 0; width: 100%; height: 210px; } .brecap > div { max-width: none; } .prints { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   .bearly { padding-top: 24px; }
   .bshare header { padding: 0 0 12px; } .bshare .pic, .bshare .seg2 { margin-inline: 0; } .ways { padding: 0; } .ways i { transition: background-color .15s; } .ways button:hover i { background: var(--track); }
 

@@ -169,7 +169,7 @@ const month = (d) => html`
 const collection = (list) => html`<ul class="prints">${list.map((m) => (m.print ? html`<li><a href="#/bilan/${m.period}">${print(m.print)}<b>${m.label}</b><small>${m.title}</small></a></li>` : html`<li class="none"><i></i><b>${m.label}</b></li>`))}</ul>`;
 
 const year = (d) => html`
-  <div class="brecap">${print(d.print)}<div><h2>${d.recap.title}</h2><p>${d.recap.text}</p><button class="bbtn dark" data-act="recap">${icon('play')}<span>Lancer le récap</span></button></div></div>
+  <div class="brecap">${print(d.print)}<div><h2>${d.recap.title}</h2><p>${d.recap.text}</p><button class="bbtn main" data-act="recap">${icon('play')}<span>Lancer le récap</span></button></div></div>
   <div class="bbody">${(d.previous || d.next) && when(d)}${stats(d.stats)}
     ${section('Ta collection d’empreintes', html`<p class="under">Une par mois. Chacune prend la forme de tes heures et la couleur de tes artistes.</p>${collection(d.prints)}`)}
     <p class="bnote">${d.note}</p></div>`;

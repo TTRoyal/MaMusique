@@ -491,15 +491,15 @@ private fun Style(d: JSONObject) {
 @Composable
 private fun Year(d: JSONObject, act: BilanActions) {
     val recap = d.optJSONObject("recap") ?: JSONObject()
-    Column(
-        Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(AppColors.Accent).padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        AuroraTile(remember(d) { d.list("print") }, Modifier.width(200.dp))
-        Spacer(Modifier.height(12.dp))
-        T(recap.optString("title"), 28.sp, FontWeight.ExtraBold, AppColors.OnAccent, line = 1.12f, tight = -.02f, align = TextAlign.Center, balance = true)
-        T(recap.optString("text"), 14.sp, FontWeight.SemiBold, AppColors.OnAccent, Modifier.padding(top = 8.dp, bottom = 14.dp), line = 1.5f, align = TextAlign.Center)
-        Pill(Icons.Filled.PlayArrow, "Lancer le récap", AppColors.OnAccent, AppColors.Text, Modifier.fillMaxWidth(), onClick = act.recap)
+    // Le bandeau du récap : l'aurore en est le fond et se fond dans la nuit sur ses bords, sans cadre. Comme `.brecap` sur le site.
+    Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Night)) {
+        val sky = remember(d) { auroraLayers(d.list("print")) }
+        AuroraImage(sky, Night, Modifier.fillMaxWidth().height(210.dp).clearAndSetSemantics { contentDescription = AURORA })
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 196.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            T(recap.optString("title"), 28.sp, FontWeight.ExtraBold, line = 1.12f, tight = -.02f, align = TextAlign.Center, balance = true)
+            T(recap.optString("text"), 14.sp, FontWeight.SemiBold, AppColors.OnHeaderMuted, Modifier.padding(top = 8.dp, bottom = 14.dp), line = 1.5f, align = TextAlign.Center)
+            Pill(Icons.Filled.PlayArrow, "Lancer le récap", AppColors.Accent, AppColors.OnAccent, Modifier.fillMaxWidth(), onClick = act.recap)
+        }
     }
     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) {
         if (d.textOrNull("previous") != null || d.textOrNull("next") != null) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { When(d, act.go) }
