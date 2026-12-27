@@ -3,11 +3,13 @@ package com.ttroyal.mamusique.reco
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.onair.isOnAirId
 import com.ttroyal.mamusique.server.MaServer
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,6 +34,7 @@ object StyleCuts {
 
     /** Le serveur cherche un style inconnu en quelques secondes : on redemande ensuite. */
     private const val AGAIN_MS = 45_000L
+    private const val TOGETHER_MS = 150L
 
     private val known = ConcurrentHashMap<String, List<String>>()
     private val asked = ConcurrentHashMap<String, Long>()
@@ -45,13 +48,26 @@ object StyleCuts {
 
     internal fun of(id: String): List<String>? = known[id]
 
-    /** Le style de ce titre, montré dans le lecteur : le plus précis d'abord. Null s'il n'est pas trouvé. */
+    /** Montre-t-on le style des titres ? Réglage partagé, suivi par Compose. */
+    val shown: Boolean get() = SharedSettings.flag(SharedSettings.STYLE)
+    fun show(value: Boolean) = SharedSettings.setFlag(SharedSettings.STYLE, value)
+
+    /** Le style de ce titre, à montrer : le plus précis d'abord. Null s'il n'est pas trouvé. */
     fun style(id: String): String? = known[id]?.firstOrNull()
 
-    /** Demande le style de ce titre jusqu'à ce que le serveur réponde : il met parfois un moment à le trouver. */
+    private val waiting = ConcurrentHashMap<String, Track>()
+
+    /**
+     * Demande le style de ce titre jusqu'à ce que le serveur réponde : il met parfois un moment à le trouver.
+     * Les titres affichés en même temps partent dans une seule demande, qui va au bout même si l'un d'eux disparaît.
+     */
     suspend fun find(server: MaServer, track: Track) {
         while (!isOnAirId(track.id) && !known.containsKey(track.id)) {
-            learn(server, listOf(track))
+            waiting[track.id] = track
+            delay(TOGETHER_MS)
+            val all = waiting.values.toList()
+            all.forEach { waiting.remove(it.id) }
+            withContext(NonCancellable) { learn(server, all) }
             if (!known.containsKey(track.id)) delay(AGAIN_MS + 1_000)
         }
     }

@@ -70,7 +70,6 @@ import com.ttroyal.mamusique.playlists.PlaylistCovers
 import com.ttroyal.mamusique.playlists.PlaylistLook
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
-import com.ttroyal.mamusique.ui.theme.formatDuration
 import kotlinx.coroutines.delay
 
 /** Pochette : coins de 18 dp en grand, 9 dp en vignette (ou ronde pour un artiste). */
@@ -251,7 +250,7 @@ fun TrackRow(
             )
             ArtistLinks(track.artist, track.artistId, track.id, AppColors.TextMuted, 12.sp, prefix = subtitlePrefix)
         }
-        Text(formatDuration(track.duration), color = AppColors.TextMuted, fontSize = 12.sp)
+        StyleAndDuration(track)
         if (actions != null) {
             IconButton(onClick = { actions.open(track, playlistId) }, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Filled.MoreVert, "Plus d’options", tint = AppColors.TextMuted, modifier = Modifier.size(20.dp))

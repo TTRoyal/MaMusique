@@ -53,6 +53,7 @@ const recos = () => html`${discovery()}${pausing()}<p class="hint">Rien n’entr
 const CUT_HINT = html`<p class="hint">Un titre que tu lances toi-même passe quand même. Tout revient seul à 5 h du matin.</p>`;
 const toggle = (key, name, note) => html`<label class="switch"><span>${name}<small>${note}</small></span><input class="sw" type="checkbox" role="switch" data-set="${key}" ${settings.get(key, true) ? html`checked` : ''}></label>`;
 const display = () => html`${toggle('show_audio_quality', 'Qualité audio', 'Opus · 48 kHz · 140 kb/s')}
+  ${toggle(cuts.SHOW, 'Style des titres', 'Sur les pochettes et dans les listes')}
   ${quotaUi.available() && toggle('show_quota', 'Compteur de requêtes', wide() ? 'En Bêta, à côté de l’avatar' : html`<span data-quota>${quotaUi.summary()}</span> en 30 s`)}`;
 const disc = (me) => html`<span class="face" style="${faceStyle()}" aria-hidden="true">${face(me)}</span>`;
 const who = (me) => html`<button class="who2" data-do="profile" title="Modifier mon profil">${disc(me)}<span><b>${nameOf(me) || 'Ton compte'}</b><small>Modifier mon profil</small></span></button>`;
@@ -130,6 +131,7 @@ function follow(d, draw, ctx) {
     // Curseur lâché : la valeur part vers les autres appareils.
     if (t.type === 'range') return shared.set(t.dataset.set, Number(t.value));
     if (!t.dataset.set) return;
+    if (t.dataset.set === cuts.SHOW) return cuts.show(t.checked);
     shared.set(t.dataset.set, t.checked);
     if (t.dataset.set === 'show_quota') quotaUi.refresh(); else ctx.onQuality();
   });

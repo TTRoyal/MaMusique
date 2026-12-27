@@ -1,4 +1,5 @@
 // Briques d'affichage communes : gabarits HTML échappés, pochettes, menus, messages.
+import * as cuts from './cuts.js';
 import { ICONS } from './icons.js';
 import { PC_ICONS } from './icons-pc.js';
 import { isPodcast, isRadio, showOf } from './onair.js';
@@ -156,13 +157,18 @@ export function artistLinks(t) {
   return out;
 }
 
+/** Titres affichés, pour demander leur style au serveur (shell.js remplit les étiquettes). */
+export const styled = new Map();
+/** Étiquette du style d'un titre, vide tant qu'il est inconnu. */
+export const styleBadge = (t) => { styled.set(t.id, t); return html`<span class="sty" data-style="${t.id}">${cuts.styleOf(t)}</span>`; };
+
 export const trackRow = (t, i, { active, numbered, prefix, sub } = {}) => html`
 <li class="row track ${active ? 'on' : ''}" data-track="${t.id}">
   <button class="hit" data-act="play" data-i="${i}" aria-label="Lire ${t.title}"></button>
   ${numbered ? html`<span class="num">${i + 1}</span>` : ''}
   ${numbered === 'only' ? '' : art(t.thumbnail, t.id, { cls: 's48' })}
   <span class="txt"><b>${t.title}</b><small>${prefix ? `${prefix} · ` : ''}${sub ?? artistLinks(t)}</small></span>
-  <span class="dur">${t.duration ? time(t.duration) : ''}</span>
+  <span class="meta">${styleBadge(t)}<span class="dur">${t.duration ? time(t.duration) : ''}</span></span>
   <button class="ib" data-act="menu" data-i="${i}" aria-label="Options pour ${t.title}">${icon('more')}</button>
 </li>`;
 

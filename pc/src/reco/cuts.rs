@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 pub const STYLES: &str = "muted_styles";
 /// Réglage partagé : fin de la coupure (ms), 0 quand il n'y en a pas.
 pub const UNTIL: &str = "styles_pause_until";
+/// Réglage partagé : montrer le style des titres, sur les pochettes et dans les listes.
+pub const SHOW: &str = "show_style";
 /// Le serveur cherche un style inconnu en quelques secondes : on redemande ensuite.
 const AGAIN: Duration = Duration::from_secs(45);
 
@@ -38,9 +40,13 @@ impl Cuts {
     }
 }
 
-/// Le style de ce titre, montré dans le lecteur : le plus précis d'abord. Rien s'il n'est pas trouvé.
+pub fn shown() -> bool {
+    settings().get_bool(SHOW).unwrap_or(true)
+}
+
+/// Le style de ce titre, à montrer : le plus précis d'abord. Rien s'il n'est pas trouvé, ou si le réglage est coupé.
 pub fn style(t: &Track) -> Option<String> {
-    if t.is_on_air() {
+    if t.is_on_air() || !shown() {
         return None;
     }
     KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get(&t.id)?.first().cloned()

@@ -50,3 +50,12 @@ test('une valeur invalide est ignorée', () => {
   assert.equal(valid(cuts.UNTIL, 1_798_344_000_000), 1_798_344_000_000);
   assert.equal(valid(cuts.UNTIL, true), null);
 });
+
+test('réglage « Style des titres » coupé : plus rien n’est montré, la coupure des styles marche encore', () => {
+  choose('Techno');
+  settings.set(cuts.SHOW, false);
+  assert.equal(cuts.styleOf(hard), '');
+  assert.equal(cuts.why(hard), 'Techno');
+  settings.set(cuts.SHOW, true);
+  assert.equal(cuts.styleOf(hard), 'Hard techno');
+});

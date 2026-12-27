@@ -25,7 +25,7 @@ import * as shared from './shared.js';
 import { settings } from './store.js';
 import {
   $, HEADER, art, artColor, artistLinks, artistRoute, avatar, empty, fail, fitText, html, icon, linkRow, menu, menuItem, onWide, pcTint, seedOf,
-  sheet, skeleton, time, titles, toast, wide,
+  sheet, skeleton, styled, time, titles, toast, wide,
 } from './ui.js';
 import { tabIcon } from './tab-icons.js';
 import { waveBar } from './wave.js';
@@ -655,7 +655,6 @@ function render() {
       ? html`<h2>En cours${away && ` sur ${away}`}</h2>${art(t.thumbnail, t.id, { cls: 'fill', big: true, glyph: onair.glyph(t) })}<div class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></div><h3>À suivre</h3>${queueList(30)}`
       : html`<h2>En cours</h2>${empty('Lance un titre, il s’affichera ici.')}`;
   }
-  showStyle(t);
   const flag = (name, on, pressed = true) => document.querySelectorAll(`[data-p="${name}"]`).forEach((b) => { b.classList.toggle('on', on); if (pressed) b.setAttribute('aria-pressed', String(on)); });
   flag('shuffle', s.shuffle);
   flag('repeat', s.repeat !== 'off');
@@ -682,6 +681,7 @@ devices.onFail(toast);
 
 /** Titre en cours et bouton « Pause » dans la page affichée. */
 function marks() {
+  showStyles();
   markPicks();
   const s = player.state, id = player.current()?.id;
   document.querySelectorAll('#page [data-track]').forEach((el) => {
@@ -696,16 +696,20 @@ function marks() {
 /** Compte connecté, pour la pastille et le menu. */
 let me = null;
 
-/** Style du titre, en étiquette sur la pochette. Le serveur met parfois un moment à le trouver : on redemande une fois l'attente passée. */
+/** Style des titres, en étiquette sur les pochettes et dans les listes. Le serveur met parfois un moment à en trouver un : on redemande une fois l'attente passée. */
 let styleTimer = 0;
-function showStyle(t) {
+function showStyles() {
+  const t = player.current(), badges = [...document.querySelectorAll('#page [data-style]')];
   fill('style', cuts.styleOf(t));
+  for (const el of badges) { const style = cuts.styleOf(styled.get(el.dataset.style)); if (el.textContent !== style) el.textContent = style; }
+  $('#page').classList.toggle('nostyle', !cuts.shown());
   clearTimeout(styleTimer);
-  if (!t || cuts.isKnown(t)) return;
-  cuts.learn([t], true);
-  styleTimer = setTimeout(() => showStyle(player.current()), 46_000);
+  const ask = [t, ...badges.map((el) => styled.get(el.dataset.style))].filter((x) => x && !cuts.isKnown(x));
+  if (!ask.length || !cuts.shown()) return;
+  cuts.learn(ask, true);
+  styleTimer = setTimeout(showStyles, 46_000);
 }
-cuts.subscribe(() => showStyle(player.current()));
+cuts.subscribe(showStyles);
 
 /** Format et débit du titre, sous l'artiste du lecteur plein écran (réglage « Qualité audio »). */
 async function quality(t) {

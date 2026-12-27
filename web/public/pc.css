@@ -188,6 +188,9 @@
   .txt a:hover { color: var(--text); text-decoration: none; }
   .alb { display: none; flex: none; width: min(28%, 280px); padding-right: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; color: var(--muted); }
   @container (min-width: 701px) { .albums .alb { display: block; } }
+  .stc { flex: none; display: none; justify-content: flex-end; width: 136px; } .stc .sty { max-width: 126px; font-size: 12px; line-height: 24px; border-radius: 12px; }
+  @container (min-width: 561px) { .stc { display: flex; } .nostyle .stc { display: none; } }
+  .card .sty { left: 20px; top: calc(var(--w) - 20px); max-width: calc(var(--w) - 16px); padding: 0 10px; border-radius: 12px; font-size: 12px; line-height: 24px; }
   .alb a { position: relative; z-index: 2; } .alb a:hover { color: var(--text); }
   .tracks .love { width: 32px; height: 32px; margin: 0 0 0 14px; color: var(--muted); visibility: hidden; } .tracks .love .i { width: 18px; height: 18px; }
   .row:hover .love, .love.on, .love:focus-visible { visibility: visible; } .tracks .love.on { color: var(--accent); }

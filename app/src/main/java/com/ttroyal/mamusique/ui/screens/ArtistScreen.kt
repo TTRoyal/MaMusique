@@ -77,12 +77,12 @@ import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.Previews
 import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.SkeletonBox
+import com.ttroyal.mamusique.ui.components.StyleAndDuration
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberArtworkColor
 import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.components.pagePadding
 import com.ttroyal.mamusique.ui.theme.AppColors
-import com.ttroyal.mamusique.ui.theme.formatDuration
 import kotlinx.coroutines.launch
 
 /** Page artiste (maquette « 5. Page artiste ») : en-tête, Suivre, titres phares, albums, similaires. */
@@ -361,7 +361,7 @@ private fun TopTrackRow(n: Int, track: Track, active: Boolean, onClick: () -> Un
                 Text(it, fontSize = 12.sp, color = AppColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Text(formatDuration(track.duration), fontSize = 12.sp, color = AppColors.TextMuted)
+        StyleAndDuration(track)
         if (actions != null) {
             IconButton(onClick = { actions.open(track, null) }, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Filled.MoreVert, "Plus d’options", tint = AppColors.TextMuted, modifier = Modifier.size(20.dp))
