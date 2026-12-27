@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,14 +58,14 @@ private val BlueLight = Color(0xFF9BE7FF)
 private val Green = Color(0xFF4FB89B)
 private val Coral = Color(0xFFFF9A8A)
 
-/** Une page faite avec SB'Music : remplacée par la page de panne tant qu'il ne répond pas. */
+/** Une page faite avec SB'Music : remplacée par la page de panne tant qu'il ne répond pas. [profile] : la pastille du compte. */
 @Composable
-fun NeedsMusic(onRadios: () -> Unit, content: @Composable () -> Unit) {
+fun NeedsMusic(onRadios: () -> Unit, profile: @Composable () -> Unit, content: @Composable () -> Unit) {
     val s by Outage.state.collectAsState()
     if (s.up.sb) content() else OutagePage(
         "SB'Music ne répond pas",
         "La panne vient de chez eux, pas de ta connexion. Tes titres reviendront tout seuls dès que SB'Music remarchera.",
-        "Radios", onRadios, Modifier.background(AppColors.Bg),
+        "Radios", onRadios, Modifier.background(AppColors.Bg).statusBarsPadding(), profile = profile,
     )
 }
 
@@ -78,10 +79,16 @@ fun PartyOutage(onHome: () -> Unit) = OutagePage(
 
 /** La vague du lecteur s'arrête. Mêmes mesures que outage.css (site, téléphone). */
 @Composable
-private fun OutagePage(title: String, text: String, second: String, onSecond: () -> Unit, modifier: Modifier = Modifier, amber: Boolean = false) {
+private fun OutagePage(
+    title: String, text: String, second: String, onSecond: () -> Unit, modifier: Modifier = Modifier, amber: Boolean = false, profile: (@Composable () -> Unit)? = null,
+) {
     val s by Outage.state.collectAsState()
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 40.dp, bottom = LocalDock.current + 24.dp)) {
-        if (amber) StoppedWave(Amber, AmberLight) else StoppedWave(AppColors.Accent, BlueLight)
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = LocalDock.current + 24.dp)) {
+        Box {
+            Box(Modifier.padding(top = 40.dp)) { if (amber) StoppedWave(Amber, AmberLight) else StoppedWave(AppColors.Accent, BlueLight) }
+            // À la même place que sur l'accueil.
+            if (profile != null) Box(Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 18.dp)) { profile() }
+        }
         Column(Modifier.padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(30.dp))
             Text(title, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold)

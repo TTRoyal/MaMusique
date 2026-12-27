@@ -1,5 +1,5 @@
 // Cadre de l'app : navigation, page affichée, mini-lecteur, panneau « En cours », lecteur plein écran.
-import { accountMenu } from './account.js';
+import { accountMenu, meButton } from './account.js';
 import * as api from './api.js';
 import * as auth from './auth.js';
 import * as bilan from './bilan.js';
@@ -162,16 +162,17 @@ function profileChanged() {
   topFace();
   // Le bilan porte le pseudo : il sera relu.
   stale(...[...cache.keys()].filter((k) => k.startsWith('bilan')));
-  if (page?.key === 'home') redraw();
+  if (page?.key === 'home' || blocked()) redraw();
 }
 
 /** Pages faites avec SB'Music. Radios, podcasts, soirée, bilan et réglages vivent sans lui. */
 const NEEDS_SB = /^(home|search|library|liked|recent|mix|(pourtoi|style|album|playlist|artist):.*)$/;
 const blocked = () => outage.isDown('sb') && NEEDS_SB.test(page?.key);
 function drawOutage() {
-  const el = $('#page'), text = String(outagePage('sb'));
+  // Sans le compteur de requêtes, qui se met à jour seul.
+  const el = $('#page'), same = `${wide()}${faceStyle()}${face(me)}${outagePage('sb')}`;
   // Déjà à l'écran : on garde le bouton sélectionné au clavier.
-  if (el.firstElementChild?.old !== text) { el.innerHTML = text; el.firstElementChild.old = text; }
+  if (el.firstElementChild?.old !== same) { el.innerHTML = outagePage('sb', !wide() && meButton(me)); el.firstElementChild.old = same; }
   tick();
 }
 /** Un service remarche : tout ce qui a été lu pendant la panne est à relire. */

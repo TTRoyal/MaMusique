@@ -58,6 +58,7 @@ import com.ttroyal.mamusique.profile.Profile
 import com.ttroyal.mamusique.profile.ProfileFace
 import com.ttroyal.mamusique.reco.SharedSettings
 import com.ttroyal.mamusique.reco.StyleCuts
+import com.ttroyal.mamusique.ui.components.QuotaBadge
 import com.ttroyal.mamusique.ui.components.QuotaDisplay
 import com.ttroyal.mamusique.ui.components.quotaSummary
 import com.ttroyal.mamusique.ui.components.LocalDock
@@ -133,6 +134,17 @@ private fun StyleCut() {
     val list = StyleCuts.offer(all, every, picked, 8)
     if (list.isEmpty()) Text("La liste des styles arrive dès que tu es en ligne.", color = AppColors.TextMuted, fontSize = 13.sp)
     StyleChips(list, picked, onMore = if (list.size < all.size) ({ every = true }) else null) { StyleCuts.toggle(it); changes++ }
+}
+
+/** La pastille du compte, en haut de l'accueil et de la page de panne : ouvre le menu. */
+@Composable
+fun ProfileButton(onSettings: () -> Unit, onLogout: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    if (menu) AccountSheet(onClose = { menu = false }, onSettings = onSettings, onLogout = onLogout)
+    Box {
+        ProfileFace(40.dp) { menu = true }
+        QuotaBadge(Modifier.matchParentSize())
+    }
 }
 
 /** Le menu de l'avatar, en bas de l'écran. */

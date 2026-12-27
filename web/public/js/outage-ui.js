@@ -31,9 +31,10 @@ const PAGES = {
   party: ['Pas de soirée pour l’instant', 'Le serveur MaMusique ne répond pas, et les invités passent par lui. Le reste de ta musique marche normalement.', () => html`<a href="#/">${wide() ? 'Retour à l’accueil' : 'Accueil'}</a>`],
   site: ['Le serveur de MaMusique ne répond pas', 'Le site a besoin de lui pour lire ta musique. Sur les applis PC et Android, elle marche toujours.', () => html`<a href="https://dev.tweastly.com" target="_blank" rel="noreferrer">Ouvrir DevHub</a>`],
 };
-export function outagePage(what) {
+/** `corner` : la pastille du compte, sur téléphone (sur grand écran, elle est dans la barre du haut). */
+export function outagePage(what, corner) {
   const [title, text, second] = PAGES[what];
-  return html`<section class="outage ${what !== 'sb' && 'amber'}">${wave()}<div class="o-body"><div class="o-text"><h1>${title}</h1><p>${text}</p>
+  return html`<section class="outage ${what !== 'sb' && 'amber'}">${corner}${wave()}<div class="o-body"><div class="o-text"><h1>${title}</h1><p>${text}</p>
     <div class="o-do"><button data-act="again"></button>${second()}</div><p class="o-next" role="status"></p></div>${rows()}</div></section>`;
 }
 

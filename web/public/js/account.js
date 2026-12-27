@@ -56,6 +56,8 @@ const display = () => html`${toggle('show_audio_quality', 'Qualité audio', 'Opu
   ${toggle(cuts.SHOW, 'Style des titres', 'Sur les pochettes et dans les listes')}
   ${quotaUi.available() && toggle('show_quota', 'Compteur de requêtes', wide() ? 'En Bêta, à côté de l’avatar' : html`<span data-quota>${quotaUi.summary()}</span> en 30 s`)}`;
 const disc = (me) => html`<span class="face" style="${faceStyle()}" aria-hidden="true">${face(me)}</span>`;
+/** La pastille du téléphone, en haut de l'accueil et de la page de panne. */
+export const meButton = (me) => html`<span class="who-me"><button class="me" data-act="account" style="${faceStyle()}" aria-label="Ton compte et réglages">${face(me)}</button>${quotaUi.badge('on-me')}</span>`;
 const who = (me) => html`<button class="who2" data-do="profile" title="Modifier mon profil">${disc(me)}<span><b>${nameOf(me) || 'Ton compte'}</b><small>Modifier mon profil</small></span></button>`;
 
 /** Pseudo, photo et couleur propres à MaMusique ; enregistrés dès qu'on les change. */
