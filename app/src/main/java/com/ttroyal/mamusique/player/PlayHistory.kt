@@ -86,5 +86,15 @@ object PlayHistory {
         changed()
     }
 
+    /** Oublie que ce titre a démarré ici. */
+    @Synchronized
+    fun remove(id: String) {
+        val arr = JSONArray(prefs?.getString("items", null) ?: return)
+        val kept = JSONArray()
+        for (i in 0 until arr.length()) arr.getJSONObject(i).let { if (it.optString("id") != id) kept.put(it) }
+        prefs?.edit()?.putString("items", kept.toString())?.apply()
+        changed()
+    }
+
     fun clear() { prefs?.edit()?.clear()?.apply() }
 }

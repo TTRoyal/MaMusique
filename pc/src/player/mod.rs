@@ -633,8 +633,9 @@ impl Player {
     }
 
     fn push_history(&self, t: &Track) {
-        // L'historique nourrit les recommandations : on n'y met pas les titres d'une soirée.
-        if crate::party::active() || t.is_on_air() {
+        // L'historique nourrit les recommandations : on n'y met pas les titres d'une soirée
+        // ni ceux écoutés pendant une pause.
+        if crate::party::active() || crate::reco::pause::on() || t.is_on_air() {
             return;
         }
         self.history.push(t);

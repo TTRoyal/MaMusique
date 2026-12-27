@@ -100,6 +100,14 @@ fn discovery(ui: &mut Ui) {
     label(ui, "Part de titres jamais écoutés. Les mix déjà prêts ne changent pas.", regular(13.0), MUTED);
 }
 
+/// Pause des recommandations, à portée de main dans le menu et dans les réglages.
+fn pause(ui: &mut Ui) {
+    let on = crate::reco::pause::on();
+    if switch(ui, "Pause des recommandations", "Rien n'est noté jusqu'à 5 h", on) {
+        crate::reco::pause::set(!on);
+    }
+}
+
 /// Curseur avec sa valeur en face du nom. Rend la nouvelle valeur, et vrai quand il est lâché.
 fn slider(ui: &mut Ui, name: &str, value: f64, min: f64, max: f64, step: f64, unit: &str) -> Option<(f64, bool)> {
     let w = ui.available_width();
@@ -278,7 +286,8 @@ impl App {
                 ui.add_space(12.0);
                 transitions(ui, false);
             });
-            ui.add_space(8.0);
+            ui.add_space(4.0);
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, pause);
             let row = |ui: &mut Ui, glyph: &str, text: &str, more: bool| {
                 let (r, resp) = ui.allocate_exact_size(vec2(304.0, 48.0), Sense::click());
                 let resp = hand(resp);
@@ -338,6 +347,8 @@ impl App {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 match tab {
                     Tab::Play => {
+                        // La page défile : place pour la barre.
+                        ui.set_max_width(ui.available_width() - 16.0);
                         label(ui, "Transitions entre les titres", bold(15.0), TEXT);
                         ui.add_space(16.0);
                         transitions(ui, true);
@@ -345,6 +356,12 @@ impl App {
                         label(ui, "Recommandations", bold(15.0), TEXT);
                         ui.add_space(16.0);
                         discovery(ui);
+                        ui.add_space(12.0);
+                        pause(ui);
+                        label(ui, "Rien n'entre dans « Récemment écoutés » ni dans ton bilan.", regular(13.0), MUTED);
+                        ui.add_space(4.0);
+                        label(ui, "Tout reprend seul à 5 h du matin.", regular(13.0), MUTED);
+                        ui.add_space(20.0);
                     }
                     Tab::View => view(ui),
                     Tab::Update => self.updates(ui),

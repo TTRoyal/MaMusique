@@ -5,6 +5,7 @@
 
 pub mod algo;
 pub mod log;
+pub mod pause;
 pub mod sync;
 
 use crate::api::models::{Artist, Track};

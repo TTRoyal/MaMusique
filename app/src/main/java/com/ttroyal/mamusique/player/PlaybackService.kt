@@ -51,6 +51,7 @@ import com.ttroyal.mamusique.devices.Act
 import com.ttroyal.mamusique.onair.Directory
 import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.isOnAirId
+import com.ttroyal.mamusique.reco.SharedSettings
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
@@ -193,8 +194,9 @@ class PlaybackService : MediaLibraryService() {
                 ) saveQueue(p)
                 // Historique local : chaque titre qui commence vraiment à jouer.
                 if (p.isPlaying && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-                    // L'historique nourrit les recommandations : on n'y met pas les titres d'une soirée.
-                    if (!MaMusiqueApp.instance.party.active) p.currentMediaItem?.takeIf { !isOnAirId(it.mediaId) }?.let { PlayHistory.record(it.toTrack()) }
+                    // L'historique nourrit les recommandations : on n'y met pas les titres d'une soirée
+                    // ni ceux écoutés pendant une pause.
+                    if (!MaMusiqueApp.instance.party.active && !SharedSettings.recoPaused) p.currentMediaItem?.takeIf { !isOnAirId(it.mediaId) }?.let { PlayHistory.record(it.toTrack()) }
                 }
                 if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
                     PlaybackStatus.playing.value = p.isPlaying

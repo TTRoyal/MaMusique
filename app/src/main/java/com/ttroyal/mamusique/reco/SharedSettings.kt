@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.time.ZonedDateTime
 
 /**
  * Réglages communs à tous les appareils, partagés par le journal (événement « setting », le plus
@@ -21,6 +22,7 @@ object SharedSettings {
     const val TRANSITION_SECS = "transition_secs"
     const val PARTY_CONTROL = "party_control"
     const val DISCOVERY = "discovery_share"
+    const val RECO_PAUSE = "reco_pause_until"
 
     const val AUDIO_QUALITY = "show_audio_quality"
     const val QUOTA = "show_quota"
@@ -83,6 +85,22 @@ object SharedSettings {
         EventLog.setting(DISCOVERY, v)
     }
 
+    /**
+     * Pause des recommandations : ce que tu écoutes n'est pas noté, jusqu'au prochain 5 h du matin
+     * (comme sur le serveur, une journée finit à 5 h). Elle s'enlève seule : oubliée, elle ferait
+     * perdre des semaines d'écoutes. Mêmes règles que pc/src/reco/pause.rs et web/public/js/pause.js.
+     */
+    val recoPaused get() = prefs.getLong(RECO_PAUSE, 0) > System.currentTimeMillis()
+
+    fun setRecoPaused(on: Boolean) {
+        val until = if (on) resumeAt(ZonedDateTime.now()) else 0L
+        prefs.edit().putLong(RECO_PAUSE, until).apply()
+        EventLog.setting(RECO_PAUSE, until)
+    }
+
+    internal fun resumeAt(now: ZonedDateTime): Long =
+        now.toLocalDate().plusDays(if (now.hour >= 5) 1 else 0).atTime(5, 0).atZone(now.zone).toInstant().toEpochMilli()
+
     fun flag(id: String): Boolean = flags[id] ?: true
 
     fun setFlag(id: String, on: Boolean) {
@@ -113,6 +131,7 @@ object SharedSettings {
         if (prefs.contains("transitionSec")) put(TRANSITION_SECS, prefs.getInt("transitionSec", 0))
         if (prefs.contains("partyControl")) put(PARTY_CONTROL, partyControl)
         if (prefs.contains(DISCOVERY)) put(DISCOVERY, discoveryPercent)
+        if (prefs.contains(RECO_PAUSE)) put(RECO_PAUSE, prefs.getLong(RECO_PAUSE, 0))
         for (id in FLAGS) if (prefs.contains(id)) put(id, prefs.getBoolean(id, true))
         for (id in TEXTS) prefs.getString(id, null)?.let { put(id, it) }
     }
@@ -134,6 +153,7 @@ object SharedSettings {
             TRANSITION -> e.putInt("transition", MODES[value] ?: return)
             TRANSITION_SECS -> e.putInt("transitionSec", Math.round((value as? Number ?: return).toFloat()).coerceIn(PlaybackSettings.DURATION_RANGE))
             DISCOVERY -> e.putInt(DISCOVERY, Math.round((value as? Number ?: return).toFloat()).coerceIn(0, 100))
+            RECO_PAUSE -> e.putLong(RECO_PAUSE, (value as? Number)?.toLong()?.takeIf { it >= 0 } ?: return)
             PARTY_CONTROL -> e.putBoolean("partyControl", value as? Boolean ?: return)
             else -> return
         }
