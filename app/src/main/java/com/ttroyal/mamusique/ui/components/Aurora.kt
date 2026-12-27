@@ -167,14 +167,16 @@ object Aurora {
      * Ce qu'on lit en grand au-dessus de l'aurore : le total, ou l'heure pointée et l'artiste qui y domine.
      * Sans [max] (ancien serveur), pas de durée.
      */
-    fun told(layers: List<Layer>, names: List<String>, max: Double, hour: Int?): Pair<String, String> {
+    fun told(layers: List<Layer>, names: List<String>, max: Double, hour: Int?, slots: List<String>? = null): Pair<String, String> {
         if (hour == null) return if (max > 0) span(layers[0].v.sum() * max) to "au total" else "" to ""
         fun own(i: Int) = layers[i].v[hour] - (layers.getOrNull(i + 1)?.v?.get(hour) ?: 0.0)
         var lead = 0
         for (i in 1 until layers.size) if (own(i) > (if (lead > 0) own(lead) else 0.0)) lead = i
         val secs = layers[0].v[hour] * max
         val big = if (max <= 0) "" else if (secs < 30) "Silence" else span(secs)
-        return big to "de $hour\u00a0h à ${(hour + 1) % 24}\u00a0h" + if (lead > 0) ", surtout ${names[lead]}" else ""
+        // L'aurore d'une année : le serveur donne le nom de chaque tranche (« du 14 au 31 décembre »).
+        val whenText = slots?.getOrNull(hour) ?: "de $hour\u00a0h à ${(hour + 1) % 24}\u00a0h"
+        return big to whenText + if (lead > 0) ", surtout ${names[lead]}" else ""
     }
 
     /** L'heure la plus écoutée. */

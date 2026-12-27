@@ -120,7 +120,9 @@ export function told(layers, hour) {
   const own = (i) => layers[i].v[hour] - (layers[i + 1]?.v[hour] ?? 0);
   let lead = 0;
   for (let i = 1; i < layers.length; i++) if (own(i) > (lead ? own(lead) : 0)) lead = i;
-  return [!max ? '' : secs < 30 ? 'Silence' : span(secs), `de ${hour}\u00a0h à ${(hour + 1) % 24}\u00a0h${lead ? `, surtout ${layers[lead].name}` : ''}`];
+  // L'aurore d'une année : le serveur donne le nom de chaque tranche (« du 14 au 31 décembre »).
+  const when = layers[0].slots?.[hour] ?? `de ${hour}\u00a0h à ${(hour + 1) % 24}\u00a0h`;
+  return [!max ? '' : secs < 30 ? 'Silence' : span(secs), `${when}${lead ? `, surtout ${layers[lead].name}` : ''}`];
 }
 /** L'heure la plus écoutée. */
 export const best = (layers) => layers[0].v.indexOf(Math.max(...layers[0].v));
