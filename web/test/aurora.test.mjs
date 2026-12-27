@@ -33,6 +33,9 @@ test('les durées, la part de chaque artiste et ce qu’on lit en grand', () => 
   assert.equal(Math.round(share(layers, 0, null) + share(layers, 1, null) + share(layers, 2, null)), Math.round(total.reduce((a, b) => a + b) * 3600));
   assert.deepEqual(told(layers, 18), ['1\u00a0h', 'de 18\u00a0h à 19\u00a0h, surtout Tiësto']);
   assert.deepEqual(told(layers, 3), ['Silence', 'de 3\u00a0h à 4\u00a0h']);
+  // L'aurore d'une année : le nom de la tranche vient du serveur.
+  const year = [{ ...layers[0], slots: Array.from({ length: 24 }, (_, i) => `tranche ${i}`) }, ...layers.slice(1)];
+  assert.deepEqual([told(year, 18), told(year, 3)], [['1\u00a0h', 'tranche 18, surtout Tiësto'], ['Silence', 'tranche 3']]);
   assert.deepEqual(told(layers, null), ['7\u00a0h\u00a036', 'au total']);
   assert.deepEqual(told(layers.map(({ max, ...l }) => l), 18), ['', 'de 18\u00a0h à 19\u00a0h, surtout Tiësto']);
 });
