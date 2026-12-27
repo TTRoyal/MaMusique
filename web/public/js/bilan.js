@@ -62,13 +62,15 @@ class Aurora extends HTMLElement {
   connectedCallback() {
     this.layers = JSON.parse(this.dataset.l);
     this.chart = this.hasAttribute('chart');
+    // `live` : l'aurore ondule et suit le pointeur, sans texte ni légende (bandeau du récap).
+    this.alive = this.chart || this.hasAttribute('live');
     this.hour = null;
     const label = 'Aurore : temps écouté heure par heure, une couleur par artiste';
     this.innerHTML = this.chart ? html`<div class="plot" tabindex="0" role="group" aria-label="${label}. Flèches gauche et droite pour lire une heure."><canvas aria-hidden="true"></canvas><p class="told" aria-live="polite"><b></b><span></span></p><p class="hrs" aria-hidden="true">${['Minuit', '6 h', '12 h', '18 h'].map((h, i) => html`<span style="left:${i * 25}%">${h}</span>`)}</p></div><ul class="legend"></ul>` : html`<canvas role="img" aria-label="${label}"></canvas>`;
     const box = this.chart ? $('.plot', this) : this;
     this.watch = new ResizeObserver(() => this.draw());
     this.watch.observe(box);
-    if (!this.chart) return;
+    if (!this.alive) return;
     Object.assign(this, { t: STILL, x: 0.7, to: 0.7, on: 0, last: 0, seen: false });
     this.still = matchMedia('(prefers-reduced-motion: reduce)');
     this.eye = new IntersectionObserver(([e]) => { this.seen = e.isIntersecting; if (this.seen) this.run(); });
@@ -77,6 +79,7 @@ class Aurora extends HTMLElement {
     box.addEventListener('pointermove', point);
     box.addEventListener('pointerdown', point);
     box.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && this.pick(null));
+    if (!this.chart) { box.addEventListener('pointerup', (e) => e.pointerType !== 'mouse' && this.pick(null)); box.addEventListener('pointercancel', () => this.pick(null)); return; }
     box.addEventListener('blur', () => this.pick(null));
     box.addEventListener('keydown', (e) => {
       const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
@@ -85,7 +88,7 @@ class Aurora extends HTMLElement {
     this.say();
   }
   disconnectedCallback() { this.watch?.disconnect(); this.eye?.disconnect(); cancelAnimationFrame(this.frame); }
-  pick(hour) { if (hour !== this.hour) { this.hour = hour; this.say(); } if (this.still?.matches) this.draw(); }
+  pick(hour) { if (hour !== this.hour) { this.hour = hour; if (this.chart) this.say(); } if (this.still?.matches) this.draw(); }
   /** L'aurore ondule tant qu'elle est à l'écran, vingt-cinq images par seconde au plus. */
   run() {
     cancelAnimationFrame(this.frame);
@@ -107,16 +110,16 @@ class Aurora extends HTMLElement {
     const c = $('canvas', this), w = c.clientWidth, h = c.clientHeight;
     if (!w || !h) return;
     // L'aurore est floue par nature : en mouvement, un point d'image par point d'écran suffit, et moins sur un grand bloc.
-    const k = this.chart ? Math.min(1, Math.sqrt(110000 / (w * h))) : Math.min(2, devicePixelRatio || 1);
+    const k = this.alive ? Math.min(1, Math.sqrt(110000 / (w * h))) : Math.min(2, devicePixelRatio || 1);
     c.width = Math.round(w * k); c.height = Math.round(h * k);
-    if (this.chart && this.still.matches) { this.x = this.to; this.on = this.hour === null ? 0 : 1; }
+    if (this.alive && this.still.matches) { this.x = this.to; this.on = this.hour === null ? 0 : 1; }
     this.paint();
     if (this.chart) this.say();
   }
   paint() {
     const c = $('canvas', this);
     if (!c.width || !c.height) return;
-    const img = this.chart ? aurora(this.layers, c.width, c.height, this.t, this.x, this.on, this.dataset.bg || NIGHT) : aurora(this.layers, c.width, c.height, STILL, 0, 0, this.dataset.bg || NIGHT);
+    const img = this.alive ? aurora(this.layers, c.width, c.height, this.t, this.x, this.on, this.dataset.bg || NIGHT) : aurora(this.layers, c.width, c.height, STILL, 0, 0, this.dataset.bg || NIGHT);
     c.getContext('2d').putImageData(new ImageData(img, c.width, c.height), 0, 0);
   }
   say() {
@@ -131,7 +134,7 @@ if (globalThis.customElements && !customElements.get('mm-aurora')) customElement
 /** Une première lueur, pour la page d'un bilan qui n'a pas encore assez d'écoutes. */
 const FIRST_LIGHT = { color: '#4696FF', v: Array.from({ length: 24 }, (_, h) => ({ 19: 0.4, 20: 1, 21: 0.5 })[h] ?? 0) };
 /** `chart` : le graphique entier. `bg` : fond sur lequel l'aurore est posée. */
-const print = (layers, { chart = false, bg = '' } = {}) => html`<mm-aurora ${chart ? html`chart` : ''} data-l="${JSON.stringify(layers)}" data-bg="${bg}"></mm-aurora>`;
+const print = (layers, { chart = false, live = false, bg = '' } = {}) => html`<mm-aurora ${chart ? html`chart` : live ? html`live` : ''} data-l="${JSON.stringify(layers)}" data-bg="${bg}"></mm-aurora>`;
 
 /* ---------- Morceaux ---------- */
 
@@ -173,7 +176,7 @@ const month = (d) => html`
 const collection = (list) => html`<ul class="prints">${list.map((m) => (m.print ? html`<li><a href="#/bilan/${m.period}">${print(m.print)}<b>${m.label}</b><small>${m.title}</small></a></li>` : html`<li class="none"><i></i><b>${m.label}</b></li>`))}</ul>`;
 
 const year = (d) => html`
-  <div class="brecap">${print(d.print)}<div><h2>${d.recap.title}</h2><p>${d.recap.text}</p><button class="bbtn main" data-act="recap">${icon('play')}<span>Lancer le récap</span></button></div></div>
+  <div class="brecap">${print(d.print, { live: true })}<div><h2>${d.recap.title}</h2><p>${d.recap.text}</p><button class="bbtn main" data-act="recap">${icon('play')}<span>Lancer le récap</span></button></div></div>
   <div class="bbody">${(d.previous || d.next) && when(d)}${stats(d.stats)}
     ${d.onair && section(d.onair.title, airs(d.onair))}
     ${section('Ta collection d’empreintes', html`<p class="under">Une par mois. Chacune prend la forme de tes heures et la couleur de tes artistes.</p>${collection(d.prints)}`)}
