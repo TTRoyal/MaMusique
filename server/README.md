@@ -128,7 +128,7 @@ d'ici : les apps ne font que mettre en page, donc le PC, le téléphone et le si
   introuvable. Titre absent : pas encore cherché, à redemander un peu plus tard. Attente : cinq secondes au plus.
 
 Règles : une minute compte une seule fois (deux appareils en même temps : le titre lancé en dernier) ;
-classement au temps écouté ; une écoute vaut 30 s ou la moitié du titre, une boucle compte ses tours ;
+artistes et styles classés au temps écouté, titres au nombre d'écoutes (à égalité : le plus écouté en entier) ; une écoute vaut 30 s ou la moitié du titre, une boucle compte ses tours ;
 chaque artiste d'un titre a son temps. Rien ne dit sur quel appareil la musique a été écoutée. Une empreinte (`print`) est une liste de couches à dessiner dans l'ordre,
 24 valeurs de 0 à 1 chacune.
 

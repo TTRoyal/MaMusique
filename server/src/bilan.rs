@@ -343,7 +343,13 @@ fn stats<'a>(listens: &'a [Listen], known: &Styles, period: Period) -> Stats<'a>
     }
     let mut titles: Vec<Title> = titles.into_values().collect();
     let name = |t: &Title| &listens[t.listen].key;
-    titles.sort_by(|a, b| b.secs.total_cmp(&a.secs).then(b.plays.cmp(&a.plays)).then_with(|| name(a).cmp(name(b))));
+    // Au nombre d'écoutes, pas au temps : un titre long ne passe pas devant un titre plus écouté.
+    // À égalité, celui qu'on écoute le plus en entier, puis le temps.
+    let whole = |t: &Title| {
+        let d = listens[t.listen].duration;
+        if d > 0.0 { (t.secs / (d * f64::from(t.plays.max(1)))).min(1.0) } else { 0.0 }
+    };
+    titles.sort_by(|a, b| b.plays.cmp(&a.plays).then(whole(b).total_cmp(&whole(a))).then(b.secs.total_cmp(&a.secs)).then_with(|| name(a).cmp(name(b))));
 
     let mut artists: HashMap<&str, Artist> = HashMap::new();
     for t in &titles {
@@ -716,9 +722,9 @@ impl Stats<'_> {
     }
 
     fn tracks_json(&self, n: usize) -> Vec<Value> {
-        let max = self.titles.first().map_or(1.0, |t| t.secs.max(1.0));
+        let max = self.titles.first().map_or(1.0, |t| f64::from(t.plays.max(1)));
         let row = |t: &Title| {
-            json!({ "track": self.listens[t.listen].raw_track(), "time": duration(t.secs), "plays": count(t.plays.max(1) as usize, "écoute"), "v": (t.secs / max * 1000.0).round() / 1000.0 })
+            json!({ "track": self.listens[t.listen].raw_track(), "time": duration(t.secs), "plays": count(t.plays.max(1) as usize, "écoute"), "v": (f64::from(t.plays.max(1)) / max * 1000.0).round() / 1000.0 })
         };
         self.titles.iter().take(n).map(row).collect()
     }
@@ -1120,6 +1126,19 @@ mod tests {
             let b = build(&december(), &styles(), p, "", today()).to_string();
             assert!(!["téléphone", "ton PC", "le site", "appareil"].iter().any(|w| b.contains(w)), "{b}");
         }
+    }
+
+    #[test]
+    fn titres_classes_au_nombre_d_ecoutes() {
+        // Un titre de six minutes écouté deux fois ne passe pas devant un titre court écouté trois fois.
+        let mut l: Vec<Listen> = (0..2).map(|i| listen(h(3, 10 + i, 0), 360.0, 360.0, "pc", "Long", "A")).collect();
+        l.extend((0..3).map(|i| listen(h(4, 10 + i, 0), 150.0, 150.0, "pc", "Court", "B")));
+        // À égalité d'écoutes, celui qu'on écoute le plus en entier.
+        l.extend((0..3).map(|i| listen(h(5, 10 + i, 0), 160.0, 300.0, "pc", "Coupé", "C")));
+        let s = stats(&l, &styles(), Period::Month(2026, 12));
+        assert_eq!(s.titles.iter().map(|t| l[t.listen].title.as_str()).collect::<Vec<_>>(), ["Court", "Coupé", "Long"]);
+        let rows = s.tracks_json(3);
+        assert_eq!((rows[0]["v"].as_f64(), rows[2]["v"].as_f64()), (Some(1.0), Some(0.667)));
     }
 
     #[test]
