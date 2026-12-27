@@ -81,6 +81,17 @@ pub fn wide(style: &'static str) -> &'static str {
     NEAR.iter().find(|n| n.0 == style).map_or(style, |n| n.1)
 }
 
+/// Un titre de ce style est aussi de ceux-ci : couper la techno coupe la hard techno.
+fn with_wider(style: &'static str) -> impl Iterator<Item = &'static str> {
+    [style].into_iter().chain(WITHIN.iter().filter(move |w| w.0 == style).map(|w| w.1))
+}
+
+/// Tous les styles, ceux de `first` devant.
+pub fn all(first: Vec<&'static str>) -> Vec<&'static str> {
+    let rest = STYLES.iter().chain(BROAD).map(|s| s.0).filter(|s| !first.contains(s)).collect::<Vec<_>>();
+    first.into_iter().chain(rest).collect()
+}
+
 fn named(list: &[(&'static str, &[&str])], tag: &str) -> Option<&'static str> {
     let tag = tag.trim().to_lowercase();
     list.iter().find(|s| s.1.contains(&tag.as_str())).map(|s| s.0)
@@ -164,6 +175,13 @@ impl Styles {
         let best = found.find(|p| !p.is_empty());
         drop(found);
         best.unwrap_or_default()
+    }
+
+    /// Les styles d'un titre, pour savoir s'il passe quand certains sont coupés ; `None` : pas encore cherché.
+    pub fn names(&self, title: &str, artists: &[&str]) -> Option<Vec<&'static str>> {
+        let mut found: Vec<&str> = self.of(title, artists).into_iter().flat_map(|s| with_wider(s.0)).collect();
+        found.dedup();
+        (!found.is_empty() || artists.first().is_none_or(|a| !self.unasked(a))).then_some(found)
     }
 
     /// Les étiquettes de cet artiste n'ont jamais été demandées.
@@ -368,6 +386,16 @@ mod tests {
         assert_eq!(s.missing("adagio for strings", "tiësto"), None);
         assert_eq!(s.missing("innerbloom", "rüfüs"), Some((ARTIST, "rüfüs".into())));
         assert_eq!(s.missing("autre", "inconnu"), Some((TITLE, "autre|inconnu".into())));
+    }
+
+    #[test]
+    fn styles_a_couper() {
+        let s = Styles::test(&[(ARTIST, "fort", json!({ "hard techno": 3, "techno": 1 })), (ARTIST, "sans étiquette", json!({}))]);
+        assert_eq!(s.names("Titre", &["fort"]), Some(vec!["Hard techno", "Techno"]));
+        assert_eq!(s.names("Titre", &["sans étiquette"]), Some(vec![]));
+        assert_eq!(s.names("Titre", &["jamais cherché"]), None);
+        let list = all(vec!["Trance", "Pop"]);
+        assert_eq!((&list[..3], list.len()), (&["Trance", "Pop", "Hard techno"][..], STYLES.len() + BROAD.len()));
     }
 
     #[test]

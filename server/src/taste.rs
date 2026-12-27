@@ -8,7 +8,7 @@ use crate::{auth::User, error::Error, Shared};
 use axum::{extract::State, http::StatusCode, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 const DAY: f64 = 86_400.0;
@@ -118,29 +118,64 @@ fn notes(listens: &[Listen], known: &Styles, now: f64, when: When, car: bool, ar
     artists.iter().filter_map(note).collect()
 }
 
+/// Cherche les artistes au style encore inconnu, sans faire attendre longtemps.
+async fn find(app: &Shared, known: &mut Styles, artists: impl Iterator<Item = &String>) -> Result<(), Error> {
+    let mut seen = HashSet::new();
+    let new: Vec<String> = artists.filter(|a| !a.trim().is_empty() && a.len() <= 100 && known.unasked(a) && seen.insert(a.as_str())).take(MAX_NEW).cloned().collect();
+    if new.is_empty() {
+        return Ok(());
+    }
+    let search = app.clone();
+    // La recherche continue après la réponse : ces styles serviront la prochaine fois.
+    let task = tokio::spawn(async move {
+        if let Err(e) = styles::find_artists(&search, &new).await {
+            tracing::warn!("styles d'artistes : {e}");
+        }
+    });
+    let _ = tokio::time::timeout(PATIENCE, task).await;
+    *known = Styles::read(&app.pool.get().await?).await?;
+    Ok(())
+}
+
 pub async fn tastes(State(app): State<Shared>, user: User, Json(ask): Json<Ask>) -> Result<Json<Value>, Error> {
     if ask.artists.len() > MAX_ARTISTS || ask.artists.iter().any(|a| a.contains('\0')) {
         return Err(Error(StatusCode::BAD_REQUEST, "Liste d'artistes invalide"));
     }
     let (listens, mut known, now) = bilan::read(&app, &user, &ask.tz).await?;
-    let new: Vec<String> = ask.artists.iter().filter(|a| !a.trim().is_empty() && a.len() <= 100 && known.unasked(a)).take(MAX_NEW).cloned().collect();
-    if !new.is_empty() {
-        let search = app.clone();
-        // La recherche continue après la réponse : ces styles serviront la prochaine fois.
-        let task = tokio::spawn(async move {
-            if let Err(e) = styles::find_artists(&search, &new).await {
-                tracing::warn!("styles d'artistes : {e}");
-            }
-        });
-        let _ = tokio::time::timeout(PATIENCE, task).await;
-        known = Styles::read(&app.pool.get().await?).await?;
-    }
+    find(&app, &mut known, ask.artists.iter()).await?;
     let notes = tokio::task::spawn_blocking(move || notes(&listens, &known, now, ask.when, ask.car, &ask.artists)).await;
     let notes = notes.map_err(|e| {
         tracing::error!("goûts : {e}");
         Error(StatusCode::INTERNAL_SERVER_ERROR, "Goûts impossibles à calculer")
     })?;
     Ok(Json(json!({ "artists": notes })))
+}
+
+#[derive(Deserialize)]
+pub struct Named {
+    id: String,
+    title: String,
+    artist: String,
+}
+#[derive(Deserialize)]
+pub struct Tracks {
+    tracks: Vec<Named>,
+}
+
+/// Les styles de ces titres, pour sauter ceux que tu as coupés. Un titre absent de la réponse n'est
+/// pas encore connu : à redemander un peu plus tard.
+pub async fn styles_of(State(app): State<Shared>, _: User, Json(ask): Json<Tracks>) -> Result<Json<Value>, Error> {
+    if ask.tracks.len() > MAX_ARTISTS || ask.tracks.iter().any(|t| t.artist.contains('\0')) {
+        return Err(Error(StatusCode::BAD_REQUEST, "Liste de titres invalide"));
+    }
+    let artists: Vec<Vec<String>> = ask.tracks.iter().map(|t| bilan::artists_of(&t.artist).into_iter().map(|a| a.1).collect()).collect();
+    let mut known = Styles::read(&app.pool.get().await?).await?;
+    find(&app, &mut known, artists.iter().filter_map(|a| a.first())).await?;
+    let found = ask.tracks.iter().zip(&artists).filter_map(|(t, a)| {
+        let names = known.names(&t.title, &a.iter().map(String::as_str).collect::<Vec<_>>())?;
+        Some((t.id.clone(), json!(names)))
+    });
+    Ok(Json(json!({ "tracks": found.collect::<serde_json::Map<_, _>>() })))
 }
 
 #[cfg(test)]
