@@ -141,6 +141,9 @@ const artists = (list) => html`<ol class="blist">${list.map((a, i) => html`<li c
   <span class="grow"><span class="bpair"><b>${a.name}</b><b>${a.time}</b></span><span class="gauge"><i style="width:${pct(a.v)};background:${a.color}"></i></span><small>${a.tracks}</small></span></li>`)}</ol>`;
 const titles = (list) => html`<ol class="blist">${list.map(({ track: t, time, plays }, i) => html`<li class="brow track" data-track="${t.id}"><button class="hit" data-act="play" data-l="top" data-i="${i}" aria-label="Lire ${t.title}"></button><span class="n">${i + 1}</span>${art(t.thumbnail, t.id, { cls: 's48' })}
   <span class="txt"><b>${t.title}</b><small>${t.artist}</small></span><span class="much"><b>${plays}</b><small>${time}</small></span></li>`)}</ol>`;
+/** Radios et podcasts de la période : des lignes comme celles des artistes, sans lien. */
+const airs = (a) => html`<p class="under">${a.text}</p><ol class="blist">${a.rows.map((r, i) => html`<li class="brow"><span class="n">${i + 1}</span>${art(r.track?.thumbnail, r.track?.id, { cls: 's48', glyph: r.track?.id?.startsWith('podcast:') ? 'podcast' : 'radio' })}
+  <span class="grow"><span class="bpair"><b>${r.name}</b><b>${r.time}</b></span><span class="gauge"><i style="width:${pct(r.v)};background:${r.color}"></i></span><small>${r.tracks}</small></span></li>`)}</ol>`;
 const GLYPHS = { night: 'moon', loop: 'repeat', heart: 'heart', first: 'flag', day: 'day', car: 'route' };
 const moments = (list) => html`<ul class="moments">${list.map((m) => html`<li class="k-${m.kind}">${icon(GLYPHS[m.kind] || 'star')}<b>${m.title}</b><p>${m.text}</p></li>`)}</ul>`;
 const style = (s) => html`<div class="bstyle"><h3>${s.title}</h3><p>${s.text}</p><div class="share">${s.styles.map((d) => html`<i style="flex-grow:${d.v};background:${d.color}"></i>`)}</div>
@@ -162,6 +165,7 @@ const month = (d) => html`
     <div class="draw">${print(d.print, { chart: true })}</div></div>
   <div class="bbody">
     <div class="two">${section('Tes artistes', artists(d.artists))}${section('Tes titres', titles(d.titles))}</div>
+    ${d.onair && section(d.onair.title, airs(d.onair))}
     <div class="${d.style ? 'two' : ''}">${d.style && section('Ton style musical', style(d.style))}${section('Jour par jour', bars(d.bars))}</div>
     ${d.moments.length > 0 && section('Ce qui n’arrive qu’à toi', moments(d.moments))}
     <p class="bnote">${d.note}</p></div>`;
@@ -171,6 +175,7 @@ const collection = (list) => html`<ul class="prints">${list.map((m) => (m.print 
 const year = (d) => html`
   <div class="brecap">${print(d.print)}<div><h2>${d.recap.title}</h2><p>${d.recap.text}</p><button class="bbtn main" data-act="recap">${icon('play')}<span>Lancer le récap</span></button></div></div>
   <div class="bbody">${(d.previous || d.next) && when(d)}${stats(d.stats)}
+    ${d.onair && section(d.onair.title, airs(d.onair))}
     ${section('Ta collection d’empreintes', html`<p class="under">Une par mois. Chacune prend la forme de tes heures et la couleur de tes artistes.</p>${collection(d.prints)}`)}
     <p class="bnote">${d.note}</p></div>`;
 

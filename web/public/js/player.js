@@ -278,6 +278,8 @@ onair.whenMoved((id) => { if (current()?.id === id && !state.playing) seek(onair
 /* ---------- Écoute notée, suite automatique ---------- */
 
 let listening = null;
+/** Radio ou épisode en cours, et le temps écouté pas encore noté. */
+let air = null;
 let lastTick = 0;
 let skipped = [];
 let filling = false;
@@ -288,9 +290,15 @@ function tick() {
   const step = Math.min(1, (now - lastTick) / 1000);
   lastTick = now;
   const t = current();
+  // En pause : le temps de radio ou de podcast déjà écouté est noté tout de suite.
+  if (air && (!t || deck.audio.paused)) endAir();
   if (!t || deck.track?.key !== t.key || (deck.audio.paused && !dj.on())) return;
   if (onair.isOnAir(t)) {
     if (listening) endListen('stop');
+    // Le temps de radio ou de podcast compte dans le bilan : noté à part, par tranches de dix minutes au plus.
+    if (air && (air.key !== t.key || air.played >= 600)) endAir();
+    air ||= { key: t.key, track: t, played: 0 };
+    air.played += step;
     if (onair.isRadio(t)) return void askTitle(t);
     if (now - notedAt > 10_000) noteEpisode();
     if (now - savedAt > 5000) save();
@@ -306,8 +314,17 @@ function tick() {
   continueQueue();
 }
 
+/** Note le temps passé sur la radio ou l'épisode : pour le bilan seulement (`onair`), jamais une écoute pour les recommandations. */
+function endAir() {
+  const a = air;
+  air = null;
+  if (!a || a.played < 1 || party || recoPause.on()) return;
+  log.add('onair', { track: log.trackJson(a.track), played: Math.round(a.played * 10) / 10 }).catch((x) => console.warn('temps d’antenne non noté', x));
+}
+
 /** L'écoute en cours est terminée : à appeler avant de changer de titre. */
 function endListen(end) {
+  endAir();
   const l = listening;
   listening = null;
   if (!l || l.played < 0.5 || party) return;
@@ -841,7 +858,7 @@ function save() {
   savedAt = performance.now();
   settings.set('player', saved());
 }
-addEventListener('pagehide', () => { if (current()) save(); if (state.playing) noteEpisode({ settled: true, closing: true }); });
+addEventListener('pagehide', () => { endAir(); if (current()) save(); if (state.playing) noteEpisode({ settled: true, closing: true }); });
 
 export const restore = () => apply(settings.get('player'));
 /** Reprend un état rendu par `saved`, en pause. */

@@ -309,6 +309,13 @@ async fn bilan() {
     assert_eq!(ranked, json!({ "styles": ["Techno"] }));
     let b: Value = get("?period=2026-11&tz=Europe/Paris").await.unwrap().json().await.unwrap();
     assert_eq!(b["enough"], false);
+    // Une demi-heure de radio compte dans le temps du bilan, pas dans les titres ni dans les styles.
+    let radio = json!({ "v": 1, "uid": Uuid::new_v4(), "device": "pc", "type": "onair", "at": start + 3 * day, "played": 1800, "track": { "id": "radio:fip", "title": "FIP", "artist": "En direct" } });
+    api.sync(&pc, json!({ "events": [radio] })).await;
+    let b: Value = get("?period=2026-12&tz=Europe/Paris").await.unwrap().json().await.unwrap();
+    assert_eq!((&b["stats"][0][0], &b["stats"][1][0], &b["onair"]["rows"][0]["name"]), (&json!("1\u{a0}h\u{a0}32"), &json!("1"), &json!("FIP")));
+    let ranked: Value = api.http.get(format!("{}/v1/styles", api.url)).bearer_auth(&pc).send().await.unwrap().json().await.unwrap();
+    assert_eq!(ranked, json!({ "styles": ["Techno"] }));
     let b: Value = get("?period=2026&name=Zo%C3%A9").await.unwrap().json().await.unwrap();
     assert_eq!(b["slides"][0]["title"], "Zoé, voilà ton empreinte 2026");
     assert_eq!(get("/home").await.unwrap().status(), 200);

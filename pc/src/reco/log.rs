@@ -9,6 +9,7 @@
 //!     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}   (tous les réglages, voir playlists.rs)
 //!     {…,"type":"setting","at":<ms>,"setting":{"id":"transition"},"value":"dj"}   (réglages communs, voir shared.rs)
 //!     {…,"type":"search","at":<ms>,"search":{"id":"artist:…","kind":"artist|album|track|playlist","title":"…","by":"…","image":"…","track":{…}},"on":true}   (résultat de recherche ouvert, voir genres.rs)
+//!     {…,"type":"onair","at":<ms>,"track":{…},"played":<s>}   (temps de radio ou de podcast, pour le bilan seulement ; jamais une écoute)
 //!     {…,"type":"episode","at":<ms>,"track":{…},"position":<s>,"duration":<s>}   (où tu en es dans un épisode de podcast)
 
 use super::algo::{End, Listen};
@@ -316,6 +317,12 @@ fn share_settings() {
     if add(&outbox(), &old).is_ok() && add(&file(), &old).is_ok() {
         crate::store::settings().set(DONE, true);
     }
+}
+
+/// Du temps passé sur une radio ou un épisode de podcast : pour le bilan seulement.
+pub fn air(t: &Track, played: f64) {
+    append(json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "onair", "at": now_ms(), "track": track_json(t), "played": (played * 10.0).round() / 10.0 }));
+    super::sync::wake();
 }
 
 pub fn listen(l: &Listen) {
