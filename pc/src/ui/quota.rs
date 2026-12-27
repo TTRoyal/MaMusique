@@ -51,22 +51,37 @@ impl Look {
     }
 }
 
+/// Arc aux bouts arrondis, depuis le haut. Le fond et l'arc passent par le même tracé pour rester alignés ;
+/// toujours plus de deux points, car egui cale un trait droit sur les pixels et le décale de l'anneau.
+fn ring(ui: &Ui, center: egui::Pos2, part: f32, color: Color32) {
+    const RADIUS: f32 = 5.7;
+    const WIDTH: f32 = 2.4;
+    if part <= 0.0 {
+        return;
+    }
+    let at = |f: f32| {
+        let a = std::f32::consts::TAU * (part * f - 0.25);
+        center + RADIUS * vec2(a.cos(), a.sin())
+    };
+    let n = (part * 48.0).ceil().max(4.0) as usize;
+    let stroke = egui::Stroke::new(WIDTH, color);
+    if part >= 1.0 {
+        ui.painter().add(egui::Shape::closed_line((0..n).map(|i| at(i as f32 / n as f32)).collect(), stroke));
+        return;
+    }
+    ui.painter().add(egui::Shape::line((0..=n).map(|i| at(i as f32 / n as f32)).collect(), stroke));
+    for end in [0.0, 1.0] {
+        ui.painter().circle_filled(at(end), WIDTH / 2.0, color);
+    }
+}
+
 pub fn badge(ui: &mut Ui, look: &Look) {
     let g = galley(ui, &look.text, bold(12.0), look.ink, 200.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(look.width(ui), 28.0), Sense::click());
     ui.painter().rect_filled(rect, CornerRadius::same(14), if resp.hovered() { SURFACE2 } else { SURFACE });
     let c = pos2(rect.left() + 15.0, rect.center().y);
-    ui.painter().circle_stroke(c, 5.7, egui::Stroke::new(2.4, TRACK));
-    if look.part > 0.0 {
-        let n = (look.part * 40.0).ceil() as usize;
-        let arc = (0..=n)
-            .map(|i| {
-                let a = std::f32::consts::TAU * (look.part * i as f32 / n as f32 - 0.25);
-                c + 5.7 * vec2(a.cos(), a.sin())
-            })
-            .collect();
-        ui.painter().add(egui::Shape::line(arc, egui::Stroke::new(2.4, look.ring)));
-    }
+    ring(ui, c, 1.0, TRACK);
+    ring(ui, c, look.part, look.ring);
     ui.painter().galley(pos2(rect.left() + 28.0, rect.center().y - g.size().y / 2.0), g, look.ink);
     // Le compte redescend tout seul : on redessine tant qu'il n'est pas à zéro.
     if look.active {
