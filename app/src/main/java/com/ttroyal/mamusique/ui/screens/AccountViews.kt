@@ -236,6 +236,27 @@ internal fun SwitchRow(name: String, note: String, on: Boolean, onChange: (Boole
     }
 }
 
+/** Styles à choisir, plusieurs à la fois ; [onMore] : « Tous les styles », s'il en reste. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun StyleChips(list: List<String>, picked: List<String>, onMore: (() -> Unit)?, onToggle: (String) -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    FlowRow(Modifier.padding(top = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (name in list) {
+            val on = name in picked
+            Box(
+                Modifier.heightIn(min = 44.dp).clip(shape).background(if (on) AppColors.Accent else AppColors.SurfaceAlt)
+                    .toggleable(on, role = Role.Checkbox) { onToggle(name) }.padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(name, color = if (on) AppColors.OnAccent else AppColors.Text, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+        }
+        if (onMore != null) Box(
+            Modifier.heightIn(min = 44.dp).clip(shape).clickable(role = Role.Button, onClick = onMore).padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text("Tous les styles", color = AppColors.TextMuted, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+    }
+}
+
 /** État des mises à jour, avec le bouton « Vérifier » quand [onCheck] est donné. */
 @Composable
 internal fun UpdateRow(title: String, note: String, ok: Boolean, icon: ImageVector, onCheck: (() -> Unit)?) {

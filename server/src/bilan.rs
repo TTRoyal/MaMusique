@@ -2,7 +2,7 @@
 //! phrases aussi, pour que le PC, le téléphone et le site montrent exactement la même chose. Le
 //! journal des appareils ne garde que les dernières semaines ; celui du serveur est complet.
 
-use crate::{auth::User, error::Error, styles::Styles, Shared};
+use crate::{auth::User, error::Error, styles::{self, Styles}, Shared};
 use axum::extract::{Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::IntoResponse;
@@ -409,7 +409,8 @@ fn styles_of(listens: &[Listen], titles: &[Title], known: &Styles) -> Vec<Style>
 }
 
 /// Les styles de tout le journal, du plus au moins écouté : l'ordre des tuiles de la page de recherche.
-fn ranked(listens: &[Listen], known: &Styles) -> Vec<&'static str> {
+/// `group` range un style précis avec un plus large.
+fn ranked(listens: &[Listen], known: &Styles, group: fn(&'static str) -> &'static str) -> Vec<&'static str> {
     // Un titre écouté cent fois n'est reconnu qu'une fois.
     let mut titles: HashMap<&str, (usize, f64)> = HashMap::new();
     for (a, b, i) in share(listens, f64::MIN, f64::MAX) {
@@ -419,7 +420,7 @@ fn ranked(listens: &[Listen], known: &Styles) -> Vec<&'static str> {
     for (i, time) in titles.into_values() {
         let names: Vec<&str> = listens[i].names.iter().map(|n| n.1.as_str()).collect();
         for (style, part) in known.of(&listens[i].title, &names) {
-            *secs.entry(crate::styles::wide(style)).or_default() += time * part;
+            *secs.entry(group(style)).or_default() += time * part;
         }
     }
     let mut out: Vec<_> = secs.into_iter().collect();
@@ -995,10 +996,10 @@ pub async fn home(State(app): State<Shared>, user: User, Query(ask): Query<Ask>)
     Ok(Json(work(move || announce(&listens, &known, at(now).date())).await?))
 }
 
-/// Les styles du plus au moins écouté.
+/// Les styles du plus au moins écouté : `styles` pour la recherche, `all` pour choisir ceux qu'on coupe.
 pub async fn styles(State(app): State<Shared>, user: User) -> Result<Json<Value>, Error> {
     let (listens, known, _) = read(&app, &user, "", false).await?;
-    Ok(Json(work(move || json!({ "styles": ranked(&listens, &known) })).await?))
+    Ok(Json(work(move || json!({ "styles": ranked(&listens, &known, styles::wide), "all": styles::all(ranked(&listens, &known, |s| s)) })).await?))
 }
 
 /// La carte à partager, en PNG.
@@ -1093,12 +1094,12 @@ mod tests {
 
     #[test]
     fn styles_du_plus_au_moins_ecoute() {
-        assert_eq!(ranked(&december(), &styles()), ["Trance", "Techno", "Hi-NRG", "Synth-pop"]);
+        assert_eq!(ranked(&december(), &styles(), crate::styles::wide), ["Trance", "Techno", "Hi-NRG", "Synth-pop"]);
         // Le punk et l'indie comptent pour le rock.
         let l = [listen(100.0, 60.0, 60.0, "pc", "A", "X"), listen(200.0, 50.0, 60.0, "pc", "B", "Y"), listen(300.0, 80.0, 80.0, "pc", "C", "Z")];
         let known = Styles::test(&[("artiste", "x", json!({ "punk": 1 })), ("artiste", "y", json!({ "indie": 1 })), ("artiste", "z", json!({ "disco": 1 }))]);
-        assert_eq!(ranked(&l, &known), ["Rock", "Disco"]);
-        assert!(ranked(&[], &known).is_empty());
+        assert_eq!(ranked(&l, &known, crate::styles::wide), ["Rock", "Disco"]);
+        assert!(ranked(&[], &known, crate::styles::wide).is_empty());
     }
 
     #[test]

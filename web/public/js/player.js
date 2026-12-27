@@ -1,5 +1,6 @@
 // Lecteur : file, transitions en fondu, suite automatique, écran verrouillé.
 import * as auth from './auth.js';
+import * as cuts from './cuts.js';
 import * as dj from './dj-mix.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
@@ -37,6 +38,7 @@ export const upNext = () => state.queue.slice(state.pos + 1);
 /** Pendant une soirée (party.js) : ce qui reçoit les titres lancés. Rien n'est alors noté dans tes goûts. */
 let party = null;
 export const setParty = (fn) => { party = fn; };
+export const inParty = () => !!party;
 export const hasNext = () => state.pos + 1 < state.queue.length || (state.repeat === 'all' && state.queue.length > 0);
 
 /* ---------- Platines ---------- */
@@ -214,7 +216,7 @@ setInterval(() => {
   const t = current(), a = deck.audio, radioOn = onair.isRadio(t);
   const heard = radioOn ? a.currentTime : position();
   const loaded = a.buffered.length ? a.buffered.end(a.buffered.length - 1) : 0;
-  const what = stuck({ playing: state.playing && !!t, loading: state.loading, radio: radioOn, heard, sign: [t?.key, heard, loaded, a.readyState, state.loading].join() });
+  const what = stuck({ playing: state.playing && !!t && held !== t.key, loading: state.loading, radio: radioOn, heard, sign: [t?.key, heard, loaded, a.readyState, state.loading].join() });
   if (!what) return;
   console.warn('lecture figée', what);
   if (what === 'again') return radioOn ? reconnect() : void start(t, heard);
@@ -310,9 +312,80 @@ function tick() {
   listening.played += step;
   listening.duration = duration();
   if (now - savedAt > 5000) save();
+  if (sift()) return;
   maybeFade();
   continueQueue();
 }
+
+/* ---------- Styles coupés (cuts.js) ---------- */
+
+/** Titres à venir dont on demande les styles d'avance. */
+const AHEAD = 60;
+/** Dernier titre qui a cherché une suite sans en trouver. */
+let alone = 0;
+/** Titre coupé qui se tait en attendant la suite automatique. */
+let held = 0;
+
+/** Retire de la file les titres coupés à partir de `pos`, jusqu'au premier qui passe. */
+function clearCuts(pos) {
+  let n = 0;
+  while (cuts.why(state.queue[pos + n])) n++;
+  if (n) state.queue.splice(pos, n);
+  return n > 0;
+}
+
+/** Écarte le titre suivant s'il est coupé, et quitte le titre en cours s'il l'est. Vrai s'il a été quitté. */
+function sift() {
+  if (party || !current()) return false;
+  if (!cuts.on() && !held) return false;
+  cuts.learn(state.queue.slice(state.pos, state.pos + AHEAD));
+  // Une transition déjà commencée va au bout : son titre sera quitté ensuite.
+  if (!fading && !dj.on() && clearCuts(state.pos + 1)) { save(); emit(); prefetch(); }
+  const t = current();
+  if (!cuts.why(t)) {
+    // Le style n'est plus coupé pendant qu'on cherchait une suite : le titre reprend.
+    if (held === t.key && state.playing) play(deck);
+    held = 0;
+    return false;
+  }
+  if (!state.playing) return false;
+  // Au bout de la file, les titres du début peuvent être coupés aussi.
+  if (state.repeat === 'all' && state.pos + 1 >= state.queue.length) {
+    state.queue = state.queue.filter((x) => x === t || !cuts.why(x));
+    state.pos = state.queue.indexOf(t);
+  }
+  const more = state.pos + 1 < state.queue.length;
+  if (more || (state.repeat === 'all' && state.pos > 0)) {
+    endListen('stop');
+    go(more ? state.pos + 1 : 0);
+    return true;
+  }
+  if (follows(t) && alone !== t.key) {
+    // On se tait le temps de trouver une suite.
+    if (held !== t.key || !deck.audio.paused) {
+      held = t.key;
+      tried = { key: 0, at: 0 };
+      state.loading = true;
+      stopFade();
+      deck.audio.pause();
+      emit();
+    }
+    continueQueue();
+    return true;
+  }
+  endListen('stop');
+  stopFade();
+  deck.audio.pause();
+  Object.assign(state, { playing: false, loading: false, error: ALL_CUT });
+  emit();
+  return true;
+}
+const ALL_CUT = 'La suite est d’un style que tu as coupé. Appuie sur lecture pour l’écouter quand même.';
+cuts.subscribe((rules) => {
+  // Un titre lancé avant de couper son style ne passe plus.
+  if (rules) { for (const t of state.queue) t.chosen = false; alone = 0; tried = { key: 0, at: 0 }; }
+  sift();
+});
 
 /** Note le temps passé sur la radio ou l'épisode : pour le bilan seulement (`onair`), jamais une écoute pour les recommandations. */
 function endAir() {
@@ -339,10 +412,10 @@ function endListen(end) {
 }
 
 /** Dernier titre de la file : on ajoute des titres proches. Deux ajouts passés d'affilée : autre direction. */
+const follows = (t) => !party && navigator.onLine && state.repeat === 'off' && (t.auto || !state.playlist || log.playlistSettings(state.playlist)?.continue !== false);
 async function continueQueue() {
   const t = current();
-  const style = state.playlist && !t.auto ? log.playlistSettings(state.playlist) : null;
-  if (party || filling || !navigator.onLine || state.repeat !== 'off' || style?.continue === false) return;
+  if (filling || !follows(t)) return;
   const last = state.pos + 1 >= state.queue.length;
   const turn = !!t.auto && skipped.length >= 2;
   if (!last && !turn) return;
@@ -353,13 +426,15 @@ async function continueQueue() {
   try {
     const tracks = await mix.next(state.queue.slice(0, state.pos + 1).filter((x) => !onair.isOnAir(x)), new Set(state.queue.map((x) => x.id)), avoid);
     // Entre-temps tu as pu lancer autre chose.
+    if (!tracks.length) alone = t.key;
     if (!tracks.length || (turn ? !current()?.auto : current()?.key !== t.key || state.pos + 1 < state.queue.length)) return;
     if (turn) state.queue = state.queue.filter((x, i) => i <= state.pos || !x.auto);
     state.queue.push(...tracks.map((x) => entry(x, { auto: true })));
     save();
     emit();
     prefetch();
-  } catch (e) { console.warn('suite automatique', e); } finally { filling = false; }
+  } catch (e) { alone = t.key; console.warn('suite automatique', e); } finally { filling = false; }
+  sift();
 }
 
 /** Télécharge le titre suivant : il démarre sans attente, même écran éteint. */
@@ -602,6 +677,8 @@ function fadeAway() {
 
 function go(pos, at = 0) {
   noteEpisode({ settled: true });
+  // Le dernier titre reste même coupé : `sift` décide de la suite.
+  if (!party) while (pos + 1 < state.queue.length && cuts.why(state.queue[pos])) state.queue.splice(pos, 1);
   const soft = heard();
   state.pos = pos;
   pendingSeek = at;
@@ -632,7 +709,7 @@ export function renamePlaylist(id, source) {
   if (state.playlist === id) state.source = source;
 }
 
-export function playQueue(tracks, index = 0, { source = null, shuffle, playlist = null } = {}) {
+export function playQueue(tracks, index = 0, { source = null, shuffle, playlist = null, chosen = tracks.length === 1 } = {}) {
   if (!tracks.length) return;
   if (party) return shuffle ? party(shuffled(tracks), 0) : party(tracks, index);
   endListen('stop');
@@ -640,6 +717,7 @@ export function playQueue(tracks, index = 0, { source = null, shuffle, playlist 
   if (shuffle !== undefined) state.shuffle = shuffle;
   [state.queue, index] = arrange(tracks.map((t) => entry(t)), index, state.shuffle, shuffle);
   Object.assign(state, { source, playlist });
+  state.queue[index].chosen = chosen;
   return go(index);
 }
 
@@ -658,6 +736,7 @@ export function toggle() {
     save();
     return emit();
   }
+  if (state.error === ALL_CUT) current().chosen = true;
   if (dj.resume()) { state.playing = true; return emit(); }
   // Après un redémarrage ou une erreur, le titre n'est pas encore chargé.
   if (deck.track?.key !== current().key || state.error || !deck.audio.src || (radio.pausedAt && performance.now() - radio.pausedAt > 3000)) return start(current(), pendingSeek);
@@ -678,6 +757,8 @@ export function previous() {
   // Deux appuis de suite : le second va au titre d'avant.
   if (state.pos === 0 || (position() > 4 && restarting !== current()?.key)) return restart();
   endListen('stop');
+  // Des titres joués avant d'être coupés : on remonte au premier qui passe.
+  while (state.pos > 1 && !party && cuts.why(state.queue[state.pos - 1])) state.queue.splice(--state.pos, 1);
   return go(state.pos - 1);
 }
 /** Reprend le titre au début, avec le même fondu. */
@@ -697,6 +778,7 @@ async function restart() {
 export function jump(key) {
   const i = state.queue.findIndex((t) => t.key === key);
   if (i < 0) return;
+  state.queue[i].chosen = true;
   endListen('stop');
   return go(i);
 }
@@ -763,14 +845,14 @@ export function volume(v) {
 }
 export function playNext(track) {
   if (!current()) return playQueue([track]);
-  change((s) => s.queue.splice(s.pos + 1, 0, entry(track, { placed: true })));
+  change((s) => s.queue.splice(s.pos + 1, 0, entry(track, { placed: true, chosen: true })));
 }
 /** Ajoute à la fin de la file, avant la suite automatique. */
 export function enqueue(track) {
   if (!current()) return playQueue([track]);
   change((s) => {
     const auto = s.queue.findIndex((t, i) => i > s.pos && t.auto);
-    s.queue.splice(auto < 0 ? s.queue.length : auto, 0, entry(track, { placed: true }));
+    s.queue.splice(auto < 0 ? s.queue.length : auto, 0, entry(track, { placed: true, chosen: true }));
   });
 }
 /** Change la file sans toucher au titre en cours. */
@@ -850,7 +932,7 @@ let savedAt = 0;
 export function saved(max = MAX_SAVED) {
   const from = Math.max(0, state.pos - 20);
   return {
-    queue: state.queue.slice(from, from + max).map((t) => ({ ...log.trackJson(t), ...(onair.isRadio(t) ? { artist: t.album } : {}), auto: t.auto, placed: t.placed, order: t.order })),
+    queue: state.queue.slice(from, from + max).map((t) => ({ ...log.trackJson(t), ...(onair.isRadio(t) ? { artist: t.album } : {}), auto: t.auto, placed: t.placed, chosen: t.chosen, order: t.order })),
     pos: state.pos - from, at: position(), shuffle: state.shuffle, repeat: state.repeat, source: state.source, playlist: state.playlist,
   };
 }

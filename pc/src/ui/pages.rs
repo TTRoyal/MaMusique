@@ -154,11 +154,11 @@ impl App {
             let items: Vec<CardItem> = recent.iter().map(|t| CardItem { key: t.album_id.clone().unwrap_or(t.id.clone()), image: t.thumbnail.clone(), title: t.title.clone(), sub: t.artist.clone(), round: false }).collect();
             let tracks = |app: &mut App, ui: &mut Ui, i: usize, art: Rect, over: bool| {
                 if app.track_button(ui, art, &recent[i].id, over, false, None) {
-                    app.play_tracks(recent.clone(), i, "tes écoutes récentes");
+                    app.play_row_of(recent.clone(), i, "tes écoutes récentes", None);
                 }
             };
             if let Some(i) = self.row_with(ui, "recent", &items, 170.0, tracks) {
-                self.play_tracks(recent.clone(), i, "tes écoutes récentes");
+                self.play_row_of(recent.clone(), i, "tes écoutes récentes", None);
             }
         }
         if music {
@@ -1365,7 +1365,7 @@ impl App {
                     if self.screen == Screen::Search {
                         genres::remember(&Found::Track(t));
                     }
-                    self.play_playlist(tracks.to_vec(), i, label_src, self.open_playlist());
+                    self.play_row_of(tracks.to_vec(), i, label_src, self.open_playlist());
                 }
                 RowAction::PlayNext => {
                     self.play_after(t);

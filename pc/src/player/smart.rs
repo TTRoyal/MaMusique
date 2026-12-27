@@ -2,12 +2,14 @@
 //! la file commence, on ajoute des titres proches à la suite. Deux titres ajoutés passés
 //! d'affilée : on remplace la suite par une autre direction. Comme SmartQueue.kt sur Android.
 
-use super::{Player, Repeat};
+use super::{ALL_CUT, Player, Repeat, Status, cuts_now};
 use crate::api::models::Track;
 use crate::reco;
 use crate::reco::algo::{End, Listen, main_artist};
+use crate::reco::cuts::{self, Cuts};
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -23,7 +25,16 @@ pub(super) struct Smart {
     skipped: Vec<String>,
     busy: bool,
     tried: Option<(String, Instant)>,
+    /// Styles coupés au dernier passage de `cut_step`, et son heure.
+    cuts: Option<(Cuts, Instant)>,
+    /// Titre coupé qui se tait en attendant la suite automatique.
+    held: Option<String>,
+    /// Dernier titre qui a cherché une suite sans en trouver.
+    alone: Option<String>,
 }
+
+/// Titres à venir dont on demande les styles d'avance.
+const AHEAD: usize = 60;
 
 impl Player {
     /// L'écoute en cours est terminée : à appeler avant de changer de titre.
@@ -120,6 +131,99 @@ impl Player {
         self.continue_if_needed(&cur);
     }
 
+    /// Écarte le titre suivant s'il est d'un style coupé, et quitte le titre en cours s'il l'est.
+    pub(super) fn cut_step(self: &Arc<Self>) {
+        let cuts = cuts_now();
+        let held = {
+            let mut s = self.smart.lock().unwrap();
+            let changed = s.cuts.as_ref().is_some_and(|(old, _)| *old != cuts);
+            if !changed && s.cuts.as_ref().is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(250)) {
+                return;
+            }
+            s.cuts = Some((cuts.clone(), Instant::now()));
+            if changed {
+                // Un titre lancé avant de couper son style ne passe plus.
+                (s.tried, s.alone) = (None, None);
+                drop(s);
+                self.queue.lock().unwrap().chosen.clear();
+                s = self.smart.lock().unwrap();
+            }
+            s.held.clone()
+        };
+        let Some(cur) = self.current() else { return };
+        if cuts.is_empty() && held.is_none() {
+            return;
+        }
+        let committed = self.next_committed();
+        let (ahead, dropped, cut, last) = {
+            let mut q = self.queue.lock().unwrap();
+            let next = q.pos + 1;
+            let dropped = !committed && q.drop_cut(next, false, &cuts);
+            let ahead: Vec<Track> = q.order.iter().skip(q.pos).take(AHEAD).filter_map(|i| q.tracks.get(*i)).cloned().collect();
+            (ahead, dropped, q.cut_by(q.pos, &cuts).is_some(), q.pos + 1 >= q.order.len())
+        };
+        if !cuts.is_empty() {
+            let api = self.api.clone();
+            if cuts::unknown(&ahead) {
+                std::thread::spawn(move || cuts::learn(&api, &ahead));
+            }
+        }
+        if dropped {
+            self.save(true);
+            self.prefetch_next();
+        }
+        let held = held.is_some_and(|id| id == cur.id);
+        if !cut {
+            if self.smart.lock().unwrap().held.take().is_some() && held && self.wants_play() {
+                // Le style n'est plus coupé pendant qu'on cherchait une suite : le titre reprend.
+                *self.status.lock().unwrap() = Status::Ready;
+                self.engine.set_playing(true);
+            }
+            return;
+        }
+        if !self.wants_play() {
+            return;
+        }
+        let to = {
+            let mut q = self.queue.lock().unwrap();
+            if last && q.repeat == Repeat::All {
+                // Au bout de la file, les titres du début peuvent être coupés aussi.
+                let cuts = &cuts;
+                let kept: Vec<usize> = (0..q.order.len()).filter(|p| *p == q.pos || q.cut_by(*p, cuts).is_none()).collect();
+                let pos = kept.iter().position(|p| *p == q.pos).unwrap_or(0);
+                q.order = kept.into_iter().map(|p| q.order[p]).collect();
+                q.pos = pos;
+            }
+            if !last { Some(q.pos + 1) } else { (q.repeat == Repeat::All && q.pos > 0).then_some(0) }
+        };
+        if let Some(to) = to {
+            self.end_listen(End::Stop);
+            self.queue.lock().unwrap().pos = to;
+            return self.load_current(0.0, true);
+        }
+        let follows = !self.playlist_style().is_some_and(|(_, s)| !s.go_on) && self.queue.lock().unwrap().repeat == Repeat::Off;
+        if follows && self.smart.lock().unwrap().alone.as_ref() != Some(&cur.id) {
+            // On se tait le temps de trouver une suite.
+            if self.engine.is_playing() {
+                {
+                    let mut s = self.smart.lock().unwrap();
+                    s.held = Some(cur.id.clone());
+                    s.tried = None;
+                }
+                self.cancel_mix();
+                self.autoplay.store(true, Ordering::Relaxed);
+                *self.status.lock().unwrap() = Status::Loading;
+                self.engine.set_playing(false);
+            }
+            return self.continue_if_needed(&cur);
+        }
+        self.smart.lock().unwrap().held = None;
+        self.end_listen(End::Stop);
+        self.cancel_mix();
+        self.engine.set_playing(false);
+        *self.status.lock().unwrap() = Status::Error(ALL_CUT.into());
+    }
+
     fn continue_if_needed(self: &Arc<Self>, cur: &Track) {
         // En soirée, c'est l'hôte qui remplit la file.
         if crate::party::active() || self.playlist_style().is_some_and(|(_, s)| !s.go_on) {
@@ -157,6 +261,9 @@ impl Player {
         std::thread::spawn(move || {
             let turn = !avoid.is_empty();
             let tracks = reco::next(&me.api, &me.history(), &heard, in_queue, avoid);
+            if tracks.is_empty() {
+                me.smart.lock().unwrap().alone = Some(from.clone());
+            }
             me.append_auto(tracks, turn, &from);
             me.smart.lock().unwrap().busy = false;
         });
@@ -188,6 +295,21 @@ mod tests {
 
     fn t(id: &str) -> Track {
         Track { id: id.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn drops_cut_tracks_except_the_chosen() {
+        crate::reco::cuts::know("smart-hard", "Hard techno");
+        let cuts = crate::reco::cuts::Cuts::of(&["Hard techno"]);
+        let mut q = Queue { tracks: vec![t("a"), t("smart-hard"), t("smart-hard"), t("b")], order: vec![0, 1, 2, 3], ..Default::default() };
+        assert!(q.drop_cut(1, false, &cuts));
+        assert_eq!(q.order, [0, 3]);
+        q.order = vec![1, 2];
+        assert!(q.drop_cut(0, true, &cuts));
+        assert_eq!(q.order, [2]);
+        q.order = vec![0, 1];
+        q.chosen.insert("smart-hard".into());
+        assert!(!q.drop_cut(1, false, &cuts));
     }
 
     #[test]

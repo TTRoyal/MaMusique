@@ -34,6 +34,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,12 +50,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.MaMusiqueApp
+import com.ttroyal.mamusique.api.HeardStyles
 import com.ttroyal.mamusique.player.AudioQuality
 import com.ttroyal.mamusique.player.PlaybackSettings
 import com.ttroyal.mamusique.playlists.PlaylistColors
 import com.ttroyal.mamusique.profile.Profile
 import com.ttroyal.mamusique.profile.ProfileFace
 import com.ttroyal.mamusique.reco.SharedSettings
+import com.ttroyal.mamusique.reco.StyleCuts
 import com.ttroyal.mamusique.ui.components.QuotaDisplay
 import com.ttroyal.mamusique.ui.components.quotaSummary
 import com.ttroyal.mamusique.ui.components.LocalDock
@@ -114,6 +117,24 @@ private fun RecoPause() {
     SwitchRow("Pause des recommandations", "Rien n'est noté jusqu'à 5 h", on) { SharedSettings.setRecoPaused(it); changes++ }
 }
 
+/** Couper des styles : l'interrupteur, puis le choix des styles quand il est mis. */
+@Composable
+private fun StyleCut() {
+    val received by SharedSettings.received.collectAsState()
+    var changes by remember { mutableStateOf(0) }
+    var every by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { HeardStyles.ask(MaMusiqueApp.instance.server); changes++ }
+    val on = remember(received, changes) { SharedSettings.stylesCut }
+    val picked = remember(received, changes) { SharedSettings.mutedStyles }
+    val all = remember(changes) { HeardStyles.all() }
+    val note = if (picked.isEmpty()) "Leurs titres sont sautés jusqu'à 5 h" else "${picked.joinToString(", ")} · jusqu'à 5 h"
+    SwitchRow("Couper des styles", note, on) { SharedSettings.setStylesCut(it); changes++ }
+    if (!on) return
+    val list = StyleCuts.offer(all, every, picked, 8)
+    if (list.isEmpty()) Text("La liste des styles arrive dès que tu es en ligne.", color = AppColors.TextMuted, fontSize = 13.sp)
+    StyleChips(list, picked, onMore = if (list.size < all.size) ({ every = true }) else null) { StyleCuts.toggle(it); changes++ }
+}
+
 /** Le menu de l'avatar, en bas de l'écran. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -135,6 +156,7 @@ fun AccountSheet(onClose: () -> Unit, onSettings: () -> Unit, onLogout: () -> Un
             }
             Column(Modifier.padding(top = 10.dp)) {
                 Box(Modifier.padding(horizontal = 12.dp)) { RecoPause() }
+                Column(Modifier.padding(horizontal = 12.dp)) { StyleCut() }
                 MenuRow(Icons.Filled.Groups, "Soirée", more = true) { onClose(); MaMusiqueApp.instance.party.screen.value = true }
                 MenuRow(Icons.Filled.Tune, "Réglages", more = true) { onClose(); onSettings() }
                 MenuRow(Icons.AutoMirrored.Filled.Logout, "Se déconnecter") { onClose(); onLogout() }
@@ -157,6 +179,13 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
         SettingsGroup("Profil") { ProfileSettings(context) }
         SettingsGroup("Transitions") { Transitions(explain = true) }
+        SettingsGroup("Styles") {
+            StyleCut()
+            Text(
+                "Un titre que tu lances toi-même passe quand même. Tout revient seul à 5 h du matin.",
+                color = AppColors.TextMuted, fontSize = 13.sp, lineHeight = 19.sp,
+            )
+        }
         SettingsGroup("Recommandations") {
             Discovery()
             RecoPause()

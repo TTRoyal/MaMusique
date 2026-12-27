@@ -23,7 +23,10 @@ import com.ttroyal.mamusique.player.DjMixer
 import com.ttroyal.mamusique.player.PlaybackMemory
 import com.ttroyal.mamusique.player.Sleep
 import com.ttroyal.mamusique.player.SleepTimer
+import com.ttroyal.mamusique.player.choose
+import com.ttroyal.mamusique.player.dropCutBefore
 import com.ttroyal.mamusique.player.isAuto
+import com.ttroyal.mamusique.player.isChosen
 import com.ttroyal.mamusique.player.playOrder
 import com.ttroyal.mamusique.player.playlistId
 import com.ttroyal.mamusique.player.toMediaItem
@@ -62,6 +65,8 @@ data class Playback(
     val queue: List<Track>,
     val index: Int,
     val auto: Set<String>,
+    /** Titres lancés un par un : ils passent même si leur style est coupé. */
+    val chosen: Set<String> = emptySet(),
     /** D'où vient la file (« Lecture depuis… »). */
     val source: String? = null,
     /** Playlist d'où vient la file, s'il y en a une. */
@@ -109,6 +114,9 @@ data class Playback(
     /** Joue le titre [i] de la file. */
     fun at(i: Int) = queue.getOrNull(i)?.let { movedTo(0.0).copy(track = it, index = i, playing = true) } ?: this
 
+    /** Le titre en cours a été lancé par toi, un par un. */
+    fun choose() = copy(chosen = chosen + setOfNotNull(track?.id))
+
     fun without(i: Int) = copy(queue = queue.filterIndexed { n, _ -> n != i })
 
     /** Le titre à la place [from] passe à la place [to]. */
@@ -124,7 +132,7 @@ data class Playback(
     /** [soiree] : celle qui joue sur cet appareil (PartyHost.share). */
     fun toJson(soiree: JSONObject? = null): JSONObject {
         val from = (index - 50).coerceAtLeast(0)
-        val lines = queue.drop(from).take(AROUND).map { t -> t.toJson().apply { if (t.id in auto) put("auto", true) } }.toMutableList()
+        val lines = queue.drop(from).take(AROUND).map { t -> t.toJson().apply { if (t.id in auto) put("auto", true); if (t.id in chosen) put("chosen", true) } }.toMutableList()
         var index = index - from
         val max = MAX_BYTES - (soiree?.toString()?.toByteArray()?.size ?: 0).coerceAtMost(MAX_BYTES / 2)
         var size = lines.sumOf { it.toString().toByteArray().size + 1 }
@@ -189,6 +197,7 @@ data class Playback(
                 queue = queue,
                 index = index,
                 auto = lines.filter { it.optBoolean("auto") }.map { it.getString("id") }.toSet(),
+                chosen = lines.filter { it.optBoolean("chosen") }.map { it.getString("id") }.toSet(),
                 source = if (o.isNull("source")) null else o.optString("source").ifEmpty { null },
                 playlist = if (o.isNull("playlist")) null else o.optString("playlist").ifEmpty { null },
                 used = o.optLong("used"),
@@ -393,6 +402,12 @@ class Devices(private val context: Context, private val server: MaServer, privat
     /** Change de titre avec un fondu léger (voir DjMixer). */
     fun leave(go: () -> Unit) = mixer?.leave(go) ?: go()
 
+    /** Le titre [i] de la file d'ici, touché par toi : il passe même si son style est coupé. */
+    fun choose(i: Int) { player?.choose(i) }
+
+    /** Avant « Précédent » ici : les titres coupés ne reviennent pas. */
+    fun dropCutBefore() { player?.dropCutBefore() }
+
     private fun running(): Boolean {
         val p = player ?: return false
         return p.playWhenReady && (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING)
@@ -518,7 +533,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
         loaded = true
         p.repeatMode = s.repeat
         p.shuffleModeEnabled = s.shuffle
-        p.setMediaItems(s.queue.map { it.toMediaItem(auto = it.id in s.auto, playlist = s.playlist) }, s.index, (s.position() * 1000).toLong())
+        p.setMediaItems(s.queue.map { it.toMediaItem(auto = it.id in s.auto, playlist = s.playlist, chosen = it.id in s.chosen) }, s.index, (s.position() * 1000).toLong())
         // La file reçue est déjà dans l'ordre de lecture.
         if (s.shuffle) p.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(IntArray(s.queue.size) { it }, System.nanoTime()))
         p.prepare()
@@ -534,7 +549,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
         val next = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET && mixer?.nextCommitted == true }?.let(p::getMediaItemAt)
         // Le titre a pu changer entre-temps.
         val at = if (s.track?.id == current.mediaId) s.index else s.queue.indexOfFirst { it.id == current.mediaId }
-        val items = s.queue.map { it.toMediaItem(auto = it.id in s.auto, playlist = s.playlist) }
+        val items = s.queue.map { it.toMediaItem(auto = it.id in s.auto, playlist = s.playlist, chosen = it.id in s.chosen) }
         val before = if (at >= 0) items.take(at) else items.take(s.index)
         val after = (if (at >= 0) items.drop(at + 1) else items.drop(s.index)).toMutableList()
         if (next != null && after.firstOrNull()?.mediaId != next.mediaId) after.add(0, next)
@@ -565,6 +580,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             queue = items.map { it.toTrack() },
             index = order.indexOf(p.currentMediaItemIndex).coerceAtLeast(0),
             auto = items.filter { it.isAuto }.mapTo(HashSet()) { it.mediaId },
+            chosen = items.filter { it.isChosen }.mapTo(HashSet()) { it.mediaId },
             playlist = items.firstNotNullOfOrNull { it.playlistId },
             source = memory.source.takeIf { !party.active },
             used = used,
@@ -685,7 +701,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             }
             "pause" -> if (!c.has("before") || c.optLong("before") > used) p.pause()
             "next" -> leave { if (p.hasNextMediaItem()) p.seekToNextMediaItem() }
-            "previous" -> leave { if ((p.currentPosition > 3_000 && !isRadioId(p.currentMediaItem?.mediaId)) || !p.hasPreviousMediaItem()) p.seekTo(0) else p.seekToPreviousMediaItem() }
+            "previous" -> leave { p.dropCutBefore(); if ((p.currentPosition > 3_000 && !isRadioId(p.currentMediaItem?.mediaId)) || !p.hasPreviousMediaItem()) p.seekTo(0) else p.seekToPreviousMediaItem() }
             "seek" -> if (!isRadioId(p.currentMediaItem?.mediaId)) p.seekTo((c.optDouble("position", 0.0).coerceAtLeast(0.0) * 1000).toLong())
             // Refusé par Android en mode Ne pas déranger : sans effet, tant pis.
             "volume" -> runCatching {

@@ -174,14 +174,17 @@ export async function server(path, options) {
 
 /** Les styles du plus au moins écouté, selon la dernière réponse du serveur. */
 export const heardStyles = () => settings.get('heard_styles', []);
+/** Tous les styles connus, les plus écoutés devant. */
+export const allStyles = () => settings.get('all_styles', []);
 let asked = -Infinity;
 /** Les redemande, au plus toutes les dix minutes : l'ordre sert à la prochaine ouverture de la page, sans bouger sous le doigt. */
 export async function askStyles() {
   if (performance.now() - asked < 600_000) return;
   asked = performance.now();
   try {
-    const { styles } = await (await server('/v1/styles', { signal: AbortSignal.timeout(20_000) })).json();
+    const { styles, all } = await (await server('/v1/styles', { signal: AbortSignal.timeout(20_000) })).json();
     if (Array.isArray(styles)) settings.set('heard_styles', styles);
+    if (Array.isArray(all)) settings.set('all_styles', all);
   } catch (e) { asked = -Infinity; console.warn('styles', e); }
 }
 

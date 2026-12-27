@@ -3,6 +3,7 @@ import { accountMenu } from './account.js';
 import * as api from './api.js';
 import * as auth from './auth.js';
 import * as bilan from './bilan.js';
+import * as cuts from './cuts.js';
 import * as decks from './decks.js';
 import * as devices from './devices.js';
 import * as homerows from './homerows-ui.js';
@@ -336,7 +337,7 @@ async function pick(b) {
   if (isPicked(b.dataset)) return player.toggle();
   if (b.dataset.from === 'track') {
     const { tracks, source, playlist } = ctx.lists[b.dataset.l];
-    return player.playQueue(tracks, Number(b.dataset.i), { source, playlist });
+    return player.playQueue(tracks, Number(b.dataset.i), { source, playlist, chosen: true });
   }
   const mine = pickKey(b), { source, playlist } = player.state;
   if (starting === mine) return;
@@ -378,7 +379,7 @@ async function onClick(e) {
   const i = Number(b.dataset.i);
   const options = list && { source: list.source, playlist: list.playlist };
   switch (b.dataset.act) {
-    case 'play': return player.playQueue(list.tracks, i, options);
+    case 'play': return player.playQueue(list.tracks, i, { ...options, chosen: true });
     // Aléatoire déjà allumé : le premier titre est tiré au sort aussi.
     case 'toggle': return player.toggle();
     case 'playall': return player.playOrToggle(list.source, () => playList(list.tracks, options));
@@ -579,7 +580,8 @@ const panel = () => settings.get('show_queue', true);
 /** Ce que l'app PC écrit pour l'origine de la file. */
 const PLAIN = { 'les radios': 'Radios', 'tes radios': 'Tes radios' };
 const from = (source) => (!source || !wide() ? source || '' : PLAIN[source] || (source.startsWith('Recherche « ') ? 'ta recherche' : source.replace(/^(la playlist |l’album )/, '')));
-const pcRows = () => player.upNext().slice(0, 200).map((t) => html`<li class="row"><button class="hit" data-p="jump" data-key="${t.key}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, seedOf(t), { cls: 's40', glyph: onair.glyph(t) })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span>
+const cutNote = (t) => { const style = player.cutBy(t); return style && `Sauté · ${style}`; };
+const pcRows = () => player.upNext().slice(0, 200).map((t) => html`<li class="row ${player.cutBy(t) ? 'cut' : ''}"><button class="hit" data-p="jump" data-key="${t.key}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, seedOf(t), { cls: 's40', glyph: onair.glyph(t) })}<span class="txt"><b>${t.title}</b><small>${cutNote(t) || t.artist}</small></span>
   <span class="dur">${t.duration ? time(t.duration) : ''}</span><span class="tools"><button class="ib" data-p="drop" data-key="${t.key}" title="Retirer de la file" aria-label="Retirer ${t.title} de la file">${icon('close')}</button></span></li>`);
 /** Panneau « En cours » de l'app PC. */
 function nowPanel(t, away, none, hint) {
@@ -591,7 +593,7 @@ function nowPanel(t, away, none, hint) {
     <div class="qh"><b>File d'attente</b><small>${titles(n)}</small></div>${source && html`<p class="src">Depuis ${source}</p>`}<ul class="rows">${pcRows()}</ul>`;
 }
 
-const queueRows = () => player.upNext().map((t, i, all) => html`<li class="row"><button class="hit" data-p="jump" data-do="jump" data-key="${t.key}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 's40' })}<span class="txt"><b>${t.title}</b><small>${t.artist}${t.auto ? ' · ajouté pour toi' : ''}</small></span>
+const queueRows = () => player.upNext().map((t, i, all) => html`<li class="row ${player.cutBy(t) ? 'cut' : ''}"><button class="hit" data-p="jump" data-do="jump" data-key="${t.key}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 's40' })}<span class="txt"><b>${t.title}</b><small>${cutNote(t) || html`${t.artist}${t.auto ? ' · ajouté pour toi' : ''}`}</small></span>
   <span class="tools"><button class="ib" data-p="up" data-do="up" data-key="${t.key}" aria-label="Monter ${t.title}" ${i ? '' : html`disabled`}>${icon('up')}</button><button class="ib" data-p="down" data-do="down" data-key="${t.key}" aria-label="Descendre ${t.title}" ${i < all.length - 1 ? '' : html`disabled`}>${icon('collapse')}</button><button class="ib" data-p="drop" data-do="drop" data-key="${t.key}" aria-label="Retirer ${t.title} de la file">${icon('close')}</button></span></li>`);
 const queueList = (max = 100) => { const rows = queueRows().slice(0, max); return rows.length ? html`<ul class="rows">${rows}</ul>` : empty('Rien d’autre dans la file.'); };
 
@@ -641,9 +643,10 @@ function render() {
   fill('from', wide() ? (s.source && !away ? 'Lecture depuis' : '') : away ? `Sur ${away}` : s.source ? 'LECTURE DEPUIS' : 'EN LECTURE');
   fill('source', wide() && away ? `Sur ${away}` : from(s.source));
   fill('error', s.error || '');
-  const next = player.upNext()[0];
+  cuts.learn(player.upNext().slice(0, 60));
+  const next = player.upNext().find((x) => !player.cutBy(x));
   fill('nextup', next ? `À suivre : ${next.title}` : 'Fin de la file');
-  const sig = `${what}|${away}|${player.upNext().map((x) => x.key).join()}`;
+  const sig = `${what}|${away}|${player.upNext().map((x) => x.key + (player.cutBy(x) || '')).join()}`;
   if (sig !== drawnQueue) {
     drawnQueue = sig;
     fill('queue', wide() ? html`<header><h2>À suivre</h2><small>${titles(player.upNext().length)}</small></header><ul class="rows">${pcRows()}</ul>` : html`<h2>À suivre</h2>${queueList(50)}`);

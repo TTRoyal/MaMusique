@@ -306,7 +306,7 @@ async fn bilan() {
     }
     assert_eq!((&style["title"], &style["styles"][0]["text"]), (&json!("Techno"), &json!("A")));
     let ranked: Value = api.http.get(format!("{}/v1/styles", api.url)).bearer_auth(&pc).send().await.unwrap().json().await.unwrap();
-    assert_eq!(ranked, json!({ "styles": ["Techno"] }));
+    assert_eq!((&ranked["styles"], &ranked["all"][0], &ranked["all"][1]), (&json!(["Techno"]), &json!("Techno"), &json!("Hard techno")));
     let b: Value = get("?period=2026-11&tz=Europe/Paris").await.unwrap().json().await.unwrap();
     assert_eq!(b["enough"], false);
     // Une demi-heure de radio compte dans le temps du bilan, pas dans les titres ni dans les styles.
@@ -315,7 +315,7 @@ async fn bilan() {
     let b: Value = get("?period=2026-12&tz=Europe/Paris").await.unwrap().json().await.unwrap();
     assert_eq!((&b["stats"][0][0], &b["stats"][1][0], &b["onair"]["rows"][0]["name"]), (&json!("1\u{a0}h\u{a0}32"), &json!("1"), &json!("FIP")));
     let ranked: Value = api.http.get(format!("{}/v1/styles", api.url)).bearer_auth(&pc).send().await.unwrap().json().await.unwrap();
-    assert_eq!(ranked, json!({ "styles": ["Techno"] }));
+    assert_eq!(ranked["styles"], json!(["Techno"]));
     let b: Value = get("?period=2026&name=Zo%C3%A9").await.unwrap().json().await.unwrap();
     assert_eq!(b["slides"][0]["title"], "Zoé, voilà ton empreinte 2026");
     assert_eq!(get("/home").await.unwrap().status(), 200);
@@ -351,4 +351,16 @@ async fn gouts_par_style() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     panic!("le style de l'écoute n'a pas été trouvé");
+}
+
+#[tokio::test]
+async fn styles_des_titres() {
+    let api = Api::start().await;
+    let pc = api.device().await;
+    let ask = async |tracks: Value| api.http.post(format!("{}/v1/styles", api.url)).bearer_auth(&pc).json(&json!({ "tracks": tracks })).send().await.unwrap();
+    let track = |id: &str, artist: &str| json!({ "id": id, "title": "Titre", "artist": artist });
+    let got: Value = ask(json!([track("1", "Nouveau feat. Autre"), track("2", "Personne"), track("3", "")])).await.json().await.unwrap();
+    assert_eq!(got, json!({ "tracks": { "1": ["Techno"], "2": [], "3": [] } }));
+    assert_eq!(ask(json!(vec![track("1", "A"); 1501])).await.status(), 400);
+    assert_eq!(api.http.post(format!("{}/v1/styles", api.url)).json(&json!({ "tracks": [] })).send().await.unwrap().status(), 401);
 }

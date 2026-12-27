@@ -40,6 +40,8 @@ data class PlayerUiState(
     val order: List<Int> = emptyList(),
     /** Index des titres ajoutés par la suite automatique ou par « Remplir ». */
     val auto: Set<Int> = emptySet(),
+    /** Index des titres lancés un par un : ils passent même si leur style est coupé. */
+    val chosen: Set<Int> = emptySet(),
     /** La playlist dont on joue un titre ; plus aucune une fois dans la suite automatique. */
     val playlist: String? = null,
     /** Minuteur de sommeil. */
@@ -86,6 +88,7 @@ class PlayerConnection(context: Context) {
         sleep = s.sleep,
         order = s.queue.indices.toList(),
         auto = s.queue.indices.filterTo(HashSet()) { s.queue[it].id in s.auto },
+        chosen = s.queue.indices.filterTo(HashSet()) { s.queue[it].id in s.chosen },
     )
 
     init {
@@ -108,6 +111,7 @@ class PlayerConnection(context: Context) {
             pending = null
             sync()
         }
+        scope.launch { held.collect { sync() } }
     }
 
     /** Le service a pu changer la file de lui-même (suite automatique, Android Auto) : on la relit. */
@@ -136,15 +140,17 @@ class PlayerConnection(context: Context) {
             queue = tracks,
             index = if (tracks.isEmpty()) -1 else c.currentMediaItemIndex,
             isPlaying = c.isPlaying,
-            isBuffering = c.playbackState == Player.STATE_BUFFERING,
+            isBuffering = c.playbackState == Player.STATE_BUFFERING || held.value == Hold.WAITING,
             hasNext = c.hasNextMediaItem(),
             shuffle = c.shuffleModeEnabled,
             repeatMode = c.repeatMode,
             order = c.playOrder(),
             auto = (0 until c.mediaItemCount).filterTo(HashSet()) { c.getMediaItemAt(it).isAuto },
+            chosen = (0 until c.mediaItemCount).filterTo(HashSet()) { c.getMediaItemAt(it).isChosen },
             playlist = c.currentMediaItem?.playlistId,
             nextIndex = if (tracks.isEmpty()) -1 else c.nextMediaItemIndex,
-            error = c.playerError?.shown(trying = c.playWhenReady && !isOnAirId(c.currentMediaItem?.mediaId)),
+            error = c.playerError?.shown(trying = c.playWhenReady && !isOnAirId(c.currentMediaItem?.mediaId))
+                ?: ALL_CUT.takeIf { held.value == Hold.STOPPED },
         )
     }
 
@@ -157,7 +163,8 @@ class PlayerConnection(context: Context) {
     fun positionMs(): Long = devices.shown.value?.let { ((it.state?.position() ?: 0.0) * 1000).toLong() } ?: controller?.currentPosition ?: 0L
     fun durationMs(): Long = devices.shown.value?.let { ((it.state?.duration ?: 0.0) * 1000).toLong() } ?: controller?.duration?.takeIf { it > 0 } ?: 0L
 
-    fun playQueue(list: List<Track>, startIndex: Int = 0, source: String? = null, shuffle: Boolean = false, playlist: String? = null) {
+    /** [chosen] : tu as touché ce titre-là, et non le bouton lecture de la liste ; il passe même si son style est coupé. */
+    fun playQueue(list: List<Track>, startIndex: Int = 0, source: String? = null, shuffle: Boolean = false, playlist: String? = null, chosen: Boolean = list.size == 1) {
         if (if (shuffle) party.play(list.shuffled(), 0) else party.play(list, startIndex)) return
         val start = if (shuffle && list.isNotEmpty()) list.indices.random() else startIndex
         if (list.isEmpty()) return
@@ -165,7 +172,7 @@ class PlayerConnection(context: Context) {
         if (d != null) {
             val queue = if (shuffle) listOf(list[start]) + (list.take(start) + list.drop(start + 1)).shuffled() else list
             val i = if (shuffle) 0 else start.coerceIn(list.indices)
-            val s = (d.state ?: Playback.EMPTY).movedTo(0.0).copy(playing = true, shuffle = shuffle, track = queue[i], queue = queue, index = i, auto = emptySet(), source = source, playlist = playlist)
+            val s = (d.state ?: Playback.EMPTY).movedTo(0.0).copy(playing = true, shuffle = shuffle, track = queue[i], queue = queue, index = i, auto = emptySet(), chosen = if (chosen) setOf(queue[i].id) else emptySet(), source = source, playlist = playlist)
             devices.act(Act.START, "take") { put("state", s.toJson()) }
             return
         }
@@ -180,7 +187,7 @@ class PlayerConnection(context: Context) {
             withController {
                 shuffleModeEnabled = shuffle
                 if (from != null) repeatMode = from.repeat
-                setMediaItems(list.map { it.toMediaItem(playlist = playlist) }, start, 0L)
+                setMediaItems(list.mapIndexed { i, t -> t.toMediaItem(playlist = playlist, chosen = chosen && i == start) }, start, 0L)
                 prepare()
                 play()
                 if (from != null) SleepTimer.set(from.sleep)
@@ -191,12 +198,12 @@ class PlayerConnection(context: Context) {
     /** Ajoute un titre juste après celui en cours (ou lance la lecture si rien ne joue). */
     fun playNext(track: Track) {
         if (party.playNext(track)) return
-        if (devices.edit { it.copy(queue = it.queue.toMutableList().apply { add(it.index + 1, track) }) }) return
+        if (devices.edit { it.copy(queue = it.queue.toMutableList().apply { add(it.index + 1, track) }, chosen = it.chosen + track.id) }) return
         val c = controller
         if (c == null || tracks.isEmpty()) return playQueue(listOf(track))
         val at = (c.currentMediaItemIndex + 1).coerceAtMost(tracks.size)
         tracks = tracks.toMutableList().apply { add(at, track) }
-        c.addMediaItem(at, track.toMediaItem(playlist = c.currentMediaItem?.playlistId))
+        c.addMediaItem(at, track.toMediaItem(playlist = c.currentMediaItem?.playlistId, chosen = true))
     }
 
     /** La file en cours vient-elle de [source] (playlist, album, artiste, mix…) ? */
@@ -231,8 +238,8 @@ class PlayerConnection(context: Context) {
             state.value.queue.getOrNull(i)?.let { party.jump(it.id) }
             return
         }
-        if (devices.act(Act.START, "take") { devices.shown.value?.state?.let { put("state", it.at(i).toJson()) } }) return
-        devices.leave { withController { seekTo(i, 0L); play() } }
+        if (devices.act(Act.START, "take") { devices.shown.value?.state?.let { put("state", it.at(i).choose().toJson()) } }) return
+        devices.leave { devices.choose(i); withController { seekTo(i, 0L); play() } }
     }
 
     /** Déplace un titre de la file (places dans l'ordre de lecture) ; faux s'il ne peut plus bouger. */

@@ -1,6 +1,8 @@
 // Menu de la pastille et réglages. Mêmes rubriques et mêmes textes que pc/src/ui/account.rs et AccountMenu.kt.
+import * as cuts from './cuts.js';
 import * as player from './deck.js';
 import { discoveryPercent } from './mix.js';
+import * as log from './log.js';
 import { loadNotes } from './notes.js';
 import * as pause from './pause.js';
 import { COLORS, squareJpeg } from './playlists.js';
@@ -37,7 +39,18 @@ const discovery = () => html`${slider('discovery_share', 'Découvertes', 'Part d
   <p class="hint">Part de titres jamais écoutés. Les mix déjà prêts ne changent pas.</p>`;
 /** À portée de main dans le menu et dans les réglages. */
 const pausing = () => html`<label class="switch"><span>Pause des recommandations<small>Rien n’est noté jusqu’à 5 h</small></span><input class="sw" type="checkbox" role="switch" data-pause ${pause.on() ? html`checked` : ''}></label>`;
+/** Tous les styles, ou seulement les plus écoutés. */
+let every = false;
+/** Couper des styles : l'interrupteur, puis le choix des styles quand il est mis. */
+function cutting() {
+  const on = cuts.on(), picked = cuts.chosen(), all = log.allStyles(), list = cuts.offer(all, every, picked);
+  const note = picked.length ? `${picked.join(', ')} · jusqu’à 5 h` : 'Leurs titres sont sautés jusqu’à 5 h';
+  return html`<label class="switch"><span>Couper des styles<small>${note}</small></span><input class="sw" type="checkbox" role="switch" data-cuts ${on ? html`checked` : ''}></label>
+    ${on && html`<div class="cuts" role="group" aria-label="Styles à couper">${list.map((s) => html`<button data-do="cut" data-id="${s}" ${pressed(picked.includes(s))}>${s}</button>`)}
+      ${list.length < all.length && html`<button class="more" data-do="allcuts">Tous les styles</button>`}${!list.length && html`<p class="hint">La liste des styles arrive dès que tu es en ligne.</p>`}</div>`}`;
+}
 const recos = () => html`${discovery()}${pausing()}<p class="hint">Rien n’entre dans « Récemment écoutés » ni dans ton bilan. Tout reprend seul à 5 h du matin.</p>`;
+const CUT_HINT = html`<p class="hint">Un titre que tu lances toi-même passe quand même. Tout revient seul à 5 h du matin.</p>`;
 const toggle = (key, name, note) => html`<label class="switch"><span>${name}<small>${note}</small></span><input class="sw" type="checkbox" role="switch" data-set="${key}" ${settings.get(key, true) ? html`checked` : ''}></label>`;
 const display = () => html`${toggle('show_audio_quality', 'Qualité audio', 'Opus · 48 kHz · 140 kb/s')}
   ${quotaUi.available() && toggle('show_quota', 'Compteur de requêtes', wide() ? 'En Bêta, à côté de l’avatar' : html`<span data-quota>${quotaUi.summary()}</span> en 30 s`)}`;
@@ -113,6 +126,7 @@ function follow(d, draw, ctx) {
       return;
     }
     if ('pause' in t.dataset) return pause.set(t.checked);
+    if ('cuts' in t.dataset) { cuts.set(t.checked); return draw(); }
     // Curseur lâché : la valeur part vers les autres appareils.
     if (t.type === 'range') return shared.set(t.dataset.set, Number(t.value));
     if (!t.dataset.set) return;
@@ -120,11 +134,16 @@ function follow(d, draw, ctx) {
     if (t.dataset.set === 'show_quota') quotaUi.refresh(); else ctx.onQuality();
   });
   const off = shared.onReceive(draw);
+  every = false;
+  const before = log.allStyles().length;
+  log.askStyles().then(() => { if (d.isConnected && log.allStyles().length !== before) draw(); });
   d.addEventListener('close', () => { off(); saveName(); });
 }
 
 async function act(what, b, d, draw, ctx) {
   if (what === 'fade') { shared.set('transition', b.dataset.id); draw(); }
+  if (what === 'cut') { cuts.toggle(b.dataset.id); draw(); }
+  if (what === 'allcuts') { every = true; draw(); }
   if (what === 'install') { d.close(); install.prompt(); install = null; }
   if (what === 'settings') { d.close(); openSettings(ctx); }
   if (what === 'profile') { d.close(); openSettings(ctx, 'me'); }
@@ -141,7 +160,7 @@ export function accountMenu(button, ctx) {
   const row = (id, glyph, label) => html`<button class="line2" data-do="${id}">${icon(glyph)}<span>${label}</span>${id === 'settings' && icon('chevron')}</button>`;
   const content = () => html`${big ? who(ctx.me) : html`<header>${who(ctx.me)}<button class="ib" data-do="close" aria-label="Fermer">${icon('close')}</button></header>`}
     <section class="fades"><h3>Transitions</h3>${transitions()}</section>
-    ${pausing()}
+    ${pausing()}${cutting()}
     ${!big && html`<a class="line2" href="#/party">${icon('party')}<span>Soirée</span>${icon('chevron')}</a>`}
     ${!big && install && row('install', 'download', 'Installer l’app')}
     ${row('settings', 'tune', 'Réglages')}${row('logout', 'logout', 'Se déconnecter')}`;
@@ -155,7 +174,7 @@ export function accountMenu(button, ctx) {
 function openSettings(ctx, tab = 'play') {
   const big = wide(), data = { version: null, notes: [], failed: false };
   const parts = {
-    play: () => html`<h3>Transitions entre les titres</h3>${transitions(true)}<h3>Recommandations</h3>${recos()}`,
+    play: () => html`<h3>Transitions entre les titres</h3>${transitions(true)}<h3>Styles</h3>${cutting()}${CUT_HINT}<h3>Recommandations</h3>${recos()}`,
     view: display,
     update: () => html`${updates(data)}${big && install && html`<button class="soft" data-do="install">${icon('download')}Installer l’app sur cet ordinateur</button>`}`,
     me: () => html`${profile(ctx.me)}<button class="soft" data-do="logout">${icon('logout')}Se déconnecter</button>`,
@@ -164,7 +183,7 @@ function openSettings(ctx, tab = 'play') {
     ? html`<nav aria-label="Réglages"><h2>Réglages</h2>${SECTIONS.map(([id, glyph, name]) => html`<button data-do="tab" data-id="${id}" ${pressed(tab === id)}>${icon(glyph)}${name}</button>`)}</nav>
       <section><header><h2>${SECTIONS.find(([id]) => id === tab)[2]}</h2><button class="ib" data-do="close" aria-label="Fermer">${icon('close')}</button></header>${parts[tab]()}</section>`
     : html`<header><button class="ib" data-do="close" aria-label="Retour">${icon('back')}</button><h2>Réglages</h2></header>
-      <h3>Profil</h3><section>${profile(ctx.me)}</section><h3>Transitions</h3><section>${transitions(true)}</section><h3>Recommandations</h3><section>${recos()}</section><h3>Affichage</h3><section>${display()}</section><h3>Mises à jour</h3><section>${updates(data)}</section>`);
+      <h3>Profil</h3><section>${profile(ctx.me)}</section><h3>Transitions</h3><section>${transitions(true)}</section><h3>Styles</h3><section>${cutting()}${CUT_HINT}</section><h3>Recommandations</h3><section>${recos()}</section><h3>Affichage</h3><section>${display()}</section><h3>Mises à jour</h3><section>${updates(data)}</section>`);
   const d = sheet(content(), {
     cls: `prefs ${big ? 'tabbed' : 'whole'}`,
     async onClick(what, b) {

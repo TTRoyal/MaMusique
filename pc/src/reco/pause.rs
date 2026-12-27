@@ -14,7 +14,12 @@ pub fn on() -> bool {
 }
 
 pub fn set(pause: bool) {
-    crate::shared::set(KEY, if pause { resume_at(Local::now()) } else { 0 });
+    crate::shared::set(KEY, if pause { next_five() } else { 0 });
+}
+
+/// Prochain 5 h du matin (ms).
+pub(super) fn next_five() -> i64 {
+    resume_at(Local::now())
 }
 
 fn resume_at<Tz: TimeZone>(now: DateTime<Tz>) -> i64 {

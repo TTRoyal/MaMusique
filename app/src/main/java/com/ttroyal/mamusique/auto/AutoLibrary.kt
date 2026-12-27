@@ -226,7 +226,7 @@ class AutoLibrary(private val context: Context) {
                 val id = parts.drop(2).joinToString("|")
                 val list = tracks(parent)
                 val index = list.indexOfFirst { it.id == id }
-                if (index < 0) null else list.map { it.toMediaItem(playlist = playlistOf(parent)) } to index
+                if (index < 0) null else list.mapIndexed { i, t -> t.toMediaItem(playlist = playlistOf(parent), chosen = i == index) } to index
             }
             SHUFFLE -> {
                 val parent = parts.drop(1).joinToString("|")

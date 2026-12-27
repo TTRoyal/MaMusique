@@ -2,6 +2,7 @@
 // (player.js) ou d'un autre appareil. Ce qui lance la lecture amène le son ici ; le reste agit à distance
 // (`comesHere` dans playback.js). Comme pc/src/deck.rs. Toute action nouvelle du lecteur doit passer par
 // ici, sinon elle n'agit que sur cet appareil.
+import * as cuts from './cuts.js';
 import * as devices from './devices.js';
 import * as log from './log.js';
 import * as player from './player.js';
@@ -47,11 +48,13 @@ for (const k of ['playing', 'shuffle', 'repeat', 'source', 'playlist', 'sleep'])
 }
 
 export function subscribe(fn) {
-  const stops = [player.subscribe(() => fn(state)), devices.subscribe(() => fn(state))];
+  const stops = [player, devices, cuts].map((x) => x.subscribe(() => fn(state)));
   return () => stops.forEach((stop) => stop());
 }
 export const current = () => state.queue[state.pos] || null;
 export const upNext = () => state.queue.slice(state.pos + 1);
+/** Le style coupé qui fera sauter ce titre à venir, ou null. Une soirée joue tout. */
+export const cutBy = (t) => ((there()?.d.party || player.inParty()) ? null : cuts.why(t));
 export const hasNext = () => { const { queue, pos, repeat } = state; return pos + 1 < queue.length || (repeat === 'all' && queue.length > 0); };
 export const position = () => { const t = there(); return t ? positionOf(t.s) : player.position(); };
 export const duration = () => { const t = there(); return t ? t.s.track?.duration || 0 : player.duration(); };
@@ -85,13 +88,14 @@ export function playQueue(tracks, index = 0, options = {}) {
   const [queue, at] = player.arrange(tracks, index, shuffle, options.shuffle === true);
   // En soirée, les titres des invités gardent leur place : c'est l'hôte qui range.
   if (t.d.party) return devices.send({ action: 'party_play', tracks: queue.slice(0, 100).map(log.trackJson), index: at }, t.d);
-  give(t, 'start', 'take', { queue, index: at, playing: true, position: 0, shuffle, source: options.source || '', playlist: options.playlist || null });
+  const chosen = options.chosen ?? tracks.length === 1;
+  give(t, 'start', 'take', { queue: queue.with(at, { ...queue[at], chosen }), index: at, playing: true, position: 0, shuffle, source: options.source || '', playlist: options.playlist || null });
 }
 export function playNext(track) {
   const t = there();
   if (!t) return player.playNext(track);
   if (t.d.party) return devices.send({ action: 'party_next', tracks: [log.trackJson(track)] }, t.d);
-  give(t, 'adjust', 'queue', { queue: t.s.queue.toSpliced(t.s.index + 1, 0, track) });
+  give(t, 'adjust', 'queue', { queue: t.s.queue.toSpliced(t.s.index + 1, 0, { ...track, chosen: true }) });
 }
 /** Après les titres choisis, avant les suggestions. */
 export function enqueue(track) {
@@ -99,7 +103,7 @@ export function enqueue(track) {
   if (!t) return player.enqueue(track);
   if (t.d.party) return devices.send({ action: 'party_add', tracks: [log.trackJson(track)] }, t.d);
   const auto = t.s.queue.findIndex((x, i) => i > t.s.index && x.auto);
-  give(t, 'adjust', 'queue', { queue: t.s.queue.toSpliced(auto < 0 ? t.s.queue.length : auto, 0, track) });
+  give(t, 'adjust', 'queue', { queue: t.s.queue.toSpliced(auto < 0 ? t.s.queue.length : auto, 0, { ...track, chosen: true }) });
 }
 
 export const toggle = () => { if (current()) act(state.playing ? 'adjust' : 'start', { action: state.playing ? 'pause' : 'play' }, player.toggle); };
@@ -123,7 +127,7 @@ export function jump(key) {
   const index = find(t, key);
   if (index < 0) return;
   if (t.d.party) return devices.send({ action: 'party_jump', id: t.s.queue[index].id }, t.d);
-  give(t, 'start', 'take', { index, playing: true, position: 0 });
+  give(t, 'start', 'take', { queue: t.s.queue.with(index, { ...t.s.queue[index], chosen: true }), index, playing: true, position: 0 });
 }
 export function removeFromQueue(key) {
   const t = there();

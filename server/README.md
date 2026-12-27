@@ -121,7 +121,11 @@ d'ici : les apps ne font que mettre en page, donc le PC, le téléphone et le si
   passé pendant sept jours).
 - `GET /v1/bilan/card?period=…&format=story|square&name=…` : la carte à partager, en PNG.
 - `GET /v1/styles` : `{ "styles": ["Techno", …] }`, les styles de tout le journal du plus au moins écouté. Les apps
-  rangent ainsi les tuiles de la page de recherche.
+  rangent ainsi les tuiles de la page de recherche. `all` : tous les styles, même précis (« Hard techno »), les plus
+  écoutés d'abord, pour choisir ceux qu'on coupe.
+- `POST /v1/styles` avec `{ "tracks": [{ "id": "…", "title": "…", "artist": "…" }] }` (1500 au plus) :
+  `{ "tracks": { "<id>": ["Hard techno", "Techno"] } }`, pour sauter les titres d'un style coupé. Liste vide : style
+  introuvable. Titre absent : pas encore cherché, à redemander un peu plus tard. Attente : cinq secondes au plus.
 
 Règles : une minute compte une seule fois (deux appareils en même temps : le titre lancé en dernier) ;
 classement au temps écouté ; une écoute vaut 30 s ou la moitié du titre, une boucle compte ses tours ;

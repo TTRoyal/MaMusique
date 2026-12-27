@@ -246,7 +246,8 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
         val seed = "radio:${System.currentTimeMillis()}"
         val lib = library()
         val p = profile(lib)
-        val from = if (avoid.isEmpty()) queue.takeLast(3).reversed().filter { !p.rejected(it) }.ifEmpty { p.seeds(3, seed) } else p.seeds(3, seed, avoid)
+        val cuts = StyleCuts.now()
+        val from = if (avoid.isEmpty()) queue.takeLast(3).reversed().filter { !p.rejected(it) && cuts.why(it.id) == null }.ifEmpty { p.seeds(3, seed) } else p.seeds(3, seed, avoid)
         val ids = from.mapNotNull { t -> t.artistId?.takeIf(::usable) ?: lib.artists.firstOrNull { ArtistNames.same(it.name, ArtistNames.split(t.artist).first()) }?.id?.takeIf(::usable) }.distinct()
         val (recs, near) = coroutineScope {
             val r = async { runCatching { api.recommendations(from.map { it.id }, ids.take(2)) }.getOrDefault(emptyList()) }
@@ -257,7 +258,12 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
         val close = from.map(::mainArtist).toSet() + near.map(::mainArtist)
         val candidates = recs.map { Candidate(it, 0.8) } + near.map { Candidate(it, 0.6) } +
             p.known.values.map { Candidate(it, if (mainArtist(it) in close) 0.8 else 0.0) }
-        return compose(p, candidates, RecoConfig.RADIO_SIZE, seed, SharedSettings.discoveryShare, exclude = exclude, avoidArtists = avoid, previous = queue.lastOrNull()?.let(::mainArtist))
+        // Des styles coupés : on en choisit plus, pour qu'il en reste assez.
+        val size = RecoConfig.RADIO_SIZE * if (cuts.isEmpty) 1 else 4
+        val tracks = compose(p, candidates, size, seed, SharedSettings.discoveryShare, exclude = exclude, avoidArtists = avoid, previous = queue.lastOrNull()?.let(::mainArtist))
+        if (cuts.isEmpty) return tracks
+        StyleCuts.learn(server, tracks)
+        return tracks.filter { cuts.why(it.id) == null }.take(RecoConfig.RADIO_SIZE)
     }
 }
 

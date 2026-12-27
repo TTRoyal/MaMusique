@@ -1,5 +1,8 @@
 package com.ttroyal.mamusique.player
 
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -9,11 +12,13 @@ import com.ttroyal.mamusique.auto.CarLink
 import com.ttroyal.mamusique.onair.isOnAir
 import com.ttroyal.mamusique.onair.isOnAirId
 import com.ttroyal.mamusique.playlists.PlaylistStyles
+import com.ttroyal.mamusique.reco.Cuts
 import com.ttroyal.mamusique.reco.End
 import com.ttroyal.mamusique.reco.EventLog
 import com.ttroyal.mamusique.reco.Listen
 import com.ttroyal.mamusique.reco.Recommender
 import com.ttroyal.mamusique.reco.SharedSettings
+import com.ttroyal.mamusique.reco.StyleCuts
 import com.ttroyal.mamusique.reco.mainArtist
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -23,8 +28,9 @@ import kotlinx.coroutines.launch
  * Note chaque écoute (finie, passée, arrêtée) dans [EventLog], et continue la musique :
  * quand le dernier titre de la file commence, on ajoute des titres proches à la suite.
  * Deux titres ajoutés passés d'affilée : on remplace la suite par une autre direction.
+ * Saute aussi les titres d'un style coupé ([StyleCuts]), comme pc/src/player/smart.rs.
  */
-class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, private val scope: CoroutineScope) : Player.Listener {
+class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, private val scope: CoroutineScope, private val mixer: DjMixer?) : Player.Listener {
     /* Titre en cours : temps réellement écouté, par morceaux entre deux déplacements. */
     private var item: MediaItem? = player.currentMediaItem
     private var from = player.currentPosition
@@ -41,6 +47,33 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
     private var triedFor: String? = null
     private var triedAt = 0L
 
+    /** Styles coupés au dernier passage de [cutStep]. */
+    private var cuts: Cuts? = null
+    /** On quitte un titre coupé : ce n'est pas toi qui le passes. */
+    private var leaving = false
+    /** Titre coupé qui se tait en attendant la suite automatique, et où il en était. */
+    private var quiet: String? = null
+    private var quietAt = 0L
+    /** Titre coupé où la lecture s'est arrêtée, faute de suite. */
+    private var stopped: String? = null
+    /** Dernier titre qui a cherché une suite sans en trouver. */
+    private var alone: String? = null
+    private var learning: Job? = null
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            handler.removeCallbacks(this)
+            runCatching { cutStep() }.onFailure { Log.w("SmartQueue", "styles coupés", it) }
+            handler.postDelayed(this, 1_000)
+        }
+    }
+
+    init { handler.post(tick) }
+
+    /** Repasse par [cutStep] dès que le lecteur a fini son changement. */
+    private fun soon() { handler.removeCallbacks(tick); handler.post(tick) }
+
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
         played += (old.positionMs - from).coerceAtLeast(0)
         val changed = old.mediaItemIndex != new.mediaItemIndex || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION ||
@@ -50,6 +83,7 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
                 ?.getNextWindowIndex(old.mediaItemIndex, Player.REPEAT_MODE_ALL, player.shuffleModeEnabled)
             finish(
                 when {
+                    leaving -> End.STOP
                     reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION -> End.DONE
                     reason == Player.DISCONTINUITY_REASON_SEEK && new.mediaItemIndex == next -> End.SKIP
                     else -> End.STOP
@@ -70,6 +104,8 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         played = 0
         inCar = false
         unnoted = false
+        // Un titre coupé qui se tait n'est pas écouté.
+        if (quiet != null) return
         if (t == null || t.id.isEmpty()) return
         // Radios et podcasts ne disent rien de tes goûts musicaux : leur temps est noté à part, pour le bilan seulement.
         if (t.isOnAir) {
@@ -102,6 +138,91 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
             finish(End.DONE)
         }
         continueIfNeeded()
+        soon()
+    }
+
+    /** Écarte le titre suivant s'il est d'un style coupé, et quitte le titre en cours s'il l'est. */
+    private fun cutStep() {
+        val now = cutsNow()
+        val changed = cuts != null && cuts != now
+        cuts = now
+        if (changed) {
+            // Un titre lancé avant de couper son style ne passe plus.
+            triedFor = null
+            alone = null
+            for (i in 0 until player.mediaItemCount) player.choose(i, false)
+        }
+        val id = player.currentMediaItem?.mediaId
+        if (stopped != null && (stopped != id || player.playWhenReady)) {
+            // Appui sur lecture : il passe quand même.
+            if (stopped == id) player.choose(player.currentMediaItemIndex)
+            stopped = null
+            held.value = Hold.NONE
+        }
+        if (quiet != null && quiet != id) speak()
+        if (id == null || now.isEmpty && quiet == null) return
+        val ahead = (listOf(player.currentMediaItemIndex) + upcoming()).take(StyleCuts.AHEAD).map { player.getMediaItemAt(it).toTrack() }
+        if (!now.isEmpty && learning?.isActive != true && StyleCuts.unknown(ahead)) {
+            learning = scope.launch { StyleCuts.learn(MaMusiqueApp.instance.server, ahead); soon() }
+        }
+        val cut = player.currentMediaItem?.let(now::cut) != null
+        // Une transition déjà commencée va au bout.
+        if (cut || mixer?.nextCommitted != true) player.dropCutNext(now)
+        if (!cut) {
+            // Le style n'est plus coupé pendant qu'on cherchait une suite : le titre reprend.
+            if (quiet != null) resumeQuiet()
+            return
+        }
+        if (!player.playWhenReady) return
+        val next = player.following()
+        if (next != null) {
+            leaving = true
+            player.seekTo(next, 0L)
+            leaving = false
+            speak()
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            return
+        }
+        val follows = player.repeatMode == Player.REPEAT_MODE_OFF && PlaylistStyles.get(player.currentMediaItem?.playlistId)?.goOn != false
+        if (follows && alone != id) {
+            // On se tait le temps de trouver une suite.
+            if (quiet == null) {
+                endListen()
+                quiet = id
+                quietAt = if (player.playbackState == Player.STATE_ENDED) 0L else player.currentPosition
+                triedFor = null
+                mixer?.hush = true
+                held.value = Hold.WAITING
+            }
+            return continueIfNeeded()
+        }
+        if (quiet == null) endListen()
+        player.pause()
+        if (quiet != null) resumeQuiet() else if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+        stopped = id
+        held.value = Hold.STOPPED
+    }
+
+    /** L'écoute du titre en cours s'arrête là. */
+    private fun endListen() {
+        played += (player.currentPosition - from).coerceAtLeast(0)
+        from = player.currentPosition
+        finish(End.STOP)
+    }
+
+    /** Le titre qui se taisait revient où il en était. */
+    private fun resumeQuiet() {
+        player.seekTo(quietAt)
+        played = 0
+        from = quietAt
+        speak()
+    }
+
+    private fun speak() {
+        if (quiet == null) return
+        quiet = null
+        mixer?.hush = false
+        held.value = Hold.NONE
     }
 
     private fun continueIfNeeded() {
@@ -125,6 +246,8 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         val inQueue = items.map { it.mediaId }.toSet()
         job = scope.launch {
             val tracks = runCatching { reco.next(heard, inQueue, avoid) }.getOrDefault(emptyList())
+            if (tracks.isEmpty()) alone = current
+            soon()
             // Entre-temps tu as pu lancer autre chose.
             val now = player.currentMediaItem
             val valid = if (turn) now?.isAuto == true else now?.mediaId == current && player.nextMediaItemIndex == C.INDEX_UNSET
@@ -140,6 +263,9 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
 
     fun release() {
         job?.cancel()
+        learning?.cancel()
+        handler.removeCallbacksAndMessages(null)
+        held.value = Hold.NONE
         played += (player.currentPosition - from).coerceAtLeast(0)
         finish(End.STOP)
         player.removeListener(this)
