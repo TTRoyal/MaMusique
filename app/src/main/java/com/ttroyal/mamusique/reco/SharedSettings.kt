@@ -24,6 +24,12 @@ object SharedSettings {
     const val DISCOVERY = "discovery_share"
     const val RECO_PAUSE = "reco_pause_until"
 
+    /** Styles choisis dans « Couper des styles », séparés par « | » et gardés pour la prochaine fois. */
+    const val MUTED_STYLES = "muted_styles"
+
+    /** Fin de la coupure de ces styles (ms), 0 quand il n'y en a pas. */
+    const val STYLES_PAUSE = "styles_pause_until"
+
     const val AUDIO_QUALITY = "show_audio_quality"
     const val QUOTA = "show_quota"
 
@@ -98,6 +104,23 @@ object SharedSettings {
         EventLog.setting(RECO_PAUSE, until)
     }
 
+    /** Les styles choisis sont-ils coupés en ce moment ? Jusqu'à 5 h aussi (voir [StyleCuts]). */
+    val stylesCut get() = prefs.getLong(STYLES_PAUSE, 0) > System.currentTimeMillis()
+
+    fun setStylesCut(on: Boolean) {
+        val until = if (on) resumeAt(ZonedDateTime.now()) else 0L
+        prefs.edit().putLong(STYLES_PAUSE, until).apply()
+        EventLog.setting(STYLES_PAUSE, until)
+    }
+
+    val mutedStyles get() = prefs.getString(MUTED_STYLES, null).orEmpty().split('|').filter { it.isNotEmpty() }
+
+    fun setMutedStyles(list: List<String>) {
+        val styles = list.joinToString("|")
+        prefs.edit().putString(MUTED_STYLES, styles).apply()
+        EventLog.setting(MUTED_STYLES, styles)
+    }
+
     internal fun resumeAt(now: ZonedDateTime): Long =
         now.toLocalDate().plusDays(if (now.hour >= 5) 1 else 0).atTime(5, 0).atZone(now.zone).toInstant().toEpochMilli()
 
@@ -132,6 +155,8 @@ object SharedSettings {
         if (prefs.contains("partyControl")) put(PARTY_CONTROL, partyControl)
         if (prefs.contains(DISCOVERY)) put(DISCOVERY, discoveryPercent)
         if (prefs.contains(RECO_PAUSE)) put(RECO_PAUSE, prefs.getLong(RECO_PAUSE, 0))
+        if (prefs.contains(STYLES_PAUSE)) put(STYLES_PAUSE, prefs.getLong(STYLES_PAUSE, 0))
+        prefs.getString(MUTED_STYLES, null)?.let { put(MUTED_STYLES, it) }
         for (id in FLAGS) if (prefs.contains(id)) put(id, prefs.getBoolean(id, true))
         for (id in TEXTS) prefs.getString(id, null)?.let { put(id, it) }
     }
@@ -153,7 +178,8 @@ object SharedSettings {
             TRANSITION -> e.putInt("transition", MODES[value] ?: return)
             TRANSITION_SECS -> e.putInt("transitionSec", Math.round((value as? Number ?: return).toFloat()).coerceIn(PlaybackSettings.DURATION_RANGE))
             DISCOVERY -> e.putInt(DISCOVERY, Math.round((value as? Number ?: return).toFloat()).coerceIn(0, 100))
-            RECO_PAUSE -> e.putLong(RECO_PAUSE, (value as? Number)?.toLong()?.takeIf { it >= 0 } ?: return)
+            MUTED_STYLES -> e.putString(MUTED_STYLES, (value as? String)?.takeIf { it.length <= 2000 } ?: return)
+            RECO_PAUSE, STYLES_PAUSE -> e.putLong(id, (value as? Number)?.toLong()?.takeIf { it >= 0 } ?: return)
             PARTY_CONTROL -> e.putBoolean("partyControl", value as? Boolean ?: return)
             else -> return
         }

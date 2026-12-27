@@ -541,7 +541,7 @@ private fun LazyListScope.trackList(tracks: List<Track>, player: PlayerConnectio
         val state by player.state.collectAsState()
         TrackRow(
             t,
-            onClick = { player.playQueue(tracks, i, source = source, playlist = info?.playlist) },
+            onClick = { player.playQueue(tracks, i, source = source, playlist = info?.playlist, chosen = true) },
             active = state.current?.id == t.id,
             index = if (numbered) i + 1 else null,
             accent = info?.accent ?: AppColors.AccentText,

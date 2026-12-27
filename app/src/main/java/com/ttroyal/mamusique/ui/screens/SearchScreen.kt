@@ -126,7 +126,7 @@ fun SearchScreen(
     }
     val play: (List<Track>, Int) -> Unit = { tracks, i ->
         RecentSearches.add(Found.OfTrack(tracks[i]))
-        player.playQueue(tracks, i, source = "Recherche « ${query.trim()} »")
+        player.playQueue(tracks, i, source = "Recherche « ${query.trim()} »", chosen = true)
     }
 
     // Playlists : les tiennes dont le nom correspond, plus celles que l'API trouve.

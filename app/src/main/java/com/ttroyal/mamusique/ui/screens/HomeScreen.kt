@@ -229,7 +229,7 @@ fun HomeScreen(
                     LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         itemsIndexed(recentShown, key = { i, t -> "${t.id}-$i" }) { i, t ->
                             CoverCard(t.thumbnail, t.title, t.artist, active = state.current?.id == t.id, size = 120) {
-                                player.playQueue(recentShown, i, source = "tes écoutes récentes")
+                                player.playQueue(recentShown, i, source = "tes écoutes récentes", chosen = true)
                             }
                         }
                     }

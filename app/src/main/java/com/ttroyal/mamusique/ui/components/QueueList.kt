@@ -30,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,23 +54,27 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayerUiState
+import com.ttroyal.mamusique.reco.Cuts
+import com.ttroyal.mamusique.reco.SharedSettings
+import com.ttroyal.mamusique.reco.StyleCuts
 import com.ttroyal.mamusique.ui.theme.AppColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Un titre à venir. [place] : dans l'ordre de lecture ; [index] : dans la file. */
-private data class QueueRow(val key: String, val place: Int, val index: Int, val track: Track, val auto: Boolean)
+private data class QueueRow(val key: String, val place: Int, val index: Int, val track: Track, val auto: Boolean, /** Style coupé qui le fera sauter. */ val cut: String?)
 
-private fun PlayerUiState.upcoming(): List<QueueRow> {
+private fun PlayerUiState.upcoming(cuts: Cuts): List<QueueRow> {
     val seen = HashMap<String, Int>()
     val from = order.indexOf(index) + 1
     return order.drop(from).mapIndexedNotNull { i, at ->
         val t = queue.getOrNull(at) ?: return@mapIndexedNotNull null
         // Un même titre peut être deux fois dans la file.
         val n = seen.merge(t.id, 1, Int::plus)
-        QueueRow("${t.id}#$n", from + i, at, t, at in auto)
+        QueueRow("${t.id}#$n", from + i, at, t, at in auto, if (at in chosen) null else cuts.why(t.id))
     }
 }
 
@@ -148,7 +153,13 @@ fun QueueList(
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val drag = remember { QueueDrag(list) }
-    val upcoming = remember(state.order, state.index, state.queue, state.auto) { state.upcoming() }
+    val received by SharedSettings.received.collectAsState()
+    val learned by StyleCuts.learned.collectAsState()
+    // Une soirée joue tout.
+    val party = MaMusiqueApp.instance.party
+    val cuts = remember(received, state.index) { if (party.active || party.shown()) Cuts() else StyleCuts.now() }
+    val upcoming = remember(state.order, state.index, state.queue, state.auto, state.chosen, cuts, learned) { state.upcoming(cuts) }
+    LaunchedEffect(cuts, upcoming) { if (!cuts.isEmpty) StyleCuts.learn(MaMusiqueApp.instance.server, upcoming.take(StyleCuts.AHEAD).map { it.track }) }
     val latest by rememberUpdatedState(upcoming)
     LaunchedEffect(upcoming) { if (drag.key == null) drag.rows = null }
     LaunchedEffect(drag.key) { if (drag.key != null) drag.autoScroll(step = 14f) }
@@ -213,14 +224,14 @@ private fun QueueLine(row: QueueRow, drag: QueueDrag, shown: List<QueueRow>, by:
         Artwork(t.thumbnail, 46.dp, radius = 12.dp, seed = t.id)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(t.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(t.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (row.cut != null) AppColors.TextMuted else Color.Unspecified, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 buildAnnotatedString {
                     if (by != null) {
                         withStyle(SpanStyle(color = AppColors.Accent, fontWeight = FontWeight.Bold)) { append(by) }
                         append(" · ")
                     }
-                    append(t.artist)
+                    append(if (row.cut != null) "Sauté · ${row.cut}" else t.artist)
                 },
                 fontSize = 13.sp, color = AppColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )

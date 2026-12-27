@@ -176,15 +176,15 @@ fun BilanScreen(first: String, player: PlayerConnection, onBack: () -> Unit, onM
                     d != null -> {
                         val sound = d.optJSONObject("soundtrack")
                         val source = sound?.optString("name")
-                        fun play(list: List<JSONObject>, at: Int) = player.playQueue(list.map(::trackFrom), at, source = source)
+                        fun play(list: List<JSONObject>, at: Int, chosen: Boolean) = player.playQueue(list.map(::trackFrom), at, source = source, chosen = chosen)
                         BilanBody(
                             d, playing = state.isPlaying && player.isFrom(source), currentId = state.current?.id,
                             act = BilanActions(
                                 go = go,
                                 recap = { Bilan.recap.value = d },
                                 share = { sharing = true },
-                                soundtrack = { player.playOrToggle(source) { play(sound?.list("tracks").orEmpty(), 0) } },
-                                title = { i -> play(d.list("titles").map { it.getJSONObject("track") }, i) },
+                                soundtrack = { player.playOrToggle(source) { play(sound?.list("tracks").orEmpty(), 0, chosen = false) } },
+                                title = { i -> play(d.list("titles").map { it.getJSONObject("track") }, i, chosen = true) },
                                 artist = { name -> openArtist?.invoke(null, name, null) },
                                 mix = onMix,
                             ),

@@ -164,7 +164,7 @@ class PlaybackService : MediaLibraryService() {
             .build()
         mixer = DjMixer(this, player, sink, DjAnalyzer(this) { id, to -> download(music, id, to) })
 
-        smartQueue = SmartQueue(player, app.reco, scope).also(player::addListener)
+        smartQueue = SmartQueue(player, app.reco, scope, mixer).also(player::addListener)
         app.party.attach(player, mixer)
         app.devices.attach(player, mixer)
         SleepTimer.attach(player, mixer)
@@ -251,8 +251,12 @@ class PlaybackService : MediaLibraryService() {
         override fun setPlayWhenReady(on: Boolean) = if (on) play() else super.setPlayWhenReady(false)
         override fun seekToNext() { if (!devices.act(Act.SKIP, "next")) super.seekToNext() }
         override fun seekToNextMediaItem() { if (!devices.act(Act.SKIP, "next")) super.seekToNextMediaItem() }
-        override fun seekToPrevious() { if (!devices.act(Act.SKIP, "previous")) super.seekToPrevious() }
-        override fun seekToPreviousMediaItem() { if (!devices.act(Act.SKIP, "previous")) super.seekToPreviousMediaItem() }
+        override fun seekToPrevious() { if (!devices.act(Act.SKIP, "previous")) { devices.dropCutBefore(); super.seekToPrevious() } }
+        override fun seekToPreviousMediaItem() {
+            if (devices.act(Act.SKIP, "previous")) return
+            devices.dropCutBefore()
+            if (hasPreviousMediaItem()) super.seekToPreviousMediaItem() else super.seekTo(0)
+        }
     }
 
     /* ---------- Boutons en plus : j'aime et aléatoire ---------- */

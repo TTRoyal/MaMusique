@@ -170,7 +170,7 @@ fun ArtistScreen(
                 item { SectionTitle(if (full != null) "Toutes les chansons (${full.size})" else "Titres phares") }
                 if (tracks.isEmpty()) item { EmptyText("Aucun titre phare.") }
                 itemsIndexed(shown, key = { i, t -> "t$i-${t.id}" }) { i, t ->
-                    TopTrackRow(i + 1, t, active = state.current?.id == t.id) { player.playQueue(queue, i, source = source) }
+                    TopTrackRow(i + 1, t, active = state.current?.id == t.id) { player.playQueue(queue, i, source = source, chosen = true) }
                 }
                 if (showAll && full == null) {
                     items(3) { TrackRowSkeleton() }

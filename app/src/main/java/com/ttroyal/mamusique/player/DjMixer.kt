@@ -239,9 +239,15 @@ class DjMixer(
 
     /** Volume du fondu, et baisse du minuteur de sommeil (0 à 1). */
     private var gain = 1f
-        set(v) { field = v; main.volume = v * dim }
+        set(v) { field = v; sound() }
     var dim = 1f
-        set(v) { if (field != v) { field = v; main.volume = gain * v } }
+        set(v) { if (field != v) { field = v; sound() } }
+
+    /** Titre d'un style coupé qui se tait en attendant la suite (SmartQueue). */
+    var hush = false
+        set(v) { if (field != v) { field = v; sound() } }
+
+    private fun sound() { main.volume = if (hush) 0f else gain * dim }
 
     private var leaving: Job? = null
     private var pending: (() -> Unit)? = null

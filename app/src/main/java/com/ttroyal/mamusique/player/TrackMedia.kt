@@ -20,6 +20,7 @@ private const val EXTRA_ARTIST_ID = "artistId"
 private const val EXTRA_ALBUM_ID = "albumId"
 private const val EXTRA_DURATION = "duration"
 private const val EXTRA_AUTO = "auto"
+private const val EXTRA_CHOSEN = "chosen"
 private const val EXTRA_PLACED = "placed"
 private const val EXTRA_PLAYLIST = "playlist"
 private const val EXTRA_THUMB = "thumb"
@@ -33,6 +34,14 @@ internal val MediaItem.playlistId get() = mediaMetadata.extras?.getString(EXTRA_
 
 /** Titre déplacé par toi : les ajouts des invités ne passent pas devant. */
 internal val MediaItem.isPlaced get() = mediaMetadata.extras?.getBoolean(EXTRA_PLACED) == true
+
+/** Titre lancé par toi, un par un : il passe même si son style est coupé (voir StyleCuts). */
+internal val MediaItem.isChosen get() = mediaMetadata.extras?.getBoolean(EXTRA_CHOSEN) == true
+
+internal fun MediaItem.chosen(on: Boolean): MediaItem {
+    val extras = Bundle(mediaMetadata.extras ?: Bundle.EMPTY).apply { if (on) putBoolean(EXTRA_CHOSEN, true) else remove(EXTRA_CHOSEN) }
+    return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
+}
 
 /** Le même titre, choisi par toi : ce n'est plus une suggestion. */
 internal fun MediaItem.placed(): MediaItem {
@@ -52,7 +61,7 @@ internal fun MediaItem.withStream(): MediaItem =
 internal fun MediaItem.withArtist(artist: String): MediaItem =
     buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setArtist(artist).build()).build()
 
-internal fun Track.toMediaItem(auto: Boolean = false, playlist: String? = null): MediaItem =
+internal fun Track.toMediaItem(auto: Boolean = false, playlist: String? = null, chosen: Boolean = false): MediaItem =
     MediaItem.Builder()
         .setMediaId(id)
         .setStream(id, url)
@@ -73,6 +82,7 @@ internal fun Track.toMediaItem(auto: Boolean = false, playlist: String? = null):
                     putString(EXTRA_ALBUM_ID, albumId)
                     duration?.let { putDouble(EXTRA_DURATION, it) }
                     if (auto) putBoolean(EXTRA_AUTO, true)
+                    if (chosen) putBoolean(EXTRA_CHOSEN, true)
                     playlist?.let { putString(EXTRA_PLAYLIST, it) }
                     url?.let { putString(EXTRA_URL, it) }
                 })
@@ -103,8 +113,8 @@ internal class PlaybackMemory(context: Context, name: String = "playback") {
 
     private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
 
-    class Saved(val tracks: List<Track>, private val playlists: List<String?>, val index: Int, val positionMs: Long, val source: String?, val shuffle: Boolean, val repeatMode: Int) {
-        fun items() = tracks.mapIndexed { i, t -> t.toMediaItem(playlist = playlists[i]) }
+    class Saved(val tracks: List<Track>, private val playlists: List<String?>, private val chosen: List<Boolean>, val index: Int, val positionMs: Long, val source: String?, val shuffle: Boolean, val repeatMode: Int) {
+        fun items() = tracks.mapIndexed { i, t -> t.toMediaItem(playlist = playlists[i], chosen = chosen[i]) }
     }
 
     /** Mémorise la file de [player]. */
@@ -129,6 +139,7 @@ internal class PlaybackMemory(context: Context, name: String = "playback") {
                 t.thumbnail?.let { put("thumbnail", it) }
                 t.url?.let { put("url", it) }
                 item.playlistId?.let { put("playlist", it) }
+                if (item.isChosen) put("chosen", true)
             })
         }
         prefs.edit()
@@ -166,6 +177,7 @@ internal class PlaybackMemory(context: Context, name: String = "playback") {
         else Saved(
             tracks,
             tracks.indices.map { arr.getJSONObject(it).optString("playlist").ifEmpty { null } },
+            tracks.indices.map { arr.getJSONObject(it).optBoolean("chosen") },
             prefs.getInt("index", 0).coerceIn(0, tracks.size - 1),
             prefs.getLong("position", 0L),
             source,
