@@ -283,10 +283,11 @@
   .ok button:first-child { flex: 0 0 120px; } .ok button:last-child { flex: 1; } .ok .yes { background: var(--accent); color: var(--on-accent); } .ask form:has(input:placeholder-shown) .main { opacity: .5; pointer-events: none; }
   .ok button:hover { background: color-mix(in srgb, #fff 10%, var(--surface2)); } .ok :is(.main, .yes):hover { background: color-mix(in srgb, #fff 10%, var(--accent)) !important; }
   /* Menu de la pastille et réglages (account.js), comme pc/src/ui/account.rs */
-  .account .menu-box { width: 320px; margin-top: 8px; padding: 16px 8px 8px; border-radius: 24px; box-shadow: 0 16px 48px rgb(0 0 0 / .55); white-space: normal; }
+  .account .menu-box { width: 320px; margin-top: 8px; max-height: calc(100vh - 24px); overflow-y: auto; scrollbar-width: thin; padding: 16px 8px 8px; border-radius: 24px; box-shadow: 0 16px 48px rgb(0 0 0 / .55); white-space: normal; }
   .account .who2 { padding: 0 12px 16px; } .account .who2 b, .account .menu-box > * { margin-bottom: 0; } .account .who2 b { height: auto; font-size: 16px; } .face { width: 44px; height: 44px; font-size: 17px; }
   .account .fades { gap: 12px; margin: 0 4px 8px !important; padding: 14px 12px; border-radius: 18px; } .account .fades h3 { font-size: 14px; }
   .account .seg button { width: auto; height: 40px; margin: 0; padding: 0; justify-content: center; border-radius: 12px; font-size: 14px; }
+  .account .cuts button { width: auto; height: 36px; min-height: 0; margin: 0; padding: 0 12px; border-radius: 12px; font-size: 13px; } .account .cuts [aria-pressed="true"] { background: var(--accent); } .cuts button:hover:not([aria-pressed="true"]) { background: var(--track) !important; }
   .account .line2 { height: 48px; padding: 0 12px; border-radius: 14px; font-size: 15px; } .account .line2 .i { width: 20px; height: 20px; margin: 0; } .account .line2 [data-n="chevron"] { width: 16px; height: 16px; } .account .line2:hover { background: var(--surface2) !important; }
   .seg button:hover { background: var(--surface2) !important; } .seg [aria-pressed="true"] { background: var(--accent) !important; }
   .tabbed { width: 760px; height: 480px; max-height: calc(100vh - 32px); } .tabbed .in { display: flex; height: 100%; padding: 0; }

@@ -1,6 +1,7 @@
 // Mix du jour, playlists de la semaine et suite automatique : va chercher les candidats, puis laisse reco.js choisir.
 // Même fonctionnement que pc/src/reco/mod.rs.
 import * as api from './api.js';
+import * as cuts from './cuts.js';
 import * as log from './log.js';
 import { mainArtist } from './normalize.js';
 import { DISCOVERY_REST_DAYS, DISCOVERY_SHARE, MIX_SIZE, Profile, RADIO_SIZE, candidates, compose, noise, weekly } from './reco.js';
@@ -192,7 +193,7 @@ export async function next(heard, exclude, avoid) {
   const seed = `radio:${Date.now()}`;
   const l = await library();
   const p = profile(l);
-  let from = avoid.size ? [] : heard.slice(-3).reverse().filter((t) => !p.rejected(t));
+  let from = avoid.size ? [] : heard.slice(-3).reverse().filter((t) => !p.rejected(t) && !cuts.why({ ...t, chosen: false }));
   if (!from.length) from = p.seeds(3, seed, avoid);
   const artists = [...new Set(from.map((t) => (usable(t.artistId) ? t.artistId : l.artists.find((a) => a.name.toLowerCase() === mainArtist(t) && usable(a.id))?.id)).filter(Boolean))];
   const [recs, near] = await Promise.all([api.recommendations(from.map((t) => t.id), artists, 30), nearArtists(artists.slice(0, 1), seed)]);
@@ -200,6 +201,10 @@ export async function next(heard, exclude, avoid) {
   const close = new Set([...from, ...near].map(mainArtist));
   const same = p.known.filter((t) => close.has(mainArtist(t)));
   const other = p.known.filter((t) => !close.has(mainArtist(t)));
-  return compose(p, [...candidates(recs, 0.8), ...candidates(near, 0.6), ...candidates(same, 0.8), ...candidates(other, 0)], seed,
-    { size: RADIO_SIZE, share: discoveryShare(), exclude, avoidArtists: avoid, previous: heard.length ? mainArtist(heard.at(-1)) : null });
+  // Des styles coupés : on en choisit plus, pour qu'il en reste assez.
+  const size = RADIO_SIZE * (cuts.on() ? 4 : 1);
+  const tracks = compose(p, [...candidates(recs, 0.8), ...candidates(near, 0.6), ...candidates(same, 0.8), ...candidates(other, 0)], seed,
+    { size, share: discoveryShare(), exclude, avoidArtists: avoid, previous: heard.length ? mainArtist(heard.at(-1)) : null });
+  await cuts.learn(tracks);
+  return tracks.filter((t) => !cuts.why(t)).slice(0, RADIO_SIZE);
 }

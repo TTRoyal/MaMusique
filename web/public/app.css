@@ -375,7 +375,11 @@ button.who2 { flex: 1; text-align: left; }
 .news ul { margin: 0; padding-left: 18px; list-style: disc; } .news li { margin-bottom: 4px; } .news li::marker { color: var(--accent); }
 .news h4 { margin: 10px 0 6px; font-size: 12px; font-weight: 700; color: var(--muted); }
 .account .in { padding: 10px 12px calc(16px + env(safe-area-inset-bottom)); } .account .in::before { content: ''; display: block; width: 36px; height: 4px; margin: 0 auto 16px; border-radius: 2px; background: var(--track); }
-.account header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 16px 8px; } .account .fades { margin-bottom: 10px; } .account .switch { padding: 0 12px; }
+.account header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 16px 8px; } .account .fades { margin-bottom: 10px; } .account .switch { padding: 0 12px; } .account .cuts { padding: 0 12px 12px; }
+.cuts { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 12px; }
+.cuts button { width: auto; min-height: 40px; height: 40px; margin: 0; padding: 0 14px; border-radius: 12px; background: var(--surface2); font-size: 14px; font-weight: 700; white-space: nowrap; }
+.cuts [aria-pressed="true"] { background: var(--accent); color: var(--on-accent); } .cuts .more { background: none; color: var(--muted); }
+.row.cut .art, .row.cut .txt b { opacity: .45; } .row.cut .txt b { text-decoration: line-through; }
 .whole { width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; background: var(--bg); }
 .whole .in { padding: calc(12px + env(safe-area-inset-top)) 12px calc(24px + env(safe-area-inset-bottom)); }
 .whole header { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; } .whole h2 { margin: 0; padding: 0; font-size: 22px; font-weight: 800; }

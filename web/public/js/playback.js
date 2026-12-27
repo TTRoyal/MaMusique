@@ -16,7 +16,7 @@ export const EMPTY = Object.freeze({ playing: false, position: 0, at: 0, volume:
 /** État à envoyer. `line` : un titre au format commun (log.trackJson). */
 export function pack({ queue, index, party = null, sleep: timer = null, ...rest }, line) {
   const from = Math.max(0, index - 50);
-  const lines = queue.slice(from, from + AROUND).map((t) => ({ ...line(t), ...(t.auto ? { auto: true } : {}) }));
+  const lines = queue.slice(from, from + AROUND).map((t) => ({ ...line(t), ...(t.auto ? { auto: true } : {}), ...(t.chosen ? { chosen: true } : {}) }));
   let at = index - from;
   const max = MAX_BYTES - (party ? Math.min(size(party), MAX_BYTES / 2) : 0);
   let total = lines.reduce((n, l) => n + size(l), 0);
