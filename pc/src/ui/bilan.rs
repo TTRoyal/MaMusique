@@ -433,7 +433,7 @@ impl App {
                 }
             }
             (_, Some(d)) if d["enough"] != true => early(ui, d, &mut act),
-            (_, Some(d)) if d["slides"].is_array() => year(ui, d, &mut act),
+            (_, Some(d)) if d["slides"].is_array() => year(ui, d, &mut act, |ui| self.on_air(ui, &d["onair"])),
             (_, Some(d)) => self.month(ui, d, &mut act),
             _ => {}
         }
@@ -472,6 +472,7 @@ impl App {
                 self.artists(ui, list(d, "artists"), act);
             }
         });
+        self.on_air(ui, &d["onair"]);
         ui.add_space(32.0);
         let days = |ui: &mut Ui| {
             section(ui, "Jour par jour");
@@ -500,6 +501,19 @@ impl App {
         note(ui, text(d, "note"));
     }
 
+    /// Radios et podcasts de la période, quand il y en a : des lignes comme celles des artistes, sans lien.
+    fn on_air(&self, ui: &mut Ui, d: &Value) {
+        if !d.is_object() {
+            return;
+        }
+        ui.add_space(32.0);
+        section(ui, text(d, "title"));
+        ui.add_space(-12.0);
+        label(ui, text(d, "text"), regular(14.0), MUTED);
+        ui.add_space(6.0);
+        self.artists(ui, list(d, "rows"), &mut None);
+    }
+
     fn artists(&self, ui: &mut Ui, items: &[Value], act: &mut Option<Do>) {
         ui.spacing_mut().item_spacing.y = 0.0;
         for (i, a) in items.iter().enumerate() {
@@ -507,14 +521,20 @@ impl App {
             number(ui, r, i);
             let art = Rect::from_center_size(pos2(r.left() + 64.0, r.center().y), Vec2::splat(48.0));
             let name = text(a, "name");
-            avatar_at(ui, &self.images, art, a["track"]["thumbnail"].as_str(), &format!("name:{name}"), name);
+            // Une radio ou une émission : sa pochette carrée, et rien à ouvrir.
+            let air = a["track"]["id"].as_str().filter(|id| id.starts_with("radio:") || id.starts_with("podcast:"));
+            if let Some(id) = air {
+                artwork_at(ui, &self.images, art, a["track"]["thumbnail"].as_str(), id, 10.0, false, if id.starts_with("podcast:") { ph::MICROPHONE } else { ph::RADIO });
+            } else {
+                avatar_at(ui, &self.images, art, a["track"]["thumbnail"].as_str(), &format!("name:{name}"), name);
+            }
             let (x, right) = (art.right() + 14.0, r.right() - 8.0);
             let t = galley(ui, text(a, "time"), bold(15.0), TEXT, 120.0);
             ui.painter().galley(pos2(right - t.size().x, r.top() + 8.0), t.clone(), TEXT);
             text_at(ui, pos2(x, r.top() + 8.0), name, bold(15.0), TEXT, right - x - t.size().x - 10.0);
             gauge(ui, Rect::from_min_size(pos2(x, r.top() + 34.5), vec2(right - x, 6.0)), num(a, "v"), color(text(a, "color")), Some(SURFACE2));
             text_at(ui, pos2(x, r.top() + 44.5), text(a, "tracks"), regular(12.5), MUTED, right - x);
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if air.is_none() && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 *act = Some(Do::Artist(name.into()));
             }
         }
@@ -819,7 +839,8 @@ fn note(ui: &mut Ui, s: &str) {
     put(ui, r.min, g);
 }
 
-fn year(ui: &mut Ui, d: &Value, act: &mut Option<Do>) {
+/// `on_air` : le bloc des radios et podcasts, qui a besoin des pochettes de l'app.
+fn year(ui: &mut Ui, d: &Value, act: &mut Option<Do>, on_air: impl FnOnce(&mut Ui)) {
     let w = ui.available_width();
     // Le bandeau du récap : l'aurore en est le fond, à droite (au-dessus du texte quand la place manque),
     // et se fond dans la nuit sur ses bords. Comme `.brecap` sur le site.
@@ -846,6 +867,7 @@ fn year(ui: &mut Ui, d: &Value, act: &mut Option<Do>) {
     }
     let (s, _) = ui.allocate_exact_size(vec2(w, STATS_H), Sense::hover());
     stats(ui, s.min, w, list(d, "stats"));
+    on_air(ui);
     ui.add_space(32.0);
     section(ui, "Ta collection d’empreintes");
     ui.add_space(-12.0);

@@ -106,8 +106,13 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         unnoted = false
         // Un titre coupé qui se tait n'est pas écouté.
         if (quiet != null) return
-        // Radios et podcasts ne disent rien de tes goûts musicaux.
-        if (t == null || t.id.isEmpty() || t.isOnAir || secs < 0.5) return
+        if (t == null || t.id.isEmpty()) return
+        // Radios et podcasts ne disent rien de tes goûts musicaux : leur temps est noté à part, pour le bilan seulement.
+        if (t.isOnAir) {
+            if (secs >= 1 && !skipLog && !MaMusiqueApp.instance.party.active) EventLog.air(t, secs)
+            return
+        }
+        if (secs < 0.5) return
         val duration = if (durationMs > 0) durationMs / 1000.0 else t.duration ?: 0.0
         // La fin d'une transition DJ passe au titre suivant un peu avant la fin : c'est une écoute complète.
         val l = Listen(t, System.currentTimeMillis(), secs, duration, if (end == End.SKIP && duration > 0 && secs >= duration * 0.8) End.DONE else end, car, item?.playlistId)
@@ -121,6 +126,12 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         if (p.isPlaying && CarLink.connected) inCar = true
         if (p.isPlaying && SharedSettings.recoPaused) unnoted = true
         if (p.duration != C.TIME_UNSET && p.currentMediaItem?.mediaId == item?.mediaId) durationMs = p.duration
+        // Une radio n'a pas de fin : son temps est noté à chaque pause, pour ne rien perdre.
+        if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) && !p.isPlaying && isOnAirId(item?.mediaId) && p.currentMediaItem?.mediaId == item?.mediaId) {
+            played += (p.currentPosition - from).coerceAtLeast(0)
+            from = p.currentPosition
+            finish(End.STOP)
+        }
         if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && p.playbackState == Player.STATE_ENDED) {
             played += (p.currentPosition - from).coerceAtLeast(0)
             from = p.currentPosition

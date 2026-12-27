@@ -39,6 +39,9 @@ pub struct Listen {
     pub device: String,
     /// Le téléphone était relié à Android Auto. Noté seulement depuis fin décembre 2026.
     pub car: bool,
+    /// Du temps de radio ou de podcast (événement `onair`) : il compte dans le temps d'écoute, pas
+    /// dans les titres, les artistes ni les styles.
+    pub air: bool,
     pub id: String,
     pub title: String,
     pub artist: String,
@@ -57,15 +60,26 @@ impl Listen {
     /// Nombre d'écoutes : une répétition en boucle est notée en une seule fois, plus longue que le titre.
     fn plays(&self) -> u32 {
         let p = self.played();
+        if self.air {
+            return 0;
+        }
         if self.duration > 0.0 && p >= self.duration * 1.5 {
             return (p / self.duration).round() as u32;
         }
         u32::from(p >= HEARD || (self.duration > 0.0 && p >= self.duration / 2.0))
     }
     pub fn named(mut self) -> Self {
-        self.names = artists_of(&self.artist);
+        // Le nom d'une émission n'est pas un artiste.
+        self.names = if self.air { vec![] } else { artists_of(&self.artist) };
         self.key = format!("{}|{}", self.title.to_lowercase(), self.names.first().map_or("", |n| &n.1));
         self
+    }
+    fn podcast(&self) -> bool {
+        self.id.starts_with("podcast:")
+    }
+    /// Ce qui réunit le temps d'antenne : la station, ou l'émission d'un épisode.
+    fn source(&self) -> String {
+        if self.podcast() { format!("podcast:{}", self.artist.to_lowercase()) } else { self.id.clone() }
     }
     fn raw_track(&self) -> Box<RawValue> {
         RawValue::from_string(self.track.clone()).unwrap_or_else(|_| RawValue::from_string("null".into()).unwrap())
@@ -229,12 +243,22 @@ struct Style {
     artists: Vec<String>,
 }
 
+/// Une radio ou une émission de podcast écoutée sur la période.
+struct Air<'a> {
+    /// Sa dernière écoute.
+    listen: usize,
+    secs: f64,
+    episodes: HashSet<&'a str>,
+}
+
 struct Stats<'a> {
     listens: &'a [Listen],
     total: f64,
     artists: Vec<Artist>,
     titles: Vec<Title>,
     styles: Vec<Style>,
+    /// Radios et émissions, de la plus à la moins écoutée.
+    air: Vec<Air<'a>>,
     /// Secondes par jour, dans l'ordre.
     days: Vec<(NaiveDate, f64)>,
     /// Les artistes qui ont leur couleur (rangs dans `artists`), trois au plus.
@@ -301,9 +325,16 @@ fn stats<'a>(listens: &'a [Listen], known: &Styles, period: Period) -> Stats<'a>
             *slots.entry((t.date(), t.hour())).or_default() += s;
         }
     }
+    let mut air: HashMap<String, Air> = HashMap::new();
     for (i, l) in listens.iter().enumerate().filter(|(_, l)| l.end > from && l.end <= to) {
         let secs = heard.get(&i).copied().unwrap_or(0.0);
-        if secs > 0.0 || l.plays() > 0 {
+        if l.air && secs > 0.0 {
+            let a = air.entry(l.source()).or_insert(Air { listen: i, secs: 0.0, episodes: HashSet::new() });
+            a.secs += secs;
+            a.episodes.insert(l.id.as_str());
+            a.listen = i;
+        }
+        if !l.air && (secs > 0.0 || l.plays() > 0) {
             let t = titles.entry(l.key.as_str()).or_insert(Title { listen: i, secs: 0.0, plays: 0 });
             t.secs += secs;
             t.plays += l.plays();
@@ -348,7 +379,9 @@ fn stats<'a>(listens: &'a [Listen], known: &Styles, period: Period) -> Stats<'a>
     let mut days: Vec<(NaiveDate, f64)> = days.into_iter().collect();
     days.sort_by_key(|d| d.0);
     let peak = slots.into_iter().max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).map(|((d, h), s)| (d, h, s)).unwrap_or_default();
-    Stats { listens, total: segments.iter().map(|s| s.1 - s.0).sum(), artists, titles, styles, days, leaders, hours, peak, segments }
+    let mut air: Vec<Air> = air.into_values().collect();
+    air.sort_by(|a, b| b.secs.total_cmp(&a.secs).then_with(|| listens[a.listen].id.cmp(&listens[b.listen].id)));
+    Stats { listens, total: segments.iter().map(|s| s.1 - s.0).sum(), artists, titles, styles, air, days, leaders, hours, peak, segments }
 }
 
 /// Le temps de chaque style. Un titre qui en a deux partage son temps.
@@ -436,7 +469,7 @@ impl Stats<'_> {
     fn print(&self, layers: &[usize]) -> Value {
         let max = self.hours[OTHERS].iter().copied().fold(1.0, f64::max);
         let layer = |&l: &usize| {
-            let name = if l == OTHERS { "Les autres" } else { self.artists[*self.leaders.get(l)?].name.as_str() };
+            let name = if l == OTHERS { if self.air.is_empty() { "Les autres" } else { "Autres, radios et podcasts" } } else { self.artists[*self.leaders.get(l)?].name.as_str() };
             let v: Vec<f64> = self.hours[l].iter().map(|s| (s / max * 1000.0).round() / 1000.0).collect();
             Some(json!({ "name": name, "color": COLORS[l], "v": v, "max": max.round() }))
         };
@@ -617,7 +650,7 @@ impl Stats<'_> {
             add("first", "Ton premier titre noté".into(), format!("{}, {}. {} à {}\u{a0}h\u{a0}{:02}.", l.title, l.artist, capital(&day_name(t.date())), t.hour(), t.minute()));
         }
         if let Some((d, s)) = self.days.iter().max_by(|a, b| a.1.total_cmp(&b.1)).filter(|_| self.days.len() > 1) {
-            add("day", "Ta plus grosse journée".into(), format!("{} : {} de musique.", capital(&day_name(*d)), duration(*s)));
+            add("day", "Ta plus grosse journée".into(), format!("{} : {} d’écoute.", capital(&day_name(*d)), duration(*s)));
         }
         out.truncate(4);
         out
@@ -657,6 +690,29 @@ impl Stats<'_> {
             json!({ "label": label, "time": if few || top { duration(*s) } else { String::new() }, "v": (s / max * 1000.0).round() / 1000.0, "top": top })
         };
         Value::Array(rows.iter().enumerate().map(bar).collect())
+    }
+
+    /// Les radios et les podcasts de la période : rien quand il n'y en a pas eu. Les lignes ont la
+    /// forme de celles des artistes, pour être montrées de la même façon.
+    fn air_json(&self) -> Option<Value> {
+        let total: f64 = self.air.iter().map(|a| a.secs).sum();
+        if total < 60.0 {
+            return None;
+        }
+        let of = |podcast: bool| -> f64 { self.air.iter().filter(|a| self.listens[a.listen].podcast() == podcast).map(|a| a.secs).sum() };
+        let (radio, podcast) = (of(false), of(true));
+        let text = match (radio >= 60.0, podcast >= 60.0) {
+            (true, true) => format!("{} de radio et {} de podcasts, sur {} d’écoute.", duration(radio), duration(podcast), duration(self.total)),
+            (true, false) => format!("{} de radio, sur {} d’écoute.", duration(radio), duration(self.total)),
+            _ => format!("{} de podcasts, sur {} d’écoute.", duration(podcast), duration(self.total)),
+        };
+        let max = self.air[0].secs.max(1.0);
+        let row = |a: &Air| {
+            let l = &self.listens[a.listen];
+            let (name, kind) = if l.podcast() { (l.artist.as_str(), format!("Podcast, {}", count(a.episodes.len(), "épisode"))) } else { (l.title.as_str(), "Radio".to_string()) };
+            json!({ "name": name, "time": duration(a.secs), "tracks": kind, "v": (a.secs / max * 1000.0).round() / 1000.0, "color": COLORS[OTHERS], "track": l.raw_track() })
+        };
+        Some(json!({ "title": "Tes radios et podcasts", "text": text, "rows": self.air.iter().filter(|a| a.secs >= 60.0).take(5).map(row).collect::<Vec<_>>() }))
     }
 
     fn tracks_json(&self, n: usize) -> Vec<Value> {
@@ -824,10 +880,11 @@ fn build(listens: &[Listen], known: &Styles, period: Period, name: &str, today: 
         "titles": s.tracks_json(5),
         "moments": s.moments(period),
         "bars": s.bars(period, today),
+        "onair": s.air_json(),
         "style": s.style().map(|l| json!({ "title": l[0].name, "text": s.style_text(l), "styles": s.styles_json(l) })),
         "soundtrack": { "name": format!("ta bande-son {}", match period { Period::Month(_, m) => of(MONTHS[m as usize - 1]), Period::Year(y) => y.to_string() }),
             "tracks": s.titles.iter().filter(|t| t.plays > 0).take(30).map(|t| listens[t.listen].raw_track()).collect::<Vec<_>>() },
-        "note": format!("{since}Une minute compte une seule fois, même quand deux titres jouent en même temps. Les soirées, les radios et les podcasts ne comptent pas.{}", if s.style().is_some() { " Les styles viennent de MusicBrainz et d’Apple Music." } else { "" }),
+        "note": format!("{since}Une minute compte une seule fois, même quand deux titres jouent en même temps. Les soirées ne comptent pas. Les radios et les podcasts comptent dans le temps d’écoute, pas dans les titres ni les artistes.{}", if s.style().is_some() { " Les styles viennent de MusicBrainz et d’Apple Music." } else { "" }),
     });
     o.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
     if matches!(period, Period::Year(_)) {
@@ -887,7 +944,8 @@ pub struct Ask {
 const BAD_PERIOD: Error = Error(StatusCode::BAD_REQUEST, "Période invalide");
 
 /// Tout le journal des écoutes, à l'heure du fuseau, les styles connus et l'heure qu'il est là-bas.
-pub async fn read(app: &Shared, user: &User, tz: &str) -> Result<(Vec<Listen>, Styles, f64), Error> {
+/// `air` : avec le temps de radio et de podcast, pour le bilan ; sans, pour tout ce qui parle de goûts.
+pub async fn read(app: &Shared, user: &User, tz: &str, air: bool) -> Result<(Vec<Listen>, Styles, f64), Error> {
     let db = app.pool.get().await?;
     let tz = if tz.is_empty() { "Europe/Paris" } else { tz };
     let known = db.query_opt("SELECT 1 FROM pg_timezone_names WHERE name = $1", &[&tz]).await?;
@@ -900,18 +958,18 @@ pub async fn read(app: &Shared, user: &User, tz: &str) -> Result<(Vec<Listen>, S
                 CASE WHEN jsonb_typeof(data->'duration') = 'number' THEN (data->>'duration')::float8 ELSE 0 END,
                 coalesce(data->>'device', ''), coalesce(data->'track'->>'id', ''), coalesce(data->'track'->>'title', ''),
                 coalesce(data->'track'->>'artist', ''), (data->'track')::text,
-                coalesce(data->'car' = 'true'::jsonb, false)
+                coalesce(data->'car' = 'true'::jsonb, false), data->>'type' = 'onair'
              FROM events
-             WHERE user_id = $1 AND data->>'type' = 'listen' AND jsonb_typeof(data->'at') = 'number'
+             WHERE user_id = $1 AND (data->>'type' = 'listen' OR ($3 AND data->>'type' = 'onair')) AND jsonb_typeof(data->'at') = 'number'
                 AND jsonb_typeof(data->'played') = 'number' AND jsonb_typeof(data->'track') = 'object'
                 AND (data->>'at')::float8 BETWEEN 1e12 AND 4e12
              ORDER BY seq",
-            &[&user.id, &tz],
+            &[&user.id, &tz, &air],
         )
         .await?;
     let listen = |r: &tokio_postgres::Row| {
         let (end, played): (f64, f64) = (r.get(0), r.get(1));
-        Listen { start: end - played.clamp(0.0, 86_400.0), end, duration: r.get(2), device: r.get(3), id: r.get(4), title: r.get(5), artist: r.get(6), track: r.get(7), car: r.get(8), names: vec![], key: String::new() }.named()
+        Listen { start: end - played.clamp(0.0, 86_400.0), end, duration: r.get(2), device: r.get(3), id: r.get(4), title: r.get(5), artist: r.get(6), track: r.get(7), car: r.get(8), air: r.get(9), names: vec![], key: String::new() }.named()
     };
     let listens = rows.iter().map(listen).filter(|l| !l.id.is_empty() && l.end > l.start).collect();
     Ok((listens, Styles::read(&db).await?, now))
@@ -927,27 +985,27 @@ async fn work<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Resu
 
 pub async fn show(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<Json<Value>, Error> {
     let period = Period::parse(&ask.period).ok_or(BAD_PERIOD)?;
-    let (listens, known, now) = read(&app, &user, &ask.tz).await?;
+    let (listens, known, now) = read(&app, &user, &ask.tz, true).await?;
     let name: String = ask.name.trim().chars().take(24).collect();
     Ok(Json(work(move || build(&listens, &known, period, &name, at(now).date())).await?))
 }
 
 /// L'annonce de l'accueil, ou `null`.
 pub async fn home(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<Json<Value>, Error> {
-    let (listens, known, now) = read(&app, &user, &ask.tz).await?;
+    let (listens, known, now) = read(&app, &user, &ask.tz, true).await?;
     Ok(Json(work(move || announce(&listens, &known, at(now).date())).await?))
 }
 
 /// Les styles du plus au moins écouté : `styles` pour la recherche, `all` pour choisir ceux qu'on coupe.
 pub async fn styles(State(app): State<Shared>, user: User) -> Result<Json<Value>, Error> {
-    let (listens, known, _) = read(&app, &user, "").await?;
+    let (listens, known, _) = read(&app, &user, "", false).await?;
     Ok(Json(work(move || json!({ "styles": ranked(&listens, &known, styles::wide), "all": styles::all(ranked(&listens, &known, |s| s)) })).await?))
 }
 
 /// La carte à partager, en PNG.
 pub async fn card(State(app): State<Shared>, user: User, Query(ask): Query<Ask>) -> Result<impl IntoResponse, Error> {
     let period = Period::parse(&ask.period).ok_or(BAD_PERIOD)?;
-    let (listens, known, _) = read(&app, &user, &ask.tz).await?;
+    let (listens, known, _) = read(&app, &user, &ask.tz, true).await?;
     let name: String = ask.name.trim().chars().take(24).collect();
     let png = work(move || {
         let s = stats(&listens, &known, period);
@@ -980,7 +1038,7 @@ mod tests {
     fn listen(end: f64, played: f64, duration: f64, device: &str, title: &str, artist: &str) -> Listen {
         let end = secs(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()) + end;
         let track = json!({ "id": title, "title": title, "artist": artist }).to_string();
-        Listen { start: end - played, end, duration, device: device.into(), car: false, id: title.into(), title: title.into(), artist: artist.into(), track, names: vec![], key: String::new() }.named()
+        Listen { start: end - played, end, duration, device: device.into(), car: false, air: false, id: title.into(), title: title.into(), artist: artist.into(), track, names: vec![], key: String::new() }.named()
     }
     fn h(day: u32, hour: u32, min: u32) -> f64 {
         (day - 1) as f64 * DAY + (hour * 3600 + min * 60) as f64
@@ -997,6 +1055,33 @@ mod tests {
             listen(h(23, 20, 50), 2400.0, 400.0, "pc", "Adagio", "Tiësto"),
             listen(h(23, 20, 30), 600.0, 600.0, "android", "Rage", "Onlynumbers"),
         ]
+    }
+
+    #[test]
+    fn radios_et_podcasts_dans_le_temps_seulement() {
+        let air = |end: f64, played: f64, id: &str, title: &str, artist: &str| Listen { air: true, id: id.into(), ..listen(end, played, 0.0, "pc", title, artist) }.named();
+        let mut all = december();
+        // Une heure de radio en deux tranches et vingt minutes de podcast sur deux épisodes.
+        all.extend([
+            air(h(20, 9, 0), 1800.0, "radio:fip", "FIP", "Un titre à l’antenne"),
+            air(h(20, 9, 30), 1800.0, "radio:fip", "FIP", "Un autre"),
+            air(h(21, 8, 10), 600.0, "podcast:1", "Épisode 1", "Les Couilles sur la table"),
+            air(h(21, 8, 20), 600.0, "podcast:2", "Épisode 2", "Les Couilles sur la table"),
+        ]);
+        let period = Period::Month(2026, 12);
+        let (plain, known) = (december(), styles());
+        let (music, with) = (stats(&plain, &known, period), stats(&all, &known, period));
+        assert_eq!(with.total, music.total + 4800.0);
+        assert_eq!((with.titles.len(), with.artists.len(), with.styles.len()), (music.titles.len(), music.artists.len(), music.styles.len()));
+        assert_eq!(with.hours[OTHERS][8], music.hours[OTHERS][8] + 3000.0);
+        assert_eq!(with.hours[0], music.hours[0]);
+        let b = build(&all, &styles(), period, "", today());
+        let rows: Vec<String> = b["onair"]["rows"].as_array().unwrap().iter().map(|r| format!("{} {} {}", r["name"].as_str().unwrap(), r["tracks"].as_str().unwrap(), r["time"].as_str().unwrap()).replace('\u{a0}', " ")).collect();
+        assert_eq!(rows, ["FIP Radio 1 h 00", "Les Couilles sur la table Podcast, 2 épisodes 20 min"]);
+        assert_eq!(b["onair"]["text"].as_str().unwrap().replace('\u{a0}', " "), "1 h 00 de radio et 20 min de podcasts, sur 2 h 13 d’écoute.");
+        assert_eq!(b["print"][0]["name"], "Autres, radios et podcasts");
+        assert!(build(&december(), &styles(), period, "", today())["onair"].is_null());
+        assert_eq!(b["titles"], build(&december(), &styles(), period, "", today())["titles"]);
     }
 
     fn styles() -> Styles {
@@ -1077,7 +1162,7 @@ mod tests {
             "Mercredi 23 décembre, 3 h du matin / Follow, puis Smalltown Boy.",
             "Adagio, 6 fois de suite / Mercredi 23 décembre, pendant 40 min.",
             "Ton premier titre noté / Animals, Martin Garrix. Mardi 22 décembre à 15 h 32.",
-            "Ta plus grosse journée / Mercredi 23 décembre : 50 min de musique.",
+            "Ta plus grosse journée / Mercredi 23 décembre : 50 min d’écoute.",
         ]);
         assert_eq!((&b["previous"], &b["next"]), (&Value::Null, &Value::Null));
         assert_eq!(b["bars"].as_array().unwrap().len(), 3);

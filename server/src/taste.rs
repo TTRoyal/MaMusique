@@ -141,7 +141,7 @@ pub async fn tastes(State(app): State<Shared>, user: User, Json(ask): Json<Ask>)
     if ask.artists.len() > MAX_ARTISTS || ask.artists.iter().any(|a| a.contains('\0')) {
         return Err(Error(StatusCode::BAD_REQUEST, "Liste d'artistes invalide"));
     }
-    let (listens, mut known, now) = bilan::read(&app, &user, &ask.tz).await?;
+    let (listens, mut known, now) = bilan::read(&app, &user, &ask.tz, false).await?;
     find(&app, &mut known, ask.artists.iter()).await?;
     let notes = tokio::task::spawn_blocking(move || notes(&listens, &known, now, ask.when, ask.car, &ask.artists)).await;
     let notes = notes.map_err(|e| {
@@ -188,7 +188,7 @@ mod tests {
     fn listen(day: f64, hour: f64, minutes: f64, artist: &str, car: bool) -> Listen {
         let start = MONDAY + day * DAY + hour * 3600.0;
         let text = format!("{artist} {day} {hour}");
-        Listen { start, end: start + minutes * 60.0, duration: minutes * 60.0, device: "android".into(), id: text.clone(), title: text, artist: artist.into(), track: String::new(), car, names: vec![], key: String::new() }.named()
+        Listen { start, end: start + minutes * 60.0, duration: minutes * 60.0, device: "android".into(), air: false, id: text.clone(), title: text, artist: artist.into(), track: String::new(), car, names: vec![], key: String::new() }.named()
     }
     fn known() -> Styles {
         let tag = |n, t: &str| ("artiste", n, json!({ t: 3 }));

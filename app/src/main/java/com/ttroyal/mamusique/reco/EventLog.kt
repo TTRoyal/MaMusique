@@ -55,6 +55,7 @@ internal fun trackFrom(o: JSONObject) = Track(
  *     {…,"type":"hide","at":<ms>,"playlist":{"id":"…"},"on":true}
  *     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
  *     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}  (tous les réglages, voir PlaylistStyle)
+ *     {…,"type":"onair","at":<ms>,"track":{…},"played":<s>}  (temps de radio ou de podcast, pour le bilan seulement)
  *     {…,"type":"station","at":<ms>,"station":{"id","name","url","image","about"},"on":true}
  *     {…,"type":"setting","at":<ms>,"setting":{"id":"transition"},"value":"dj"}  (réglages communs, voir SharedSettings)
  *     {…,"type":"search","at":<ms>,"search":{"id":"artist:…","kind":"artist|album|track|playlist","title","by","image","track":{…}},"on":true}  (résultat de recherche ouvert, voir RecentSearches)
@@ -82,6 +83,12 @@ object EventLog {
         prefs = context.getSharedPreferences("device", Context.MODE_PRIVATE)
         deviceId = prefs.getString("id", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("id", it).apply() }
     }
+
+    /** Du temps passé sur une radio ou un épisode de podcast : pour le bilan seulement, jamais une écoute. */
+    fun air(t: Track, played: Double) = append(json("onair", System.currentTimeMillis()) {
+        put("track", t.toJson())
+        put("played", Math.round(played * 10) / 10.0)
+    })
 
     fun listen(l: Listen) = append(json("listen", l.at) {
         put("track", l.track.toJson())
