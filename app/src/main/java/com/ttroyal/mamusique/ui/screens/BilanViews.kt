@@ -508,7 +508,22 @@ private fun Year(d: JSONObject, act: BilanActions) {
     // Le bandeau du récap : l'aurore en est le fond et se fond dans la nuit sur ses bords, sans cadre. Comme `.brecap` sur le site.
     Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Night)) {
         val sky = remember(d) { auroraLayers(d.list("print")) }
-        AuroraImage(sky, Night, Modifier.fillMaxWidth().height(210.dp).clearAndSetSemantics { contentDescription = AURORA })
+        // Elle ondule, et la lumière monte sous le doigt tant qu'il est posé, comme celle du bilan.
+        val pointed = remember(d) { mutableStateOf<Float?>(null) }
+        AuroraImage(
+            sky, Night,
+            Modifier.fillMaxWidth().height(210.dp).clearAndSetSemantics { contentDescription = AURORA }.pointerInput(d) {
+                awaitEachGesture {
+                    var touch = awaitFirstDown(requireUnconsumed = false)
+                    while (true) {
+                        pointed.value = (touch.position.x / size.width).coerceIn(0f, .999f)
+                        touch = awaitPointerEvent().changes.firstOrNull { it.pressed } ?: break
+                    }
+                    pointed.value = null
+                }
+            },
+            pointed,
+        )
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 196.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             T(recap.optString("title"), 28.sp, FontWeight.ExtraBold, line = 1.12f, tight = -.02f, align = TextAlign.Center, balance = true)
             T(recap.optString("text"), 14.sp, FontWeight.SemiBold, AppColors.OnHeaderMuted, Modifier.padding(top = 8.dp, bottom = 14.dp), line = 1.5f, align = TextAlign.Center)

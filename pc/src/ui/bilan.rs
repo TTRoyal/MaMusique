@@ -323,6 +323,19 @@ struct Live {
 /// Le graphique : l'aurore qui ondule, le temps lu en grand, les heures ; rend l'heure sous la souris.
 /// Mêmes mesures que `mm-aurora` (bilan.js) et `AuroraChart` (BilanViews.kt).
 fn aurora_chart(ui: &Ui, rect: Rect, layers: &[Value], bg: Color32, id: &str) -> Option<usize> {
+    let hour = aurora_live(ui, rect, layers, bg, id)?;
+    let (p, (big, small)) = (ui.painter(), told(layers, hour));
+    p.text(rect.min + vec2(22.0, 18.0), Align2::LEFT_TOP, big, extrabold(32.0), Color32::WHITE);
+    p.text(rect.min + vec2(22.0, 60.0), Align2::LEFT_TOP, small, semibold(14.0), Color32::from_rgb(0xD5, 0xE0, 0xF5));
+    for (i, h) in ["Minuit", "6\u{a0}h", "12\u{a0}h", "18\u{a0}h"].into_iter().enumerate() {
+        p.text(pos2(rect.left() + 22.0 + i as f32 * (rect.width() - 44.0) / 4.0, rect.bottom() - 12.0), Align2::LEFT_BOTTOM, h, semibold(13.0), Color32::from_rgb(0xC3, 0xD3, 0xEE));
+    }
+    hour
+}
+
+/// L'aurore vivante seule : elle ondule et sa lumière monte sous la souris. Rend l'heure pointée
+/// (`None` sans couche à dessiner, `Some(None)` quand rien n'est pointé).
+fn aurora_live(ui: &Ui, rect: Rect, layers: &[Value], bg: Color32, id: &str) -> Option<Option<usize>> {
     let v = values(layers);
     v.first()?;
     let resp = ui.interact(rect, ui.id().with(("aurora", id)), Sense::hover());
@@ -362,13 +375,7 @@ fn aurora_chart(ui: &Ui, rect: Rect, layers: &[Value], bg: Color32, id: &str) ->
     if let Some(t) = &live.tex {
         egui::Image::new((t.id(), rect.size())).corner_radius(CornerRadius::same(20)).paint_at(ui, rect);
     }
-    let (p, (big, small)) = (ui.painter(), told(layers, hour));
-    p.text(rect.min + vec2(22.0, 18.0), Align2::LEFT_TOP, big, extrabold(32.0), Color32::WHITE);
-    p.text(rect.min + vec2(22.0, 60.0), Align2::LEFT_TOP, small, semibold(14.0), Color32::from_rgb(0xD5, 0xE0, 0xF5));
-    for (i, h) in ["Minuit", "6\u{a0}h", "12\u{a0}h", "18\u{a0}h"].into_iter().enumerate() {
-        p.text(pos2(rect.left() + 22.0 + i as f32 * (rect.width() - 44.0) / 4.0, rect.bottom() - 12.0), Align2::LEFT_BOTTOM, h, semibold(13.0), Color32::from_rgb(0xC3, 0xD3, 0xEE));
-    }
-    hour
+    Some(hour)
 }
 
 /// Légende centrée, sur autant de lignes qu'il faut, avec le temps de chaque artiste (à l'heure
@@ -852,7 +859,8 @@ fn year(ui: &mut Ui, d: &Value, act: &mut Option<Do>, on_air: impl FnOnce(&mut U
     let (r, _) = ui.allocate_exact_size(vec2(w, if wide { (th + 80.0).max(270.0) } else { th + 216.0 }), Sense::hover());
     ui.painter().rect_filled(r, CornerRadius::same(24), NIGHT);
     let sky = if wide { Rect::from_min_max(pos2(r.left() + w * 0.4, r.top()), r.max) } else { Rect::from_min_size(r.min, vec2(w, 210.0)) };
-    egui::Image::new((aurora_tex(ui, list(d, "print"), sky.size(), NIGHT).id(), sky.size())).corner_radius(CornerRadius::same(24)).paint_at(ui, sky);
+    // Elle ondule et réagit à la souris, comme celle du bilan.
+    aurora_live(ui, sky, list(d, "print"), NIGHT, "banner");
     let (x, mut y) = (r.left() + px, if wide { r.center().y - th / 2.0 } else { r.top() + 196.0 });
     y += put(ui, pos2(x, y), title) + 10.0;
     y += put(ui, pos2(x, y), body) + 20.0;
