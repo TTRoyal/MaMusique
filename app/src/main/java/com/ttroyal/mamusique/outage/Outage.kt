@@ -19,13 +19,14 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import org.json.JSONObject
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
-/** Ce qui répond. Sans connexion, rien ne dit que les serveurs sont en panne. */
-data class Up(val net: Boolean = true, val sb: Boolean = true, val ma: Boolean = true) {
+/** Ce qui répond. Sans connexion, rien ne dit que les serveurs sont en panne. [closed] : le message de SB'Music, fermé au public. */
+data class Up(val net: Boolean = true, val sb: Boolean = true, val ma: Boolean = true, val closed: String? = null) {
     val anyDown get() = !sb || !ma
 }
 
@@ -79,8 +80,8 @@ object Outage {
         }
     }
 
-    /** [onReturn] : SB'Music remarche, ce qui a été lu pendant la panne est à relire. */
-    fun start(http: OkHttpClient, onReturn: () -> Unit) {
+    /** [token] : jeton du compte. [onReturn] : SB'Music remarche, ce qui a été lu pendant la panne est à relire. */
+    fun start(http: OkHttpClient, token: suspend () -> String?, onReturn: () -> Unit) {
         val probe = http.newBuilder().apply { interceptors().clear() }.callTimeout(10, TimeUnit.SECONDS).build()
         CoroutineScope(Dispatchers.IO).launch {
             var checked = 0L
@@ -95,7 +96,7 @@ object Outage {
                 foreground.first { it }
                 val before = _state.value.up
                 _state.update { it.copy(trying = true) }
-                val up = settle(before, { look(probe) }) { delay(CONFIRM) }
+                val up = settle(before, { look(probe, token) }) { delay(CONFIRM) }
                 // Les échecs arrivés pendant la vérification sont ceux qu'elle vient de juger.
                 while (wake.tryReceive().isSuccess) Unit
                 checked = System.currentTimeMillis()
@@ -119,17 +120,32 @@ object Outage {
         return up
     }
 
-    private suspend fun look(http: OkHttpClient): Up = coroutineScope {
-        fun get(url: String): Pair<Int, String> = try {
-            http.newCall(Request.Builder().url(url).build()).execute().use { r: Response -> r.code to r.body.string() }
+    /** Le message de SB'Music quand il est fermé au public (`{"closed":true,"message":…}`). */
+    internal fun closedMessage(text: String): String? {
+        val v = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        if (v.opt("closed") != true) return null
+        return (v.opt("message") as? String).orEmpty().trim().take(300).ifEmpty { "SB'Music est fermé au public." }
+    }
+
+    /** Code et message de fermeture. Fermé au public, SB'Music reste ouvert aux comptes débloqués par un code. */
+    internal suspend fun lookSb(get: (String?) -> Pair<Int, String>, token: suspend () -> String?): Pair<Int, String?> {
+        // Sans jeton, SB'Music en état de marche répond « non connecté ».
+        var r = get(null)
+        if (isOutage(r.first) && closedMessage(r.second) != null) token()?.let { r = get(it) }
+        return r.first to if (isOutage(r.first)) closedMessage(r.second) else null
+    }
+
+    private suspend fun look(http: OkHttpClient, token: suspend () -> String?): Up = coroutineScope {
+        fun get(url: String, bearer: String? = null): Pair<Int, String> = try {
+            http.newCall(Request.Builder().url(url).apply { if (bearer != null) header("Authorization", "Bearer $bearer") }.build()).execute().use { r: Response -> r.code to r.body.string() }
         } catch (_: IOException) {
             0 to ""
         }
-        // Sans jeton, SB'Music en état de marche répond « non connecté ».
-        val sb = async(Dispatchers.IO) { get(Config.API_BASE + "/me").first }
+        val sb = async(Dispatchers.IO) { lookSb({ get(Config.API_BASE + "/me", it) }, token) }
         val ma = async(Dispatchers.IO) { get(MaServer.BASE + "/health") }
         val (code, text) = ma.await()
-        Up(net = sb.await() != 0 || code != 0, sb = !isOutage(sb.await()), ma = text.trim() == "ok")
+        val (sbCode, closed) = sb.await()
+        Up(net = sbCode != 0 || code != 0, sb = !isOutage(sbCode), ma = text.trim() == "ok", closed = closed)
     }
 
     private val SB_HOST = Config.API_BASE.substringAfter("://").substringBefore('/')

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AGAIN, isOutage, watcher } from '../public/js/outage.js';
+import { AGAIN, closedMessage, isOutage, lookSb, watcher } from '../public/js/outage.js';
 
 const OK = { net: 'ok', sb: 'ok', ma: 'ok', site: 'ok' };
 /** Horloge et réponses choisies par le test. */
@@ -57,4 +57,16 @@ test('plusieurs échecs à la suite ne font qu’une vérification', async () =>
 test('une erreur de l’API n’est pas une panne', () => {
   assert.deepEqual([200, 401, 404, 429, 500].filter(isOutage), []);
   assert.deepEqual([0, 502, 503, 504, 522].filter(isOutage), [0, 502, 503, 504, 522]);
+});
+
+test('fermé au public : le message de SB’Music, sauf pour un compte débloqué', async () => {
+  const shut = { status: 503, text: '{"error":"closed","closed":true,"message":"Fermé."}' }, none = { status: 401, text: '' };
+  const look = (answer, token) => lookSb(async (t) => answer(t), async () => token);
+  assert.deepEqual(await look(() => shut, null), { sb: 'ko', closed: 'Fermé.' });
+  assert.deepEqual(await look(() => shut, 'x'), { sb: 'ko', closed: 'Fermé.' });
+  assert.deepEqual(await look((t) => (t ? { status: 200, text: '{}' } : shut), 'x'), { sb: 'ok' });
+  assert.deepEqual(await look(() => none, 'x'), { sb: 'ok' });
+  assert.deepEqual(await look(() => ({ status: 502, text: 'bad' }), 'x'), { sb: 'ko', closed: undefined });
+  assert.equal(closedMessage('{"closed":false,"message":"x"}'), undefined);
+  assert.equal(closedMessage('{"closed":true}'), 'SB’Music est fermé au public.');
 });

@@ -62,7 +62,7 @@ fn stopped_wave(ui: &Ui, rect: Rect, dark: Color32, light: Color32) {
     ui.painter().circle(pos2(end, base), 9.5, BG, Stroke::new(3.0, TEXT));
 }
 
-fn rows(ui: &Ui, at: egui::Pos2, width: f32, s: outage::State) {
+fn rows(ui: &Ui, at: egui::Pos2, width: f32, s: &outage::State) {
     let r = Rect::from_min_size(at, vec2(width, 152.0));
     ui.painter().rect_filled(r, CornerRadius::same(20), SURFACE);
     for (i, (name, up)) in [("Ta connexion", s.net), ("Serveur MaMusique", s.ma), ("SB'Music", s.sb)].into_iter().enumerate() {
@@ -70,7 +70,7 @@ fn rows(ui: &Ui, at: egui::Pos2, width: f32, s: outage::State) {
         if i > 0 {
             ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0, SURFACE2));
         }
-        let (icon, ink, word) = if up { (ph::CHECK, GREEN, "Répond") } else { (ph::X, CORAL, "En panne") };
+        let (icon, ink, word) = if up { (ph::CHECK, GREEN, "Répond") } else { (ph::X, CORAL, if i == 2 && s.closed.is_some() { "Fermé" } else { "En panne" }) };
         let mid = line.center().y;
         icon_char(ui, pos2(line.left() + 9.0, mid), icon, 18.0, ink, false);
         let g = galley(ui, word, semibold(13.0), if up { MUTED } else { CORAL }, 120.0);
@@ -79,6 +79,22 @@ fn rows(ui: &Ui, at: egui::Pos2, width: f32, s: outage::State) {
         let g = galley(ui, name, bold(14.0), TEXT, from - line.left() - 42.0);
         ui.painter().galley(pos2(line.left() + 30.0, mid - g.size().y / 2.0), g, TEXT);
     }
+}
+
+/// Le site de SB'Music dans le navigateur : un code d'accès ne s'entre que là-bas.
+fn open_site() {
+    const SITE: &str = "https://sb-music.com";
+    #[cfg(windows)]
+    unsafe {
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (verb, site) = (wide("open"), wide(SITE));
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            std::ptr::null_mut(), verb.as_ptr(), site.as_ptr(), std::ptr::null(), std::ptr::null(),
+            windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        );
+    }
+    #[cfg(not(windows))]
+    let _ = std::process::Command::new("xdg-open").arg(SITE).spawn();
 }
 
 impl App {
@@ -122,6 +138,12 @@ impl App {
             Kind::Music => ("SB'Music ne répond pas", "La panne vient de chez eux, pas de ta connexion. Tes titres reviendront tout seuls dès que SB'Music remarchera.", "Écouter la radio", (ACCENT, BLUE_LIGHT)),
             Kind::Party => ("Pas de soirée pour l'instant", "Le serveur MaMusique ne répond pas, et les invités passent par lui. Le reste de ta musique marche normalement.", "Retour à l'accueil", (AMBER, AMBER_LIGHT)),
         };
+        let closed = v.state.closed.as_ref().filter(|_| kind == Kind::Music);
+        let (title, text, second) = if closed.is_some() {
+            ("SB'Music est fermé au public", "Si un administrateur de SB'Music t'a donné un code d'accès, entre-le sur leur site. Ta musique reviendra ensuite ici toute seule.", "Ouvrir SB'Music")
+        } else {
+            (title, text, second)
+        };
         // Toute la largeur du panneau, au-delà des marges de la page.
         let pane = ui.max_rect().x_range().expand(28.0);
         let (top, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0 + WAVE_H), Sense::hover());
@@ -141,7 +163,12 @@ impl App {
             let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
             ui.painter().galley(r.min, g, TEXT);
             ui.add_space(12.0);
-            ui.add(egui::Label::new(RichText::new(text).font(regular(17.0)).line_height(Some(26.0)).color(ON_HEADER_MUTED)).wrap());
+            let say = |ui: &mut Ui, text: &str| ui.add(egui::Label::new(RichText::new(text).font(regular(17.0)).line_height(Some(26.0)).color(ON_HEADER_MUTED)).wrap());
+            if let Some(message) = closed {
+                say(ui, &format!("« {message} »"));
+                ui.add_space(16.0);
+            }
+            say(ui, text);
             ui.add_space(28.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
@@ -149,16 +176,20 @@ impl App {
                     outage::retry();
                 }
                 if pill_button(ui, second, 176.0, false, true).clicked() {
-                    self.open(if kind == Kind::Music { Screen::Radios } else { Screen::Home });
+                    if closed.is_some() {
+                        open_site();
+                    } else {
+                        self.open(if kind == Kind::Music { Screen::Radios } else { Screen::Home });
+                    }
                 }
             });
             ui.add_space(18.0);
-            let line = if v.trying { "On vérifie…".into() } else { format!("{}Nouvel essai dans {} s", if v.failed { "Toujours rien. " } else { "" }, v.left()) };
+            let line = if v.trying { "On vérifie…".into() } else { format!("{}Nouvel essai dans {} s", if !v.failed { "" } else if v.state.closed.is_some() { "Toujours fermé. " } else { "Toujours rien. " }, v.left()) };
             ui.label(RichText::new(line).font(regular(14.0)).color(MUTED));
         });
         let end = used.response.rect.bottom();
         let at = if beside { pos2(pane.max - pad - card, y + 4.0) } else { pos2(left, end + 32.0) };
-        rows(ui, at, card, v.state);
+        rows(ui, at, card, &v.state);
         ui.advance_cursor_after_rect(Rect::from_min_max(pos2(top.left(), y), pos2(top.right(), end.max(at.y + 152.0))));
     }
 

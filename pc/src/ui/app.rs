@@ -172,7 +172,7 @@ impl App {
         let logged_in = api.auth.logged_in();
         let show_queue = crate::store::settings().get_bool("show_queue").unwrap_or(true);
         let show_lyrics = crate::store::settings().get_bool("show_lyrics").unwrap_or(false);
-        crate::outage::start(ctx, api.http.clone());
+        crate::outage::start(ctx, api.http.clone(), api.auth.clone());
         let party = Party::new(ctx, api.clone(), player.clone());
         let devices = Devices::start(ctx, api.clone(), player.clone(), party.clone());
         let mut app = App {
