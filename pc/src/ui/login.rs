@@ -127,6 +127,7 @@ impl App {
         let done = self.login_done.clone();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
+            crate::login_window::finish_forget();
             let r = match crate::login_window::run_login(&url, &start_url) {
                 crate::login_window::LoginOutcome::Callback(cb) => auth.finish_login(&cb, &verifier, &state),
                 crate::login_window::LoginOutcome::Closed => Ok(()),

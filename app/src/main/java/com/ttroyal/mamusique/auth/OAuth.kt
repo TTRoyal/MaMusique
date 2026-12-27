@@ -8,9 +8,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -40,6 +44,15 @@ object OAuth {
             .appendQueryParameter("code_challenge", codeChallenge(verifier))
             .appendQueryParameter("code_challenge_method", "S256")
             .build()
+
+    /** Annule un jeton chez SB'Music, sans attendre la réponse. */
+    fun revoke(http: OkHttpClient, token: String) {
+        val body = FormBody.Builder().add("token", token).add("client_id", Config.CLIENT_ID).build()
+        http.newCall(Request.Builder().url(Config.REVOKE_URL).post(body).build()).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = Unit
+            override fun onResponse(call: Call, response: Response) = response.close()
+        })
+    }
 
     /**
      * POST sur l'endpoint token. Renvoie les tokens, [REJECTED] si le serveur répond 4xx,

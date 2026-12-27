@@ -737,9 +737,10 @@ impl App {
         self.cancel_editor();
         crate::server::forget();
         self.player.shutdown();
-        self.api.auth.logout();
-        // Déconnexion demandée : la prochaine connexion laisse choisir le compte.
+        self.api.auth.sign_out();
+        // La prochaine connexion laisse choisir le compte.
         crate::store::settings().set("sb_session", false);
+        crate::login_window::forget_session();
         crate::reco::forget_account();
         self.mix = None;
         self.week = None;
