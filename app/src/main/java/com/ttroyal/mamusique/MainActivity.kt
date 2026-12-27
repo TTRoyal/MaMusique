@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -188,6 +189,7 @@ private fun TabRoot(content: @Composable () -> Unit) {
 @Composable
 private fun MainApp(app: MaMusiqueApp) {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val player = remember { PlayerConnection(context.applicationContext) }
     DisposableEffect(player) { onDispose { player.release() } }
 
@@ -261,7 +263,7 @@ private fun MainApp(app: MaMusiqueApp) {
             composable(Routes.HOME) {
                 TabRoot { NeedsMusic(toRadios) {
                     HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onGenre = toGenre, onSearch = toSearch, onSettings = { push("reglages") },
-                        onLogout = { app.party.stopHere(); Bilan.forget(); com.ttroyal.mamusique.profile.Profile.account = null; com.ttroyal.mamusique.api.HeardStyles.forget(); com.ttroyal.mamusique.ui.screens.HomeRowsData.forget(); app.reco.forgetWeek(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); app.auth.logout() })
+                        onLogout = { app.party.stopHere(); Bilan.forget(); com.ttroyal.mamusique.profile.Profile.account = null; com.ttroyal.mamusique.api.HeardStyles.forget(); com.ttroyal.mamusique.ui.screens.HomeRowsData.forget(); app.reco.forgetWeek(); app.server.forget(); app.devices.clear(); player.stopAndClear(); PageCache.clear(); activity?.let(app.auth::logout) })
                 } }
             }
             composable(Routes.SEARCH) {

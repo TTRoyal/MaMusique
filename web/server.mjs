@@ -185,6 +185,7 @@ async function handle(req, res) {
       return onair.handle(req, res, pathname, query, { json, token: cookie(req, 'sb_stream'), check });
     }
     if (pathname === '/sb/token' && req.method === 'POST') return relay(req, res, `${SB}/oauth/token`, { auth: null });
+    if (pathname === '/sb/revoke' && req.method === 'POST') return relay(req, res, `${SB}/oauth/revoke`, { auth: null });
     if (pathname.startsWith('/sb/api/')) return relay(req, res, `${SB}/api/v1/${pathname.slice(8)}${search}`);
     if (/^\/(v1|party)(\/|$)/.test(pathname)) return relay(req, res, MA + pathname + search);
     // Une balise audio ne peut pas envoyer d'en-tête : le jeton vient d'un cookie limité à /stream.

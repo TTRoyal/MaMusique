@@ -219,6 +219,38 @@ fn secs(d: NaiveDate) -> f64 {
     d.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc().timestamp() as f64
 }
 
+/// L'aurore d'une année : vingt tranches de janvier à décembre, entre deux cases vides de chaque
+/// côté, là où la lumière se fond dans la nuit.
+const YEAR_SLOTS: usize = 20;
+const YEAR_PAD: usize = 2;
+
+fn year_days(y: i32) -> usize {
+    NaiveDate::from_ymd_opt(y, 12, 31).map_or(365, |d| d.ordinal() as usize)
+}
+
+/// Ce qu'on lit quand une tranche de l'année est pointée : « du 1er au 18 janvier ». Une par case de l'aurore.
+fn year_slots(y: i32) -> Vec<String> {
+    let days = year_days(y);
+    let day = |n: usize| NaiveDate::from_yo_opt(y, n as u32 + 1).unwrap_or_default();
+    let nth = |d: NaiveDate| if d.day() == 1 { "1er".to_string() } else { d.day().to_string() };
+    let one = |k: usize| {
+        // Première tranche dont le premier jour atteint k, comme le calcul : jour * 20 / jours.
+        let (a, b) = (day((k * days).div_ceil(YEAR_SLOTS)), day(((k + 1) * days).div_ceil(YEAR_SLOTS) - 1));
+        if a.month() == b.month() {
+            format!("du {} au {} {}", nth(a), b.day(), MONTHS[a.month0() as usize])
+        } else {
+            format!("du {} {} au {} {}", nth(a), MONTHS[a.month0() as usize], nth(b), MONTHS[b.month0() as usize])
+        }
+    };
+    (0..24usize).map(|i| one(i.saturating_sub(YEAR_PAD).min(YEAR_SLOTS - 1))).collect()
+}
+
+/// Les repères sous l'aurore d'une année : leur place, de 0 à 1, et leur nom.
+fn year_ticks(y: i32) -> Vec<(f64, &'static str)> {
+    let at = |m: u32| NaiveDate::from_ymd_opt(y, m, 1).map_or(0.0, |d| f64::from(d.ordinal0())) / year_days(y) as f64;
+    [(1, "Janv."), (4, "Avr."), (7, "Juil."), (10, "Oct.")].map(|(m, name)| (((YEAR_PAD as f64 + at(m) * YEAR_SLOTS as f64) / 24.0 * 1000.0).round() / 1000.0, name)).to_vec()
+}
+
 /* ---------- Calcul ---------- */
 
 struct Artist {
@@ -265,6 +297,11 @@ struct Stats<'a> {
     leaders: Vec<usize>,
     /// Secondes par heure de la journée, en cumulant : la 1re couleur, puis 1 et 2, puis 1 à 3, puis tous.
     hours: [[f64; 24]; 4],
+    /// Ce que l'aurore dessine, cumulé de la même façon : les heures de la journée pour un mois ; pour
+    /// une année, le fil de l'année en vingt tranches (cases 2 à 21, les bords restent vides).
+    wave: [[f64; 24]; 4],
+    /// L'année dessinée, quand l'aurore va de janvier à décembre.
+    year: Option<i32>,
     /// L'heure la plus remplie.
     peak: (NaiveDate, u32, f64),
     segments: Vec<(f64, f64, usize)>,
@@ -366,6 +403,11 @@ fn stats<'a>(listens: &'a [Listen], known: &Styles, period: Period) -> Stats<'a>
     let styles = styles_of(listens, &titles, known);
 
     let mut hours = [[0.0; 24]; 4];
+    let mut wave = [[0.0; 24]; 4];
+    let year = match period {
+        Period::Year(y) => Some(y),
+        Period::Month(..) => None,
+    };
     // Un invité toujours présent avec un artiste déjà en couleur n'aurait presque rien à lui sur le dessin.
     let mut leaders: Vec<usize> = vec![];
     let sings = |i: usize, a: usize| listens[i].names.iter().any(|n| n.1 == artists[a].name.to_lowercase());
@@ -380,6 +422,8 @@ fn stats<'a>(listens: &'a [Listen], known: &Styles, period: Period) -> Stats<'a>
         for (t, s) in by_hour(a, b) {
             let h = at(t).hour() as usize;
             hours[layer..].iter_mut().for_each(|l| l[h] += s);
+            let w = year.map_or(h, |y| YEAR_PAD + (at(t).ordinal0() as usize * YEAR_SLOTS / year_days(y)).min(YEAR_SLOTS - 1));
+            wave[layer..].iter_mut().for_each(|l| l[w] += s);
         }
     }
     let mut days: Vec<(NaiveDate, f64)> = days.into_iter().collect();
@@ -387,7 +431,7 @@ fn stats<'a>(listens: &'a [Listen], known: &Styles, period: Period) -> Stats<'a>
     let peak = slots.into_iter().max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))).map(|((d, h), s)| (d, h, s)).unwrap_or_default();
     let mut air: Vec<Air> = air.into_values().collect();
     air.sort_by(|a, b| b.secs.total_cmp(&a.secs).then_with(|| listens[a.listen].id.cmp(&listens[b.listen].id)));
-    Stats { listens, total: segments.iter().map(|s| s.1 - s.0).sum(), artists, titles, styles, air, days, leaders, hours, peak, segments }
+    Stats { listens, total: segments.iter().map(|s| s.1 - s.0).sum(), artists, titles, styles, air, days, leaders, hours, wave, year, peak, segments }
 }
 
 /// Le temps de chaque style. Un titre qui en a deux partage son temps.
@@ -473,13 +517,19 @@ impl Stats<'_> {
     /// L'empreinte, dessinée en aurore : 24 h, une couche par artiste, de la plus large à la plus
     /// étroite. L'heure la plus écoutée vaut 1 et dure `max` secondes.
     fn print(&self, layers: &[usize]) -> Value {
-        let max = self.hours[OTHERS].iter().copied().fold(1.0, f64::max);
+        let max = self.wave[OTHERS].iter().copied().fold(1.0, f64::max);
         let layer = |&l: &usize| {
             let name = if l == OTHERS { if self.air.is_empty() { "Les autres" } else { "Autres, radios et podcasts" } } else { self.artists[*self.leaders.get(l)?].name.as_str() };
-            let v: Vec<f64> = self.hours[l].iter().map(|s| (s / max * 1000.0).round() / 1000.0).collect();
+            let v: Vec<f64> = self.wave[l].iter().map(|s| (s / max * 1000.0).round() / 1000.0).collect();
             Some(json!({ "name": name, "color": COLORS[l], "v": v, "max": max.round() }))
         };
-        Value::Array(layers.iter().filter_map(layer).collect())
+        let mut out: Vec<Value> = layers.iter().filter_map(layer).collect();
+        // Une année : l'app lit sous l'aurore les mois au lieu des heures, et la période pointée.
+        if let (Some(y), Some(first)) = (self.year, out.first_mut()) {
+            first["slots"] = json!(year_slots(y));
+            first["ticks"] = json!(year_ticks(y));
+        }
+        Value::Array(out)
     }
 
     fn color(&self, artist: usize) -> &'static str {
@@ -739,7 +789,7 @@ impl Stats<'_> {
         } else {
             String::new()
         };
-        out.push(json!({ "kind": "print", "bg": "#14284A", "title": hello, "text": format!("Chaque pic est une heure de ta journée, chaque couleur un artiste.{young}"), "print": self.print(&[3, 2, 1, 0]) }));
+        out.push(json!({ "kind": "print", "bg": "#14284A", "title": hello, "text": format!("{} chaque couleur un artiste.{young}", if self.year.is_some() { "De janvier à décembre, chaque pic est un moment de ton année," } else { "Chaque pic est une heure de ta journée," }), "print": self.print(&[3, 2, 1, 0]) }));
 
         let long = days(self.days.len());
         let (d, h, s) = self.peak;
@@ -1019,13 +1069,15 @@ pub async fn card(State(app): State<Shared>, user: User, Query(ask): Query<Ask>)
             return None;
         }
         let h = s.window();
-        let layers = [3, 2, 1, 0].into_iter().filter(|&l| l == OTHERS || l < s.leaders.len()).map(|l| (COLORS[l], s.hours[l])).collect();
+        let layers = [3, 2, 1, 0].into_iter().filter(|&l| l == OTHERS || l < s.leaders.len()).map(|l| (COLORS[l], s.wave[l])).collect();
+        let ticks = s.year.map(year_ticks);
         crate::card::render(&crate::card::Card {
             title: if name.is_empty() { "Mon empreinte".into() } else { format!("L’empreinte {}", of(&name)) },
             when: period.label(),
             text: format!("{} de musique, surtout {}", duration(s.total), day_part(h + 1)),
             rows: s.artists.iter().take(3).map(|a| (a.name.clone(), duration(a.secs))).collect(),
             layers,
+            ticks,
             square: ask.format == "square",
         })
     })
@@ -1129,6 +1181,23 @@ mod tests {
     }
 
     #[test]
+    fn aurore_de_l_annee_de_janvier_a_decembre() {
+        // Deux écoutes : mi-mars et fin décembre. L'aurore de l'année les place au fil de l'année, pas à leur heure.
+        let l = vec![listen(h(1, 20, 0) - 260.0 * DAY, 600.0, 600.0, "pc", "Mars", "A"), listen(h(28, 9, 0), 1200.0, 1200.0, "pc", "Noël", "B")];
+        let s = stats(&l, &styles(), Period::Year(2026));
+        assert_eq!(s.wave[OTHERS].iter().sum::<f64>(), 1800.0);
+        assert_eq!((s.wave[OTHERS][YEAR_PAD + 4], s.wave[OTHERS][YEAR_PAD + 19], s.wave[OTHERS][0], s.wave[OTHERS][23]), (600.0, 1200.0, 0.0, 0.0));
+        let p = s.print(&[3, 2, 1, 0]);
+        assert_eq!(p[0]["slots"].as_array().unwrap().len(), 24);
+        assert_eq!((p[0]["slots"][2].as_str(), p[0]["slots"][21].as_str(), p[0]["slots"][23].as_str()), (Some("du 1er au 19 janvier"), Some("du 14 au 31 décembre"), Some("du 14 au 31 décembre")));
+        assert_eq!(p[0]["slots"][3], json!("du 20 janvier au 6 février"));
+        assert_eq!(p[0]["ticks"], json!([[0.083, "Janv."], [0.289, "Avr."], [0.497, "Juil."], [0.707, "Oct."]]));
+        // Un mois garde les heures de la journée.
+        let m = stats(&l, &styles(), Period::Month(2026, 12));
+        assert_eq!((m.wave, m.print(&[3, 2, 1, 0])[0].get("slots")), (m.hours, None));
+    }
+
+    #[test]
     fn titres_classes_au_nombre_d_ecoutes() {
         // Un titre de six minutes écouté deux fois ne passe pas devant un titre court écouté trois fois.
         let mut l: Vec<Listen> = (0..2).map(|i| listen(h(3, 10 + i, 0), 360.0, 360.0, "pc", "Long", "A")).collect();
@@ -1198,7 +1267,9 @@ mod tests {
         assert_eq!(b["recap"]["text"], "Huit écrans faits de tes écoutes, jusqu’à la carte que tu peux envoyer.");
         let p = b["prints"].as_array().unwrap();
         assert_eq!((p.len(), &p[0]["period"], &p[1]["period"], &p[1]["print"]), (12, &json!("2026-12"), &json!("2027-01"), &Value::Null));
-        assert_eq!(p[0]["print"], b["print"]);
+        // La case de décembre garde les heures de la journée ; l'aurore de l'année va de janvier à décembre.
+        assert_eq!(p[0]["print"], build(&december(), &styles(), Period::Month(2026, 12), "", today())["print"]);
+        assert!(p[0]["print"][0].get("slots").is_none() && b["print"][0]["slots"][21] == "du 14 au 31 décembre");
     }
 
     #[test]

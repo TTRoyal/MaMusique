@@ -785,6 +785,7 @@ function swipeDown(el) {
 /* ---------- Compte ---------- */
 
 export async function leave() {
+  const signedOut = auth.signOut();
   await party.leave();
   devices.stop();
   player.clear();
@@ -792,6 +793,6 @@ export async function leave() {
   await log.forget().catch(() => {});
   mix.forget();
   homerows.forget();
-  await auth.logout();
+  await signedOut();
   location.replace('/');
 }

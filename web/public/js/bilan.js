@@ -65,8 +65,8 @@ class Aurora extends HTMLElement {
     // `live` : l'aurore ondule et suit le pointeur, sans texte ni légende (bandeau du récap).
     this.alive = this.chart || this.hasAttribute('live');
     this.hour = null;
-    const label = 'Aurore : temps écouté heure par heure, une couleur par artiste';
-    this.innerHTML = this.chart ? html`<div class="plot" tabindex="0" role="group" aria-label="${label}. Flèches gauche et droite pour lire une heure."><canvas aria-hidden="true"></canvas><p class="told" aria-live="polite"><b></b><span></span></p><p class="hrs" aria-hidden="true">${['Minuit', '6 h', '12 h', '18 h'].map((h, i) => html`<span style="left:${i * 25}%">${h}</span>`)}</p></div><ul class="legend"></ul>` : html`<canvas role="img" aria-label="${label}"></canvas>`;
+    const label = this.layers[0]?.slots ? 'Aurore : temps écouté au fil de l’année, une couleur par artiste' : 'Aurore : temps écouté heure par heure, une couleur par artiste';
+    this.innerHTML = this.chart ? html`<div class="plot" tabindex="0" role="group" aria-label="${label}. Flèches gauche et droite pour la parcourir."><canvas aria-hidden="true"></canvas><p class="told" aria-live="polite"><b></b><span></span></p><p class="hrs" aria-hidden="true">${this.layers[0]?.ticks ? this.layers[0].ticks.map(([u, name]) => html`<span style="left:max(0px, calc((100% + 44px) * ${Number(u)} - 22px))">${name}</span>`) : ['Minuit', '6 h', '12 h', '18 h'].map((h, i) => html`<span style="left:${i * 25}%">${h}</span>`)}</p></div><ul class="legend"></ul>` : html`<canvas role="img" aria-label="${label}"></canvas>`;
     const box = this.chart ? $('.plot', this) : this;
     this.watch = new ResizeObserver(() => this.draw());
     this.watch.observe(box);

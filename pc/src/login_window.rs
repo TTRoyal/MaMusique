@@ -47,6 +47,46 @@ pub fn run_login(auth_url: &str, start_url: &str) -> LoginOutcome {
     outcome
 }
 
+/// Cookies de la fenêtre de connexion : compte SB, Google, Discord.
+const PROFILE: &str = "webview";
+/// Profil mis de côté par une déconnexion, en cours de suppression.
+const OLD_PROFILE: &str = "webview-old";
+
+/// Déconnexion demandée : vide la fenêtre de connexion, qui n'appartient qu'à MaMusique.
+pub fn forget_session() {
+    crate::store::settings().set("forget_webview", true);
+    std::thread::spawn(finish_forget);
+}
+
+/// Termine une déconnexion en attente. Windows peut garder les fichiers quelques instants
+/// après la fermeture de la fenêtre : ce qui reste est repris avant la connexion suivante.
+pub fn finish_forget() {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !crate::store::settings().get_bool("forget_webview").unwrap_or(false) {
+        return;
+    }
+    let dir = crate::store::data_dir();
+    for _ in 0..20 {
+        if forget_profile(&dir) {
+            crate::store::settings().set("forget_webview", false);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+/// Vrai quand il ne reste plus rien du profil.
+fn forget_profile(dir: &std::path::Path) -> bool {
+    let (profile, old) = (dir.join(PROFILE), dir.join(OLD_PROFILE));
+    let _ = std::fs::remove_dir_all(&old);
+    if profile.exists() && std::fs::rename(&profile, &old).is_err() {
+        let _ = std::fs::remove_dir_all(&profile);
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    !profile.exists() && !old.exists()
+}
+
 fn is_sb_music(url: &str) -> bool {
     host_of(url).is_some_and(|h| h == "sb-music.com" || h.ends_with(".sb-music.com"))
 }
@@ -113,7 +153,7 @@ pub fn login_main(auth_url: String, start_url: String) {
         .build(&event_loop)
         .expect("fenêtre de connexion");
 
-    let mut ctx = WebContext::new(Some(crate::store::data_dir().join("webview")));
+    let mut ctx = WebContext::new(Some(crate::store::data_dir().join(PROFILE)));
     let reloads = std::cell::Cell::new(0u32);
     let nav_proxy = proxy.clone();
     let builder = WebViewBuilder::new_with_web_context(&mut ctx)
@@ -169,4 +209,23 @@ pub fn login_main(auth_url: String, start_url: String) {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deconnexion_vide_la_fenetre_de_connexion() {
+        let dir = std::env::temp_dir().join(format!("mamusique-webview-{}", std::process::id()));
+        for d in [PROFILE, OLD_PROFILE] {
+            std::fs::create_dir_all(dir.join(d).join("EBWebView")).unwrap();
+            std::fs::write(dir.join(d).join("EBWebView/Cookies"), "x").unwrap();
+        }
+        std::fs::write(dir.join("settings.json"), "{}").unwrap();
+        assert!(forget_profile(&dir));
+        assert!(forget_profile(&dir), "sans profil, rien à faire");
+        assert!(dir.join("settings.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
