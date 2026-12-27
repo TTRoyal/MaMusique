@@ -105,6 +105,15 @@ private fun Discovery() {
     )
 }
 
+/** Pause des recommandations, à portée de main dans le menu et dans les réglages. */
+@Composable
+private fun RecoPause() {
+    val received by SharedSettings.received.collectAsState()
+    var changes by remember { mutableStateOf(0) }
+    val on = remember(received, changes) { SharedSettings.recoPaused }
+    SwitchRow("Pause des recommandations", "Rien n'est noté jusqu'à 5 h", on) { SharedSettings.setRecoPaused(it); changes++ }
+}
+
 /** Le menu de l'avatar, en bas de l'écran. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -125,6 +134,7 @@ fun AccountSheet(onClose: () -> Unit, onSettings: () -> Unit, onLogout: () -> Un
                 Transitions(explain = false)
             }
             Column(Modifier.padding(top = 10.dp)) {
+                Box(Modifier.padding(horizontal = 12.dp)) { RecoPause() }
                 MenuRow(Icons.Filled.Groups, "Soirée", more = true) { onClose(); MaMusiqueApp.instance.party.screen.value = true }
                 MenuRow(Icons.Filled.Tune, "Réglages", more = true) { onClose(); onSettings() }
                 MenuRow(Icons.AutoMirrored.Filled.Logout, "Se déconnecter") { onClose(); onLogout() }
@@ -147,7 +157,14 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
         SettingsGroup("Profil") { ProfileSettings(context) }
         SettingsGroup("Transitions") { Transitions(explain = true) }
-        SettingsGroup("Recommandations") { Discovery() }
+        SettingsGroup("Recommandations") {
+            Discovery()
+            RecoPause()
+            Text(
+                "Rien n'entre dans « Récemment écoutés » ni dans ton bilan. Tout reprend seul à 5 h du matin.",
+                color = AppColors.TextMuted, fontSize = 13.sp, lineHeight = 19.sp,
+            )
+        }
         SettingsGroup("Affichage") {
             SwitchRow("Qualité audio", "Opus · 48 kHz · 140 kb/s", AudioQuality.shown) { AudioQuality.show(it) }
             if (QuotaDisplay.available) SwitchRow("Compteur de requêtes", quotaSummary(), QuotaDisplay.shown) { QuotaDisplay.set(it) }

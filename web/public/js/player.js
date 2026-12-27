@@ -6,6 +6,7 @@ import * as mix from './mix.js';
 import { hiRes, mainArtist } from './normalize.js';
 import * as onair from './onair.js';
 import { isOutage, outage } from './outage.js';
+import * as recoPause from './pause.js';
 import { shared as quota } from './quota.js';
 import { earlySkip, weight } from './reco.js';
 import * as sleep from './sleep.js';
@@ -295,7 +296,9 @@ function tick() {
     if (now - savedAt > 5000) save();
     return;
   }
-  if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0, playlist: t.auto ? null : state.playlist }; log.started(t); }
+  if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0, playlist: t.auto ? null : state.playlist }; if (!recoPause.on()) log.started(t); }
+  // Recommandations en pause, même un moment : ce titre ne sera pas noté.
+  listening.unnoted ||= recoPause.on();
   listening.played += step;
   listening.duration = duration();
   if (now - savedAt > 5000) save();
@@ -314,6 +317,7 @@ function endListen(end) {
   const e = { track: log.trackJson(l.track), played: round(l.played), duration: round(l.duration), end, ...(l.playlist ? { playlist: { id: l.playlist } } : {}) };
   if (earlySkip(e) && l.track.auto) skipped.push(mainArtist(l.track));
   else if (weight(e) > 0) skipped = [];
+  if (l.unnoted || recoPause.on()) return log.unstart(l.track.id);
   log.add('listen', e).catch((x) => console.warn('écoute non notée', x));
 }
 

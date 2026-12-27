@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub(super) struct Smart {
     /// Titre en cours d'écoute, temps réellement écouté et durée (s).
     listening: Option<(Track, f64, f64)>,
+    /// Recommandations en pause pendant ce titre, même un moment : il ne sera pas noté.
+    paused: bool,
     last_tick: Option<Instant>,
     /// Artistes des titres ajoutés par l'app et passés d'affilée.
     skipped: Vec<String>,
@@ -27,6 +29,7 @@ impl Player {
         self.note_episode(true);
         let mut s = self.smart.lock().unwrap();
         let Some((track, played, duration)) = s.listening.take() else { return };
+        let paused = std::mem::take(&mut s.paused) || reco::pause::on();
         if played < 0.5 {
             return;
         }
@@ -43,6 +46,9 @@ impl Player {
             s.skipped.clear();
         }
         drop(s);
+        if paused {
+            return self.history.remove(&l.track.id);
+        }
         // Pendant une soirée, ce sont aussi les goûts des invités.
         if !crate::party::active() {
             reco::log::listen(&l);
@@ -65,7 +71,9 @@ impl Player {
             self.end_listen(End::Stop);
         }
         {
+            let paused = reco::pause::on();
             let mut s = self.smart.lock().unwrap();
+            s.paused |= paused;
             let l = s.listening.get_or_insert_with(|| (cur.clone(), 0.0, 0.0));
             if l.0.id == cur.id {
                 l.1 += elapsed.as_secs_f64();

@@ -52,6 +52,14 @@ impl History {
         changed();
     }
 
+    /// Oublie que ce titre a démarré ici.
+    pub fn remove(&self, id: &str) {
+        let mut h = self.started.lock().unwrap();
+        h.retain(|x| x.track.id != id);
+        crate::store::write_json(FILE, &*h);
+        changed();
+    }
+
     /// Du plus récent au plus ancien, chaque titre une fois.
     pub fn tracks(&self) -> Vec<Track> {
         let mut m = self.merged.lock().unwrap();
