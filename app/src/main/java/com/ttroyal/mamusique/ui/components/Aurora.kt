@@ -42,6 +42,13 @@ object Aurora {
     private val UNDER = table(0.1) { exp(-it * it / 0.0011) }
     private val OVER = table(4.0) { exp(-it.pow(1.25) * 1.9) }
     private val SHINE = table(6.0) { 1 - exp(-it * 1.55) }
+    // Le dosage « Lignes dans l'aurore » : force du voile, des autres, de la ligne de crête (et sa largeur) et de la lumière sous la crête.
+    private const val VEIL = 0.95
+    private const val OTHERS = 0.4
+    private const val LINE = 1.008
+    private const val WIDE = 0.014
+    private const val BODY = 0.5
+
     private fun read(tab: DoubleArray, x: Double, to: Double): Double {
         val p = min(511.999, x / to * 512)
         val i = p.toInt()
@@ -75,6 +82,7 @@ object Aurora {
         val colors = layers.reversed().map { c -> DoubleArray(3) { (c.color shr (16 - 8 * it) and 0xFF) / 255.0 } }
         val back = DoubleArray(3) { (bg shr (16 - 8 * it) and 0xFF) / 255.0 }
         val base = DoubleArray(n); val tall = DoubleArray(n); val gain = DoubleArray(n)
+        val top = DoubleArray(n); val line = DoubleArray(n); val body = DoubleArray(n)
         val ratio = w.toDouble() / h
         val blink = t * 1.3
         for (px in 0 until w) {
@@ -93,7 +101,15 @@ object Aurora {
                 val ray = 0.8 + 0.35 * cloud(fold * 16 + a * 5, t * 0.22)
                 base[a] = 0.25 + (1.5 - a) * 0.035 + wave * 0.05
                 tall[a] = (0.045 + v * 1.15) * (1 + 0.4 * near) * (0.9125 + 0.15 * ray)
-                gain[a] = (0.3 + v * 2.3) * ray * (1 + 0.6 * near) * dim * edge
+                // « Les autres » (le dernier voile) restent en retrait, pour laisser voir les artistes.
+                val others = a == n - 1 && n > 1
+                val lit = (1 + 0.6 * near) * dim * edge * (if (others) OTHERS else 1.0)
+                gain[a] = (0.3 + v * 2.3) * ray * lit * VEIL
+                // La crête de chaque artiste : une ligne douce en haut de son voile, et sa lumière en dessous.
+                val s = if (others) 0.0 else ramp(0.004, 0.05, v * lit)
+                top[a] = tall[a] * 0.78
+                line[a] = s * (0.7 + v * lit * 3) * LINE
+                body[a] = s * (0.6 + v * lit * 1.6) * (0.7 + 0.3 * ray) * BODY
             }
             val sx = u * ratio * 46
             val si = floor(sx)
@@ -104,7 +120,12 @@ object Aurora {
                 var red = 0.0; var green = 0.0; var blue = 0.0
                 for (a in 0 until n) {
                     val d = q - base[a]
-                    val m = (if (d < 0) read(UNDER, -d, 0.1) else read(OVER, d / tall[a], 4.0)) * gain[a] * lid
+                    var m = (if (d < 0) read(UNDER, -d, 0.1) else read(OVER, d / tall[a], 4.0)) * gain[a] * lid
+                    if (line[a] > 0) {
+                        val e = (d - top[a]) / WIDE
+                        if (e > -3 && e < 3) m += line[a] * exp(-e * e)
+                        if (d > -0.01 && d < top[a]) m += body[a] * (0.12 + 0.75 * (max(0.0, d) / top[a]).pow(2.2))
+                    }
                     val c = colors[a]
                     red += c[0] * m; green += c[1] * m; blue += c[2] * m
                 }

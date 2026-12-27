@@ -42,6 +42,14 @@ static UNDER: LazyLock<[f64; 513]> = LazyLock::new(|| table(|d| (-d * d / 0.0011
 static OVER: LazyLock<[f64; 513]> = LazyLock::new(|| table(|z| (-z.powf(1.25) * 1.9).exp(), 4.0));
 static SHINE: LazyLock<[f64; 513]> = LazyLock::new(|| table(|c| 1.0 - (-c * 1.55).exp(), 6.0));
 
+/// Le dosage « Lignes dans l'aurore » : force du voile, des autres, de la ligne de crête (et sa
+/// largeur) et de la lumière sous la crête.
+const VEIL: f64 = 0.95;
+const OTHERS: f64 = 0.4;
+const LINE: f64 = 1.008;
+const WIDE: f64 = 0.014;
+const BODY: f64 = 0.5;
+
 fn read(tab: &[f64; 513], x: f64, to: f64) -> f64 {
     let p = (x / to * 512.0).min(511.999);
     let i = p as usize;
@@ -80,6 +88,7 @@ pub fn aurora(layers: &[([u8; 3], [f64; 24])], w: usize, h: usize, t: f64, x: f6
     let (under, over, shine) = (&*UNDER, &*OVER, &*SHINE);
     let mut out = vec![255; w * h * 4];
     let (mut base, mut tall, mut gain) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+    let (mut top, mut line, mut body) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
     for px in 0..w {
         let u = (px as f64 + 0.5) / w as f64;
         let near = (-((u - x) / 0.11).powi(2)).exp() * on;
@@ -97,7 +106,15 @@ pub fn aurora(layers: &[([u8; 3], [f64; 24])], w: usize, h: usize, t: f64, x: f6
             let ray = 0.8 + 0.35 * cloud(fold * 16.0 + k * 5.0, t * 0.22);
             base[a] = 0.25 + (1.5 - k) * 0.035 + wave * 0.05;
             tall[a] = (0.045 + v * 1.15) * (1.0 + 0.4 * near) * (0.9125 + 0.15 * ray);
-            gain[a] = (0.3 + v * 2.3) * ray * (1.0 + 0.6 * near) * dim * edge;
+            // « Les autres » (le dernier voile) restent en retrait, pour laisser voir les artistes.
+            let others = a == n - 1 && n > 1;
+            let lit = (1.0 + 0.6 * near) * dim * edge * if others { OTHERS } else { 1.0 };
+            gain[a] = (0.3 + v * 2.3) * ray * lit * VEIL;
+            // La crête de chaque artiste : une ligne douce en haut de son voile, et sa lumière en dessous.
+            let s = if others { 0.0 } else { ramp(0.004, 0.05, v * lit) };
+            top[a] = tall[a] * 0.78;
+            line[a] = s * (0.7 + v * lit * 3.0) * LINE;
+            body[a] = s * (0.6 + v * lit * 1.6) * (0.7 + 0.3 * ray) * BODY;
         }
         let sx = u * ratio * 46.0;
         let (si, sf) = (sx.floor(), sx - sx.floor());
@@ -107,7 +124,16 @@ pub fn aurora(layers: &[([u8; 3], [f64; 24])], w: usize, h: usize, t: f64, x: f6
             let mut c = [0.0; 3];
             for a in 0..n {
                 let d = q - base[a];
-                let m = if d < 0.0 { read(under, -d, 0.1) } else { read(over, d / tall[a], 4.0) } * gain[a] * lid;
+                let mut m = if d < 0.0 { read(under, -d, 0.1) } else { read(over, d / tall[a], 4.0) } * gain[a] * lid;
+                if line[a] > 0.0 {
+                    let e = (d - top[a]) / WIDE;
+                    if e > -3.0 && e < 3.0 {
+                        m += line[a] * (-e * e).exp();
+                    }
+                    if d > -0.01 && d < top[a] {
+                        m += body[a] * (0.12 + 0.75 * (d.max(0.0) / top[a]).powf(2.2));
+                    }
+                }
                 (0..3).for_each(|i| c[i] += colors[a][i] * m);
             }
             if q > 0.35 {
@@ -142,7 +168,7 @@ mod tests {
         let mut total = [0.0; 24];
         (9..23).for_each(|h| total[h] = ((h * 7) % 10) as f64 / 10.0 + 0.1);
         total[18] = 1.0;
-        let layers = [(rgb("#1EBEEB"), total), (rgb("#965AFF"), total.map(|v| v * 0.5)), (rgb("#4696FF"), total.map(|v| v * 0.2))];
+        let layers = [(rgb("#5F8FC4"), total), (rgb("#965AFF"), total.map(|v| v * 0.5)), (rgb("#4696FF"), total.map(|v| v * 0.2))];
         for (t, x, on, want) in [(4.0, 0.5, 0.0, CALM), (9.5, 0.77, 1.0, LIT)] {
             let img = aurora(&layers, 96, 64, t, x, on, rgb("#040716"));
             for ((x, y), want) in SAMPLES.into_iter().zip(want) {
@@ -155,6 +181,6 @@ mod tests {
     }
 
     const SAMPLES: [(usize, usize); 7] = [(4, 4), (74, 12), (74, 40), (74, 46), (74, 58), (3, 46), (40, 30)];
-    const CALM: [[u8; 3]; 7] = [[4, 7, 22], [15, 33, 57], [150, 204, 239], [160, 205, 240], [4, 7, 22], [19, 27, 56], [12, 24, 47]];
-    const LIT: [[u8; 3]; 7] = [[4, 7, 22], [39, 79, 118], [196, 238, 252], [175, 241, 252], [4, 7, 22], [21, 28, 60], [7, 21, 38]];
+    const CALM: [[u8; 3]; 7] = [[4, 7, 22], [15, 18, 41], [162, 173, 230], [165, 149, 219], [4, 7, 22], [19, 21, 49], [12, 14, 36]];
+    const LIT: [[u8; 3]; 7] = [[4, 7, 22], [39, 42, 82], [201, 209, 247], [176, 200, 240], [4, 7, 22], [21, 25, 56], [7, 11, 28]];
 }
