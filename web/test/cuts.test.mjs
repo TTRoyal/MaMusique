@@ -22,6 +22,10 @@ test('un titre d’un style coupé est sauté', () => {
   assert.deepEqual([hard, techno].map(cuts.why), ['Techno', 'Techno']);
 });
 
+test('le lecteur montre le style le plus précis, rien s’il est inconnu', () => {
+  assert.deepEqual([hard, techno, unknown, { id: 'd' }, { id: 'radio:a' }].map(cuts.styleOf), ['Hard techno', 'Techno', '', '', '']);
+});
+
 test('lancé exprès, il passe', () => {
   choose('Techno');
   assert.equal(cuts.why({ ...hard, chosen: true }), null);

@@ -201,7 +201,7 @@
   .now header { display: flex; align-items: center; gap: 2px; height: 32px; margin-bottom: 16px; }
   .now header h2 { flex: 1; min-width: 0; padding-top: 4px; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .now header .i { width: 14px; height: 14px; }
   .now .playing { position: relative; flex: none; padding: 16px 16px 18px; border-radius: 24px; background: var(--head); transition: background-color .4s; }
-  .now .playing .cov { display: block; width: 100%; } .now .playing .art { border-radius: 18px; }
+  .now .playing .cov { position: relative; display: block; width: 100%; } .now .playing .stag { position: absolute; inset: 0; width: auto; height: auto; padding: 11px; } .now .playing .stag span { padding: 0 12px; border-radius: 14px; font-size: 13px; line-height: 28px; } .now .playing .art { border-radius: 18px; }
   .now .playing .txt { height: 50px; margin: 16px 52px 0 0; align-content: start; }
   .now .playing .txt b { font-size: 18px; font-weight: 800; } .now .playing .txt small { margin-top: 2px; font-size: 13px; color: var(--soft); }
   .now .playing .disc { position: absolute; right: 16px; bottom: 28px; width: 40px; height: 40px; background: var(--surface2); } .now .playing .disc:hover { background: var(--track); } .now .playing .disc .i { width: 18px; height: 18px; } .now .playing .disc[aria-pressed="true"] { color: #5AB8FF; }
@@ -334,6 +334,7 @@
   .slide { position: relative; display: grid; align-items: center; width: 0; padding: 0; overflow: hidden; opacity: 0; transition: width .18s, opacity .18s; } .sound:hover .slide, .sound:focus-within .slide { width: 140px; padding: 0 8px; opacity: 1; overflow: visible; }
   .slide input { width: 100%; --track: rgb(255 255 255 / .22); } .slide input:hover { --h: 4px; --ink: var(--text); }
   .slide output { position: absolute; top: 48px; left: calc(8px + 124px * var(--v, 0)); transform: translateX(-50%); font-size: 12px; font-weight: 600; color: var(--soft); white-space: nowrap; opacity: 0; } .slide:hover output { opacity: 1; }
+  .full .stag { padding: 22px; } .full .stag span { padding: 0 18px; border-radius: 20px; font-size: 17px; line-height: 40px; }
   .cover { width: var(--art); height: var(--art); align-self: center; } .cover .art { width: 100cqw; height: 100cqh; border-radius: 24px; box-shadow: 0 24px 32px rgb(0 0 0 / .39); }
   .side2 { display: block; height: auto; }
   .side2.roomy { align-self: start; margin-top: calc((var(--ah) - var(--art)) / 2 + var(--lift)); }

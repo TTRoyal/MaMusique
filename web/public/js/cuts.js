@@ -38,9 +38,14 @@ export function why(t) {
   return known.get(t.id)?.find((s) => cut.includes(s)) || null;
 }
 
-/** Demande au serveur les styles pas encore connus de ces titres. Sans réponse, ils passent. */
-export async function learn(tracks) {
-  if (!on() || !chosen().length || !navigator.onLine) return;
+/** Le style de ce titre, montré dans le lecteur : le plus précis d'abord. Rien s'il n'est pas trouvé. */
+export const styleOf = (t) => (t && !isOnAir(t) && known.get(t.id)?.[0]) || '';
+/** Le serveur a-t-il déjà répondu pour ce titre ? */
+export const isKnown = (t) => isOnAir(t) || known.has(t.id);
+
+/** Demande au serveur les styles pas encore connus de ces titres. Sans réponse, ils passent. `show` : pour les montrer, même si rien n'est coupé. */
+export async function learn(tracks, show = false) {
+  if ((!show && (!on() || !chosen().length)) || !navigator.onLine) return;
   const now = Date.now();
   const ask = [...new Map(tracks.filter((t) => !isOnAir(t) && !known.has(t.id) && !(asked.get(t.id) > now - AGAIN_MS)).map((t) => [t.id, t])).values()].slice(0, 1500);
   if (!ask.length) return;

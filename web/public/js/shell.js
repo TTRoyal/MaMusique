@@ -80,7 +80,7 @@ export function mount(root) {
   $('#full').innerHTML = html`
     <header><button class="ib" data-p="close" aria-label="Réduire">${icon('collapse')}</button><p><small data-f="from"></small><b data-f="source"></b></p>${sleepButton}<button class="ib" data-p="queue" aria-label="File d’attente">${icon('queue')}</button>
       <div class="sound"><span class="slide"><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"><output data-f="loudness"></output></span><button class="ib" data-p="mute" aria-label="Couper le son">${volumeIcons}</button></div></header>
-    <div class="cover"><div class="pic" data-f="cover"></div><div class="lyrics" id="lyrics" role="region" aria-label="Paroles" tabindex="0"></div></div>
+    <div class="cover"><div class="pic" data-f="cover"></div><div class="stag"><span data-f="style"></span></div><div class="lyrics" id="lyrics" role="region" aria-label="Paroles" tabindex="0"></div></div>
     <div class="side2">
       <div class="name"><span class="txt"><b data-f="title"></b><small data-f="artist"></small><small class="quality" data-f="quality" title="Qualité du flux"></small></span>${thumbs}</div>
       <div class="wave" role="slider" tabindex="0" aria-label="Position dans le titre" aria-valuemin="0"><canvas></canvas></div>
@@ -588,7 +588,7 @@ function nowPanel(t, away, none, hint) {
   const top = html`<header><h2>En cours${away && ` sur ${away}`}</h2><button class="disc" data-p="panel" aria-label="Fermer">${icon('close')}</button></header>`;
   if (!t) return html`${top}<div class="idle"><b>${none}</b><p>${hint}</p></div>`;
   const n = player.upNext().length, source = from(player.state.source);
-  return html`${top}<div class="playing" style="--head:${pcTint(seedOf(t))}"><button class="cov" data-p="open" aria-label="Ouvrir le lecteur">${art(t.thumbnail, seedOf(t), { cls: 'fill', big: true, glyph: onair.glyph(t) })}</button>
+  return html`${top}<div class="playing" style="--head:${pcTint(seedOf(t))}"><button class="cov" data-p="open" aria-label="Ouvrir le lecteur">${art(t.thumbnail, seedOf(t), { cls: 'fill', big: true, glyph: onair.glyph(t) })}<span class="stag"><span data-f="style"></span></span></button>
     <span class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></span><button class="disc" data-p="like" aria-label="Aimer">${icon('heartO', 'off')}${icon('heart', 'onn')}</button></div>
     <div class="qh"><b>File d'attente</b><small>${titles(n)}</small></div>${source && html`<p class="src">Depuis ${source}</p>`}<ul class="rows">${pcRows()}</ul>`;
 }
@@ -655,6 +655,7 @@ function render() {
       ? html`<h2>En cours${away && ` sur ${away}`}</h2>${art(t.thumbnail, t.id, { cls: 'fill', big: true, glyph: onair.glyph(t) })}<div class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></div><h3>À suivre</h3>${queueList(30)}`
       : html`<h2>En cours</h2>${empty('Lance un titre, il s’affichera ici.')}`;
   }
+  showStyle(t);
   const flag = (name, on, pressed = true) => document.querySelectorAll(`[data-p="${name}"]`).forEach((b) => { b.classList.toggle('on', on); if (pressed) b.setAttribute('aria-pressed', String(on)); });
   flag('shuffle', s.shuffle);
   flag('repeat', s.repeat !== 'off');
@@ -694,6 +695,17 @@ function marks() {
 
 /** Compte connecté, pour la pastille et le menu. */
 let me = null;
+
+/** Style du titre, en étiquette sur la pochette. Le serveur met parfois un moment à le trouver : on redemande une fois l'attente passée. */
+let styleTimer = 0;
+function showStyle(t) {
+  fill('style', cuts.styleOf(t));
+  clearTimeout(styleTimer);
+  if (!t || cuts.isKnown(t)) return;
+  cuts.learn([t], true);
+  styleTimer = setTimeout(() => showStyle(player.current()), 46_000);
+}
+cuts.subscribe(() => showStyle(player.current()));
 
 /** Format et débit du titre, sous l'artiste du lecteur plein écran (réglage « Qualité audio »). */
 async function quality(t) {

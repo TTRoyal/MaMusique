@@ -27,7 +27,7 @@ impl App {
             Sleep::End => format!("La musique s'arrête à la fin {what}."),
             _ => format!("La musique s'arrête dans {}.", s.short()),
         };
-        let r = ui.interact(rect, ui.id().with("sleep"), Sense::click());
+        let r = ui.interact(rect, ui.id().with(("sleep", ui.layer_id())), Sense::click());
         let tip = now.map_or("Minuteur de sommeil".to_string(), status);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &tip));
         if r.hovered() {

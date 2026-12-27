@@ -74,10 +74,12 @@ import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.player.AudioQuality
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.rememberPlayerLook
+import com.ttroyal.mamusique.reco.StyleCuts
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.LocalOpenShow
 import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.QueueList
+import com.ttroyal.mamusique.ui.components.StyleTag
 import com.ttroyal.mamusique.ui.components.TrackRow
 import com.ttroyal.mamusique.ui.components.rememberArtworkColor
 import com.ttroyal.mamusique.ui.theme.AppColors
@@ -258,6 +260,10 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 label = "cover",
                 modifier = Modifier.graphicsLayer { alpha = coverAlpha },
             ) { (id, thumb) -> Artwork(thumb, side, seed = id) }
+            val learned by StyleCuts.learned.collectAsState()
+            val style = remember(track.id, learned) { StyleCuts.style(track.id) }
+            LaunchedEffect(track.id) { StyleCuts.find(com.ttroyal.mamusique.MaMusiqueApp.instance.server, track) }
+            Box(Modifier.graphicsLayer { alpha = coverAlpha }) { StyleTag(style, side) }
             // Pendant un mix DJ, les platines prennent la place de la pochette.
             Box(Modifier.graphicsLayer { alpha = coverAlpha }) { com.ttroyal.mamusique.ui.components.DjScene(side, accent) }
             androidx.compose.animation.AnimatedVisibility(

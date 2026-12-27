@@ -244,7 +244,10 @@ section > .genres { padding-bottom: 0; } .before .genres { padding-bottom: var(-
 
 /* Paroles, à la place de la pochette */
 .cover > * { grid-area: 1 / 1; transition: opacity .25s, visibility .25s; }
-.words .pic, .cover:not(.words) .lyrics { opacity: 0; visibility: hidden; }
+.stag { position: relative; display: flex; align-items: flex-end; box-sizing: border-box; width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); padding: 16px; pointer-events: none; }
+.stag span { max-width: 100%; padding: 0 14px; border-radius: 16px; background: rgb(11 16 24 / .82); color: var(--text); font-size: 14px; font-weight: 700; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: stag .25s; } .stag span:empty { display: none; }
+@keyframes stag { from { opacity: 0; } }
+.words .pic, .words .stag, .pic:has(.decks) + .stag, .cov:has(.decks) .stag, .cover:not(.words) .lyrics { opacity: 0; visibility: hidden; }
 .lyrics { position: relative; width: 100cqw; height: 100cqh; overflow: hidden auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none; -webkit-mask: linear-gradient(transparent, #000 18%, #000 82%, transparent); mask: linear-gradient(transparent, #000 18%, #000 82%, transparent); }
 .lyrics button:not(.line) { display: block; width: 100%; padding: 9px 0; text-align: left; font-size: 26px; font-weight: 800; line-height: 1.25; letter-spacing: -.3px; opacity: .45; transition: opacity .25s; }
 .lyrics [aria-current] { opacity: 1 !important; }
