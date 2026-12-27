@@ -21,7 +21,7 @@ const FADES = {
   off: ['Aucune', 'Un titre finit, le suivant commence.'],
 };
 const CHANNELS = { prod: ['Prod', 'Stable, déjà testée'], dev: ['Bêta', 'Nouveautés en avance'] };
-const SECTIONS = [['play', 'note', 'Lecture'], ['view', 'eye', 'Affichage'], ['update', 'sync', 'Mises à jour'], ['me', 'person', 'Profil']];
+const SECTIONS = [['me', 'person', 'Profil'], ['view', 'eye', 'Affichage'], ['play', 'note', 'Lecture'], ['update', 'sync', 'Mises à jour']];
 
 const filled = (v, min, max) => `--v:${((v - min) / (max - min)) * 100}%`;
 /** Curseur d'un réglage partagé, avec sa valeur en face du nom. */
@@ -173,7 +173,7 @@ export function accountMenu(button, ctx) {
 }
 
 /** Réglages : une fenêtre à rubriques sur ordinateur, une page entière sur téléphone. */
-function openSettings(ctx, tab = 'play') {
+function openSettings(ctx, tab = SECTIONS[0][0]) {
   const big = wide(), data = { version: null, notes: [], failed: false };
   const parts = {
     play: () => html`<h3>Transitions entre les titres</h3>${transitions(true)}<h3>Styles</h3>${cutting()}${CUT_HINT}<h3>Recommandations</h3>${recos()}`,
@@ -185,7 +185,7 @@ function openSettings(ctx, tab = 'play') {
     ? html`<nav aria-label="Réglages"><h2>Réglages</h2>${SECTIONS.map(([id, glyph, name]) => html`<button data-do="tab" data-id="${id}" ${pressed(tab === id)}>${icon(glyph)}${name}</button>`)}</nav>
       <section><header><h2>${SECTIONS.find(([id]) => id === tab)[2]}</h2><button class="ib" data-do="close" aria-label="Fermer">${icon('close')}</button></header>${parts[tab]()}</section>`
     : html`<header><button class="ib" data-do="close" aria-label="Retour">${icon('back')}</button><h2>Réglages</h2></header>
-      <h3>Profil</h3><section>${profile(ctx.me)}</section><h3>Transitions</h3><section>${transitions(true)}</section><h3>Styles</h3><section>${cutting()}${CUT_HINT}</section><h3>Recommandations</h3><section>${recos()}</section><h3>Affichage</h3><section>${display()}</section><h3>Mises à jour</h3><section>${updates(data)}</section>`);
+      <h3>Profil</h3><section>${profile(ctx.me)}</section><h3>Affichage</h3><section>${display()}</section><h3>Transitions</h3><section>${transitions(true)}</section><h3>Styles</h3><section>${cutting()}${CUT_HINT}</section><h3>Recommandations</h3><section>${recos()}</section><h3>Mises à jour</h3><section>${updates(data)}</section>`);
   const d = sheet(content(), {
     cls: `prefs ${big ? 'tabbed' : 'whole'}`,
     async onClick(what, b) {

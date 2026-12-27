@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { aurora, best, share, span, told, veils } from '../public/js/aurora.js';
 
 const total = Array.from({ length: 24 }, (_, h) => (h === 18 ? 1 : h >= 9 && h < 23 ? ((h * 7) % 10) / 10 + 0.1 : 0));
-const layers = [{ name: 'Les autres', color: '#1EBEEB', v: total, max: 3600 }, { name: 'Tiësto', color: '#965AFF', v: total.map((v) => v * 0.5), max: 3600 }, { name: 'Onlynumbers', color: '#4696FF', v: total.map((v) => v * 0.2), max: 3600 }];
+const layers = [{ name: 'Les autres', color: '#5F8FC4', v: total, max: 3600 }, { name: 'Tiësto', color: '#965AFF', v: total.map((v) => v * 0.5), max: 3600 }, { name: 'Onlynumbers', color: '#4696FF', v: total.map((v) => v * 0.2), max: 3600 }];
 
 test('les voiles : la part de chaque artiste, adoucie, le plus écouté d’abord', () => {
   const v = veils(layers);
@@ -15,8 +15,8 @@ test('les voiles : la part de chaque artiste, adoucie, le plus écouté d’abor
 
 // Les mêmes points que server/src/aurora.rs, pc/src/aurora.rs et le banc Android.
 const SAMPLES = [[4, 4], [74, 12], [74, 40], [74, 46], [74, 58], [3, 46], [40, 30]];
-const CALM = [[4, 7, 22], [15, 33, 57], [150, 204, 239], [160, 205, 240], [4, 7, 22], [19, 27, 56], [12, 24, 47]];
-const LIT = [[4, 7, 22], [39, 79, 118], [196, 238, 252], [175, 241, 252], [4, 7, 22], [21, 28, 60], [7, 21, 38]];
+const CALM = [[4, 7, 22], [15, 18, 41], [162, 173, 230], [165, 149, 219], [4, 7, 22], [19, 21, 49], [12, 14, 36]];
+const LIT = [[4, 7, 22], [39, 42, 82], [201, 209, 247], [176, 200, 240], [4, 7, 22], [21, 25, 56], [7, 11, 28]];
 test('l’image : la nuit en haut, la lumière au-dessus de l’horizon', () => {
   const at = (img, x, y) => [...img.slice((y * 96 + x) * 4, (y * 96 + x) * 4 + 3)];
   const calm = aurora(layers, 96, 64, 4, 0.5, 0, '#040716'), lit = aurora(layers, 96, 64, 9.5, 0.77, 1, '#040716');
