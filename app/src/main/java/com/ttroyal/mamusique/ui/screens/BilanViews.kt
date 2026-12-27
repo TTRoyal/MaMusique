@@ -364,6 +364,7 @@ private fun Month(d: JSONObject, playing: Boolean, currentId: String?, act: Bila
     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) {
         Section("Tes artistes") { d.list("artists").forEachIndexed { i, a -> ArtistLine(i, a) { act.artist(a.optString("name")) } } }
         Section("Tes titres") { d.list("titles").forEachIndexed { i, t -> TitleLine(i, t, currentId) { act.title(i) } } }
+        OnAir(d)
         d.optJSONObject("style")?.let { s -> Section("Ton style musical") { Style(s) } }
         Section("Jour par jour") { Bars(d.list("bars"), Modifier.fillMaxWidth().height(176.dp)) }
         val moments = d.list("moments")
@@ -375,9 +376,9 @@ private fun Month(d: JSONObject, playing: Boolean, currentId: String?, act: Bila
 }
 
 @Composable
-private fun Line(i: Int, onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun Line(i: Int, onClick: (() -> Unit)?, content: @Composable () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(8.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         T("${i + 1}", 14.sp, FontWeight.ExtraBold, AppColors.TextMuted, Modifier.width(18.dp), align = TextAlign.Center, lines = 1)
@@ -386,9 +387,12 @@ private fun Line(i: Int, onClick: () -> Unit, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun ArtistLine(i: Int, a: JSONObject, onClick: () -> Unit) = Line(i, onClick) {
+private fun ArtistLine(i: Int, a: JSONObject, onClick: (() -> Unit)?) = Line(i, onClick) {
     val name = a.optString("name")
-    Artwork(a.optJSONObject("track")?.textOrNull("thumbnail"), 48.dp, round = true, seed = name)
+    // Une radio ou une émission (ligne sans lien) : sa pochette carrée.
+    val track = a.optJSONObject("track")
+    if (onClick == null) Artwork(track?.textOrNull("thumbnail"), 48.dp, seed = track?.optString("id") ?: name)
+    else Artwork(track?.textOrNull("thumbnail"), 48.dp, round = true, seed = name)
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             T(name, 15.sp, FontWeight.Bold, modifier = Modifier.weight(1f), lines = 1)
@@ -398,6 +402,16 @@ private fun ArtistLine(i: Int, a: JSONObject, onClick: () -> Unit) = Line(i, onC
             Gauge(a.part("v"), 6.dp, a.color("color"))
         }
         T(a.optString("tracks"), 12.5.sp, color = AppColors.TextMuted, lines = 1)
+    }
+}
+
+/** Radios et podcasts de la période, quand il y en a : des lignes comme celles des artistes, sans lien. */
+@Composable
+private fun OnAir(d: JSONObject) {
+    val air = d.optJSONObject("onair") ?: return
+    Section(air.optString("title")) {
+        T(air.optString("text"), 14.sp, color = AppColors.TextMuted, modifier = Modifier.offset(y = (-10).dp).padding(bottom = 4.dp), line = 1.45f)
+        air.list("rows").forEachIndexed { i, a -> ArtistLine(i, a, null) }
     }
 }
 
@@ -504,6 +518,7 @@ private fun Year(d: JSONObject, act: BilanActions) {
     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) {
         if (d.textOrNull("previous") != null || d.textOrNull("next") != null) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { When(d, act.go) }
         Stats(stats(d, 4))
+        OnAir(d)
         Section("Ta collection d’empreintes") {
             T(
                 "Une par mois. Chacune prend la forme de tes heures et la couleur de tes artistes.", 14.sp, color = AppColors.TextMuted,

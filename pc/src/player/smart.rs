@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub(super) struct Smart {
     /// Titre en cours d'écoute, temps réellement écouté et durée (s).
     listening: Option<(Track, f64, f64)>,
+    /// Radio ou épisode en cours, et le temps écouté pas encore noté (s) : il compte dans le bilan.
+    air: Option<(Track, f64)>,
     /// Recommandations en pause pendant ce titre, même un moment : il ne sera pas noté.
     paused: bool,
     last_tick: Option<Instant>,
@@ -27,6 +29,7 @@ impl Player {
     /// L'écoute en cours est terminée : à appeler avant de changer de titre.
     pub(super) fn end_listen(&self, end: End) {
         self.note_episode(true);
+        self.end_air();
         let mut s = self.smart.lock().unwrap();
         let Some((track, played, duration)) = s.listening.take() else { return };
         let paused = std::mem::take(&mut s.paused) || reco::pause::on();
@@ -55,16 +58,50 @@ impl Player {
         }
     }
 
+    /// Note le temps passé sur la radio ou l'épisode en cours. Il compte dans le bilan, jamais dans
+    /// les recommandations : c'est un événement à part (`onair`), pas une écoute.
+    fn end_air(&self) {
+        let Some((track, played)) = self.smart.lock().unwrap().air.take() else { return };
+        if played >= 1.0 && !crate::party::active() && !reco::pause::on() {
+            reco::log::air(&track, played);
+        }
+    }
+
+    /// Le temps de radio ou de podcast s'ajoute tant que ça joue. Noté par tranches de dix minutes
+    /// au plus : une radio n'a pas de fin, et rien ne doit se perdre si l'app est fermée d'un coup.
+    fn air_step(&self, cur: &Track, elapsed: f64) {
+        let full = {
+            let mut s = self.smart.lock().unwrap();
+            match &mut s.air {
+                Some(a) if a.0.id == cur.id => {
+                    a.1 += elapsed;
+                    a.1 >= 600.0
+                }
+                Some(_) => true,
+                None => false,
+            }
+        };
+        if full {
+            self.end_air();
+        }
+        self.smart.lock().unwrap().air.get_or_insert_with(|| (cur.clone(), 0.0));
+    }
+
     pub(super) fn smart_step(self: &Arc<Self>) {
         let elapsed = {
             let mut s = self.smart.lock().unwrap();
             s.last_tick.replace(Instant::now()).map(|t| t.elapsed()).unwrap_or_default().min(Duration::from_secs(1))
         };
         if !self.is_playing() {
+            // En pause : le temps de radio ou de podcast déjà écouté est noté tout de suite.
+            self.end_air();
             return;
         }
-        // Les radios et les podcasts ne disent rien de tes goûts musicaux.
-        let Some(cur) = self.current().filter(|t| !t.is_on_air()) else { return };
+        // Les radios et les podcasts ne disent rien de tes goûts musicaux : leur temps est noté à part.
+        let Some(cur) = self.current() else { return };
+        if cur.is_on_air() {
+            return self.air_step(&cur, elapsed.as_secs_f64());
+        }
         let duration = self.duration();
         let changed = self.smart.lock().unwrap().listening.as_ref().is_some_and(|l| l.0.id != cur.id);
         if changed {
