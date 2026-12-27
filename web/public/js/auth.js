@@ -1,5 +1,5 @@
 // Connexion SB'Music : OAuth 2.0 avec PKCE, comme les apps PC et Android.
-import { isOutage, outage } from './outage.js';
+import { account, isOutage, outage } from './outage.js';
 import { kv, settings } from './store.js';
 
 const AUTHORIZE = 'https://sb-music.com/oauth/authorize';
@@ -150,6 +150,7 @@ export async function token() {
   if (tokens.expires > now() + 60_000) return tokens.access;
   return (await refresh(tokens.access)) || tokens?.access || null;
 }
+account.token = token;
 
 /**
  * Déconnexion demandée. À appeler dans le clic, sinon le navigateur bloque la fenêtre : seule une page

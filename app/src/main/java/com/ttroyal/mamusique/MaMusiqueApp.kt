@@ -81,7 +81,7 @@ class MaMusiqueApp : Application(), SingletonImageLoader.Factory {
         sync.onSent = devices::republish
         sync.start { tokenStore.tokens.value != null }
         if (tokenStore.tokens.value != null) kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { com.ttroyal.mamusique.api.HeardStyles.ask(server) }
-        com.ttroyal.mamusique.outage.Outage.start(http) { com.ttroyal.mamusique.ui.components.PageCache.clear() }
+        com.ttroyal.mamusique.outage.Outage.start(http, tokenStore::validAccessToken) { com.ttroyal.mamusique.ui.components.PageCache.clear() }
         updater = Updater(this, http)
         updater.startAutoCheck()
     }

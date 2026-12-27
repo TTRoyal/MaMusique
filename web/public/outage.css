@@ -10,6 +10,7 @@
 .outage .o-body { padding: 30px 16px 0; }
 .outage h1 { font-size: 28px; line-height: 1.2; text-wrap: balance; }
 .o-text > p { margin: 12px 0 22px; font-size: 15px; line-height: 1.55; color: var(--mini-muted); text-wrap: pretty; }
+.o-text > p:has(+ p) { margin-bottom: 0; }
 .o-do { display: flex; gap: 8px; }
 .o-do > * { flex: 1; display: flex; align-items: center; justify-content: center; height: 48px; padding: 0 12px; border-radius: 24px; background: var(--surface2); font-size: 15px; font-weight: 800; white-space: nowrap; }
 .o-do > button { background: var(--accent); color: var(--on-accent); }
@@ -37,7 +38,7 @@
   .outage .o-body { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 32px 56px; padding: 48px 64px 0; }
   .o-text { flex: 1 1 340px; max-width: 620px; } .o-rows { width: 320px; }
   .outage h1 { font-size: 40px; line-height: 1.15; }
-  .o-text > p { margin: 16px 0 28px; font-size: 17px; }
+  .o-text > p { margin: 16px 0 28px; font-size: 17px; } .o-text > p:has(+ p) { margin-bottom: 0; }
   .o-do { gap: 12px; } .o-do > * { flex: none; min-width: 128px; padding: 0 22px; }
   .o-do > a:hover { background: var(--track); } .o-do > button:hover { background: color-mix(in srgb, #fff 10%, var(--accent)); }
   .outage .o-next { margin: 18px 0 0; }

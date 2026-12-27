@@ -39,10 +39,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,7 +64,16 @@ private val Coral = Color(0xFFFF9A8A)
 @Composable
 fun NeedsMusic(onRadios: () -> Unit, profile: @Composable () -> Unit, content: @Composable () -> Unit) {
     val s by Outage.state.collectAsState()
-    if (s.up.sb) content() else OutagePage(
+    val closed = s.up.closed
+    if (s.up.sb) content() else if (closed != null) {
+        val browser = LocalUriHandler.current
+        // Un code d'accès ne s'entre que chez SB'Music.
+        OutagePage(
+            "SB'Music est fermé au public",
+            "« $closed »\n\nSi un administrateur de SB'Music t'a donné un code d'accès, entre-le sur leur site. Ta musique reviendra ensuite ici toute seule.",
+            "Ouvrir SB'Music", { runCatching { browser.openUri("https://sb-music.com") } }, Modifier.background(AppColors.Bg).statusBarsPadding(), profile = profile,
+        )
+    } else OutagePage(
         "SB'Music ne répond pas",
         "La panne vient de chez eux, pas de ta connexion. Tes titres reviendront tout seuls dès que SB'Music remarchera.",
         "Radios", onRadios, Modifier.background(AppColors.Bg).statusBarsPadding(), profile = profile,
@@ -100,7 +111,7 @@ private fun OutagePage(
                 Pill(second, AppColors.SurfaceAlt, AppColors.Text, true, Modifier.weight(1f), onSecond)
             }
             Spacer(Modifier.height(12.dp))
-            NextTry(s.trying, s.failed, s.nextAt)
+            NextTry(s.trying, s.failed, s.up.closed != null, s.nextAt)
             Spacer(Modifier.height(22.dp))
             Rows(s.up)
         }
@@ -108,7 +119,7 @@ private fun OutagePage(
 }
 
 @Composable
-private fun NextTry(trying: Boolean, failed: Boolean, nextAt: Long) {
+private fun NextTry(trying: Boolean, failed: Boolean, closed: Boolean, nextAt: Long) {
     fun left() = ((nextAt - System.currentTimeMillis() + 999) / 1000).toInt().coerceIn(0, 30)
     var secs by remember(nextAt) { mutableIntStateOf(left()) }
     LaunchedEffect(nextAt) {
@@ -118,7 +129,7 @@ private fun NextTry(trying: Boolean, failed: Boolean, nextAt: Long) {
         }
     }
     Text(
-        if (trying) "On vérifie…" else (if (failed) "Toujours rien. " else "") + "Nouvel essai dans $secs s",
+        if (trying) "On vérifie…" else (if (!failed) "" else if (closed) "Toujours fermé. " else "Toujours rien. ") + "Nouvel essai dans $secs s",
         fontSize = 14.sp, lineHeight = 21.sp, color = AppColors.TextMuted,
     )
 }
@@ -129,7 +140,7 @@ private fun Pill(text: String, background: Color, color: Color, enabled: Boolean
         modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(if (enabled) background else background.copy(alpha = 0.5f))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = color, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1) }
+    ) { Text(text, color = color, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 2) }
 }
 
 /** Ce qui répond et ce qui est en panne. */
@@ -141,7 +152,7 @@ private fun Rows(up: Up) {
             Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(if (ok) Icons.Filled.Check else Icons.Filled.Close, null, tint = if (ok) Green else Coral, modifier = Modifier.size(20.dp))
                 Text(name, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text(if (ok) "Répond" else "En panne", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (ok) AppColors.TextMuted else Coral)
+                Text(if (ok) "Répond" else if (i == 2 && up.closed != null) "Fermé" else "En panne", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (ok) AppColors.TextMuted else Coral)
             }
         }
     }

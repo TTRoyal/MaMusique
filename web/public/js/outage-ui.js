@@ -21,20 +21,22 @@ function wave() {
 
 const SAYS = { ok: ['M5 12.5l4.5 4.5L19 7.5', 'Répond'], ko: ['M6 6l12 12M18 6L6 18', 'En panne'], un: ['M6 12h12', 'Pas vérifiable'] };
 function rows() {
-  const { net, sb, ma, site } = outage.state;
-  const list = [['Ta connexion', net], ['Serveur MaMusique', site === 'ko' ? 'ko' : ma], ['SB’Music', sb]];
-  return html`<ul class="o-rows" aria-label="Ce qui répond">${list.map(([name, s]) => html`<li data-is="${s}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${SAYS[s][0]}"/></svg><b>${name}</b><small>${SAYS[s][1]}</small></li>`)}</ul>`;
+  const { net, sb, ma, site, closed } = outage.state;
+  const list = [['Ta connexion', net], ['Serveur MaMusique', site === 'ko' ? 'ko' : ma], ['SB’Music', sb, closed && 'Fermé']];
+  return html`<ul class="o-rows" aria-label="Ce qui répond">${list.map(([name, s, word]) => html`<li data-is="${s}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${SAYS[s][0]}"/></svg><b>${name}</b><small>${word || SAYS[s][1]}</small></li>`)}</ul>`;
 }
 
 const PAGES = {
   sb: ['SB’Music ne répond pas', 'La panne vient de chez eux, pas de ta connexion. Tes titres reviendront tout seuls dès que SB’Music remarchera.', () => html`<a href="#/radios">${wide() ? 'Écouter la radio' : 'Radios'}</a>`],
+  closed: ['SB’Music est fermé au public', 'Si un administrateur de SB’Music t’a donné un code d’accès, entre-le sur leur site. Ta musique reviendra ensuite ici toute seule.', () => html`<a href="https://sb-music.com" target="_blank" rel="noreferrer">Ouvrir SB’Music</a>`],
   party: ['Pas de soirée pour l’instant', 'Le serveur MaMusique ne répond pas, et les invités passent par lui. Le reste de ta musique marche normalement.', () => html`<a href="#/">${wide() ? 'Retour à l’accueil' : 'Accueil'}</a>`],
   site: ['Le serveur de MaMusique ne répond pas', 'Le site a besoin de lui pour lire ta musique. Sur les applis PC et Android, elle marche toujours.', () => html`<a href="https://dev.tweastly.com" target="_blank" rel="noreferrer">Ouvrir DevHub</a>`],
 };
 /** `corner` : la pastille du compte, sur téléphone (sur grand écran, elle est dans la barre du haut). */
 export function outagePage(what, corner) {
-  const [title, text, second] = PAGES[what];
-  return html`<section class="outage ${what !== 'sb' && 'amber'}">${corner}${wave()}<div class="o-body"><div class="o-text"><h1>${title}</h1><p>${text}</p>
+  const closed = what === 'sb' && outage.state.closed;
+  const [title, text, second] = PAGES[closed ? 'closed' : what];
+  return html`<section class="outage ${what !== 'sb' && 'amber'}">${corner}${wave()}<div class="o-body"><div class="o-text"><h1>${title}</h1>${closed && html`<p>« ${closed} »</p>`}<p>${text}</p>
     <div class="o-do"><button data-act="again"></button>${second()}</div><p class="o-next" role="status"></p></div>${rows()}</div></section>`;
 }
 
@@ -52,7 +54,7 @@ export function tick() {
     b.disabled = trying;
     // Un lecteur d'écran n'annonce que le début et la fin d'un essai, pas chaque seconde.
     soon.setAttribute('aria-live', trying || outage.left() >= 30 ? 'polite' : 'off');
-    put(soon, trying ? 'On vérifie…' : `${failed ? 'Toujours rien. ' : ''}Nouvel essai dans ${outage.left()} s`);
+    put(soon, trying ? 'On vérifie…' : `${failed ? (outage.state.closed ? 'Toujours fermé. ' : 'Toujours rien. ') : ''}Nouvel essai dans ${outage.left()} s`);
   }
 }
 
