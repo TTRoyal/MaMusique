@@ -16,6 +16,23 @@ impl App {
         egui::ScrollArea::vertical().id_salt("queue").auto_shrink([false, false]).show(ui, |ui| self.queue_rows(ui, up_next, false));
     }
 
+    /// Style du titre en cours, demandé au serveur s'il n'est pas encore connu.
+    pub fn style_of(&self, t: &Track) -> Option<String> {
+        let one = std::slice::from_ref(t);
+        if cuts::unknown(one) {
+            self.learn_styles(one.to_vec());
+        }
+        cuts::style(t)
+    }
+
+    fn learn_styles(&self, tracks: Vec<Track>) {
+        let (api, ctx) = (self.api.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            cuts::learn(&api, &tracks);
+            ctx.request_repaint();
+        });
+    }
+
     /// Titres à venir qui seront sautés, par position : « Sauté · Hard techno ». Une soirée joue tout.
     pub fn queue_cuts(&self, up_next: &[(usize, Track)]) -> HashMap<usize, String> {
         let cuts = Cuts::now();
@@ -24,11 +41,7 @@ impl App {
         }
         let ahead: Vec<Track> = up_next.iter().take(60).map(|(_, t)| t.clone()).collect();
         if cuts::unknown(&ahead) {
-            let (api, ctx) = (self.api.clone(), self.ctx.clone());
-            std::thread::spawn(move || {
-                cuts::learn(&api, &ahead);
-                ctx.request_repaint();
-            });
+            self.learn_styles(ahead);
         }
         self.player.with_queue(|q| up_next.iter().filter_map(|(p, _)| Some((*p, format!("Sauté · {}", q.cut_by(*p, &cuts)?)))).collect())
     }

@@ -38,6 +38,14 @@ impl Cuts {
     }
 }
 
+/// Le style de ce titre, montré dans le lecteur : le plus précis d'abord. Rien s'il n'est pas trouvé.
+pub fn style(t: &Track) -> Option<String> {
+    if t.is_on_air() {
+        return None;
+    }
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get(&t.id)?.first().cloned()
+}
+
 pub fn on() -> bool {
     settings().get_f64(UNTIL).is_some_and(|until| until > super::log::now_ms() as f64)
 }
@@ -134,6 +142,7 @@ mod tests {
         assert_eq!(why(&["Rap", "Techno"], "cut-a").as_deref(), Some("Techno"));
         assert_eq!(why(&["Rap", "Techno"], "cut-b").as_deref(), Some("Techno"));
         assert_eq!(why(&[], "cut-a"), None);
+        assert_eq!(["cut-a", "cut-c", "cut-d"].map(|id| style(&t(id))), [Some("Hard techno".to_string()), None, None]);
     }
 
     #[test]

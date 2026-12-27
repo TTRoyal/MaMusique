@@ -386,6 +386,7 @@ impl App {
             ui.painter().rect_filled(card, CornerRadius::same(24), tint);
             let art = Rect::from_min_size(card.min + vec2(16.0, 16.0), Vec2s::sq(w - 32.0));
             crossfade_art(ui, &self.images, "np_art", art, cur.thumbnail.as_deref(), cur.album_id.as_deref().unwrap_or(&cur.id), 18.0, false);
+            style_tag(ui, art, self.style_of(&cur), 13.0, 28.0);
             if let Some(v) = self.player.mix_view() {
                 super::decks::scene(ui, &self.images, art, 18.0, &v, self.play_accent);
             }
@@ -764,6 +765,7 @@ impl App {
             ui.painter().add(egui::epaint::Shadow { offset: [0, 24], blur: 64, spread: 0, color: Color32::from_black_alpha(100) }.as_shape(art, CornerRadius::same(24)));
             let hi = cur.thumbnail.as_deref().map(|u| self.images.hi(u));
             crossfade_art(ui, &self.images, "fp_art", art, hi.as_deref().or(cur.thumbnail.as_deref()), &key, 24.0, false);
+            style_tag(ui, art, self.style_of(&cur), 17.0, 40.0);
             if let Some(v) = pl.mix_view() {
                 super::decks::scene(ui, &self.images, art, 24.0, &v, accent);
             }

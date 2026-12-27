@@ -3,6 +3,7 @@ package com.ttroyal.mamusique.reco
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.onair.isOnAirId
 import com.ttroyal.mamusique.server.MaServer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +44,17 @@ object StyleCuts {
     fun now() = if (SharedSettings.stylesCut) Cuts(SharedSettings.mutedStyles) else Cuts()
 
     internal fun of(id: String): List<String>? = known[id]
+
+    /** Le style de ce titre, montré dans le lecteur : le plus précis d'abord. Null s'il n'est pas trouvé. */
+    fun style(id: String): String? = known[id]?.firstOrNull()
+
+    /** Demande le style de ce titre jusqu'à ce que le serveur réponde : il met parfois un moment à le trouver. */
+    suspend fun find(server: MaServer, track: Track) {
+        while (!isOnAirId(track.id) && !known.containsKey(track.id)) {
+            learn(server, listOf(track))
+            if (!known.containsKey(track.id)) delay(AGAIN_MS + 1_000)
+        }
+    }
 
     fun toggle(style: String) {
         val list = SharedSettings.mutedStyles

@@ -13,6 +13,16 @@ pub fn galley(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32) -> 
     ui.ctx().fonts_mut(|f| f.layout_job(job))
 }
 
+/// Style du titre, en étiquette dans le coin de la pochette. Rien s'il est inconnu.
+pub fn style_tag(ui: &Ui, art: Rect, style: Option<String>, font: f32, h: f32) {
+    let Some(style) = style else { return };
+    let (gap, pad) = (art.width() * 0.045, h / 2.0 - 2.0);
+    let g = galley(ui, &style, bold(font), TEXT, art.width() - 2.0 * (gap + pad));
+    let r = Rect::from_min_size(pos2(art.left() + gap, art.bottom() - gap - h), vec2(g.size().x + 2.0 * pad, h));
+    ui.painter().rect_filled(r, CornerRadius::same((h / 2.0) as u8), BG.gamma_multiply(0.82));
+    ui.painter().galley(r.center() - g.size() / 2.0, g, TEXT);
+}
+
 pub fn wrapped(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32, rows: usize) -> Arc<Galley> {
     let mut job = egui::text::LayoutJob::simple(text.to_string(), font, color, max_w.max(1.0));
     job.wrap.max_rows = rows;
