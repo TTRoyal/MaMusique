@@ -2,6 +2,7 @@
 import * as player from './deck.js';
 import { discoveryPercent } from './mix.js';
 import { loadNotes } from './notes.js';
+import * as pause from './pause.js';
 import { COLORS, squareJpeg } from './playlists.js';
 import { NAME_MAX, PHOTO, color, face, faceStyle, nameOf, photo } from './profile.js';
 import * as quotaUi from './quota-ui.js';
@@ -34,6 +35,9 @@ function transitions(explain) {
 }
 const discovery = () => html`${slider('discovery_share', 'Découvertes', 'Part de découvertes en pour cent', discoveryPercent(), [0, 100, 5], '%')}
   <p class="hint">Part de titres jamais écoutés. Les mix déjà prêts ne changent pas.</p>`;
+/** À portée de main dans le menu et dans les réglages. */
+const pausing = () => html`<label class="switch"><span>Pause des recommandations<small>Rien n’est noté jusqu’à 5 h</small></span><input class="sw" type="checkbox" role="switch" data-pause ${pause.on() ? html`checked` : ''}></label>`;
+const recos = () => html`${discovery()}${pausing()}<p class="hint">Rien n’entre dans « Récemment écoutés » ni dans ton bilan. Tout reprend seul à 5 h du matin.</p>`;
 const toggle = (key, name, note) => html`<label class="switch"><span>${name}<small>${note}</small></span><input class="sw" type="checkbox" role="switch" data-set="${key}" ${settings.get(key, true) ? html`checked` : ''}></label>`;
 const display = () => html`${toggle('show_audio_quality', 'Qualité audio', 'Opus · 48 kHz · 140 kb/s')}
   ${quotaUi.available() && toggle('show_quota', 'Compteur de requêtes', wide() ? 'En Bêta, à côté de l’avatar' : html`<span data-quota>${quotaUi.summary()}</span> en 30 s`)}`;
@@ -108,6 +112,7 @@ function follow(d, draw, ctx) {
       } catch (e) { fail(e, 'Cette image ne peut pas être lue.'); }
       return;
     }
+    if ('pause' in t.dataset) return pause.set(t.checked);
     // Curseur lâché : la valeur part vers les autres appareils.
     if (t.type === 'range') return shared.set(t.dataset.set, Number(t.value));
     if (!t.dataset.set) return;
@@ -136,6 +141,7 @@ export function accountMenu(button, ctx) {
   const row = (id, glyph, label) => html`<button class="line2" data-do="${id}">${icon(glyph)}<span>${label}</span>${id === 'settings' && icon('chevron')}</button>`;
   const content = () => html`${big ? who(ctx.me) : html`<header>${who(ctx.me)}<button class="ib" data-do="close" aria-label="Fermer">${icon('close')}</button></header>`}
     <section class="fades"><h3>Transitions</h3>${transitions()}</section>
+    ${pausing()}
     ${!big && html`<a class="line2" href="#/party">${icon('party')}<span>Soirée</span>${icon('chevron')}</a>`}
     ${!big && install && row('install', 'download', 'Installer l’app')}
     ${row('settings', 'tune', 'Réglages')}${row('logout', 'logout', 'Se déconnecter')}`;
@@ -149,7 +155,7 @@ export function accountMenu(button, ctx) {
 function openSettings(ctx, tab = 'play') {
   const big = wide(), data = { version: null, notes: [], failed: false };
   const parts = {
-    play: () => html`<h3>Transitions entre les titres</h3>${transitions(true)}<h3>Recommandations</h3>${discovery()}`,
+    play: () => html`<h3>Transitions entre les titres</h3>${transitions(true)}<h3>Recommandations</h3>${recos()}`,
     view: display,
     update: () => html`${updates(data)}${big && install && html`<button class="soft" data-do="install">${icon('download')}Installer l’app sur cet ordinateur</button>`}`,
     me: () => html`${profile(ctx.me)}<button class="soft" data-do="logout">${icon('logout')}Se déconnecter</button>`,
@@ -158,7 +164,7 @@ function openSettings(ctx, tab = 'play') {
     ? html`<nav aria-label="Réglages"><h2>Réglages</h2>${SECTIONS.map(([id, glyph, name]) => html`<button data-do="tab" data-id="${id}" ${pressed(tab === id)}>${icon(glyph)}${name}</button>`)}</nav>
       <section><header><h2>${SECTIONS.find(([id]) => id === tab)[2]}</h2><button class="ib" data-do="close" aria-label="Fermer">${icon('close')}</button></header>${parts[tab]()}</section>`
     : html`<header><button class="ib" data-do="close" aria-label="Retour">${icon('back')}</button><h2>Réglages</h2></header>
-      <h3>Profil</h3><section>${profile(ctx.me)}</section><h3>Transitions</h3><section>${transitions(true)}</section><h3>Affichage</h3><section>${display()}</section><h3>Mises à jour</h3><section>${updates(data)}</section>`);
+      <h3>Profil</h3><section>${profile(ctx.me)}</section><h3>Transitions</h3><section>${transitions(true)}</section><h3>Recommandations</h3><section>${recos()}</section><h3>Affichage</h3><section>${display()}</section><h3>Mises à jour</h3><section>${updates(data)}</section>`);
   const d = sheet(content(), {
     cls: `prefs ${big ? 'tabbed' : 'whole'}`,
     async onClick(what, b) {

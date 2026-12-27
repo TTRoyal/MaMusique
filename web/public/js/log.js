@@ -107,6 +107,11 @@ export function started(track) {
   settings.set('started', [{ track: trackJson(track), at: Date.now() }, ...others].slice(0, 50));
   changed.forEach((fn) => fn('listen'));
 }
+/** Oublie que ce titre a démarré ici. */
+export function unstart(id) {
+  settings.set('started', settings.get('started', []).filter((s) => s.track.id !== id));
+  changed.forEach((fn) => fn('listen'));
+}
 
 /* ---------- Serveur MaMusique ---------- */
 
