@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -34,7 +36,8 @@ import kotlin.math.abs
 internal object Kit {
     /** Rappelé, il repart d'une connexion neuve. */
     external fun start(app: Long)
-    external fun show(texts: Array<ByteArray?>, start: Long, end: Long)
+    external fun show(texts: Array<ByteArray?>, start: Long, end: Long, simple: Boolean)
+    external fun log(): ByteArray?
     external fun clear()
     external fun pump(): Int
     external fun error(): String
@@ -127,6 +130,24 @@ object DiscordStatus {
 
     /** Pourquoi rien ne s'affiche, pour les réglages. */
     val problem: StateFlow<String?> = _problem.asStateFlow()
+
+    /** Essai, en Bêta seulement : la carte réduite au titre et à l'artiste. */
+    val simple = MutableStateFlow(false)
+    val testing get() = BuildConfig.UPDATE_CHANNEL == "dev"
+
+    fun trySimple(on: Boolean) {
+        simple.value = on
+        if (loaded == true) handler.post { sent = null }
+    }
+
+    /** Ce que le kit a noté, à coller dans une conversation. [then] sur le fil principal. */
+    fun report(context: Context, then: (String) -> Unit) {
+        val discord = runCatching { context.packageManager.getPackageInfo(DISCORD, 0).versionName }.getOrNull()
+        val head = "MaMusique ${BuildConfig.VERSION_CODE}, Discord $discord, Android ${Build.VERSION.SDK_INT}, carte simple ${simple.value}, reçu ${shown.value}, ${problem.value ?: "pas de refus"}\n"
+        val main = Handler(Looper.getMainLooper())
+        if (loaded != true) then(head + "kit pas chargé")
+        else handler.post { val text = head + Kit.log()?.toString(Charsets.UTF_8); main.post { then(text) } }
+    }
 
     private var activity = WeakReference<Activity>(null)
     private var loaded: Boolean? = null
@@ -281,7 +302,9 @@ object DiscordStatus {
                 // Après un échec, sans se presser, même si le titre change.
                 if (since >= REFRESH_MS || (!broken && since >= GAP_MS && sent?.same(w) != true)) {
                     if (broken && attempt()) connect()
-                    Kit.show(w.texts(), w.start, w.end)
+                    val texts = w.texts()
+                    if (simple.value) for (i in 2 until texts.size) texts[i] = null
+                    Kit.show(texts, w.start, w.end, simple.value)
                     sent = w
                     sentAt = now
                 }

@@ -1,5 +1,7 @@
 package com.ttroyal.mamusique.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Sync
@@ -211,6 +214,16 @@ fun SettingsScreen(onBack: () -> Unit) {
                     else -> null
                 }
                 SwitchRow("Statut Discord", state ?: "Ce que tu écoutes, même PC éteint", on) { SharedSettings.setFlag(SharedSettings.DISCORD, it) }
+                if (on && DiscordStatus.testing) {
+                    val simple by DiscordStatus.simple.collectAsState()
+                    SwitchRow("Carte Discord simplifiée", "Essai en Bêta : titre et artiste seulement", simple, DiscordStatus::trySimple)
+                    MenuRow(Icons.Filled.ContentCopy, "Copier le journal Discord") {
+                        DiscordStatus.report(context) { text ->
+                            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Journal Discord", text))
+                            Toast.makeText(context, "Journal copié", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             }
         }
         SettingsGroup("Transitions") { Transitions(explain = true) }
