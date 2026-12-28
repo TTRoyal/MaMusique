@@ -54,6 +54,7 @@ import com.ttroyal.mamusique.api.HeardStyles
 import com.ttroyal.mamusique.discord.DiscordStatus
 import com.ttroyal.mamusique.player.AudioQuality
 import com.ttroyal.mamusique.player.PlaybackSettings
+import com.ttroyal.mamusique.player.PlaybackStatus
 import com.ttroyal.mamusique.playlists.PlaylistColors
 import com.ttroyal.mamusique.profile.Profile
 import com.ttroyal.mamusique.profile.ProfileFace
@@ -197,8 +198,19 @@ fun SettingsScreen(onBack: () -> Unit) {
             if (QuotaDisplay.available) SwitchRow("Compteur de requêtes", quotaSummary(), QuotaDisplay.shown) { QuotaDisplay.set(it) }
             if (DiscordStatus.available) {
                 val problem by DiscordStatus.problem.collectAsState()
+                val shown by DiscordStatus.shown.collectAsState()
                 val on = DiscordStatus.enabled
-                SwitchRow("Statut Discord", problem?.takeIf { on } ?: "Ce que tu écoutes, même PC éteint", on) { SharedSettings.setFlag(SharedSettings.DISCORD, it) }
+                val away by MaMusiqueApp.instance.devices.shown.collectAsState()
+                val playing by PlaybackStatus.playing.collectAsState()
+                val state = when {
+                    !on -> null
+                    away?.playing == true -> "La musique sort de : ${away?.name}"
+                    problem != null -> problem
+                    shown -> "Discord a bien reçu ce titre"
+                    playing -> "Connexion à Discord…"
+                    else -> null
+                }
+                SwitchRow("Statut Discord", state ?: "Ce que tu écoutes, même PC éteint", on) { SharedSettings.setFlag(SharedSettings.DISCORD, it) }
             }
         }
         SettingsGroup("Transitions") { Transitions(explain = true) }
