@@ -742,7 +742,8 @@ function watchDates() {
 function showDates() {
   const badges = [...onScreen].filter((row) => row.isConnected).map((row) => row.querySelector('[data-out]')).filter(Boolean);
   for (const el of badges) { const text = knownText(styled.get(el.dataset.out)); if (el.textContent !== text) el.textContent = text; }
-  want(badges.map((el) => styled.get(el.dataset.out)), showDates);
+  const tracks = (list) => list.map((el) => styled.get(el.dataset.out));
+  want(tracks(badges), tracks([...document.querySelectorAll('#page [data-out]')]), showDates);
 }
 
 /** Format et débit du titre, sous l'artiste du lecteur plein écran (réglage « Qualité audio »). */
