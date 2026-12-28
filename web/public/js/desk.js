@@ -8,7 +8,7 @@ import * as log from './log.js';
 import { notice } from './outage-ui.js';
 import { forYou, greeting, know, pickButton, playButton, trackPick } from './pages.js';
 import { nameOf } from './profile.js';
-import { artistLinks, artistRoute, art, avatar, card, chips, empty, html, icon, pcTint, section, seedOf, shelf, styleBadge, time, titles } from './ui.js';
+import { artistLinks, artistRoute, art, avatar, card, chips, empty, html, icon, pcTint, section, seedOf, shelf, styleBadge, time, titles, withDate } from './ui.js';
 
 const enc = encodeURIComponent;
 const LIKED = '#3D78C2', SURFACE2 = '#22304A';
@@ -31,7 +31,7 @@ export const rows = (tracks, { list = 'main', numbered = true, album = true } = 
   <button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>
   ${numbered && html`<span class="num"><i>${i + 1}</i>${icon('play', 'go-on')}${icon('volume', 'here')}</span>`}
   ${art(t.thumbnail, seedOf(t), { cls: 's44' })}
-  <span class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></span>
+  <span class="txt"><b>${t.title}</b>${withDate(t, artistLinks(t))}</span>
   ${album && html`<span class="alb">${t.album && (t.albumId ? html`<a href="#/album/${enc(t.albumId)}">${t.album}</a>` : t.album)}</span>`}
   <span class="stc">${styleBadge(t)}</span>
   <button class="ib love ${likes.has(t.id) ? 'on' : ''}" data-act="love" data-l="${list}" data-i="${i}" aria-label="Aimer ${t.title}" aria-pressed="${String(likes.has(t.id))}">${icon('heartO', 'off')}${icon('heart', 'onn')}</button>

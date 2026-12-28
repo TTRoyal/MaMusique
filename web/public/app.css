@@ -33,7 +33,7 @@ main:focus { outline: none; }
 .txt { min-width: 0; flex: 1; display: grid; }
 .txt b, .txt small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* L'artiste et la date de sortie : un nom trop long est coupé, jamais la date. */
-.by { display: flex; min-width: 0; } .by small { min-width: 0; } .by .out { flex: none; } .out:not(:empty)::before { content: ' · '; white-space: pre; }
+.by { display: flex; min-width: 0; } .by small { min-width: 0; } .by .out { flex: none; } .out:not(:empty)::before { content: ' · '; white-space: pre; } .by small:empty + .out::before { content: none !important; }
 .txt small, .empty { color: var(--muted); }
 .empty { padding: var(--pad); }
 .pad { padding: 20px var(--pad) 0; }

@@ -20,7 +20,7 @@ import * as player from './deck.js';
 import * as looks from './playlists.js';
 import { markSleep, sleepButton, sleepMenu } from './sleep-ui.js';
 import { face, faceStyle } from './profile.js';
-import { outText, releasedOn } from './released.js';
+import { knownText, outText, releasedOn, want } from './released.js';
 import * as quotaUi from './quota-ui.js';
 import * as shared from './shared.js';
 import { settings } from './store.js';
@@ -686,6 +686,7 @@ devices.onFail(toast);
 /** Titre en cours et bouton « Pause » dans la page affichée. */
 function marks() {
   showStyles();
+  watchDates();
   markPicks();
   const s = player.state, id = player.current()?.id;
   document.querySelectorAll('#page [data-track]').forEach((el) => {
@@ -726,6 +727,22 @@ function released(t) {
     const text = outText(await releasedOn(t).catch(() => ''));
     if (text && player.current()?.id === t.id) { fill('released', outNow = text); fit(); }
   }, 600);
+}
+
+/** Dates de sortie des listes : demandées pour les seules lignes à l'écran, au fil du défilement. */
+const onScreen = new Set(), watched = new WeakSet();
+const watcher = new IntersectionObserver((rows) => {
+  for (const r of rows) onScreen[r.isIntersecting ? 'add' : 'delete'](r.target);
+  showDates();
+});
+function watchDates() {
+  for (const el of document.querySelectorAll('#page [data-out]')) if (!watched.has(el)) { watched.add(el); watcher.observe(el.closest('.row')); }
+  showDates();
+}
+function showDates() {
+  const badges = [...onScreen].filter((row) => row.isConnected).map((row) => row.querySelector('[data-out]')).filter(Boolean);
+  for (const el of badges) { const text = knownText(styled.get(el.dataset.out)); if (el.textContent !== text) el.textContent = text; }
+  want(badges.map((el) => styled.get(el.dataset.out)), showDates);
 }
 
 /** Format et débit du titre, sous l'artiste du lecteur plein écran (réglage « Qualité audio »). */

@@ -77,6 +77,7 @@ import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.Previews
 import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.SkeletonBox
+import com.ttroyal.mamusique.ui.components.ReleaseDate
 import com.ttroyal.mamusique.ui.components.StyleAndDuration
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberArtworkColor
@@ -357,8 +358,11 @@ private fun TopTrackRow(n: Int, track: Track, active: Boolean, onClick: () -> Un
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(track.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (active) AppColors.Accent else AppColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            track.album?.takeIf { it.isNotBlank() }?.let {
-                Text(it, fontSize = 12.sp, color = AppColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row {
+                track.album?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, fontSize = 12.sp, color = AppColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                }
+                ReleaseDate(track, after = track.album)
             }
         }
         StyleAndDuration(track)

@@ -6,11 +6,80 @@ use super::models::Track;
 use super::{enc, split_artists};
 use chrono::{Datelike, NaiveDate};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 /// Un titre ressort sur des compilations : on lit la date de quelques versions et on garde la première.
 const VERSIONS: usize = 4;
+
+/// Dates gardées d'une ouverture à l'autre.
+const FILE: &str = "released.json";
+const KEPT: usize = 3000;
+/// Deezer limite les demandes (50 toutes les 5 s, un titre en coûte 5 au plus) : dans une liste,
+/// un titre à la fois, avec une pause ; bien plus longue après une panne.
+const PAUSE: Duration = Duration::from_millis(700);
+const AFTER_FAIL: Duration = Duration::from_secs(20);
+
+/// Dates connues par titre ; "" = introuvable, redemandé à la prochaine ouverture (Deezer peut l'ajouter).
+fn dates() -> MutexGuard<'static, HashMap<String, String>> {
+    static D: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    D.get_or_init(|| Mutex::new(crate::store::read_json(FILE).unwrap_or_default())).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// La date déjà trouvée pour ce titre ("" = introuvable), ou rien si elle n'a pas été demandée.
+pub fn known(id: &str) -> Option<String> {
+    dates().get(id).cloned()
+}
+
+fn keep(id: &str, date: &str) {
+    let mut all = dates();
+    if all.len() >= KEPT {
+        all.clear();
+    }
+    all.insert(id.to_string(), date.to_string());
+    if !date.is_empty() {
+        let found: HashMap<&String, &String> = all.iter().filter(|(_, d)| !d.is_empty()).collect();
+        crate::store::write_json(FILE, &found);
+    }
+}
+
+/// Titres à l'écran dont la date manque, et si quelqu'un s'en occupe déjà.
+static WANTED: Mutex<(Vec<Track>, bool)> = Mutex::new((Vec::new(), false));
+
+/// Cherche les dates des titres à l'écran. Un nouvel appel remplace la liste : ce qui n'est plus affiché n'est plus demandé.
+pub fn want(http: &reqwest::blocking::Client, ctx: &egui::Context, mut tracks: Vec<Track>) {
+    tracks.reverse(); // servis par la fin
+    let mut w = WANTED.lock().unwrap_or_else(|e| e.into_inner());
+    w.0 = tracks;
+    if w.1 || w.0.is_empty() {
+        return;
+    }
+    w.1 = true;
+    let (http, ctx) = (http.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        loop {
+            let t = {
+                let mut w = WANTED.lock().unwrap_or_else(|e| e.into_inner());
+                match w.0.pop() {
+                    Some(t) => t,
+                    None => {
+                        w.1 = false;
+                        return;
+                    }
+                }
+            };
+            if known(&t.id).is_some() {
+                continue;
+            }
+            let ok = fetch(&http, &t).is_ok();
+            if ok {
+                ctx.request_repaint();
+            }
+            std::thread::sleep(if ok { PAUSE } else { AFTER_FAIL });
+        }
+    });
+}
 
 /// « 2011-10-28 », ou rien si le titre est introuvable. Une erreur = réseau ou Deezer en panne.
 pub fn fetch(http: &reqwest::blocking::Client, t: &Track) -> Result<Option<String>, String> {
@@ -25,7 +94,9 @@ pub fn fetch(http: &reqwest::blocking::Client, t: &Track) -> Result<Option<Strin
         let song = get(format!("/track/{id}")).filter(|s| s["id"].is_u64()).ok_or_else(lost)?;
         dates.extend(song["release_date"].as_str().map(str::to_string));
     }
-    Ok(earliest(dates))
+    let date = earliest(dates);
+    keep(&t.id, date.as_deref().unwrap_or(""));
+    Ok(date)
 }
 
 /// Les numéros Deezer de ce titre : même titre, même artiste, un seul par album. Un remix n'est pas l'original.

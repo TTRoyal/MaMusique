@@ -1,8 +1,14 @@
 package com.ttroyal.mamusique.api
 
+import android.content.Context
+import android.content.SharedPreferences
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.onair.niceDate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -26,15 +32,55 @@ object Released {
     /** Un titre ressort sur des compilations : on lit la date de quelques versions et on garde la première. */
     private const val VERSIONS = 4
 
+    /** Dates gardées d'une ouverture à l'autre ; "" = introuvable, redemandé à la prochaine (Deezer peut l'ajouter). */
+    private const val KEPT = 3000
     private val cache = ConcurrentHashMap<String, String>()
+    private var prefs: SharedPreferences? = null
+
+    /**
+     * Deezer limite les demandes (50 toutes les 5 s, un titre en coûte 5 au plus) : dans une liste,
+     * un titre à la fois, avec une pause ; bien plus longue après une panne.
+     */
+    private const val PAUSE_MS = 700L
+    private const val AFTER_FAIL_MS = 20_000L
+    private val turn = Mutex()
+    private var nextAt = Long.MIN_VALUE / 2
+
+    fun init(context: Context) {
+        prefs = context.getSharedPreferences("released", Context.MODE_PRIVATE).also { p ->
+            p.all.forEach { (id, date) -> if (date is String) cache[id] = date }
+        }
+    }
 
     /** La date déjà trouvée pour ce titre, ou null. */
     fun known(t: Track): String? = cache[t.id]
 
     /** « 2011-10-28 », ou "" si le titre est introuvable. Lance une exception si le réseau ou Deezer est en panne. */
     suspend fun on(t: Track): String = cache[t.id] ?: withContext(Dispatchers.IO) { fetch(t) }.also {
-        if (cache.size >= 200) cache.clear()
+        if (cache.size >= KEPT) { cache.clear(); prefs?.edit()?.clear()?.apply() }
         cache[t.id] = it
+        if (it.isNotEmpty()) prefs?.edit()?.putString(t.id, it)?.apply()
+    }
+
+    /** La même, pour une ligne de liste : chacune son tour, jusqu'à la réponse. À annuler quand la ligne quitte l'écran. */
+    suspend fun inTurn(t: Track): String {
+        while (true) {
+            turn.withLock {
+                known(t)?.let { return it }
+                delay(nextAt - System.nanoTime() / 1_000_000)
+                var pause = AFTER_FAIL_MS
+                try {
+                    return on(t).also { pause = PAUSE_MS }
+                } catch (e: CancellationException) {
+                    pause = PAUSE_MS
+                    throw e
+                } catch (e: Exception) {
+                    // Réseau ou Deezer en panne : on réessaie plus tard.
+                } finally {
+                    nextAt = System.nanoTime() / 1_000_000 + pause
+                }
+            }
+        }
     }
 
     /** « 2014 », ou « 12 déc. 2026 » s'il est sorti cette année. Null sans date. */
