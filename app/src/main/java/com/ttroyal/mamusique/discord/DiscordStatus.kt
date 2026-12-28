@@ -39,7 +39,7 @@ import kotlin.math.abs
 internal object Kit {
     /** Rappelé, il repart d'une connexion neuve. */
     external fun start(app: Long)
-    external fun show(texts: Array<ByteArray?>, start: Long, end: Long, simple: Boolean)
+    external fun show(texts: Array<ByteArray?>, start: Long, end: Long)
     external fun log(): ByteArray?
     external fun clear()
     external fun pump(): Int
@@ -156,22 +156,19 @@ object DiscordStatus {
 
     private val _shown = MutableStateFlow(false)
 
-    /** Discord a accepté le titre joué ici : le PC n'a pas à l'afficher aussi (Devices). */
+    /** Discord a accepté le titre joué ici. Sans compte relié, ça ne suffit pas : il ne le montre pas. */
     val shown: StateFlow<Boolean> = _shown.asStateFlow()
+
+    /** Le titre joué ici est sur le profil : le PC n'a pas à l'afficher aussi (Devices). */
+    val visible get() = _shown.value && _account.value == Account.LINKED
 
     private val _problem = MutableStateFlow<String?>(null)
 
     /** Pourquoi rien ne s'affiche, pour les réglages. */
     val problem: StateFlow<String?> = _problem.asStateFlow()
 
-    /** Essai, en Bêta seulement : la carte réduite au titre et à l'artiste. */
-    val simple = MutableStateFlow(false)
+    /** En Bêta, les réglages proposent de copier le journal du kit. */
     val testing get() = BuildConfig.UPDATE_CHANNEL == "dev"
-
-    fun trySimple(on: Boolean) {
-        simple.value = on
-        if (loaded == true) handler.post { sent = null }
-    }
 
     /** Ce qui ressemble à un jeton ou à un code ne quitte jamais le téléphone. */
     private val SECRET = Regex("(?=[\\w.~+/=-]*\\d)[\\w.~+/=-]{24,}|(?<=code=|token=|Bearer )[^\\s&\"]+")
@@ -179,7 +176,7 @@ object DiscordStatus {
     /** Ce que le kit a noté, à coller dans une conversation. [then] sur le fil principal. */
     fun report(context: Context, then: (String) -> Unit) {
         val discord = runCatching { context.packageManager.getPackageInfo(DISCORD, 0).versionName }.getOrNull()
-        val head = "MaMusique ${BuildConfig.VERSION_CODE}, Discord $discord, Android ${Build.VERSION.SDK_INT}, compte ${account.value}, carte simple ${simple.value}, reçu ${shown.value}, ${problem.value ?: "pas de refus"}\n"
+        val head = "MaMusique ${BuildConfig.VERSION_CODE}, Discord $discord, Android ${Build.VERSION.SDK_INT}, compte ${account.value}, reçu ${shown.value}, ${problem.value ?: "pas de refus"}\n"
         val main = Handler(Looper.getMainLooper())
         if (loaded != true) then(head + "kit pas chargé")
         else handler.post { val text = head + Kit.log()?.toString(Charsets.UTF_8)?.replace(SECRET, "***"); main.post { then(text) } }
@@ -479,9 +476,7 @@ object DiscordStatus {
                 // Après un échec, sans se presser, même si le titre change.
                 if (since >= REFRESH_MS || (!broken && since >= GAP_MS && sent?.same(w) != true)) {
                     if (broken && attempt()) connect()
-                    val texts = w.texts()
-                    if (simple.value) for (i in 2 until texts.size) texts[i] = null
-                    Kit.show(texts, w.start, w.end, simple.value)
+                    Kit.show(w.texts(), w.start, w.end)
                     sent = w
                     sentAt = now
                 }

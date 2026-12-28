@@ -230,8 +230,6 @@ fun SettingsScreen(onBack: () -> Unit) {
                     ) { if (linked) DiscordStatus.unlink(context) else DiscordStatus.link(context) }
                 }
                 if (on && DiscordStatus.testing) {
-                    val simple by DiscordStatus.simple.collectAsState()
-                    SwitchRow("Carte Discord simplifiée", "Essai en Bêta : titre et artiste seulement", simple, DiscordStatus::trySimple)
                     MenuRow(Icons.Filled.ContentCopy, "Copier le journal Discord") {
                         DiscordStatus.report(context) { text ->
                             context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Journal Discord", text))
