@@ -238,9 +238,8 @@ static void button(Discord_Activity* a, const char* label, Discord_String url) {
     Discord_ActivityButton_Drop(&b);
 }
 
-/** Carte réduite au titre et à l'artiste si [simple], pour un essai.
- *  [texts] en UTF-8, dans l'ordre de l'énumération ; null pour ce qui manque. [end] à 0 : pas de fin. */
-JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_show(JNIEnv* env, jobject self, jobjectArray texts, jlong start, jlong end, jboolean simple) {
+/** [texts] en UTF-8, dans l'ordre de l'énumération ; null pour ce qui manque. [end] à 0 : pas de fin. */
+JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_show(JNIEnv* env, jobject self, jobjectArray texts, jlong start, jlong end) {
     if (!started) return;
     jbyteArray arrays[TEXTS];
     Discord_String s[TEXTS];
@@ -258,10 +257,10 @@ JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_show(JNIEnv* env, 
     Discord_Activity a;
     Discord_Activity_Init(&a);
     Discord_Activity_SetName(&a, app);
-    Discord_Activity_SetType(&a, simple ? Discord_ActivityTypes_Playing : Discord_ActivityTypes_Listening);
+    Discord_Activity_SetType(&a, Discord_ActivityTypes_Listening);
     // Le titre, et pas « MaMusique », dans la liste d'amis.
     Discord_StatusDisplayTypes shown = Discord_StatusDisplayTypes_Details;
-    if (!simple) Discord_Activity_SetStatusDisplayType(&a, &shown);
+    Discord_Activity_SetStatusDisplayType(&a, &shown);
     Discord_Activity_SetDetails(&a, OPT(TITLE));
     Discord_Activity_SetState(&a, OPT(ARTIST));
 
@@ -269,7 +268,7 @@ JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_show(JNIEnv* env, 
     Discord_ActivityTimestamps_Init(&t);
     Discord_ActivityTimestamps_SetStart(&t, (uint64_t)start);
     if (end > 0) Discord_ActivityTimestamps_SetEnd(&t, (uint64_t)end);
-    if (!simple) Discord_Activity_SetTimestamps(&a, &t);
+    Discord_Activity_SetTimestamps(&a, &t);
     Discord_ActivityTimestamps_Drop(&t);
 
     // Sans pochette utilisable, Discord montre l'icône de l'application.

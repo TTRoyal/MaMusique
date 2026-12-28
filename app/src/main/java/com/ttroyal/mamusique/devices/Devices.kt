@@ -603,7 +603,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             val p = player ?: continue
             if (!loggedIn()) continue
             try {
-                server.call("POST", "/v1/player", here(p).toJson(party.share()).put("journal", sentTo()).put("discord", DiscordStatus.shown.value))
+                server.call("POST", "/v1/player", here(p).toJson(party.share()).put("journal", sentTo()).put("discord", DiscordStatus.visible))
             } catch (e: ServerException) {
                 delay(if (e.status == 403) REFUSED_MS else 5_000)
                 changed.trySend(Unit)
