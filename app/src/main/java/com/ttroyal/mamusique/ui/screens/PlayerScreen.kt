@@ -280,89 +280,90 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
             }
         }
 
-        Row(verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f)) {
-                Text(track.title, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val show = Show.of(track)
-                val openShow = LocalOpenShow.current
-                var released by remember(track.id) { mutableStateOf(Released.known(track)) }
-                LaunchedEffect(track.id) {
-                    if (track.isOnAir || released != null) return@LaunchedEffect
-                    delay(600) // rien à demander pour les titres passés vite
-                    released = runCatching { Released.on(track) }.getOrNull()
-                }
-                // Un nom trop long est coupé, jamais la date de sortie.
-                Row(Modifier.padding(top = 4.dp)) {
-                    // Chaque artiste est touchable séparément.
-                    com.ttroyal.mamusique.ui.components.ArtistLinks(
-                        track.artist, track.artistId, track.id, AppColors.OnHeaderMuted, 15.sp,
-                        modifier = Modifier.weight(1f, fill = false).then(show?.let { s -> Modifier.clickable(role = Role.Button, onClickLabel = "Voir le podcast") { openShow?.invoke(s) } } ?: Modifier),
-                        onOpen = { id, name -> onArtist(id, name, track.id) },
-                    )
-                    released?.let { Released.text(it) }?.let { Text(" · $it", color = AppColors.OnHeaderMuted, fontSize = 15.sp, maxLines = 1, softWrap = false) }
-                }
-                if (AudioQuality.shown && !track.isOnAir && away?.sounding != true) {
-                    var quality by remember(track.id) { mutableStateOf(AudioQuality.known(track)) }
-                    LaunchedEffect(track.id) {
-                        delay(1_500) // les titres passés vite ne coûtent pas de requête
-                        if (quality == null) quality = runCatching { AudioQuality.of(track) }.getOrNull()
+        Column {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(track.title, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(bottom = 4.dp))
+                val actions = LocalTrackActions.current
+                if (actions != null && !track.isOnAir) {
+                    IconButton(onClick = { actions.open(track, null) }) {
+                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Ajouter à une playlist", tint = AppColors.Text)
                     }
-                    quality?.let { Text(it, color = AppColors.OnHeaderMuted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 3.dp)) }
                 }
-            }
-            val actions = LocalTrackActions.current
-            if (actions != null && !track.isOnAir) {
-                IconButton(onClick = { actions.open(track, null) }) {
-                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Ajouter à une playlist", tint = AppColors.Text)
-                }
-            }
-            // « Je n'aime pas » : pouce vers le bas, à gauche du cœur (même règle que sur PC).
-            val disliked by com.ttroyal.mamusique.api.Dislikes.ids.collectAsState()
-            val isDisliked = track.id in disliked
-            if (!track.isOnAir) IconButton(onClick = {
-                val next = !isDisliked
-                com.ttroyal.mamusique.api.Dislikes.set(track, next)
-                if (next) {
-                    if (liked == true) {
-                        liked = false
-                        scope.launch { runCatching { api.setLiked(listOf(track.id), false) }.onSuccess { PageCache.refresh("liked") } }
-                    }
-                    PageCache.refresh("mix", "home")
-                    Toast.makeText(context, "Tu ne verras plus ce titre dans ton mix", Toast.LENGTH_SHORT).show()
-                    if (state.hasNext) player.next()
-                }
-            }) {
-                Icon(
-                    if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
-                    if (isDisliked) "Annuler « Je n'aime pas »" else "Je n'aime pas",
-                    tint = if (isDisliked) accent else AppColors.Text,
-                )
-            }
-            liked?.let { isLiked ->
-                IconButton(onClick = {
-                    val next = !isLiked
-                    liked = next
-                    if (track.isOnAir) {
-                        OnAir.like(track, next)
-                        val what = if (track.isRadio) (if (next) "Ajoutée à tes radios" else "Retirée de tes radios") else if (next) "Podcast suivi" else "Podcast retiré"
-                        Toast.makeText(context, what, Toast.LENGTH_SHORT).show()
-                        return@IconButton
-                    }
-                    scope.launch {
-                        runCatching { api.setLiked(listOf(track.id), next) }
-                            .onSuccess { PageCache.refresh("liked") }
-                            .onFailure {
-                                liked = isLiked
-                                Toast.makeText(context, it.message ?: "Impossible d’aimer ce titre", Toast.LENGTH_LONG).show()
-                            }
+                // « Je n'aime pas » : pouce vers le bas, à gauche du cœur (même règle que sur PC).
+                val disliked by com.ttroyal.mamusique.api.Dislikes.ids.collectAsState()
+                val isDisliked = track.id in disliked
+                if (!track.isOnAir) IconButton(onClick = {
+                    val next = !isDisliked
+                    com.ttroyal.mamusique.api.Dislikes.set(track, next)
+                    if (next) {
+                        if (liked == true) {
+                            liked = false
+                            scope.launch { runCatching { api.setLiked(listOf(track.id), false) }.onSuccess { PageCache.refresh("liked") } }
+                        }
+                        PageCache.refresh("mix", "home")
+                        Toast.makeText(context, "Tu ne verras plus ce titre dans ton mix", Toast.LENGTH_SHORT).show()
+                        if (state.hasNext) player.next()
                     }
                 }) {
                     Icon(
-                        if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        if (isLiked) "Retirer des likes" else "Aimer",
-                        tint = if (isLiked) accent else AppColors.Text,
+                        if (isDisliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                        if (isDisliked) "Annuler « Je n'aime pas »" else "Je n'aime pas",
+                        tint = if (isDisliked) accent else AppColors.Text,
                     )
                 }
+                liked?.let { isLiked ->
+                    IconButton(onClick = {
+                        val next = !isLiked
+                        liked = next
+                        if (track.isOnAir) {
+                            OnAir.like(track, next)
+                            val what = if (track.isRadio) (if (next) "Ajoutée à tes radios" else "Retirée de tes radios") else if (next) "Podcast suivi" else "Podcast retiré"
+                            Toast.makeText(context, what, Toast.LENGTH_SHORT).show()
+                            return@IconButton
+                        }
+                        scope.launch {
+                            runCatching { api.setLiked(listOf(track.id), next) }
+                                .onSuccess { PageCache.refresh("liked") }
+                                .onFailure {
+                                    liked = isLiked
+                                    Toast.makeText(context, it.message ?: "Impossible d’aimer ce titre", Toast.LENGTH_LONG).show()
+                                }
+                        }
+                    }) {
+                        Icon(
+                            if (isLiked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            if (isLiked) "Retirer des likes" else "Aimer",
+                            tint = if (isLiked) accent else AppColors.Text,
+                        )
+                    }
+                }
+            }
+            // Sous les boutons, sur toute la largeur : les noms restent lisibles à côté de la date.
+            val show = Show.of(track)
+            val openShow = LocalOpenShow.current
+            var released by remember(track.id) { mutableStateOf(Released.known(track)) }
+            LaunchedEffect(track.id) {
+                if (track.isOnAir || released != null) return@LaunchedEffect
+                delay(600) // rien à demander pour les titres passés vite
+                released = runCatching { Released.on(track) }.getOrNull()
+            }
+            // Un nom trop long est coupé, jamais la date de sortie.
+            Row {
+                // Chaque artiste est touchable séparément.
+                com.ttroyal.mamusique.ui.components.ArtistLinks(
+                    track.artist, track.artistId, track.id, AppColors.OnHeaderMuted, 15.sp,
+                    modifier = Modifier.weight(1f, fill = false).then(show?.let { s -> Modifier.clickable(role = Role.Button, onClickLabel = "Voir le podcast") { openShow?.invoke(s) } } ?: Modifier),
+                    onOpen = { id, name -> onArtist(id, name, track.id) },
+                )
+                released?.let { Released.text(it) }?.let { Text(" · $it", color = AppColors.OnHeaderMuted, fontSize = 15.sp, maxLines = 1, softWrap = false) }
+            }
+            if (AudioQuality.shown && !track.isOnAir && away?.sounding != true) {
+                var quality by remember(track.id) { mutableStateOf(AudioQuality.known(track)) }
+                LaunchedEffect(track.id) {
+                    delay(1_500) // les titres passés vite ne coûtent pas de requête
+                    if (quality == null) quality = runCatching { AudioQuality.of(track) }.getOrNull()
+                }
+                quality?.let { Text(it, color = AppColors.OnHeaderMuted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 3.dp)) }
             }
         }
 

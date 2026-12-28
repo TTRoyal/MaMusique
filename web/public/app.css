@@ -233,6 +233,8 @@ section > .genres { padding-bottom: 0; } .before .genres { padding-bottom: var(-
 .side2 { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .name { display: flex; align-items: center; margin-right: -10px; }
 .name b { font-size: 26px; font-weight: 800; line-height: 1.25; }
+/* Sur téléphone, artistes et date passent sous les boutons, sur toute la largeur : les noms restent lisibles. */
+@media (max-width: 899.98px) { .name { display: grid; grid-template-columns: 1fr repeat(3, auto); } .name .txt { display: contents; } .name b { grid-area: 1 / 1; min-width: 0; } .name .ib { grid-row: 1; } .name .by, .name .quality { grid-column: 1 / -1; padding-right: 10px; } }
 .name .txt small { font-size: 15px; color: var(--on-header); } .name .txt .quality { font-size: 12px; }
 .wave { position: relative; height: 48px; margin-bottom: -10px; cursor: pointer; touch-action: none; border-radius: 8px; }
 .wave canvas { width: 100%; height: 100%; display: block; }

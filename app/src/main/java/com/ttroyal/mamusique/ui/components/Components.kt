@@ -169,6 +169,7 @@ fun ArtistLinks(
         }
         add(artist.substring(i) to true)
     }.filter { it.first.isNotEmpty() }
+    // Sans `weight` : chaque morceau prend la place qui reste, donc la liste n'est coupée qu'une fois, à la fin.
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (!prefix.isNullOrBlank()) {
             Text(if (artist.isNotBlank()) "$prefix · " else prefix, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1, softWrap = false)
@@ -184,10 +185,8 @@ fun ArtistLinks(
             Text(
                 name,
                 color = color, fontSize = fontSize, fontWeight = fontWeight,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .tallTouch(6.dp) { open(id, name) },
+                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.tallTouch(6.dp) { open(id, name) },
             )
         }
     }
