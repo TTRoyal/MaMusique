@@ -364,8 +364,13 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     }
 
     /** Ce titre du top sur SB'Music, ou null s'il n'y est pas. [urgent] : celui qu'on vient de toucher. */
-    suspend fun findSong(song: Song, urgent: Boolean): Track? =
-        HomeRows.findSong(song, N.searchResults(call("/search?q=${enc("${song.short} ${song.artist}")}&limit=20&type=track,artist,album", urgent = urgent)).tracks)
+    suspend fun findSong(song: Song, urgent: Boolean): Track? {
+        for (q in HomeRows.songQueries(song)) {
+            val found = N.searchResults(call("/search?q=${enc(q)}&limit=50&type=track,artist,album", urgent = urgent))
+            HomeRows.findSong(song, found.tracks)?.let { return it }
+        }
+        return null
+    }
 
     private suspend fun artistUnsorted(id: String): ArtistPage = if (ArtistNames.isByName(id)) artistByName(ArtistNames.nameOf(id)) else coroutineScope {
         val e = enc(id)

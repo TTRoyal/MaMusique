@@ -191,7 +191,7 @@ class AutoLibrary(private val context: Context) {
     /** Le top du moment : les premiers titres, retrouvés sur SB'Music sans dépasser la limite de requêtes. */
     private suspend fun topTracks(): List<Track> = coroutineScope {
         val songs = api.topSongs()
-        val count = (ApiQuota.shared.free() / 2).coerceIn(1, 20)
+        val count = (ApiQuota.shared.free() / HomeRows.TRIES).coerceIn(1, 20)
         songs.take(count).map { s -> async { runCatching { api.findSong(s, urgent = false) }.getOrNull() } }
             .awaitAll().filterNotNull()
     }

@@ -123,7 +123,14 @@ export const topSongs = (v) => (v?.data || []).filter((t) => t?.title && t.artis
   .map((t) => ({ title: t.title, short: t.title_short || t.title, artist: t.artist.name, image: t.album?.cover_xl || t.album?.cover_big || null }));
 
 /** Combien en chercher, selon les requêtes libres : au moins le titre touché. */
-export const topCount = (free) => Math.min(TOP_QUEUE, Math.max(1, free));
+export const topCount = (free) => Math.min(TOP_QUEUE, Math.max(1, Math.floor(free / TRIES)));
+
+/**
+ * Recherches à essayer l'une après l'autre jusqu'à trouver le titre : SB'Music peut ne pas le rendre
+ * quand on tape le titre et l'artiste ensemble, alors qu'il le rend pour le titre seul.
+ */
+const TRIES = 3;
+export const songQueries = (song) => [`${song.short} ${song.artist}`, song.short, song.artist];
 
 /** Ce titre parmi ceux trouvés sur SB'Music, ou null : jamais un autre titre du même artiste. */
 export function findSong(song, tracks) {
