@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.HeardStyles
+import com.ttroyal.mamusique.discord.DiscordStatus
 import com.ttroyal.mamusique.player.AudioQuality
 import com.ttroyal.mamusique.player.PlaybackSettings
 import com.ttroyal.mamusique.playlists.PlaylistColors
@@ -194,6 +195,11 @@ fun SettingsScreen(onBack: () -> Unit) {
             SwitchRow("Qualité audio", "Opus · 48 kHz · 140 kb/s", AudioQuality.shown) { AudioQuality.show(it) }
             SwitchRow("Style des titres", "Sur les pochettes et dans les listes", StyleCuts.shown) { StyleCuts.show(it) }
             if (QuotaDisplay.available) SwitchRow("Compteur de requêtes", quotaSummary(), QuotaDisplay.shown) { QuotaDisplay.set(it) }
+            if (DiscordStatus.available) {
+                val problem by DiscordStatus.problem.collectAsState()
+                val on = DiscordStatus.enabled
+                SwitchRow("Statut Discord", problem?.takeIf { on } ?: "Ce que tu écoutes, même PC éteint", on) { SharedSettings.setFlag(SharedSettings.DISCORD, it) }
+            }
         }
         SettingsGroup("Transitions") { Transitions(explain = true) }
         SettingsGroup("Styles") {

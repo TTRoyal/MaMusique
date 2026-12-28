@@ -4,6 +4,10 @@
 # enregistre ou reçoit d'Android (services, réglages, session) ne peut pas être retiré par erreur.
 -keep class com.ttroyal.mamusique.** { *; }
 
+# Kit Discord : il garde ses propres classes, dont certaines parlent de bibliothèques absentes ici.
+-dontwarn com.discord.**
+-dontwarn org.webrtc.**
+
 # Erreurs lisibles dans les journaux.
 -keepattributes SourceFile,LineNumberTable
 

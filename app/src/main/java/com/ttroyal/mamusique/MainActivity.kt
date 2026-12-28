@@ -33,6 +33,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.ttroyal.mamusique.discord.DiscordStatus
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.ui.components.BottomDock
 import com.ttroyal.mamusique.ui.components.Dock
@@ -85,6 +86,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         handleIntent(intent)
+        DiscordStatus.screen(this)
         // Android 13+ : la notification de lecture a besoin de cette permission.
         if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
 
