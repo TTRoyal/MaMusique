@@ -17,6 +17,8 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.auth.SecurePrefs
+import com.ttroyal.mamusique.auth.Tokens
 import com.ttroyal.mamusique.onair.isOnAir
 import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.player.toTrack
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 
@@ -41,6 +44,16 @@ internal object Kit {
     external fun clear()
     external fun pump(): Int
     external fun error(): String
+
+    /** Compte Discord : demande d'accord, renouvellement, connexion, retrait. La réponse arrive par [link]. */
+    external fun authorize()
+    external fun refresh(token: ByteArray)
+    external fun login(token: ByteArray)
+    external fun revoke(token: ByteArray)
+    external fun disconnect()
+    external fun status(): Int
+    external fun link(): Int
+    external fun tokens(): String
 }
 
 /** Ce qui s'affiche sur le profil. Mêmes règles que pc/src/discord.rs. */
@@ -92,7 +105,7 @@ internal data class Shown(val track: Track, /** Début et fin (ms depuis 1970) ;
 
 /**
  * Statut Discord : le titre joué sur ce téléphone s'affiche sur ton profil, PC éteint compris. On parle
- * à l'app Discord installée ici, par son kit : ni compte à relier, ni mot de passe.
+ * à Discord par son kit, avec le compte relié dans les réglages, ou sinon par l'app Discord installée ici.
  * Le kit n'est pas dans le dépôt (voir web/README.md) : sans lui, [available] est faux et rien ne change.
  */
 object DiscordStatus {
@@ -114,9 +127,29 @@ object DiscordStatus {
     private const val SILENCE_MS = 10_000L
     private const val PUMP_MS = 100L
 
+    /** Réponses de Kit.link et état de Kit.status, voir cpp/discord.c. */
+    private const val TOKENS = 2
+    private const val FAILED = 3
+    private const val LOGGED = 4
+    private const val REFUSED = 5
+    private const val READY = 3
+
+    /** Accord demandé, plus attendu après ce temps. */
+    private const val CONSENT_MS = 300_000L
+
+    /** Entre deux essais de connexion du compte. */
+    private const val LOGIN_GAP_MS = 20_000L
+
+    /** Pareil quand le kit est déjà connecté, ou s'en occupe seul. */
+    private const val SLOW_GAP_MS = 120_000L
+
+    /** Le jeton dure 7 jours : renouvelé un jour avant. */
+    private const val DAY_MS = 86_400_000L
+
     /** Laisse passer un trou entre deux titres, puis le temps d'effacer le statut. */
     private const val HOLE_MS = 1_500L
     private const val CLEAR_MS = 3_000L
+    private const val LEAVE_MS = 1_000L
 
     val available get() = BuildConfig.DISCORD
     val enabled get() = SharedSettings.flag(SharedSettings.DISCORD)
@@ -140,13 +173,48 @@ object DiscordStatus {
         if (loaded == true) handler.post { sent = null }
     }
 
+    /** Ce qui ressemble à un jeton ou à un code ne quitte jamais le téléphone. */
+    private val SECRET = Regex("(?=[\\w.~+/=-]*\\d)[\\w.~+/=-]{24,}|(?<=code=|token=|Bearer )[^\\s&\"]+")
+
     /** Ce que le kit a noté, à coller dans une conversation. [then] sur le fil principal. */
     fun report(context: Context, then: (String) -> Unit) {
         val discord = runCatching { context.packageManager.getPackageInfo(DISCORD, 0).versionName }.getOrNull()
-        val head = "MaMusique ${BuildConfig.VERSION_CODE}, Discord $discord, Android ${Build.VERSION.SDK_INT}, carte simple ${simple.value}, reçu ${shown.value}, ${problem.value ?: "pas de refus"}\n"
+        val head = "MaMusique ${BuildConfig.VERSION_CODE}, Discord $discord, Android ${Build.VERSION.SDK_INT}, compte ${account.value}, carte simple ${simple.value}, reçu ${shown.value}, ${problem.value ?: "pas de refus"}\n"
         val main = Handler(Looper.getMainLooper())
         if (loaded != true) then(head + "kit pas chargé")
-        else handler.post { val text = head + Kit.log()?.toString(Charsets.UTF_8); main.post { then(text) } }
+        else handler.post { val text = head + Kit.log()?.toString(Charsets.UTF_8)?.replace(SECRET, "***"); main.post { then(text) } }
+    }
+
+    enum class Account { NONE, WAITING, LINKED }
+
+    private val _account = MutableStateFlow(Account.NONE)
+
+    /** Le compte Discord relié à ce téléphone. */
+    val account: StateFlow<Account> = _account.asStateFlow()
+
+    /** Relie le compte : l'app Discord s'ouvre et demande l'accord. Fil principal. */
+    fun link(context: Context) {
+        if (!ready(context.applicationContext)) return
+        activity.get()?.let { runCatching { engine(it) } }
+        _account.value = Account.WAITING
+        _problem.value = null
+        handler.post {
+            step = Step.CONSENT
+            askedAt = SystemClock.elapsedRealtime()
+            Kit.authorize()
+            startPump()
+        }
+    }
+
+    fun unlink(context: Context) {
+        if (!ready(context.applicationContext)) return
+        handler.post {
+            tokens?.let { Kit.revoke((it.refreshToken ?: it.accessToken).toByteArray()) }
+            Kit.disconnect()
+            forget()
+            stopAt = SystemClock.elapsedRealtime() + CLEAR_MS
+            startPump()
+        }
     }
 
     private var activity = WeakReference<Activity>(null)
@@ -154,7 +222,23 @@ object DiscordStatus {
     private val handler by lazy { Handler(HandlerThread("discord").apply { start() }.looper) }
 
     /** Le kit veut un écran de l'app pour démarrer. */
-    fun screen(a: Activity) { if (available) activity = WeakReference(a) }
+    fun screen(a: Activity) {
+        if (!available) return
+        activity = WeakReference(a)
+        if (secure == null) {
+            val store = SecurePrefs(a.applicationContext, "discord_account").also { secure = it }
+            // La lecture déchiffre : pas sur le fil de l'écran.
+            handler.post {
+                tokens = store.getString("tokens")?.let { runCatching { Json.decodeFromString<Tokens>(it) }.getOrNull() }
+                if (tokens != null) _account.value = Account.LINKED
+            }
+        }
+    }
+
+    private fun engine(screen: Activity) {
+        // Par son nom : le kit manque dans les compilations locales.
+        Class.forName("com.discord.socialsdk.DiscordSocialSdkInit").getMethod("setEngineActivity", Activity::class.java).invoke(null, screen)
+    }
 
     /** Suit la lecture de ce téléphone. Fil principal. */
     fun follow(context: Context, player: Player, playing: StateFlow<Boolean>, scope: CoroutineScope) {
@@ -211,8 +295,7 @@ object DiscordStatus {
         }
         prefs = app.getSharedPreferences("discord", Context.MODE_PRIVATE)
         val ok = attempt() && try {
-            // Par son nom : le kit manque dans les compilations locales.
-            Class.forName("com.discord.socialsdk.DiscordSocialSdkInit").getMethod("setEngineActivity", Activity::class.java).invoke(null, screen)
+            engine(screen)
             System.loadLibrary("discord_partner_sdk")
             System.loadLibrary("mamusique_discord")
             true
@@ -253,6 +336,7 @@ object DiscordStatus {
     private var sentAt = 0L
     private var stopAt = 0L
     private var running = false
+    private var left = false
 
     /** Le dernier envoi a échoué : le suivant repart d'une connexion neuve. */
     private var broken = false
@@ -261,6 +345,8 @@ object DiscordStatus {
     private fun connect() {
         Kit.start(APP_ID)
         broken = false
+        step = Step.IDLE
+        askedAt = 0
         handler.removeCallbacks(survived)
         handler.postDelayed(survived, 10_000)
     }
@@ -278,24 +364,115 @@ object DiscordStatus {
                 _problem.value = null
                 stopAt = SystemClock.elapsedRealtime() + CLEAR_MS
             }
-            if (!running && wanted != null) {
-                running = true
-                handler.post(pump)
+            if (wanted != null) startPump()
+        }
+    }
+
+    private fun startPump() {
+        if (running) return
+        running = true
+        handler.post(pump)
+    }
+
+    /* ---------- Compte relié, sur le même fil ---------- */
+
+    private enum class Step { IDLE, CONSENT, REFRESH, LOGIN }
+
+    private var step = Step.IDLE
+    private var askedAt = 0L
+    private var secure: SecurePrefs? = null
+    private var tokens: Tokens? = null
+
+    private fun save(t: Tokens?) {
+        tokens = t
+        secure?.putString("tokens", t?.let { Json.encodeToString(Tokens.serializer(), it) })
+        _account.value = if (t == null) Account.NONE else Account.LINKED
+    }
+
+    private fun forget() {
+        step = Step.IDLE
+        askedAt = 0
+        sent = null
+        _shown.value = false
+        save(null)
+    }
+
+    /** Suit la demande en cours. */
+    private fun answered(now: Long) {
+        when (Kit.link()) {
+            TOKENS -> {
+                val (access, refresh, seconds) = Kit.tokens().split("\n").takeIf { it.size == 3 } ?: return
+                save(Tokens(access, refresh.ifEmpty { null }, System.currentTimeMillis() + (seconds.toLongOrNull() ?: 0) * 1000))
+                step = Step.IDLE
+                askedAt = 0 // connexion tout de suite
+                _problem.value = null
+                stopAt = now + CLEAR_MS
+            }
+            LOGGED -> step = Step.IDLE
+            FAILED -> refused(false, Kit.error())
+            REFUSED -> refused(true, Kit.error())
+            else -> if (step == Step.CONSENT && now - askedAt > CONSENT_MS) refused(false, "pas de réponse")
+        }
+    }
+
+    /** [final] : Discord a dit non, ce n'est pas une coupure de réseau. */
+    private fun refused(final: Boolean, why: String) {
+        val at = step
+        step = Step.IDLE
+        Log.w(TAG, "compte : $at, $why")
+        when {
+            at == Step.CONSENT -> {
+                _account.value = if (tokens == null) Account.NONE else Account.LINKED
+                _problem.value = "Compte Discord pas relié (${why.trim()})"
+            }
+            final && at == Step.REFRESH -> { forget(); _problem.value = "Relie de nouveau ton compte Discord" }
+            // Jeton refusé avant l'heure : à renouveler au prochain essai.
+            final && at == Step.LOGIN -> tokens = tokens?.copy(expiresAt = 0)
+            else -> _problem.value = "Compte Discord injoignable (${why.trim()})"
+        }
+    }
+
+    /** Le compte est connecté. Sinon, on s'en occupe. */
+    private fun connected(now: Long, t: Tokens): Boolean {
+        val status = Kit.status()
+        val ready = status == READY
+        val old = t.expiresAt - System.currentTimeMillis() < DAY_MS
+        val free = step == Step.IDLE && (askedAt == 0L || now - askedAt > if (status == 0) LOGIN_GAP_MS else SLOW_GAP_MS)
+        if (free && (!ready || old)) {
+            askedAt = now
+            val refresh = t.refreshToken
+            if (old && refresh != null) {
+                step = Step.REFRESH
+                Kit.refresh(refresh.toByteArray())
+            } else {
+                step = Step.LOGIN
+                Kit.login(t.accessToken.toByteArray())
             }
         }
+        return ready
     }
 
     private val pump = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
             val answer = Kit.pump()
+            answered(now)
             val w = wanted
+            val t = tokens
             if (w == null) {
-                if (now >= stopAt) { running = false; return }
+                // En pause, le compte ne reste pas connecté.
+                if (step == Step.IDLE && t != null && now >= stopAt - LEAVE_MS && Kit.status() != 0 && !left) { left = true; Kit.disconnect() }
+                if (step != Step.CONSENT && now >= stopAt) { running = false; left = false; askedAt = 0; step = Step.IDLE; return }
+            } else if (step == Step.CONSENT || (t != null && !connected(now, t))) {
+                // À renvoyer une fois le compte connecté.
+                left = false
+                sent = null
+                _shown.value = false
             } else {
+                left = false
                 when {
-                    answer == 1 -> { _shown.value = true; _problem.value = null }
-                    answer == 2 -> failed(Kit.error())
+                    sent != null && answer == 1 -> { _shown.value = true; _problem.value = null }
+                    sent != null && answer == 2 -> failed(Kit.error())
                     sent != null && now - sentAt > SILENCE_MS -> failed("pas de réponse " + Kit.error())
                 }
                 val since = now - sentAt

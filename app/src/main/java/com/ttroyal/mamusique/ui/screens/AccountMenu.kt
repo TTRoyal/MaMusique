@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -203,17 +205,30 @@ fun SettingsScreen(onBack: () -> Unit) {
                 val problem by DiscordStatus.problem.collectAsState()
                 val shown by DiscordStatus.shown.collectAsState()
                 val on = DiscordStatus.enabled
+                val account by DiscordStatus.account.collectAsState()
                 val away by MaMusiqueApp.instance.devices.shown.collectAsState()
                 val playing by PlaybackStatus.playing.collectAsState()
                 val state = when {
                     !on -> null
                     away?.playing == true -> "La musique sort de : ${away?.name}"
                     problem != null -> problem
-                    shown -> "Discord a bien reçu ce titre"
+                    shown && account == DiscordStatus.Account.LINKED -> "Envoyé avec ton compte Discord"
+                    shown -> "Relie ton compte Discord pour l'afficher"
                     playing -> "Connexion à Discord…"
                     else -> null
                 }
                 SwitchRow("Statut Discord", state ?: "Ce que tu écoutes, même PC éteint", on) { SharedSettings.setFlag(SharedSettings.DISCORD, it) }
+                if (on) {
+                    val linked = account == DiscordStatus.Account.LINKED
+                    MenuRow(
+                        if (linked) Icons.Filled.LinkOff else Icons.Filled.Link,
+                        when (account) {
+                            DiscordStatus.Account.NONE -> "Relier mon compte Discord"
+                            DiscordStatus.Account.WAITING -> "En attente de Discord… (réessayer)"
+                            DiscordStatus.Account.LINKED -> "Délier mon compte Discord"
+                        },
+                    ) { if (linked) DiscordStatus.unlink(context) else DiscordStatus.link(context) }
+                }
                 if (on && DiscordStatus.testing) {
                     val simple by DiscordStatus.simple.collectAsState()
                     SwitchRow("Carte Discord simplifiée", "Essai en Bêta : titre et artiste seulement", simple, DiscordStatus::trySimple)
