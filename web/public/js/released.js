@@ -1,5 +1,6 @@
 // Date de sortie d'un titre. SB'Music n'en donne pas : elle vient du catalogue public Deezer.
 // Mêmes règles que pc/src/api/released.rs et api/Released.kt : les modifier ensemble.
+import * as log from './log.js';
 import { cleanTitle, norm } from './lyrics.js';
 import { splitArtists } from './normalize.js';
 import { isOnAir, niceDate } from './onair.js';
@@ -21,35 +22,79 @@ export async function releasedOn(t) {
   const songs = await Promise.all(versions(found.data, t).map((id) => get(`/song?id=${id}`)));
   if (songs.some((s) => !s?.id)) throw new Error('Deezer n’a pas répondu');
   const date = earliest(songs.map((s) => s.release_date));
-  if (cache.size >= KEPT) cache.delete(cache.keys().next().value);
-  cache.set(t.id, date);
-  if (date) settings.set('released', [...cache].filter(([, d]) => d));
+  if (date) fresh[t.id] = date;
+  keep({ [t.id]: date });
   return date;
 }
 
 /** « 2014 » pour un titre d'une liste, '' tant que sa date n'est pas connue. */
 export const knownText = (t) => outText(cache.get(t.id) || '');
 
-/** Deezer limite les demandes (50 toutes les 5 s, un titre en coûte 5 au plus) : un titre à la fois, avec une pause ; bien plus longue après une panne. */
-const PAUSE = 700, AFTER_FAIL = 20_000;
-let wanted = [], busy = false;
+function keep(dates) {
+  for (const [id, date] of Object.entries(dates)) {
+    if (cache.size >= KEPT) cache.delete(cache.keys().next().value);
+    cache.set(id, date);
+  }
+  if (Object.values(dates).some(Boolean)) settings.set('released', [...cache].filter(([, d]) => d));
+}
 
-/** Cherche les dates des titres à l'écran. Un nouvel appel remplace la liste : ce qui n'est plus affiché n'est plus demandé. */
-export async function want(tracks, onFound, pause = PAUSE, afterFail = AFTER_FAIL) {
-  wanted = tracks.filter((t) => !cache.has(t.id) && !isOnAir(t));
-  if (busy) return;
-  busy = true;
+/** Deezer accepte 50 demandes toutes les 5 s : on part tout de suite, et on n'attend qu'au bout de 40 (le reste sert aux photos). */
+const BURST = 40, WINDOW = 5000;
+const sent = [];
+let gate = Promise.resolve();
+export const turn = () => gate = gate.then(async () => {
+  const rest = sent.length < BURST ? 0 : sent.shift() + WINDOW - Date.now();
+  if (rest > 0) await sleep(rest);
+  sent.push(Date.now());
+});
+const sleep = (ms) => new Promise((go) => setTimeout(go, ms));
+
+/** Titres cherchés en même temps, et attente après une panne. */
+const TOGETHER = 8, AFTER_FAIL = 5000;
+let wanted = [], working = 0, looking = Promise.resolve();
+const busy = new Set(), asked = new Set();
+/** Dates trouvées ici, pas encore envoyées au serveur. */
+let fresh = {};
+
+/**
+ * Dates des titres à l'écran (`tracks`) : celles que le serveur connaît déjà, pour toute la liste (`all`), puis Deezer.
+ * Un nouvel appel remplace la liste : ce qui n'est plus affiché n'est plus demandé.
+ */
+export function want(tracks, all, onFound, afterFail = AFTER_FAIL) {
+  const missing = (t) => !cache.has(t.id) && !isOnAir(t);
+  wanted = tracks.filter(missing);
+  if (!wanted.length) return;
+  const ask = [...new Set([...wanted, ...all].filter((t) => missing(t) && !asked.has(t.id)).map((t) => t.id))].slice(0, 1500);
+  if (ask.length) {
+    for (const id of ask) asked.add(id);
+    looking = share({ ask }).then((dates) => { if (Object.keys(dates).length) { keep(dates); onFound(); } });
+  }
+  looking.then(() => { for (let n = Math.min(TOGETHER - working, wanted.length); n > 0; n--) work(onFound, afterFail); });
+}
+
+async function work(onFound, afterFail) {
+  working++;
   while (wanted.length) {
     const t = wanted.shift();
-    if (cache.has(t.id)) continue;
+    if (cache.has(t.id) || busy.has(t.id)) continue;
+    busy.add(t.id);
     const ok = await releasedOn(t).then(() => true, () => false);
-    if (ok) onFound();
-    await new Promise((go) => setTimeout(go, ok ? pause : afterFail));
+    if (ok) onFound(); else { wanted = []; await sleep(afterFail); }
+    busy.delete(t.id);
   }
-  busy = false;
+  if (!--working && Object.keys(fresh).length) { const found = fresh; fresh = {}; share({ found }); }
+}
+
+/** Dates communes à tes appareils. Sans serveur, chacun cherche les siennes. */
+async function share(body) {
+  try {
+    const res = await log.server('/v1/released', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(3000) });
+    return (await res.json()).dates || {};
+  } catch (e) { console.warn('dates de sortie', e); return {}; }
 }
 
 async function get(path) {
+  await turn();
   const res = await fetch(path, { signal: AbortSignal.timeout(6000) });
   if (!res.ok) throw new Error(`Date de sortie : réponse ${res.status}`);
   return res.json();

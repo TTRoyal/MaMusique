@@ -123,6 +123,9 @@ d'ici : les apps ne font que mettre en page, donc le PC, le téléphone et le si
 - `GET /v1/styles` : `{ "styles": ["Techno", …] }`, les styles de tout le journal du plus au moins écouté. Les apps
   rangent ainsi les tuiles de la page de recherche. `all` : tous les styles, même précis (« Hard techno »), les plus
   écoutés d'abord, pour choisir ceux qu'on coupe.
+- `POST /v1/released` avec `{ "ask": ["id", …], "found": { "id": "2014-02-03" } }` (1500 au plus chacun) :
+  garde les dates de sortie trouvées par l'app et rend celles déjà connues, `{ "dates": { "id": "2014-02-03" } }`.
+  La première date reçue reste : un titre connu n'est plus jamais cherché.
 - `POST /v1/styles` avec `{ "tracks": [{ "id": "…", "title": "…", "artist": "…" }] }` (1500 au plus) :
   `{ "tracks": { "<id>": ["Hard techno", "Techno"] } }`, pour sauter les titres d'un style coupé. Liste vide : style
   introuvable. Titre absent : pas encore cherché, à redemander un peu plus tard. Attente : cinq secondes au plus.

@@ -6,7 +6,17 @@ import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.onair.niceDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -21,6 +31,9 @@ import java.io.IOException
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Date de sortie d'un titre. SB'Music n'en donne pas : elle vient du catalogue public Deezer.
@@ -37,14 +50,27 @@ object Released {
     private val cache = ConcurrentHashMap<String, String>()
     private var prefs: SharedPreferences? = null
 
-    /**
-     * Deezer limite les demandes (50 toutes les 5 s, un titre en coûte 5 au plus) : dans une liste,
-     * un titre à la fois, avec une pause ; bien plus longue après une panne.
-     */
-    private const val PAUSE_MS = 700L
-    private const val AFTER_FAIL_MS = 20_000L
-    private val turn = Mutex()
-    private var nextAt = Long.MIN_VALUE / 2
+    /** Deezer accepte 50 demandes toutes les 5 s : on part tout de suite, et on n'attend qu'au bout de 40 (le reste sert aux photos). */
+    private const val BURST = 40
+    private const val WINDOW_MS = 5_000L
+    private val sent = ArrayDeque<Long>()
+    private val gate = Mutex()
+
+    /** Titres cherchés en même temps, et attente après une panne. */
+    private const val TOGETHER = 8
+    private const val AFTER_FAIL_MS = 5_000L
+    private val doors = Semaphore(TOGETHER)
+
+    /** Les lignes affichées en même temps partent dans une seule demande au serveur. */
+    private const val GROUP_MS = 60L
+    private const val SHARE_MS = 1_500L
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val asking = ConcurrentHashMap<String, Deferred<Unit>>()
+    private var group: Pair<MutableSet<String>, Deferred<Unit>>? = null
+
+    /** Dates trouvées ici, pas encore envoyées au serveur. */
+    private val fresh = ConcurrentHashMap<String, String>()
+    private val sharing = AtomicBoolean()
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("released", Context.MODE_PRIVATE).also { p ->
@@ -57,30 +83,71 @@ object Released {
 
     /** « 2011-10-28 », ou "" si le titre est introuvable. Lance une exception si le réseau ou Deezer est en panne. */
     suspend fun on(t: Track): String = cache[t.id] ?: withContext(Dispatchers.IO) { fetch(t) }.also {
-        if (cache.size >= KEPT) { cache.clear(); prefs?.edit()?.clear()?.apply() }
-        cache[t.id] = it
-        if (it.isNotEmpty()) prefs?.edit()?.putString(t.id, it)?.apply()
+        keep(t.id, it)
+        if (it.isNotEmpty()) { fresh[t.id] = it; shareSoon() }
     }
 
-    /** La même, pour une ligne de liste : chacune son tour, jusqu'à la réponse. À annuler quand la ligne quitte l'écran. */
-    suspend fun inTurn(t: Track): String {
+    private fun keep(id: String, date: String) {
+        if (cache.size >= KEPT) { cache.clear(); prefs?.edit()?.clear()?.apply() }
+        cache[id] = date
+        if (date.isNotEmpty()) prefs?.edit()?.putString(id, date)?.apply()
+    }
+
+    /** La même, pour une ligne de liste : le serveur d'abord, puis Deezer, jusqu'à la réponse. À annuler quand la ligne quitte l'écran. */
+    suspend fun forRow(t: Track): String {
+        askServer(t.id).await()
         while (true) {
-            turn.withLock {
-                known(t)?.let { return it }
-                delay(nextAt - System.nanoTime() / 1_000_000)
-                var pause = AFTER_FAIL_MS
-                try {
-                    return on(t).also { pause = PAUSE_MS }
-                } catch (e: CancellationException) {
-                    pause = PAUSE_MS
-                    throw e
-                } catch (e: Exception) {
-                    // Réseau ou Deezer en panne : on réessaie plus tard.
-                } finally {
-                    nextAt = System.nanoTime() / 1_000_000 + pause
-                }
+            known(t)?.let { return it }
+            try {
+                return doors.withPermit { on(t) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                delay(AFTER_FAIL_MS) // réseau ou Deezer en panne
             }
         }
+    }
+
+    /** Dates communes à tes appareils. Chaque titre n'est demandé qu'une fois ; sans serveur, le téléphone cherche seul. */
+    private fun askServer(id: String): Deferred<Unit> = synchronized(asking) {
+        asking[id]?.let { return it }
+        val open = group ?: run {
+            val ids = mutableSetOf<String>()
+            val job = scope.async {
+                delay(GROUP_MS)
+                val ask = synchronized(asking) { group = null; ids.toList() }
+                val dates = share(JSONObject().put("ask", JSONArray(ask)))?.optJSONObject("dates") ?: return@async
+                for (k in dates.keys()) keep(k, dates.getString(k))
+            }
+            (ids to job).also { group = it }
+        }
+        open.first += id
+        asking[id] = open.second
+        open.second
+    }
+
+    private fun shareSoon() {
+        if (!sharing.compareAndSet(false, true)) return
+        scope.launch {
+            delay(SHARE_MS)
+            sharing.set(false)
+            val found = JSONObject()
+            for (id in fresh.keys.toList()) fresh.remove(id)?.let { found.put(id, it) }
+            if (found.length() > 0) share(JSONObject().put("found", found))
+        }
+    }
+
+    private suspend fun share(body: JSONObject): JSONObject? = try {
+        withTimeoutOrNull(3_000) { MaMusiqueApp.instance.server.call("POST", "/v1/released", body) }
+    } catch (_: IOException) {
+        null // hors ligne ou pas encore connecté
+    }
+
+    /** Attend que Deezer accepte une demande de plus. */
+    private suspend fun turn() = gate.withLock {
+        val now = { System.nanoTime() / 1_000_000 }
+        if (sent.size >= BURST) { delay(sent.first() + WINDOW_MS - now()); sent.removeFirst() }
+        sent.addLast(now())
     }
 
     /** « 2014 », ou « 12 déc. 2026 » s'il est sorti cette année. Null sans date. */
@@ -90,19 +157,22 @@ object Released {
         else -> niceDate(date)
     }
 
-    private fun fetch(t: Track): String {
+    private suspend fun fetch(t: Track): String = coroutineScope {
         val query = "${ArtistNames.split(t.artist).first()} ${LyricsApi.cleanTitle(t.title)}"
         val url = "$BASE/search/track".toHttpUrl().newBuilder().addQueryParameter("q", query).addQueryParameter("limit", "25").build()
         // Deezer signale ses erreurs (trop de demandes…) par une réponse 200 sans « data ».
         val list = get(url.toString())["data"] as? JsonArray ?: throw IOException("Deezer n’a pas répondu")
-        return earliest(versions(list.filterIsInstance<JsonObject>(), t).map { id ->
-            val song = get("$BASE/track/$id")
-            song.text("id") ?: throw IOException("Deezer n’a pas répondu")
-            song.text("release_date").orEmpty()
-        })
+        earliest(versions(list.filterIsInstance<JsonObject>(), t).map { id ->
+            async {
+                val song = get("$BASE/track/$id")
+                song.text("id") ?: throw IOException("Deezer n’a pas répondu")
+                song.text("release_date").orEmpty()
+            }
+        }.awaitAll())
     }
 
-    private fun get(url: String): JsonObject {
+    private suspend fun get(url: String): JsonObject {
+        turn()
         val call = MaMusiqueApp.instance.http.newCall(Request.Builder().url(url).build())
         call.timeout().timeout(6, TimeUnit.SECONDS)
         return call.execute().use { Json.parseToJsonElement(it.body.string()) as? JsonObject } ?: throw IOException("Deezer n’a pas répondu")

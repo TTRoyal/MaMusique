@@ -364,3 +364,21 @@ async fn styles_des_titres() {
     assert_eq!(ask(json!(vec![track("1", "A"); 1501])).await.status(), 400);
     assert_eq!(api.http.post(format!("{}/v1/styles", api.url)).json(&json!({ "tracks": [] })).send().await.unwrap().status(), 401);
 }
+
+#[tokio::test]
+async fn dates_de_sortie() {
+    let api = Api::start().await;
+    let (pc, phone) = (api.device().await, api.device().await);
+    let call = async |token: &str, body: Value| {
+        let r = api.http.post(format!("{}/v1/released", api.url)).bearer_auth(token).json(&body).send().await.unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap())
+    };
+    assert_eq!(call(&pc, json!({ "ask": ["a"], "found": {} })).await, (200, json!({ "dates": {} })));
+    assert_eq!(call(&pc, json!({ "found": { "a": "2014-02-03", "b": "2026-12-12" } })).await.0, 200);
+    // La première trouvée reste, et l'autre appareil la reçoit.
+    assert_eq!(call(&phone, json!({ "found": { "a": "2020-01-01" }, "ask": ["a", "b", "c"] })).await.1, json!({ "dates": { "a": "2014-02-03", "b": "2026-12-12" } }));
+    for bad in [json!({ "found": { "a": "0000-00-00" } }), json!({ "found": { "": "2014-02-03" } }), json!({ "ask": vec!["a"; 1501] })] {
+        assert_eq!(call(&pc, bad).await.0, 400);
+    }
+    assert_eq!(call("faux", json!({})).await.0, 401);
+}

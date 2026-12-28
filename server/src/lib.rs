@@ -11,6 +11,7 @@ mod error;
 mod mix;
 mod party;
 mod player;
+mod released;
 pub mod styles;
 mod sync;
 mod taste;
@@ -30,6 +31,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/003_covers.sql"),
     include_str!("../migrations/004_styles.sql"),
     include_str!("../migrations/005_weeks.sql"),
+    include_str!("../migrations/006_released.sql"),
 ];
 
 pub struct Config {
@@ -94,6 +96,7 @@ pub async fn router(cfg: Config) -> Result<Router, BoxError> {
         .route("/v1/bilan/home", get(bilan::home))
         .route("/v1/bilan/card", get(bilan::card))
         .route("/v1/styles", get(bilan::styles).post(taste::styles_of))
+        .route("/v1/released", post(released::released))
         .route("/v1/tastes", post(taste::tastes))
         .route("/v1/playlists/{id}/cover", get(cover::read).put(cover::publish).delete(cover::remove))
         .route("/v1/player", get(player::poll).post(player::publish))

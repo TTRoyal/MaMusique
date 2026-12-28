@@ -20,8 +20,8 @@ fun ReleaseDate(track: Track, after: String?) {
     var date by remember(track.id) { mutableStateOf(Released.known(track)) }
     LaunchedEffect(track.id) {
         if (track.isOnAir || date != null) return@LaunchedEffect
-        delay(400) // rien à demander pour les lignes passées vite
-        date = Released.inTurn(track)
+        delay(150) // rien à demander pour les lignes passées vite
+        date = Released.forRow(track)
     }
     val text = date?.let { Released.text(it) } ?: return
     Text(if (after.isNullOrBlank()) text else " · $text", color = AppColors.TextMuted, fontSize = 12.sp, maxLines = 1, softWrap = false)

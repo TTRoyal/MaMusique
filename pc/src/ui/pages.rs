@@ -1378,7 +1378,7 @@ impl App {
                 action = Some((i, RowAction::Play));
             }
         }
-        released::want(&self.api.http, &self.ctx, undated);
+        released::want(&self.api, &self.ctx, undated, tracks);
         if let Some((i, a)) = action {
             let t = tracks[i].clone();
             match a {
