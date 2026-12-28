@@ -48,6 +48,7 @@ import com.ttroyal.mamusique.MainActivity
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.devices.Act
+import com.ttroyal.mamusique.discord.DiscordStatus
 import com.ttroyal.mamusique.onair.Directory
 import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.isOnAirId
@@ -230,6 +231,7 @@ class PlaybackService : MediaLibraryService() {
         })
         // Radio ou podcast gardé depuis l'appli ou un autre appareil.
         scope.launch { combine(OnAir.stations, OnAir.shows) { _, _ -> }.collect { refreshLiked(player) } }
+        DiscordStatus.follow(this, player, PlaybackStatus.playing, scope)
         // Épisode avancé sur un autre appareil.
         scope.launch { OnAir.moved.collect { onAir?.follow() } }
     }

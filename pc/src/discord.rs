@@ -2,8 +2,8 @@
 //! profil (« Écoute … »). On parle à l'app Discord ouverte sur le même PC, par son canal local : ni
 //! compte à relier, ni mot de passe.
 //! Doc : https://docs.discord.com/developers/topics/rpc
-//! PC seulement : le site ne peut pas, et l'app Android demanderait le kit fermé de Discord. Pour le
-//! téléphone, c'est donc ce PC, allumé, qui affiche ce qu'il joue.
+//! Le téléphone a sa propre version (discord/DiscordStatus.kt), aux mêmes règles. S'il ne peut pas
+//! l'afficher, ou si la musique sort du site, c'est ce PC, allumé, qui le fait.
 
 use crate::api::models::Track;
 use crate::deck::Deck;

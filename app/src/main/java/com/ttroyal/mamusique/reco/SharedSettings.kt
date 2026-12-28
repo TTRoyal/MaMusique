@@ -33,6 +33,9 @@ object SharedSettings {
     const val AUDIO_QUALITY = "show_audio_quality"
     const val QUOTA = "show_quota"
 
+    /** Montrer sur Discord ce que tu écoutes (voir discord/DiscordStatus.kt). */
+    const val DISCORD = "discord_status"
+
     /** Montrer le style des titres, sur les pochettes et dans les listes (voir [StyleCuts]). */
     const val STYLE = "show_style"
 
@@ -44,7 +47,7 @@ object SharedSettings {
     private val texts = mutableStateMapOf<String, String>()
 
     /** Interrupteurs de l'écran Réglages, activés par défaut ; lus par l'interface, donc suivis par Compose. */
-    private val FLAGS = listOf(AUDIO_QUALITY, QUOTA, STYLE)
+    private val FLAGS = listOf(AUDIO_QUALITY, QUOTA, DISCORD, STYLE)
     private val flags = mutableStateMapOf<String, Boolean>()
 
     private val MODES = mapOf("dj" to PlaybackSettings.DJ, "fade" to PlaybackSettings.FADE, "off" to PlaybackSettings.OFF)

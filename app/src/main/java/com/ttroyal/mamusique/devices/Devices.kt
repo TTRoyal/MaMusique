@@ -15,6 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.discord.DiscordStatus
 import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.onair.isRadioId
@@ -329,6 +330,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             }
         }
         scope.launch { SleepTimer.state.collect { changed.trySend(Unit) } }
+        scope.launch { DiscordStatus.shown.collect { changed.trySend(Unit) } }
         scope.launch {
             for (body in outbox) {
                 try {
@@ -601,7 +603,7 @@ class Devices(private val context: Context, private val server: MaServer, privat
             val p = player ?: continue
             if (!loggedIn()) continue
             try {
-                server.call("POST", "/v1/player", here(p).toJson(party.share()).put("journal", sentTo()))
+                server.call("POST", "/v1/player", here(p).toJson(party.share()).put("journal", sentTo()).put("discord", DiscordStatus.shown.value))
             } catch (e: ServerException) {
                 delay(if (e.status == 403) REFUSED_MS else 5_000)
                 changed.trySend(Unit)

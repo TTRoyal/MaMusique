@@ -22,6 +22,11 @@ val buildNumber: Int = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
 // Canal du build : « prod » (branche main) ou « dev » (branche dev). Fourni par GitHub Actions.
 val buildChannel: String = System.getenv("UPDATE_CHANNEL")?.takeIf { it == "dev" } ?: "prod"
 
+// Kit de Discord, pour le statut (discord/DiscordStatus.kt). Il ne peut pas être publié : release.yml le
+// pose ici avant de compiler. Sans lui, l'app est la même, sans statut Discord.
+val discordKit = file("libs/discord_partner_sdk.aar")
+val hasDiscord = discordKit.exists()
+
 android {
     // Le lint « vital » ajoute ~1 min à chaque build release : on le garde pour Android Studio.
     lint { checkReleaseBuilds = false }
@@ -44,6 +49,8 @@ android {
         buildConfigField("String", "SB_CLIENT_ID", "\"$sbClientId\"")
         buildConfigField("String", "UPDATE_REPO", "\"TTRoyal/MaMusique\"")
         buildConfigField("String", "UPDATE_CHANNEL", "\"$buildChannel\"")
+        buildConfigField("boolean", "DISCORD", "$hasDiscord")
+        if (hasDiscord) externalNativeBuild { cmake { abiFilters("arm64-v8a"); arguments("-DANDROID_STL=none") } }
     }
 
     // Ancienne clé, publique : elle ne sert qu'aux builds locaux et d'étape intermédiaire. Les APK
@@ -79,6 +86,18 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        prefab = hasDiscord
+    }
+
+    if (hasDiscord) {
+        externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
+        // Compressé dans l'APK, le kit pèse 4 Mo au lieu de 9. Gardé pour les téléphones 64 bits seulement.
+        packaging {
+            jniLibs {
+                useLegacyPackaging = true
+                excludes += listOf("armeabi-v7a", "x86", "x86_64").map { "lib/$it/libdiscord_partner_sdk.so" }
+            }
+        }
     }
 }
 
@@ -110,4 +129,5 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.coil.compose)
     implementation(libs.coil.okhttp)
+    if (hasDiscord) implementation(files(discordKit))
 }
