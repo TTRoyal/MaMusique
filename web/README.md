@@ -79,6 +79,13 @@ a aucun secret à garder. Un nouveau `server.mjs` est d'abord démarré à côt�
 Pour revenir en arrière, annuler le commit sur la branche. L'envoi précédent reste dans `public.old`
 et `prod.old`.
 
+### Kit Discord
+
+L'app Android a besoin du kit fermé de Discord, qui ne doit pas être publié. Il se dépose une fois sur
+`/p/discord-kit` (`kit.mjs` n'accepte que ce fichier, d'après son empreinte), reste dans `/workspace/kit`,
+et `release.yml` le reprend avec son jeton GitHub (`tools/kit.mjs`). Nouvelle version du kit : changer la
+taille et l'empreinte dans `kit.mjs`, effacer l'ancien fichier, puis déposer le nouveau.
+
 ### Prod et Bêta
 
 Le choix est dans les réglages de l'app (cookie `mm_channel`), à la même adresse. Bêta est

@@ -54,6 +54,9 @@ jobs:
     needs: web-test
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # le site ne donne le kit Discord qu'à ce workflow
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -64,6 +67,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
+      - name: Kit Discord
+        run: node web/tools/kit.mjs
       - name: Build APK
         env:
           SB_CLIENT_ID: ${{ secrets.SB_CLIENT_ID }}
