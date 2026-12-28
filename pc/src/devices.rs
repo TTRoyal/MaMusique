@@ -50,8 +50,6 @@ pub struct Playback {
     used: u64,
     /// Minuteur de sommeil.
     pub sleep: Option<Sleep>,
-    /// Cet appareil montre lui-même sa musique sur Discord.
-    pub discord: bool,
 }
 
 /// Un appareil où rien n'a encore joué.
@@ -80,7 +78,6 @@ impl Playback {
             playlist: q.playlist,
             used: now_ms(),
             sleep: None,
-            discord: false,
         }
     }
 
@@ -187,7 +184,6 @@ impl Playback {
             playlist: v["playlist"].as_str().map(str::to_string),
             used: v["used"].as_u64().unwrap_or(0),
             sleep: Sleep::parse(&v["sleep"], age),
-            discord: v["discord"] == true,
         })
     }
 

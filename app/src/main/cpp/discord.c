@@ -15,6 +15,28 @@ static char error[200];
 /** Dernier avertissement du kit, pour comprendre un refus. */
 static char note[200];
 
+/** Journal du kit, pour comprendre : le tout début, puis les dernières lignes. */
+static char first[6000], last[12000];
+static size_t first_n = 0, last_n = 0;
+
+static void write_log(const char* s, size_t n) {
+    if (n > 1000) n = 1000;
+    if (first_n + n + 1 < sizeof first) {
+        memcpy(first + first_n, s, n);
+        first_n += n;
+        first[first_n++] = '\n';
+        return;
+    }
+    first_n = sizeof first; // plein : la suite va dans l'autre
+    if (last_n + n + 1 > sizeof last) {
+        memmove(last, last + sizeof last / 2, last_n - sizeof last / 2);
+        last_n -= sizeof last / 2;
+    }
+    memcpy(last + last_n, s, n);
+    last_n += n;
+    last[last_n++] = '\n';
+}
+
 static void nothing(void* p) { (void)p; }
 
 static void keep(char* to, size_t max, Discord_String s) {
@@ -24,13 +46,15 @@ static void keep(char* to, size_t max, Discord_String s) {
 }
 
 static void on_log(Discord_String message, Discord_LoggingSeverity severity, void* data) {
-    keep(note, sizeof note, message);
+    if (severity >= Discord_LoggingSeverity_Warning) keep(note, sizeof note, message);
+    if (message.ptr) write_log((const char*)message.ptr, message.size);
     Discord_Free(message.ptr);
 }
 
 static void on_result(Discord_ClientResult* result, void* which) {
     if ((uintptr_t)which == sent) {
         answer = Discord_ClientResult_Successful(result) ? 1 : 2;
+        if (answer == 1) write_log("> accepte", 9); else write_log("> refuse", 8);
         error[0] = 0;
         if (answer == 2) {
             Discord_String s = {0};
@@ -51,7 +75,7 @@ JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_start(JNIEnv* env,
     }
     memset(&client, 0, sizeof client);
     Discord_Client_Init(&client);
-    Discord_Client_AddLogCallback(&client, on_log, nothing, NULL, Discord_LoggingSeverity_Warning);
+    Discord_Client_AddLogCallback(&client, on_log, nothing, NULL, Discord_LoggingSeverity_Verbose);
     Discord_Client_SetApplicationId(&client, (uint64_t)app);
     started = true;
 }
@@ -68,8 +92,9 @@ static void button(Discord_Activity* a, const char* label, Discord_String url) {
     Discord_ActivityButton_Drop(&b);
 }
 
-/** [texts] en UTF-8, dans l'ordre de l'énumération ; null pour ce qui manque. [end] à 0 : pas de fin. */
-JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_show(JNIEnv* env, jobject self, jobjectArray texts, jlong start, jlong end) {
+/** Carte réduite au titre et à l'artiste si [simple], pour un essai.
+ *  [texts] en UTF-8, dans l'ordre de l'énumération ; null pour ce qui manque. [end] à 0 : pas de fin. */
+JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_show(JNIEnv* env, jobject self, jobjectArray texts, jlong start, jlong end, jboolean simple) {
     if (!started) return;
     jbyteArray arrays[TEXTS];
     Discord_String s[TEXTS];
@@ -87,10 +112,10 @@ JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_show(JNIEnv* env, 
     Discord_Activity a;
     Discord_Activity_Init(&a);
     Discord_Activity_SetName(&a, app);
-    Discord_Activity_SetType(&a, Discord_ActivityTypes_Listening);
+    Discord_Activity_SetType(&a, simple ? Discord_ActivityTypes_Playing : Discord_ActivityTypes_Listening);
     // Le titre, et pas « MaMusique », dans la liste d'amis.
     Discord_StatusDisplayTypes shown = Discord_StatusDisplayTypes_Details;
-    Discord_Activity_SetStatusDisplayType(&a, &shown);
+    if (!simple) Discord_Activity_SetStatusDisplayType(&a, &shown);
     Discord_Activity_SetDetails(&a, OPT(TITLE));
     Discord_Activity_SetState(&a, OPT(ARTIST));
 
@@ -98,7 +123,7 @@ JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_show(JNIEnv* env, 
     Discord_ActivityTimestamps_Init(&t);
     Discord_ActivityTimestamps_SetStart(&t, (uint64_t)start);
     if (end > 0) Discord_ActivityTimestamps_SetEnd(&t, (uint64_t)end);
-    Discord_Activity_SetTimestamps(&a, &t);
+    if (!simple) Discord_Activity_SetTimestamps(&a, &t);
     Discord_ActivityTimestamps_Drop(&t);
 
     // Sans pochette utilisable, Discord montre l'icône de l'application.
@@ -115,6 +140,7 @@ JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_show(JNIEnv* env, 
     button(&a, "Écouter ce titre", s[LISTEN]);
     button(&a, "Découvrir MaMusique", s[PROJECT]);
 
+    write_log("> envoi", 7);
     answer = 0;
     sent++;
     Discord_Client_UpdateRichPresence(&client, &a, on_result, nothing, (void*)sent);
@@ -149,4 +175,16 @@ JNIEXPORT jstring JNICALL Java_com_ttroyal_mamusique_discord_Kit_error(JNIEnv* e
     for (const char* c = note; *c; c++) if (*c >= 32 && *c < 127) out[n++] = *c;
     out[n] = 0;
     return (*env)->NewStringUTF(env, out);
+}
+
+/** Le journal, en octets : son texte n'est pas toujours de l'UTF-8 entier. */
+JNIEXPORT jbyteArray JNICALL Java_com_ttroyal_mamusique_discord_Kit_log(JNIEnv* env, jobject self) {
+    size_t a = 0;
+    // [first_n] passe à la taille entière une fois plein : on s'arrête au dernier texte écrit.
+    while (a < sizeof first && first[a]) a++;
+    jbyteArray out = (*env)->NewByteArray(env, (jsize)(a + last_n));
+    if (!out) return NULL;
+    (*env)->SetByteArrayRegion(env, out, 0, (jsize)a, (const jbyte*)first);
+    (*env)->SetByteArrayRegion(env, out, (jsize)a, (jsize)last_n, (const jbyte*)last);
+    return out;
 }
