@@ -2,11 +2,14 @@
 // Mêmes règles que pc/src/api/released.rs et api/Released.kt : les modifier ensemble.
 import { cleanTitle, norm } from './lyrics.js';
 import { splitArtists } from './normalize.js';
-import { niceDate } from './onair.js';
+import { isOnAir, niceDate } from './onair.js';
+import { settings } from './store.js';
 
 /** Un titre ressort sur des compilations : on lit la date de quelques versions et on garde la première. */
 const VERSIONS = 4;
-const cache = new Map();
+/** Dates gardées d'une visite à l'autre. Un titre introuvable ('') sera redemandé à la prochaine : Deezer peut l'ajouter. */
+const KEPT = 3000;
+const cache = new Map(settings.get('released', []));
 
 /** « 2011-10-28 », ou '' si le titre est introuvable. Une erreur = réseau ou Deezer en panne. */
 export async function releasedOn(t) {
@@ -18,9 +21,32 @@ export async function releasedOn(t) {
   const songs = await Promise.all(versions(found.data, t).map((id) => get(`/song?id=${id}`)));
   if (songs.some((s) => !s?.id)) throw new Error('Deezer n’a pas répondu');
   const date = earliest(songs.map((s) => s.release_date));
-  if (cache.size >= 200) cache.clear();
+  if (cache.size >= KEPT) cache.delete(cache.keys().next().value);
   cache.set(t.id, date);
+  if (date) settings.set('released', [...cache].filter(([, d]) => d));
   return date;
+}
+
+/** « 2014 » pour un titre d'une liste, '' tant que sa date n'est pas connue. */
+export const knownText = (t) => outText(cache.get(t.id) || '');
+
+/** Deezer limite les demandes (50 toutes les 5 s, un titre en coûte 5 au plus) : un titre à la fois, avec une pause ; bien plus longue après une panne. */
+const PAUSE = 700, AFTER_FAIL = 20_000;
+let wanted = [], busy = false;
+
+/** Cherche les dates des titres à l'écran. Un nouvel appel remplace la liste : ce qui n'est plus affiché n'est plus demandé. */
+export async function want(tracks, onFound, pause = PAUSE, afterFail = AFTER_FAIL) {
+  wanted = tracks.filter((t) => !cache.has(t.id) && !isOnAir(t));
+  if (busy) return;
+  busy = true;
+  while (wanted.length) {
+    const t = wanted.shift();
+    if (cache.has(t.id)) continue;
+    const ok = await releasedOn(t).then(() => true, () => false);
+    if (ok) onFound();
+    await new Promise((go) => setTimeout(go, ok ? pause : afterFail));
+  }
+  busy = false;
 }
 
 async function get(path) {

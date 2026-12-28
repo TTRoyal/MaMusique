@@ -319,12 +319,12 @@ pub fn artist_links(ui: &Ui, id: egui::Id, pos: Pos2, text: &str, font: FontId, 
 }
 
 /// Les artistes, puis « · 2014 » : un nom trop long est coupé, jamais la date de sortie.
-pub fn artist_and_date(ui: &Ui, id: egui::Id, pos: Pos2, artist: &str, date: Option<String>, font: FontId, max_w: f32) -> (Rect, Option<String>) {
-    let date = date.map(|d| galley(ui, &format!(" · {d}"), font.clone(), ON_HEADER_MUTED, max_w));
+pub fn artist_and_date(ui: &Ui, id: egui::Id, pos: Pos2, artist: &str, date: Option<String>, font: FontId, color: Color32, max_w: f32) -> (Rect, Option<String>) {
+    let date = date.map(|d| galley(ui, &(if artist.is_empty() { d } else { format!(" · {d}") }), font.clone(), color, max_w));
     let room = max_w - date.as_ref().map_or(0.0, |g| g.size().x);
-    let (r, picked) = artist_links(ui, id, pos, artist, font, ON_HEADER_MUTED, TEXT, room);
+    let (r, picked) = artist_links(ui, id, pos, artist, font, color, TEXT, room);
     if let Some(g) = date {
-        ui.painter().galley(r.right_top(), g, ON_HEADER_MUTED);
+        ui.painter().galley(r.right_top(), g, color);
     }
     (r, picked)
 }

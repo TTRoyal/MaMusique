@@ -7,6 +7,7 @@ use super::theme::*;
 use super::widgets::*;
 use crate::api::dedup_by;
 use crate::api::models::*;
+use crate::api::released;
 use crate::genres::{self, Found};
 use crate::playlists::{self, Fade};
 use crate::reco::algo::Weekly;
@@ -1242,10 +1243,17 @@ impl App {
         let playlists = self.my_playlists();
         let mut action: Option<(usize, RowAction)> = None;
         self.want_styles(tracks);
+        let mut undated = vec![];
         for (i, t) in tracks.iter().enumerate() {
             let is_cur = current.as_deref() == Some(t.id.as_str());
             let (r, resp) = hover_row(ui, 60.0, 14, false);
             let hovered = resp.hovered();
+            // Date de sortie : demandée pour les seules lignes à l'écran.
+            let date = released::known(&t.id);
+            if date.is_none() && !t.is_on_air() && ui.is_rect_visible(r) {
+                undated.push(t.clone());
+            }
+            let date = date.and_then(|d| super::lyrics::date_text(&d));
             let mut x = r.left() + 12.0;
             if numbered {
                 let c = Rect::from_center_size(pos2(x + 12.0, r.center().y), Vec2s::sq(24.0));
@@ -1269,7 +1277,7 @@ impl App {
             text_at(ui, pos2(x, r.top() + 11.0), &t.title, bold(14.5), if is_cur { accent } else { TEXT }, tw);
             // Nom d'artiste et d'album cliquables (comme des liens).
             let mut link_hit = false;
-            let (_, picked) = artist_links(ui, ui.id().with(("artist-link", label_src, i)), pos2(x, r.top() + 32.0), &t.artist, regular(13.0), MUTED, TEXT, tw);
+            let (_, picked) = artist_and_date(ui, ui.id().with(("artist-link", label_src, i)), pos2(x, r.top() + 32.0), &t.artist, date, regular(13.0), MUTED, tw);
             if let Some(n) = picked {
                 action = Some((i, RowAction::GoArtist(n)));
                 link_hit = true;
@@ -1370,6 +1378,7 @@ impl App {
                 action = Some((i, RowAction::Play));
             }
         }
+        released::want(&self.api.http, &self.ctx, undated);
         if let Some((i, a)) = action {
             let t = tracks[i].clone();
             match a {

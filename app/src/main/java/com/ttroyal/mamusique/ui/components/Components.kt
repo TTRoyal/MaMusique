@@ -248,7 +248,11 @@ fun TrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            ArtistLinks(track.artist, track.artistId, track.id, AppColors.TextMuted, 12.sp, prefix = subtitlePrefix)
+            // Un nom trop long est coupé, jamais la date de sortie.
+            Row {
+                ArtistLinks(track.artist, track.artistId, track.id, AppColors.TextMuted, 12.sp, Modifier.weight(1f, fill = false), prefix = subtitlePrefix)
+                ReleaseDate(track, after = track.artist.ifBlank { subtitlePrefix })
+            }
         }
         StyleAndDuration(track)
         if (actions != null) {

@@ -15,6 +15,11 @@ const HANDS_OFF: f64 = 4.0;
 /// La ligne s'allume un peu avant d'être chantée (s).
 const LEAD: f64 = 0.2;
 
+/// « 2014 » ou « 12 déc. 2026 », rien pour une date vide.
+pub fn date_text(date: &str) -> Option<String> {
+    (!date.is_empty()).then(|| released::out_text(date, chrono::Datelike::year(&chrono::Local::now())))
+}
+
 impl App {
     pub fn set_show_lyrics(&mut self, on: bool) {
         self.show_lyrics = on;
@@ -32,6 +37,9 @@ impl App {
         if t.is_on_air() {
             return None;
         }
+        if let Some(date) = released::known(&t.id) {
+            return date_text(&date);
+        }
         if !self.released.contains_key(&t.id) {
             if self.released.len() >= 200 {
                 self.released.clear();
@@ -40,7 +48,7 @@ impl App {
             self.released.insert(t.id.clone(), Load::spawn(&self.ctx, move || released::fetch(&http, &track)));
         }
         let date = self.released[&t.id].get()?.as_ref().as_ref().ok()?.clone()?;
-        Some(released::out_text(&date, chrono::Datelike::year(&chrono::Local::now())))
+        date_text(&date)
     }
 
     /// Paroles du titre, demandées une seule fois.
