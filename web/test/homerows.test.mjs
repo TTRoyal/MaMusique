@@ -1,7 +1,7 @@
 // Mêmes cas que les tests de pc/src/home_rows.rs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { artistsToWatch, dayOf, findRelease, findSong, heardFirst, heardPlaylists, lastOfAlbum, nextIn, releaseId, releaseOf, releasesOf, resumeOrder, topCount, topSongs, when } from '../public/js/homerows.js';
+import { artistsToWatch, dayOf, findRelease, findSong, heardFirst, heardPlaylists, lastOfAlbum, nextIn, releaseId, releaseOf, releasesOf, resumeOrder, songQueries, topCount, topSongs, when } from '../public/js/homerows.js';
 
 const T = (id, title = id, artist = 'X', album = '', albumId = '') => ({ id, title, artist, album, albumId });
 const DAY = 86_400_000;
@@ -74,5 +74,6 @@ test('top : le bon titre du bon artiste, ou rien', () => {
   assert.equal(findSong(s, [remaster, short]).id, '2');
   assert.equal(findSong(s, [remaster]).id, '3');
   assert.equal(findSong(s, [T('4', 'Come and Get Your Love', 'Reprise'), T('5', 'Autre', 'Redbone')]), null);
-  assert.deepEqual([0, 3, 32].map(topCount), [1, 3, 8]);
+  assert.deepEqual([0, 9, 32].map(topCount), [1, 3, 8]);
+  assert.deepEqual(songQueries(s), ['Come and Get Your Love Redbone', 'Come and Get Your Love', 'Redbone']);
 });

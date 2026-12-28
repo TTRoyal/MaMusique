@@ -198,7 +198,14 @@ pub fn top_songs(v: &Value) -> Vec<Song> {
 
 /// Combien en chercher, selon les requêtes libres : au moins le titre touché.
 pub fn top_count(free: usize) -> usize {
-    free.clamp(1, TOP_QUEUE)
+    (free / TRIES).clamp(1, TOP_QUEUE)
+}
+
+/// Recherches à essayer l'une après l'autre jusqu'à trouver le titre : SB'Music peut ne pas le rendre
+/// quand on tape le titre et l'artiste ensemble, alors qu'il le rend pour le titre seul.
+const TRIES: usize = 3;
+pub fn song_queries(s: &Song) -> [String; TRIES] {
+    [format!("{} {}", s.short, s.artist), s.short.clone(), s.artist.clone()]
 }
 
 /// Ce titre parmi ceux trouvés sur SB'Music : jamais un autre titre du même artiste.
@@ -295,6 +302,7 @@ mod tests {
         assert_eq!(id(&[&remaster, &short]).as_deref(), Some("2"));
         assert_eq!(id(&[&remaster]).as_deref(), Some("3"));
         assert_eq!(id(&[&t("4", "Come and Get Your Love", "Reprise", ""), &t("5", "Autre", "Redbone", "")]), None);
-        assert_eq!([0, 3, 32].map(top_count), [1, 3, 8]);
+        assert_eq!([0, 9, 32].map(top_count), [1, 3, 8]);
+        assert_eq!(song_queries(&s), ["Come and Get Your Love Redbone", "Come and Get Your Love", "Redbone"]);
     }
 }

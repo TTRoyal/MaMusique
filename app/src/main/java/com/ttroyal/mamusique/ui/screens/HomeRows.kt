@@ -96,8 +96,8 @@ object HomeRowsData {
     /** Playlists écoutées, la dernière d'abord. */
     internal var heard by mutableStateOf(emptyList<String>())
 
-    /** Titres du top déjà cherchés sur SB'Music, null s'il n'y est pas. */
-    internal val found = mutableStateMapOf<Song, Track?>()
+    /** Titres du top déjà trouvés sur SB'Music. Un titre pas trouvé sera cherché de nouveau au prochain appui. */
+    internal val found = mutableStateMapOf<Song, Track>()
 
     /** Place du titre du top qu'on cherche. */
     internal var busy by mutableStateOf<Int?>(null)
@@ -120,7 +120,7 @@ object HomeRowsData {
             try {
                 val list = supervisorScope {
                     val jobs = songs.drop(i).take(HomeRows.topCount(ApiQuota.shared.free())).mapIndexed { k, s ->
-                        async { if (s in found) found[s] else api.findSong(s, urgent = k == 0).also { found[s] = it } }
+                        async { found[s] ?: api.findSong(s, urgent = k == 0)?.also { found[s] = it } }
                     }
                     // Seule l'erreur du titre touché compte.
                     listOf(jobs[0].await()) + jobs.drop(1).map { runCatching { it.await() }.getOrNull() }

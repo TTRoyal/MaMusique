@@ -331,11 +331,15 @@ export function findTop(songs, i) {
     const key = `${s.title}|${s.artist}`;
     if (!topFound.has(key)) {
       try {
-        const { tracks } = n.searchResults(await call(`/search?q=${enc(`${s.short} ${s.artist}`)}&limit=20&type=track,artist,album`, 'GET', undefined, true, !k));
-        topFound.set(key, homerows.findSong(s, tracks));
+        for (const q of homerows.songQueries(s)) {
+          const { tracks } = n.searchResults(await call(`/search?q=${enc(q)}&limit=50&type=track,artist,album`, 'GET', undefined, true, !k));
+          const t = homerows.findSong(s, tracks);
+          // Un titre pas trouvé n'est pas retenu : il sera cherché de nouveau au prochain appui.
+          if (t) { topFound.set(key, t); break; }
+        }
       } catch (e) { if (!k) throw e; return null; }
     }
-    return topFound.get(key);
+    return topFound.get(key) || null;
   }));
 }
 export const topId = (s) => topFound.get(`${s.title}|${s.artist}`)?.id || null;

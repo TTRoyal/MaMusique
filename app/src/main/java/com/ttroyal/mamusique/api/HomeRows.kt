@@ -129,7 +129,14 @@ object HomeRows {
     }.take(TOP_ALL)
 
     /** Combien en chercher, selon les requêtes libres : au moins le titre touché. */
-    fun topCount(free: Int) = free.coerceIn(1, TOP_QUEUE)
+    fun topCount(free: Int) = (free / TRIES).coerceIn(1, TOP_QUEUE)
+
+    /**
+     * Recherches à essayer l'une après l'autre jusqu'à trouver le titre : SB'Music peut ne pas le rendre
+     * quand on tape le titre et l'artiste ensemble, alors qu'il le rend pour le titre seul.
+     */
+    const val TRIES = 3
+    fun songQueries(song: Song) = listOf("${song.short} ${song.artist}", song.short, song.artist)
 
     /** Ce titre parmi ceux trouvés sur SB'Music, ou null : jamais un autre titre du même artiste. */
     fun findSong(song: Song, tracks: List<Track>): Track? {

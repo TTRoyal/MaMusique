@@ -39,8 +39,8 @@ pub struct HomeRows {
     top: Option<(i64, Load<Vec<Song>>)>,
     /// « Tout voir ».
     whole: bool,
-    /// Titres du top déjà cherchés sur SB'Music, `None` s'il n'y est pas.
-    found: Arc<Mutex<HashMap<String, Option<Track>>>>,
+    /// Titres du top déjà trouvés sur SB'Music.
+    found: Arc<Mutex<HashMap<String, Track>>>,
     /// Place du titre du top qu'on cherche.
     busy: Arc<Mutex<Option<usize>>>,
 }
@@ -213,7 +213,7 @@ impl App {
             if !ui.is_rect_visible(r) {
                 continue;
             }
-            let known = self.rows.found.lock().unwrap().get(&s.key()).and_then(|t| Some(t.as_ref()?.id.clone())).unwrap_or_default();
+            let known = self.rows.found.lock().unwrap().get(&s.key()).map(|t| t.id.clone()).unwrap_or_default();
             let here = current.as_ref() == Some(&known);
             let resp = ui.interact(r, ui.id().with(("top", i)), Sense::click());
             let over = resp.contains_pointer();
@@ -257,10 +257,13 @@ impl App {
             let n = home_rows::top_count(api.quota.free());
             let one = |k: usize, s: &Song| -> Result<Option<Track>, String> {
                 if let Some(t) = found.lock().unwrap().get(&s.key()) {
-                    return Ok(t.clone());
+                    return Ok(Some(t.clone()));
                 }
                 let t = api.find_song(s, k == 0).map_err(|e| e.message)?;
-                found.lock().unwrap().insert(s.key(), t.clone());
+                // Un titre pas trouvé n'est pas retenu : il sera cherché de nouveau au prochain appui.
+                if let Some(t) = &t {
+                    found.lock().unwrap().insert(s.key(), t.clone());
+                }
                 Ok(t)
             };
             let one = &one;

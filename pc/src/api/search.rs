@@ -400,9 +400,14 @@ impl Api {
 
     /// Ce titre du top sur SB'Music. `urgent` : celui qu'on vient de toucher passe devant les pages.
     pub fn find_song(&self, s: &Song, urgent: bool) -> R<Option<Track>> {
-        let path = format!("/search?q={}&limit=20&type=track,artist,album", enc(&format!("{} {}", s.short, s.artist)));
-        let v = self.call_inner(&path, "GET", None, true, urgent)?;
-        Ok(home_rows::find_song(s, &n::search_results(&v).tracks))
+        for q in home_rows::song_queries(s) {
+            let v = self.call_inner(&format!("/search?q={}&limit=50&type=track,artist,album", enc(&q)), "GET", None, true, urgent)?;
+            let found = home_rows::find_song(s, &n::search_results(&v).tracks);
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+        Ok(None)
     }
 
     /// Titres du même album que `t`, trouvés par la recherche (au moins `t`).
