@@ -1,6 +1,7 @@
 // Passerelle entre DiscordStatus.kt et le kit de Discord, qui n'a pas d'API Kotlin.
 // Tout s'appelle depuis un seul fil, celui de DiscordStatus : pas de verrou ici.
 #include <jni.h>
+#include <stdio.h>
 #include <string.h>
 #include "cdiscord.h"
 
@@ -66,17 +67,162 @@ static void on_result(Discord_ClientResult* result, void* which) {
     Discord_ClientResult_Drop(result);
 }
 
+/* ---------- Compte Discord relié ---------- */
+
+/** Où en est la dernière demande sur le compte : à lire par Kit.link, qui la remet à 0. */
+enum { IDLE, TOKENS = 2, FAILED, LOGGED, REFUSED };
+static int link_state = IDLE;
+/** Demande en cours : la réponse d'une plus ancienne ne compte pas. */
+static uintptr_t asked = 0;
+static uint64_t application = 0;
+static Discord_AuthorizationCodeVerifier verifier;
+static bool has_verifier = false;
+/** « accès\nrenouvellement\ndurée en secondes », effacé dès que Kotlin l'a lu. */
+static char tokens[4096];
+
+static void forget_link(void) {
+    asked++;
+    link_state = IDLE;
+    memset(tokens, 0, sizeof tokens);
+    if (has_verifier) Discord_AuthorizationCodeVerifier_Drop(&verifier);
+    has_verifier = false;
+}
+
+static void link_failed(Discord_ClientResult* result) {
+    int http = (int)Discord_ClientResult_Status(result);
+    // Refusé pour de bon, et pas une simple coupure de réseau.
+    link_state = http == 400 || http == 401 || http == 403 ? REFUSED : FAILED;
+    Discord_String s = {0};
+    Discord_ClientResult_ToString(result, &s);
+    keep(error, sizeof error, s);
+    Discord_Free(s.ptr);
+}
+
+static void on_tokens(Discord_ClientResult* result, Discord_String access, Discord_String refresh,
+                      Discord_AuthorizationTokenType type, int32_t expires, Discord_String scopes, void* which) {
+    if ((uintptr_t)which == asked) {
+        if (!Discord_ClientResult_Successful(result)) {
+            link_failed(result);
+        } else if (access.size + refresh.size + 20 > sizeof tokens) {
+            link_state = FAILED;
+        } else {
+            snprintf(tokens, sizeof tokens, "%.*s\n%.*s\n%d", (int)access.size, (const char*)access.ptr,
+                     (int)refresh.size, (const char*)refresh.ptr, (int)expires);
+            link_state = TOKENS;
+        }
+    }
+    Discord_ClientResult_Drop(result);
+    Discord_Free(access.ptr);
+    Discord_Free(refresh.ptr);
+    Discord_Free(scopes.ptr);
+}
+
+static void on_code(Discord_ClientResult* result, Discord_String code, Discord_String redirect, void* which) {
+    if ((uintptr_t)which == asked) {
+        if (!Discord_ClientResult_Successful(result)) {
+            link_failed(result);
+        } else {
+            Discord_String v = {0};
+            Discord_AuthorizationCodeVerifier_Verifier(&verifier, &v);
+            Discord_Client_GetToken(&client, application, code, v, redirect, on_tokens, nothing, which);
+            Discord_Free(v.ptr);
+        }
+    }
+    Discord_ClientResult_Drop(result);
+    Discord_Free(code.ptr);
+    Discord_Free(redirect.ptr);
+}
+
+static void on_logged(Discord_ClientResult* result, void* which) {
+    if ((uintptr_t)which == asked) {
+        if (Discord_ClientResult_Successful(result)) {
+            link_state = LOGGED;
+            Discord_Client_Connect(&client);
+        } else {
+            link_failed(result);
+        }
+    }
+    Discord_ClientResult_Drop(result);
+}
+
+static void on_revoked(Discord_ClientResult* result, void* data) { Discord_ClientResult_Drop(result); }
+
+/** Ouvre l'app Discord (ou le navigateur) pour demander l'accord. */
+JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_authorize(JNIEnv* env, jobject self) {
+    if (!started) return;
+    Discord_Client_AbortAuthorize(&client);
+    forget_link();
+    Discord_Client_CreateAuthorizationCodeVerifier(&client, &verifier);
+    has_verifier = true;
+    Discord_AuthorizationArgs args;
+    Discord_AuthorizationArgs_Init(&args);
+    Discord_AuthorizationArgs_SetClientId(&args, application);
+    // Le strict nécessaire pour le statut : ni messages, ni amis.
+    Discord_String scopes = {0};
+    Discord_Client_GetDefaultPresenceScopes(&scopes);
+    Discord_AuthorizationArgs_SetScopes(&args, scopes);
+    Discord_Free(scopes.ptr);
+    Discord_AuthorizationCodeChallenge challenge;
+    Discord_AuthorizationCodeVerifier_Challenge(&verifier, &challenge);
+    Discord_AuthorizationArgs_SetCodeChallenge(&args, &challenge);
+    Discord_AuthorizationCodeChallenge_Drop(&challenge);
+    write_log("> demande d'accord", 18);
+    Discord_Client_Authorize(&client, &args, on_code, nothing, (void*)asked);
+    Discord_AuthorizationArgs_Drop(&args);
+}
+
+/** Les appels qui envoient un jeton au kit. */
+enum { REFRESH, LOGIN, REVOKE };
+
+static void with_token(JNIEnv* env, jbyteArray token, int what) {
+    if (!started) return;
+    forget_link();
+    Discord_String s = {(uint8_t*)(*env)->GetByteArrayElements(env, token, NULL), (size_t)(*env)->GetArrayLength(env, token)};
+    if (what == REFRESH) Discord_Client_RefreshToken(&client, application, s, on_tokens, nothing, (void*)asked);
+    if (what == LOGIN) Discord_Client_UpdateToken(&client, Discord_AuthorizationTokenType_Bearer, s, on_logged, nothing, (void*)asked);
+    if (what == REVOKE) Discord_Client_RevokeToken(&client, application, s, on_revoked, nothing, NULL);
+    (*env)->ReleaseByteArrayElements(env, token, (jbyte*)s.ptr, JNI_ABORT);
+}
+
+JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_refresh(JNIEnv* env, jobject self, jbyteArray token) { with_token(env, token, REFRESH); }
+JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_login(JNIEnv* env, jobject self, jbyteArray token) { with_token(env, token, LOGIN); }
+JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_revoke(JNIEnv* env, jobject self, jbyteArray token) { with_token(env, token, REVOKE); }
+
+JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_disconnect(JNIEnv* env, jobject self) {
+    if (started) Discord_Client_Disconnect(&client);
+}
+
+/** 3 : le compte est connecté, le statut passe par lui. */
+JNIEXPORT jint JNICALL Java_com_ttroyal_mamusique_discord_Kit_status(JNIEnv* env, jobject self) {
+    return started ? (jint)Discord_Client_GetStatus(&client) : 0;
+}
+
+/** La réponse à la dernière demande, une seule fois. */
+JNIEXPORT jint JNICALL Java_com_ttroyal_mamusique_discord_Kit_link(JNIEnv* env, jobject self) {
+    int state = link_state;
+    link_state = IDLE;
+    return state;
+}
+
+JNIEXPORT jstring JNICALL Java_com_ttroyal_mamusique_discord_Kit_tokens(JNIEnv* env, jobject self) {
+    jstring out = (*env)->NewStringUTF(env, tokens);
+    memset(tokens, 0, sizeof tokens);
+    return out;
+}
+
 JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_start(JNIEnv* env, jobject self, jlong app) {
     // Relancé après un refus : on repart d'une connexion neuve.
     if (started) {
         sent++;
         answer = 0;
+        forget_link();
         Discord_Client_Drop(&client);
     }
     memset(&client, 0, sizeof client);
     Discord_Client_Init(&client);
     Discord_Client_AddLogCallback(&client, on_log, nothing, NULL, Discord_LoggingSeverity_Verbose);
-    Discord_Client_SetApplicationId(&client, (uint64_t)app);
+    application = (uint64_t)app;
+    Discord_Client_SetApplicationId(&client, application);
     started = true;
 }
 
