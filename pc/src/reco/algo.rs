@@ -15,6 +15,8 @@ pub const WEEKLY_SIZE: usize = 25;
 /// En dessous, une playlist de la semaine n'est pas proposée.
 const WEEKLY_MIN: usize = 10;
 pub const MAX_PER_ARTIST: usize = 3;
+/// Artistes proches demandés pour chaque mix d'artiste.
+const NEAR_ARTISTS: usize = 6;
 /// Une écoute compte moitié moins au bout de ce nombre de jours.
 const HALF_LIFE_DAYS: f64 = 30.0;
 /// Une découverte proposée ne revient pas avant ce délai ; une valeur sûre est seulement repoussée.
@@ -216,7 +218,24 @@ impl Profile {
     }
 
     pub fn artist_score(&self, t: &Track) -> f64 {
-        (self.raw_artist.get(&main_artist(t)).copied().unwrap_or(0.0) / 4.0).tanh()
+        self.name_score(&main_artist(t))
+    }
+    fn name_score(&self, name: &str) -> f64 {
+        (self.raw_artist.get(name).copied().unwrap_or(0.0) / 4.0).tanh()
+    }
+    /// Les artistes proches à mettre dans un mix : ceux que tu écoutes, puis ceux de tes styles, sans ceux que tu rejettes.
+    pub fn closest(&self, related: Vec<Artist>, seed: &str) -> Vec<Artist> {
+        let mut l: Vec<(f64, Artist)> = related
+            .into_iter()
+            .filter_map(|a| {
+                let name = a.name.to_lowercase();
+                let own = self.name_score(&name);
+                let fit = if own > 0.0 { 1.0 + own } else { self.fits.get(&name).map_or(0.0, |f| f[0]) };
+                (own >= -0.5).then(|| (fit + 0.2 * noise(seed, &a.id), a))
+            })
+            .collect();
+        l.sort_by(|a, b| desc(a.0, b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        l.into_iter().take(NEAR_ARTISTS).map(|x| x.1).collect()
     }
 
     /// Jamais proposé : « Je n'aime pas », titre passé trop souvent, artiste rejeté.
@@ -303,6 +322,8 @@ pub struct Rules {
     pub avoid_artists: HashSet<String>,
     /// Artiste du titre d'avant.
     pub previous: Option<String>,
+    /// Un seul titre par artiste que tu n'as jamais écouté.
+    pub once_if_new: bool,
 }
 
 struct Ranked {
@@ -381,7 +402,7 @@ pub fn compose(p: &Profile, cands: Vec<Candidate>, seed: &str, rules: &Rules) ->
             order.iter().flat_map(|l| l.iter()).find(|r| {
                 !used.contains(r.t.id.as_str())
                     && (adjacent || Some(&r.artist) != last.as_ref())
-                    && count.get(r.artist.as_str()).copied().unwrap_or(0) < max
+                    && count.get(r.artist.as_str()).copied().unwrap_or(0) < if rules.once_if_new && p.artist_score(&r.t) <= 0.0 { 1 } else { max }
             })
         };
         let Some(c) = pick(MAX_PER_ARTIST, false)
@@ -422,7 +443,7 @@ pub struct Weekly {
 /// `share` : part de découvertes des mix d'artiste. Celles qui seraient trop courtes sont laissées de côté.
 pub fn weekly(p: &Profile, near: &[Near], recs: &[Track], recent: &[Track], before: HashSet<String>, share: f64, seed: &str) -> Vec<Weekly> {
     let ids_of = |l: &[Track]| l.iter().map(|t| t.id.clone()).collect::<HashSet<String>>();
-    let make = |id: &str, cands: Vec<Candidate>, share: f64, exclude: HashSet<String>| compose(p, cands, &format!("{seed}:{id}"), &Rules { size: WEEKLY_SIZE, share, exclude, ..Default::default() });
+    let make = |id: &str, cands: Vec<Candidate>, share: f64, exclude: HashSet<String>| compose(p, cands, &format!("{seed}:{id}"), &Rules { size: WEEKLY_SIZE, share, exclude, once_if_new: id.starts_with("artiste-"), ..Default::default() });
     let around = near.iter().flat_map(|n| candidates(&n.close, 0.35).chain(candidates(&n.recs, 0.35)));
     let fresh = make("decouvertes", candidates(recs, 0.5).chain(around).filter(|c| !p.is_known(&c.track.id)).collect(), 1.0, before);
     let taken = ids_of(&fresh);
@@ -558,6 +579,25 @@ mod tests {
     const EXPECTED: &str = "k27 k37 k42 n47 k26 k43 n31 k14 k40 n32 k39 k41 k32 n45 k30 k36 n2 k44 k35 n46 k34 k29 k13 n15 k10 k38 n1 k12 k33 n30";
 
     /// Même jeu de données et même résultat attendu que dans web/test/reco.test.mjs.
+    #[test]
+    fn artist_mix_stays_close() {
+        let lib = library();
+        let bad = [t("z", "Nouveau 9"), t("z", "Nouveau 9"), t("z", "Nouveau 9")];
+        let mut p = Profile::new(Tastes { liked: &lib[..30], disliked_tracks: &bad, now: NOW, ..Default::default() });
+        p.fits = (0..15).map(|i| (format!("nouveau {i}"), [((i % 5) as f64 - 2.0) / 2.0, 0.0])).collect();
+        let artist = |name: &str| Artist { id: format!("id {name}"), name: name.into(), image: None };
+        let related = (0..12).map(|i| artist(&format!("Nouveau {i}"))).chain([artist("Artiste 1"), artist("Artiste 9")]).collect();
+        assert_eq!(p.closest(related, "week:1").into_iter().map(|a| a.name).collect::<Vec<_>>().join(", "), CLOSEST);
+        let own = (0..10).map(|i| t(&format!("o{i}"), "Artiste 1")).collect();
+        let close = (0..40).map(|i| t(&format!("c{i}"), &format!("Nouveau {}", i % 8))).collect();
+        let near = [Near { artist: artist("Artiste 1"), own, close, recs: vec![] }];
+        let list = weekly(&p, &near, &[], &[], HashSet::new(), DISCOVERY_SHARE, "week:1");
+        let mix = &list.iter().find(|w| w.id == "artiste-1").unwrap().tracks;
+        assert_eq!(mix.iter().map(|t| t.id.clone()).collect::<Vec<_>>().join(" "), CLOSE_MIX);
+    }
+    const CLOSEST: &str = "Artiste 1, Artiste 9, Nouveau 4, Nouveau 8, Nouveau 3, Nouveau 7";
+    const CLOSE_MIX: &str = "k25 c5 k13 c33 k1 c19 c10 o2 c39 c14 c32 c4";
+
     #[test]
     fn best_artists_without_ids() {
         let lib = library();

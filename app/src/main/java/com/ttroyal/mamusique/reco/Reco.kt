@@ -25,6 +25,8 @@ object RecoConfig {
     /** En dessous, une playlist de la semaine n'est pas proposée. */
     const val WEEKLY_MIN = 10
     const val MAX_PER_ARTIST = 3
+    /** Artistes proches demandés pour chaque mix d'artiste. */
+    const val NEAR_ARTISTS = 6
     /** Une écoute compte moitié moins au bout de ce nombre de jours. */
     const val HALF_LIFE_DAYS = 30.0
     /** Une découverte proposée ne revient pas avant ce délai ; une valeur sûre est seulement repoussée. */
@@ -133,7 +135,18 @@ class Profile(
     private fun artists(t: Track, w: Double) = ArtistNames.split(t.artist).forEach { artist(it, w) }
 
     fun trackScore(id: String) = tanh((rawTrack[id] ?: 0.0) / 2)
-    fun artistScore(t: Track) = tanh((rawArtist[mainArtist(t)] ?: 0.0) / 4)
+    fun artistScore(t: Track) = nameScore(mainArtist(t))
+    private fun nameScore(name: String) = tanh((rawArtist[name] ?: 0.0) / 4)
+
+    /** Les artistes proches à mettre dans un mix : ceux que tu écoutes, puis ceux de tes styles, sans ceux que tu rejettes. */
+    fun closest(related: List<Artist>, seed: String): List<Artist> =
+        related.filter { nameScore(it.name.lowercase()) >= -0.5 }
+            .associateWith { a ->
+                val own = nameScore(a.name.lowercase())
+                (if (own > 0) 1 + own else fits[a.name.lowercase()]?.style ?: 0.0) + 0.2 * noise(seed, a.id)
+            }
+            .entries.sortedWith(compareByDescending<Map.Entry<Artist, Double>> { it.value }.thenBy { it.key.id })
+            .take(RecoConfig.NEAR_ARTISTS).map { it.key }
 
     /** Jamais proposé : « Je n'aime pas », titre passé trop souvent, artiste rejeté. */
     fun rejected(t: Track) = t.id.isEmpty() || t.id in disliked || trackScore(t.id) < -0.3 || artistScore(t) < -0.5
@@ -218,6 +231,7 @@ fun compose(
     exclude: Set<String> = emptySet(),
     avoidArtists: Set<String> = emptySet(),
     previous: String? = null,
+    onceIfNew: Boolean = false,
 ): List<Track> {
     class Ranked(val t: Track, val artist: String, val score: Double)
 
@@ -242,8 +256,9 @@ fun compose(
     var last = previous
     while (out.size < size) {
         val order = if (wantsNew(out.size, share)) listOf(discovery, familiar, stale) else listOf(familiar, discovery, stale)
+        fun room(r: Ranked, max: Int) = (count[r.artist] ?: 0) < if (onceIfNew && p.artistScore(r.t) <= 0) 1 else max
         fun pick(max: Int, adjacent: Boolean) = order.firstNotNullOfOrNull { l ->
-            l.firstOrNull { it.t.id !in used && (adjacent || it.artist != last) && (count[it.artist] ?: 0) < max }
+            l.firstOrNull { it.t.id !in used && (adjacent || it.artist != last) && room(it, max) }
         }
         val c = pick(RecoConfig.MAX_PER_ARTIST, false) ?: pick(Int.MAX_VALUE, false)
             ?: (if (out.isEmpty()) pick(Int.MAX_VALUE, true) else null) ?: break
@@ -267,8 +282,8 @@ data class Weekly(val id: String, val name: String, val about: String, val image
  */
 fun weekly(p: Profile, near: List<Near>, recs: List<Track>, recent: List<Track>, before: Set<String>, seed: String, share: Double = RecoConfig.DISCOVERY_SHARE): List<Weekly> {
     fun ids(l: List<Track>) = l.mapTo(HashSet()) { it.id }
-    fun make(id: String, candidates: List<Candidate>, share: Double, exclude: Set<String>) =
-        compose(p, candidates, RecoConfig.WEEKLY_SIZE, "$seed:$id", share, exclude = exclude)
+    fun make(id: String, candidates: List<Candidate>, share: Double, exclude: Set<String>, onceIfNew: Boolean = false) =
+        compose(p, candidates, RecoConfig.WEEKLY_SIZE, "$seed:$id", share, exclude = exclude, onceIfNew = onceIfNew)
 
     val around = near.flatMap { it.close + it.recs }.map { Candidate(it, 0.35) }
     val fresh = make("decouvertes", (recs.map { Candidate(it, 0.5) } + around).filter { it.track.id !in p.known }, 1.0, before)
@@ -282,7 +297,7 @@ fun weekly(p: Profile, near: List<Near>, recs: List<Track>, recent: List<Track>,
             id,
             n.own.map { Candidate(it, 1.0) } + p.known.values.filter { mainArtist(it) in names }.map { Candidate(it, 0.8) } +
                 n.close.map { Candidate(it, 0.6) } + n.recs.map { Candidate(it, 0.5) },
-            share, taken,
+            share, taken, onceIfNew = true,
         )
         val others = tracks.filter { mainArtist(it) != me }.distinctBy(::mainArtist).take(2).map { ArtistNames.split(it.artist).first() }
         Weekly(

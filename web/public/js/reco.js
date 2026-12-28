@@ -10,6 +10,8 @@ export const WEEKLY_SIZE = 25;
 /** En dessous, une playlist de la semaine n'est pas proposée. */
 const WEEKLY_MIN = 10;
 export const MAX_PER_ARTIST = 3;
+/** Artistes proches demandés pour chaque mix d'artiste. */
+export const NEAR_ARTISTS = 6;
 export const DISCOVERY_REST_DAYS = 7;
 const HALF_LIFE_DAYS = 30;
 /** Une valeur sûre déjà proposée, ou un titre déjà écouté, revient peu à peu au bout de ces délais. */
@@ -92,6 +94,18 @@ export class Profile {
   isKnown(id) { return this.knownIds.has(id); }
   trackScore(id) { return Math.tanh((this.rawTrack.get(id) || 0) / 2); }
   artistScore(t) { return Math.tanh((this.rawArtist.get(mainArtist(t)) || 0) / 4); }
+  /** Les artistes proches à mettre dans un mix : ceux que tu écoutes, puis ceux de tes styles, sans ceux que tu rejettes. */
+  closest(related, seed, n = NEAR_ARTISTS) {
+    return related
+      .map((a) => {
+        const own = Math.tanh((this.rawArtist.get(a.name.toLowerCase()) || 0) / 4), fit = this.fits.get(a.name.toLowerCase());
+        return { a, own, s: (own > 0 ? 1 + own : fit ? fit[0] : 0) + 0.2 * noise(seed, a.id) };
+      })
+      .filter((x) => x.own >= -0.5)
+      .sort((x, y) => y.s - x.s || byId(x.a.id, y.a.id))
+      .slice(0, n).map((x) => x.a);
+  }
+
   /** Jamais proposé : « Je n'aime pas », titre passé trop souvent, artiste rejeté. */
   rejected(t) { return !t.id || this.disliked.has(t.id) || this.trackScore(t.id) < -0.3 || this.artistScore(t) < -0.5; }
 
@@ -165,8 +179,9 @@ function arrange(p, picked, seed, share, previous) {
 }
 
 /** Choisit `size` titres : dosage découvertes / valeurs sûres, jamais deux fois de suite le même
- *  artiste, au plus MAX_PER_ARTIST titres par artiste tant qu'il y a du choix. */
-export function compose(p, cands, seed, { size, share = DISCOVERY_SHARE, proposed = new Map(), exclude = new Set(), avoidArtists = new Set(), previous = null }) {
+ *  artiste, au plus MAX_PER_ARTIST titres par artiste tant qu'il y a du choix. `onceIfNew` : un seul titre par artiste
+ *  que tu n'as jamais écouté. */
+export function compose(p, cands, seed, { size, share = DISCOVERY_SHARE, proposed = new Map(), exclude = new Set(), avoidArtists = new Set(), previous = null, onceIfNew = false }) {
   const best = new Map();
   for (const c of cands) if (!best.has(c.track.id) || best.get(c.track.id).prior < c.prior) best.set(c.track.id, c);
   const ago = (id) => proposed.get(id) ?? 99;
@@ -189,7 +204,8 @@ export function compose(p, cands, seed, { size, share = DISCOVERY_SHARE, propose
   let last = previous;
   while (out.length < size) {
     const order = (wantsNew(out.length, share) ? [discovery, familiar, stale] : [familiar, discovery, stale]).flat();
-    const pick = (max, adjacent) => order.find((r) => !used.has(r.t.id) && (adjacent || r.artist !== last) && (count.get(r.artist) || 0) < max);
+    const room = (r, max) => (count.get(r.artist) || 0) < (onceIfNew && p.artistScore(r.t) <= 0 ? 1 : max);
+    const pick = (max, adjacent) => order.find((r) => !used.has(r.t.id) && (adjacent || r.artist !== last) && room(r, max));
     const c = pick(MAX_PER_ARTIST, false) || pick(Infinity, false) || (out.length ? null : pick(Infinity, true));
     if (!c) break;
     used.add(c.t.id);
@@ -205,7 +221,7 @@ export function compose(p, cands, seed, { size, share = DISCOVERY_SHARE, propose
  *  semaine d'avant. `share` : part de découvertes des mix d'artiste. Celles qui seraient trop courtes sont laissées de côté. */
 export function weekly(p, { near, recs, recent = [], before = new Set(), share = DISCOVERY_SHARE }, seed) {
   const idsOf = (list) => new Set(list.map((t) => t.id));
-  const make = (id, cands, share, exclude) => compose(p, cands, `${seed}:${id}`, { size: WEEKLY_SIZE, share, exclude });
+  const make = (id, cands, share, exclude, onceIfNew = false) => compose(p, cands, `${seed}:${id}`, { size: WEEKLY_SIZE, share, exclude, onceIfNew });
   const unknown = (list) => list.filter((t) => !p.isKnown(t.id));
 
   const fresh = make('decouvertes', [...candidates(unknown(recs), 0.5), ...near.flatMap((n) => candidates(unknown([...n.close, ...n.recs]), 0.35))], 1, before);
@@ -213,7 +229,7 @@ export function weekly(p, { near, recs, recent = [], before = new Set(), share =
   const mixes = near.map((n, i) => {
     const id = `artiste-${i + 1}`, me = n.artist.name.toLowerCase();
     const around = new Set([me, ...n.close.map(mainArtist)]);
-    const tracks = make(id, [...candidates(n.own, 1), ...candidates(p.known.filter((t) => around.has(mainArtist(t))), 0.8), ...candidates(n.close, 0.6), ...candidates(n.recs, 0.5)], share, taken);
+    const tracks = make(id, [...candidates(n.own, 1), ...candidates(p.known.filter((t) => around.has(mainArtist(t))), 0.8), ...candidates(n.close, 0.6), ...candidates(n.recs, 0.5)], share, taken, true);
     const others = [...new Map(tracks.filter((t) => mainArtist(t) !== me).map((t) => [mainArtist(t), artistsOf(t)[0]])).values()].slice(0, 2);
     return { id, name: `Mix ${n.artist.name}`, about: others.length ? `Avec ${others.join(', ')} et d’autres` : `Autour de ${n.artist.name}`, image: n.artist.image || tracks.find((t) => t.thumbnail)?.thumbnail || null, tracks };
   });

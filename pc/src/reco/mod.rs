@@ -103,8 +103,8 @@ pub fn discovery_percent() -> f64 {
 
 /// Demande au serveur ce que tes écoutes disent des artistes de `tracks`, par style et par moment (`now`,
 /// `today` ou `any`). Sans réponse, on choisit sans.
-fn learn<'a>(api: &Api, p: &mut Profile, tracks: impl Iterator<Item = &'a Track>, when: &str) {
-    let mut artists: Vec<String> = tracks.map(main_artist).chain(p.known.iter().map(main_artist)).collect();
+fn learn(api: &Api, p: &mut Profile, artists: impl Iterator<Item = String>, when: &str) {
+    let mut artists: Vec<String> = artists.chain(p.known.iter().map(main_artist)).collect();
     dedup_by(&mut artists, |a| a.clone());
     artists.truncate(1500);
     let body = json!({ "artists": artists, "when": when, "tz": iana_time_zone::get_timezone().unwrap_or_default() });
@@ -135,8 +135,11 @@ fn near_artists(api: &Api, ids: &[String], seed: &str) -> Vec<Track> {
         }
     });
     dedup_by(&mut near, |a| a.id.clone());
+    top_tracks(api, &near)
+}
+fn top_tracks(api: &Api, artists: &[Artist]) -> Vec<Track> {
     std::thread::scope(|s| {
-        let tops: Vec<_> = near.iter().map(|a| s.spawn(|| api.artist_top_tracks(&a.id).unwrap_or_default())).collect();
+        let tops: Vec<_> = artists.iter().map(|a| s.spawn(|| api.artist_top_tracks(&a.id).unwrap_or_default())).collect();
         tops.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
     })
 }
@@ -228,7 +231,7 @@ fn compute(api: &Api, history: &[Track], day: i64, before: &HashMap<String, i64>
         let near = near_artists(api, &part(&artists, 0, 2), &seed);
         (calls.into_iter().flat_map(|c| c.join().unwrap_or_default()).collect::<Vec<Track>>(), near)
     });
-    learn(api, &mut p, recs.iter().chain(&near), "today");
+    learn(api, &mut p, recs.iter().chain(&near).map(main_artist), "today");
     let cands = candidates(&recs, 0.5).chain(candidates(&near, 0.35)).chain(candidates(&p.known, 0.0)).collect();
     let rules = Rules {
         size: algo::MIX_SIZE,
@@ -335,6 +338,17 @@ pub fn week(api: &Api, history: &[Track]) -> Vec<Weekly> {
     }
 }
 
+/// Titres des artistes proches de `id` qui te vont le mieux.
+fn close_tracks(api: &Api, p: &mut Profile, id: &str, seed: &str) -> Vec<Track> {
+    let mut related = api.related_artists(id).unwrap_or_default();
+    related.retain(|a| usable(&a.id));
+    dedup_by(&mut related, |a| a.id.clone());
+    if related.is_empty() {
+        return vec![];
+    }
+    learn(api, p, related.iter().map(|a| a.name.to_lowercase()), "any");
+    top_tracks(api, &p.closest(related, seed))
+}
 fn compute_week(api: &Api, history: &[Track], week: i64, before: HashSet<String>) -> (Vec<Weekly>, bool) {
     let seed = format!("week:{week}");
     let lib = library(api, history);
@@ -361,14 +375,14 @@ fn compute_week(api: &Api, history: &[Track], week: i64, before: HashSet<String>
             let from: Vec<Track> = p.known.iter().filter(|t| main_artist(t) == me && !p.rejected(t)).chain(&own).take(3).cloned().collect();
             let (recs, close) = std::thread::scope(|s| {
                 let r = s.spawn(|| api.recommendations(&ids(&from), &id, 30));
-                let close = near_artists(api, &id, &seed);
+                let close = id.first().map(|id| close_tracks(api, &mut p, id, &seed)).unwrap_or_default();
                 (r.join().unwrap_or_default(), close)
             });
             Near { artist, own, close, recs }
         })
         .collect();
     let found = !recs.is_empty() || near.iter().any(|n| !n.close.is_empty() || !n.recs.is_empty());
-    learn(api, &mut p, recs.iter().chain(near.iter().flat_map(|n| n.close.iter().chain(&n.recs).chain(&n.own))), "any");
+    learn(api, &mut p, recs.iter().chain(near.iter().flat_map(|n| n.close.iter().chain(&n.recs).chain(&n.own))).map(main_artist), "any");
     let list = weekly(&p, &near, &recs, &lib.recent, before, discovery_percent() / 100.0, &seed);
     let complete = list.len() >= 3 && list[0].id == "decouvertes" && found;
     (list, complete)
@@ -400,7 +414,7 @@ pub fn next(api: &Api, history: &[Track], queue: &[Track], exclude: HashSet<Stri
         let near = near_artists(api, &artists[..artists.len().min(1)], &seed);
         (r.join().unwrap_or_default(), near)
     });
-    learn(api, &mut p, recs.iter().chain(&near), "now");
+    learn(api, &mut p, recs.iter().chain(&near).map(main_artist), "now");
     let close: HashSet<String> = from.iter().chain(near.iter()).map(main_artist).collect();
     let (same, other): (Vec<Track>, Vec<Track>) = p.known.iter().cloned().partition(|t| close.contains(&main_artist(t)));
     let cands = candidates(&recs, 0.8).chain(candidates(&near, 0.6)).chain(candidates(&same, 0.8)).chain(candidates(&other, 0.0)).collect();

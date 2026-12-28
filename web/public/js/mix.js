@@ -29,8 +29,8 @@ const discoveryShare = () => discoveryPercent() / 100;
 
 /** Demande au serveur ce que tes écoutes disent des artistes de `tracks`, par style et par moment (`now`,
  *  `today` ou `any`). Sans réponse, on choisit sans. */
-async function learn(p, tracks, when) {
-  const artists = [...new Set([...tracks, ...p.known].map(mainArtist))].slice(0, 1500);
+async function learn(p, tracks, when, names = []) {
+  const artists = [...new Set([...names, ...[...tracks, ...p.known].map(mainArtist)])].slice(0, 1500);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   try {
     const res = await log.server('/v1/tastes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ artists, when, tz }), signal: AbortSignal.timeout(10_000) });
@@ -43,8 +43,16 @@ const byNoise = (list, seed) => [...list].sort((a, b) => noise(seed, a.id) - noi
 /** Titres phares de deux artistes proches de chacun de `ids`. */
 async function nearArtists(ids, seed) {
   const related = await Promise.all(ids.map((id) => api.relatedArtists(id).catch(() => [])));
-  const near = api.uniq(related.flatMap((l) => byNoise(l.filter((a) => usable(a.id)), seed).slice(0, 2)));
-  return (await Promise.all(near.map((a) => api.artistTopTracks(a.id).catch(() => [])))).flat();
+  return topTracks(api.uniq(related.flatMap((l) => byNoise(l.filter((a) => usable(a.id)), seed).slice(0, 2))));
+}
+const topTracks = async (artists) => (await Promise.all(artists.map((a) => api.artistTopTracks(a.id).catch(() => [])))).flat();
+
+/** Titres des artistes proches de `id` qui te vont le mieux. */
+async function closeTracks(p, id, seed) {
+  const related = api.uniq((await api.relatedArtists(id).catch(() => [])).filter((a) => usable(a.id)));
+  if (!related.length) return [];
+  await learn(p, [], 'any', related.map((a) => a.name.toLowerCase()));
+  return topTracks(p.closest(related, seed));
 }
 
 export function dayNumber(d = new Date()) {
@@ -144,7 +152,7 @@ async function computeWeek(week, before) {
     // Sans identifiant, ses titres viennent de la recherche.
     const own = await (ids.length ? api.artistTopTracks(artist.id) : api.search(artist.name, 30).then((r) => r.tracks.filter((t) => mainArtist(t) === me))).catch(() => []);
     const from = [...p.known.filter((t) => mainArtist(t) === me && !p.rejected(t)), ...own].slice(0, 3).map((t) => t.id);
-    const [recs, close] = await Promise.all([api.recommendations(from, ids, 30), nearArtists(ids, seed)]);
+    const [recs, close] = await Promise.all([api.recommendations(from, ids, 30), ids.length ? closeTracks(p, ids[0], seed) : []]);
     near.push({ artist, own, close, recs });
   }
   const recs = [...a, ...b];
