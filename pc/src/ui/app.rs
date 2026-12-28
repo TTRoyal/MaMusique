@@ -132,6 +132,7 @@ pub struct App {
     /// Paroles à la place de la pochette dans le lecteur plein écran.
     pub show_lyrics: bool,
     pub lyrics: HashMap<String, Load<crate::api::lyrics::Lyrics>>,
+    pub released: HashMap<String, Load<Option<String>>>,
     /// Fenêtre passée en plein écran (comme F11) par le bouton du lecteur.
     pub os_fullscreen: bool,
     /// Fenêtre Réglages, sur la rubrique ouverte.
@@ -230,6 +231,7 @@ impl App {
             full_player: false,
             show_lyrics,
             lyrics: HashMap::new(),
+            released: HashMap::new(),
             os_fullscreen: false,
             settings: None,
             profile: Default::default(),

@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
+import com.ttroyal.mamusique.api.Released
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.Show
@@ -284,12 +285,22 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                 Text(track.title, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val show = Show.of(track)
                 val openShow = LocalOpenShow.current
-                // Chaque artiste est touchable séparément.
-                com.ttroyal.mamusique.ui.components.ArtistLinks(
-                    track.artist, track.artistId, track.id, AppColors.OnHeaderMuted, 15.sp,
-                    modifier = Modifier.padding(top = 4.dp).then(show?.let { s -> Modifier.clickable(role = Role.Button, onClickLabel = "Voir le podcast") { openShow?.invoke(s) } } ?: Modifier),
-                    onOpen = { id, name -> onArtist(id, name, track.id) },
-                )
+                var released by remember(track.id) { mutableStateOf(Released.known(track)) }
+                LaunchedEffect(track.id) {
+                    if (track.isOnAir || released != null) return@LaunchedEffect
+                    delay(600) // rien à demander pour les titres passés vite
+                    released = runCatching { Released.on(track) }.getOrNull()
+                }
+                // Un nom trop long est coupé, jamais la date de sortie.
+                Row(Modifier.padding(top = 4.dp)) {
+                    // Chaque artiste est touchable séparément.
+                    com.ttroyal.mamusique.ui.components.ArtistLinks(
+                        track.artist, track.artistId, track.id, AppColors.OnHeaderMuted, 15.sp,
+                        modifier = Modifier.weight(1f, fill = false).then(show?.let { s -> Modifier.clickable(role = Role.Button, onClickLabel = "Voir le podcast") { openShow?.invoke(s) } } ?: Modifier),
+                        onOpen = { id, name -> onArtist(id, name, track.id) },
+                    )
+                    released?.let { Released.text(it) }?.let { Text(" · $it", color = AppColors.OnHeaderMuted, fontSize = 15.sp, maxLines = 1, softWrap = false) }
+                }
                 if (AudioQuality.shown && !track.isOnAir && away?.sounding != true) {
                     var quality by remember(track.id) { mutableStateOf(AudioQuality.known(track)) }
                     LaunchedEffect(track.id) {
