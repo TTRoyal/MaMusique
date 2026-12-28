@@ -10,3 +10,4 @@ build/
 .cxx
 *.apk
 *.aab
+/app/libs/

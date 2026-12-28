@@ -11,6 +11,7 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import * as deploy from './deploy.mjs';
+import * as kit from './kit.mjs';
 import * as onair from './onair.mjs';
 
 const WEB = path.dirname(fileURLToPath(import.meta.url));
@@ -228,6 +229,7 @@ async function handle(req, res) {
     return json(res, 404, { error: 'Introuvable' });
   }
   if (pathname === '/deploy' && req.method === 'POST') return update(req, res);
+  if (kit.isKit(pathname)) return kit.handle(req, res, pathname, { json });
   if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: 'Méthode refusée' });
   // La page des invités d'une soirée, à la même adresse que le site (server/src/party.html).
   if (/^\/p\/[a-z0-9]+$/i.test(pathname)) return relay(req, res, MA + pathname, { auth: null, page: true });

@@ -214,10 +214,11 @@ private fun AuroraChart(json: List<JSONObject>, bg: Color, modifier: Modifier = 
     val peak = remember(json) { peakOf(json) }
     val names = remember(json) { json.map { it.optString("name") } }
     val pointed = remember(json) { mutableStateOf<Float?>(null) }
-    val hour = pointed.value?.let { (it * 24).toInt().coerceIn(0, 23) }
     // Une année : le serveur nomme chaque tranche et donne les repères (les mois) à poser sous l'aurore.
     val slots = remember(json) { json.firstOrNull()?.optJSONArray("slots")?.let { a -> List(a.length()) { a.optString(it) } } }
     val ticks = remember(json) { json.firstOrNull()?.optJSONArray("ticks")?.let { a -> List(a.length()) { (a.optJSONArray(it)?.optDouble(0, 0.0) ?: 0.0).toFloat() to (a.optJSONArray(it)?.optString(1) ?: "") } } }
+    // Sur une année, les deux cases de chaque bord sont vides (le dessin s'y fond) : on y lit la tranche voisine.
+    val hour = pointed.value?.let { (it * 24).toInt().coerceIn(if (slots != null) 2 else 0, if (slots != null) 21 else 23) }
     val (big, small) = Aurora.told(layers, names, peak, hour, slots)
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Box(
@@ -514,29 +515,14 @@ private fun Style(d: JSONObject) {
 @Composable
 private fun Year(d: JSONObject, act: BilanActions) {
     val recap = d.optJSONObject("recap") ?: JSONObject()
-    // Le bandeau du récap : l'aurore en est le fond et se fond dans la nuit sur ses bords, sans cadre. Comme `.brecap` sur le site.
+    // Le bandeau du récap : l'aurore de l'année au-dessus du texte, sans cadre, dans la nuit du bandeau. Comme `.brecap` sur le site.
     Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Night)) {
-        val sky = remember(d) { auroraLayers(d.list("print")) }
-        // Elle ondule, et la lumière monte sous le doigt tant qu'il est posé, comme celle du bilan.
-        val pointed = remember(d) { mutableStateOf<Float?>(null) }
-        AuroraImage(
-            sky, Night,
-            Modifier.fillMaxWidth().height(210.dp).clearAndSetSemantics { contentDescription = AURORA }.pointerInput(d) {
-                awaitEachGesture {
-                    var touch = awaitFirstDown(requireUnconsumed = false)
-                    while (true) {
-                        pointed.value = (touch.position.x / size.width).coerceIn(0f, .999f)
-                        touch = awaitPointerEvent().changes.firstOrNull { it.pressed } ?: break
-                    }
-                    pointed.value = null
-                }
-            },
-            pointed,
-        )
-        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 196.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            T(recap.optString("title"), 28.sp, FontWeight.ExtraBold, line = 1.12f, tight = -.02f, align = TextAlign.Center, balance = true)
-            T(recap.optString("text"), 14.sp, FontWeight.SemiBold, AppColors.OnHeaderMuted, Modifier.padding(top = 8.dp, bottom = 14.dp), line = 1.5f, align = TextAlign.Center)
-            Pill(Icons.Filled.PlayArrow, "Lancer le récap", AppColors.Accent, AppColors.OnAccent, Modifier.fillMaxWidth(), onClick = act.recap)
+        Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            // L'aurore de l'année, comme celle du mois : le temps lu en grand, les mois, la légende, et la période touchée.
+            AuroraChart(d.list("print"), Night, Modifier.padding(bottom = 16.dp), height = 210.dp)
+            T(recap.optString("title"), 28.sp, FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 12.dp), line = 1.12f, tight = -.02f, align = TextAlign.Center, balance = true)
+            T(recap.optString("text"), 14.sp, FontWeight.SemiBold, AppColors.OnHeaderMuted, Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 14.dp), line = 1.5f, align = TextAlign.Center)
+            Pill(Icons.Filled.PlayArrow, "Lancer le récap", AppColors.Accent, AppColors.OnAccent, Modifier.padding(horizontal = 12.dp).fillMaxWidth(), onClick = act.recap)
         }
     }
     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) {

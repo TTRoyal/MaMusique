@@ -75,7 +75,7 @@ class Aurora extends HTMLElement {
     this.still = matchMedia('(prefers-reduced-motion: reduce)');
     this.eye = new IntersectionObserver(([e]) => { this.seen = e.isIntersecting; if (this.seen) this.run(); });
     this.eye.observe(box);
-    const point = (e) => { const r = box.getBoundingClientRect(), u = Math.max(0, Math.min(0.999, (e.clientX - r.left) / r.width)); if (this.hour === null && this.on < 0.05) this.x = u; this.to = u; this.pick(Math.floor(u * 24)); };
+    const point = (e) => { const r = box.getBoundingClientRect(), u = Math.max(0, Math.min(0.999, (e.clientX - r.left) / r.width)); if (this.hour === null && this.on < 0.05) this.x = u; this.to = u; this.pick(this.cell(Math.floor(u * 24))); };
     box.addEventListener('pointermove', point);
     box.addEventListener('pointerdown', point);
     box.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && this.pick(null));
@@ -83,11 +83,13 @@ class Aurora extends HTMLElement {
     box.addEventListener('blur', () => this.pick(null));
     box.addEventListener('keydown', (e) => {
       const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (step) { e.preventDefault(); e.stopPropagation(); const h = this.hour === null ? best(this.layers) : (this.hour + step + 24) % 24; this.to = (h + 0.5) / 24; this.pick(h); } else if (e.key === 'Escape' && this.hour !== null) { e.stopPropagation(); this.pick(null); }
+      if (step) { e.preventDefault(); e.stopPropagation(); const h = this.hour === null ? best(this.layers) : (this.hour + step + 24) % 24; this.to = (this.cell(h) + 0.5) / 24; this.pick(this.cell(h)); } else if (e.key === 'Escape' && this.hour !== null) { e.stopPropagation(); this.pick(null); }
     });
     this.say();
   }
   disconnectedCallback() { this.watch?.disconnect(); this.eye?.disconnect(); cancelAnimationFrame(this.frame); }
+  /** Sur une année, les deux cases de chaque bord sont vides (le dessin s'y fond) : on y lit la tranche voisine. */
+  cell(hour) { return this.layers[0]?.slots ? Math.max(2, Math.min(21, hour)) : hour; }
   pick(hour) { if (hour !== this.hour) { this.hour = hour; if (this.chart) this.say(); } if (this.still?.matches) this.draw(); }
   /** L'aurore ondule tant qu'elle est à l'écran, vingt-cinq images par seconde au plus. */
   run() {
@@ -176,7 +178,7 @@ const month = (d) => html`
 const collection = (list) => html`<ul class="prints">${list.map((m) => (m.print ? html`<li><a href="#/bilan/${m.period}">${print(m.print)}<b>${m.label}</b><small>${m.title}</small></a></li>` : html`<li class="none"><i></i><b>${m.label}</b></li>`))}</ul>`;
 
 const year = (d) => html`
-  <div class="brecap">${print(d.print, { live: true })}<div><h2>${d.recap.title}</h2><p>${d.recap.text}</p><button class="bbtn main" data-act="recap">${icon('play')}<span>Lancer le récap</span></button></div></div>
+  <div class="brecap">${print(d.print, { chart: true, bg: NIGHT })}<div><h2>${d.recap.title}</h2><p>${d.recap.text}</p><button class="bbtn main" data-act="recap">${icon('play')}<span>Lancer le récap</span></button></div></div>
   <div class="bbody">${(d.previous || d.next) && when(d)}${stats(d.stats)}
     ${d.onair && section(d.onair.title, airs(d.onair))}
     ${section('Ta collection d’empreintes', html`<p class="under">Une par mois. Chacune prend la forme de tes heures et la couleur de tes artistes.</p>${collection(d.prints)}`)}
