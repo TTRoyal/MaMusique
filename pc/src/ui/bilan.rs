@@ -351,7 +351,8 @@ fn aurora_live(ui: &Ui, rect: Rect, layers: &[Value], bg: Color32, id: &str) -> 
     v.first()?;
     let resp = ui.interact(rect, ui.id().with(("aurora", id)), Sense::hover());
     let at = resp.hover_pos().map(|q| f64::from(((q.x - rect.left()) / rect.width()).clamp(0.0, 0.999)));
-    let hour = at.map(|u| (u * 24.0) as usize);
+    // Sur une année, les deux cases de chaque bord sont vides (le dessin s'y fond) : on y lit la tranche voisine.
+    let hour = at.map(|u| (u * 24.0) as usize).map(|h| if layers.first().is_some_and(|l| l["slots"].is_array()) { h.clamp(2, 21) } else { h });
     let live = ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<Live>>>(resp.id).clone());
     let mut live = live.lock().unwrap_or_else(|e| e.into_inner());
     // L'aurore est floue par nature : un point d'image par point d'écran suffit, et moins sur un grand bloc.
@@ -860,19 +861,23 @@ fn note(ui: &mut Ui, s: &str) {
 /// `on_air` : le bloc des radios et podcasts, qui a besoin des pochettes de l'app.
 fn year(ui: &mut Ui, d: &Value, act: &mut Option<Do>, on_air: impl FnOnce(&mut Ui)) {
     let w = ui.available_width();
-    // Le bandeau du récap : l'aurore en est le fond, à droite (au-dessus du texte quand la place manque),
-    // et se fond dans la nuit sur ses bords. Comme `.brecap` sur le site.
+    // Le bandeau du récap : l'aurore de l'année à droite (au-dessus du texte quand la place manque), comme
+    // celle du mois : le temps lu en grand, les mois, la légende, et la période sous la souris. Sans cadre,
+    // elle se fond dans la nuit du bandeau. Comme `.brecap` sur le site.
     let wide = w > 640.0;
-    let (px, tw) = if wide { (44.0, w * 0.46 - 44.0) } else { (20.0, w - 40.0) };
+    let layers = list(d, "print");
+    let (px, tw) = if wide { (44.0, w * 0.42 - 44.0) } else { (20.0, w - 40.0) };
+    let (cw, plot_h) = if wide { (w - (w * 0.42 + 28.0) - 24.0, 230.0) } else { (w - 16.0, 210.0) };
+    let chart_h = plot_h + 14.0 + legend(ui, Pos2::ZERO, cw, layers, None, false);
     let title = headline(ui, text(&d["recap"], "title"), if wide { 40.0 } else { 28.0 }, TEXT, tw, 1.1, -0.02);
     let body = para(ui, text(&d["recap"], "text"), semibold(if wide { 16.0 } else { 14.0 }), ON_HEADER_MUTED, tw, 1.5, 0.0, false);
     let th = title.size().y + 10.0 + body.size().y + 20.0 + 48.0;
-    let (r, _) = ui.allocate_exact_size(vec2(w, if wide { (th + 80.0).max(270.0) } else { th + 216.0 }), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(w, if wide { (th + 80.0).max(chart_h + 48.0).max(270.0) } else { 8.0 + chart_h + 16.0 + th + 20.0 }), Sense::hover());
     ui.painter().rect_filled(r, CornerRadius::same(24), NIGHT);
-    let sky = if wide { Rect::from_min_max(pos2(r.left() + w * 0.4, r.top()), r.max) } else { Rect::from_min_size(r.min, vec2(w, 210.0)) };
-    // Elle ondule et réagit à la souris, comme celle du bilan.
-    aurora_live(ui, sky, list(d, "print"), NIGHT, "banner");
-    let (x, mut y) = (r.left() + px, if wide { r.center().y - th / 2.0 } else { r.top() + 196.0 });
+    let plot = if wide { Rect::from_min_size(pos2(r.right() - 24.0 - cw, r.center().y - chart_h / 2.0), vec2(cw, plot_h)) } else { Rect::from_min_size(r.min + vec2(8.0, 8.0), vec2(cw, plot_h)) };
+    let hour = aurora_chart(ui, plot, layers, NIGHT, "banner");
+    legend(ui, pos2(plot.left(), plot.bottom() + 14.0), cw, layers, hour, true);
+    let (x, mut y) = (r.left() + px, if wide { r.center().y - th / 2.0 } else { r.top() + 8.0 + chart_h + 16.0 });
     y += put(ui, pos2(x, y), title) + 10.0;
     y += put(ui, pos2(x, y), body) + 20.0;
     if button(ui, "recap", pos2(x, y), fill::PLAY, "Lancer le récap", ACCENT, ON_ACCENT).clicked() {
