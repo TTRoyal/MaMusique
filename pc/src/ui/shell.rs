@@ -397,7 +397,8 @@ impl App {
             let ty = art.bottom() + 16.0;
             let tw = w - 32.0 - 52.0;
             let tr = text_at(ui, pos2(card.left() + 16.0, ty), &cur.title, extrabold(18.0), TEXT, tw);
-            let (_, picked) = artist_links(ui, ui.id().with("np_artist"), pos2(card.left() + 16.0, tr.bottom() + 2.0), &cur.artist, regular(13.0), ON_HEADER_MUTED, TEXT, tw);
+            let date = self.released_text(&cur);
+            let (_, picked) = artist_and_date(ui, ui.id().with("np_artist"), pos2(card.left() + 16.0, tr.bottom() + 2.0), &cur.artist, date, regular(13.0), tw);
             if let Some(n) = picked {
                 let c = cur.clone();
                 self.open_artist_of(&c, &n);
@@ -785,6 +786,7 @@ impl App {
         }
         let title_g = wrapped(ui, &cur.title, extrabold(size), TEXT, text_w, 2);
         let quality = if super::account::show_audio_quality() { pl.audio_info() } else { None };
+        let released = self.released_text(&cur);
         let up_next: Vec<(usize, Track)> = pl.with_queue(|q| q.up_next().into_iter().map(|(p, t)| (p, t.clone())).collect());
         let head_h = title_g.size().y + 10.0 + 26.0 + if quality.is_some() { 24.0 } else { 0.0 };
         let fixed = head_h + 28.0 + 70.0 + 84.0 + 28.0;
@@ -801,7 +803,7 @@ impl App {
         let tg_h = title_g.size().y;
         ui.painter().galley(pos2(x, y), title_g, TEXT);
         y += tg_h + 10.0;
-        let (_, picked) = artist_links(ui, ui.id().with("fp_artist"), pos2(x, y), &cur.artist, semibold(20.0), ON_HEADER_MUTED, TEXT, col_w - 124.0);
+        let (_, picked) = artist_and_date(ui, ui.id().with("fp_artist"), pos2(x, y), &cur.artist, released, semibold(20.0), col_w - 124.0);
         if let Some(n) = picked {
             self.full_player = false;
             self.open_artist_of(&cur, &n);

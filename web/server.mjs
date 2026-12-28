@@ -171,7 +171,7 @@ async function handle(req, res) {
   // Pas de `new URL` : il réécrirait « .. » et permettrait de sortir du préfixe autorisé.
   const [pathname, query = ''] = req.url.split(/\?(.*)/s);
   const search = query ? '?' + query : '';
-  const api = /^\/(sb|v1|party|stream|artist-photo|artist-top|artist-albums|style-lists|style-songs|lyrics|onair)(\/|$)/.test(pathname);
+  const api = /^\/(sb|v1|party|stream|artist-photo|artist-top|artist-albums|style-lists|style-songs|song-search|song|lyrics|onair)(\/|$)/.test(pathname);
   if (api) {
     if (/(^|\/|%2f)(\.|%2e){1,2}(\/|%2f|$)|\\|%5c/i.test(pathname)) return json(res, 400, { error: 'Adresse invalide' });
     const site = req.headers['sec-fetch-site'];
@@ -210,6 +210,16 @@ async function handle(req, res) {
       const id = new URLSearchParams(query).get('id') || '';
       if (!/^\d+$/.test(id)) return json(res, 400, { error: 'Playlist invalide' });
       return relay(req, res, `${DEEZER}/playlist/${id}/tracks?limit=100`, { auth: null });
+    }
+    // Date de sortie d'un titre : ses versions, puis la date de chacune.
+    if (pathname === '/song-search' && req.method === 'GET') {
+      const q = new URLSearchParams(query).get('q') || '';
+      return relay(req, res, `${DEEZER}/search/track?q=${encodeURIComponent(q)}&limit=25`, { auth: null });
+    }
+    if (pathname === '/song' && req.method === 'GET') {
+      const id = new URLSearchParams(query).get('id') || '';
+      if (!/^\d+$/.test(id)) return json(res, 400, { error: 'Titre invalide' });
+      return relay(req, res, `${DEEZER}/track/${id}`, { auth: null });
     }
     if (pathname === '/lyrics' && req.method === 'GET') {
       const asked = [...new URLSearchParams(query)].filter(([k]) => ['track_name', 'artist_name', 'q'].includes(k));

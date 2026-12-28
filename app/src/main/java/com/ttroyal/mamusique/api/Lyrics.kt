@@ -131,13 +131,13 @@ object LyricsApi {
      * Retire ce qui ne change pas les paroles : « (feat. X) », « [Official Video] », « - Remastered 2011 ».
      * « Remix », « Live » ou « Acoustic » restent : ce sont d'autres versions.
      */
-    private fun cleanTitle(s: String): String =
+    internal fun cleanTitle(s: String): String =
         s.replace(NOISY_PART, "").replace(NOISY_END, "").replace(FEAT, "").replace(SPACES, " ").trim().ifEmpty { s.trim() }
 
     private val MARKS = Regex("""\p{M}+""")
     private val SIGNS = Regex("""[^\p{L}\p{N}]+""")
 
     /** Pour comparer : minuscules, sans accents ni ponctuation. */
-    private fun norm(s: String): String =
+    internal fun norm(s: String): String =
         Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(MARKS, "").replace(SIGNS, "").ifEmpty { s.trim().lowercase() }
 }

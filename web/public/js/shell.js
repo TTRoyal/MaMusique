@@ -20,6 +20,7 @@ import * as player from './deck.js';
 import * as looks from './playlists.js';
 import { markSleep, sleepButton, sleepMenu } from './sleep-ui.js';
 import { face, faceStyle } from './profile.js';
+import { outText, releasedOn } from './released.js';
 import * as quotaUi from './quota-ui.js';
 import * as shared from './shared.js';
 import { settings } from './store.js';
@@ -82,7 +83,7 @@ export function mount(root) {
       <div class="sound"><span class="slide"><input type="range" min="0" max="100" data-f="volume" aria-label="Volume"><output data-f="loudness"></output></span><button class="ib" data-p="mute" aria-label="Couper le son">${volumeIcons}</button></div></header>
     <div class="cover"><div class="pic" data-f="cover"></div><div class="stag"><span data-f="style"></span></div><div class="lyrics" id="lyrics" role="region" aria-label="Paroles" tabindex="0"></div></div>
     <div class="side2">
-      <div class="name"><span class="txt"><b data-f="title"></b><small data-f="artist"></small><small class="quality" data-f="quality" title="Qualité du flux"></small></span>${thumbs}</div>
+      <div class="name"><span class="txt"><b data-f="title"></b><span class="by"><small data-f="artist"></small><small class="out" data-f="released"></small></span><small class="quality" data-f="quality" title="Qualité du flux"></small></span>${thumbs}</div>
       <div class="wave" role="slider" tabindex="0" aria-label="Position dans le titre" aria-valuemin="0"><canvas></canvas></div>
       <div class="times"><span data-f="pos"></span><span data-f="dur"></span></div>
       <div class="ctl">${controls}</div>
@@ -590,7 +591,7 @@ function nowPanel(t, away, none, hint) {
   if (!t) return html`${top}<div class="idle"><b>${none}</b><p>${hint}</p></div>`;
   const n = player.upNext().length, source = from(player.state.source);
   return html`${top}<div class="playing" style="--head:${pcTint(seedOf(t))}"><button class="cov" data-p="open" aria-label="Ouvrir le lecteur">${art(t.thumbnail, seedOf(t), { cls: 'fill', big: true, glyph: onair.glyph(t) })}<span class="stag"><span data-f="style"></span></span></button>
-    <span class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></span><button class="disc" data-p="like" aria-label="Aimer">${icon('heartO', 'off')}${icon('heart', 'onn')}</button></div>
+    <span class="txt"><b>${t.title}</b><span class="by"><small>${artistLinks(t)}</small><small class="out" data-f="released"></small></span></span><button class="disc" data-p="like" aria-label="Aimer">${icon('heartO', 'off')}${icon('heart', 'onn')}</button></div>
     <div class="qh"><b>File d'attente</b><small>${titles(n)}</small></div>${source && html`<p class="src">Depuis ${source}</p>`}<ul class="rows">${pcRows()}</ul>`;
 }
 
@@ -635,6 +636,7 @@ function render() {
     fill('cover', t ? art(t.thumbnail, seedOf(t), { big: true, glyph: onair.glyph(t) }) : '');
     document.title = t ? `${t.title} · ${t.artist}` : 'MaMusique';
     tint(t);
+    released(t);
     quality(t);
     if (t && liked.id !== t.id) {
       liked = { id: t.id, on: false };
@@ -655,6 +657,7 @@ function render() {
     $('#now').innerHTML = wide() ? nowPanel(t, away, none, hint) : t
       ? html`<h2>En cours${away && ` sur ${away}`}</h2>${art(t.thumbnail, t.id, { cls: 'fill', big: true, glyph: onair.glyph(t) })}<div class="txt"><b>${t.title}</b><small>${artistLinks(t)}</small></div><h3>À suivre</h3>${queueList(30)}`
       : html`<h2>En cours</h2>${empty('Lance un titre, il s’affichera ici.')}`;
+    fill('released', outNow);
   }
   const flag = (name, on, pressed = true) => document.querySelectorAll(`[data-p="${name}"]`).forEach((b) => { b.classList.toggle('on', on); if (pressed) b.setAttribute('aria-pressed', String(on)); });
   flag('shuffle', s.shuffle);
@@ -711,6 +714,19 @@ function showStyles() {
   styleTimer = setTimeout(showStyles, 46_000);
 }
 cuts.subscribe(showStyles);
+
+/** Date de sortie, à côté de l'artiste. Le panneau « En cours » est redessiné avec la file : `outNow` la garde. */
+let outNow = '', outTimer = 0;
+function released(t) {
+  clearTimeout(outTimer);
+  fill('released', outNow = '');
+  if (!t || onair.isOnAir(t)) return;
+  // Rien à demander pour les titres passés vite.
+  outTimer = setTimeout(async () => {
+    const text = outText(await releasedOn(t).catch(() => ''));
+    if (text && player.current()?.id === t.id) { fill('released', outNow = text); fit(); }
+  }, 600);
+}
 
 /** Format et débit du titre, sous l'artiste du lecteur plein écran (réglage « Qualité audio »). */
 async function quality(t) {

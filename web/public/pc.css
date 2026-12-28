@@ -344,6 +344,7 @@
   .name { display: block; position: relative; margin: 0; } .name .txt { padding-right: 68px; }
   .name .txt b { font-size: 56px; line-height: 1.366; line-height: round(up, 1.366em, 1px); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .name .txt small { height: 26px; margin-top: 10px; font-size: 20px; font-weight: 600; line-height: 1.366; color: var(--soft); overflow: visible; }
+  .name .by { padding-right: 56px; } .name .txt .by small { overflow: hidden; }
   .name .txt .quality { display: block; height: 24px; margin: 0; padding-top: 6px; font-size: 13px; } .name .txt .quality:empty { display: none; }
   .name .ib { position: absolute; right: 0; bottom: 0; width: 52px; height: 52px; border-radius: 18px; } .name .ib:hover { background: rgb(255 255 255 / .11); } .name .ib .i { width: 24px; height: 24px; } .name [data-p="dislike"] { right: 56px; } .name [data-p="add"] { display: none; } .name [data-p="like"] { color: var(--accent); }
   .wave { height: 40px; margin: 16px 0 0; } .wave canvas { width: calc(100% + 24px); margin-left: -12px; }

@@ -153,7 +153,7 @@ pub fn clean_title(s: &str) -> String {
 }
 
 /// Pour comparer : minuscules, sans accents courants ni ponctuation.
-fn norm(s: &str) -> String {
+pub fn norm(s: &str) -> String {
     let plain: String = s
         .to_lowercase()
         .chars()

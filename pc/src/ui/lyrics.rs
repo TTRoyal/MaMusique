@@ -6,6 +6,7 @@ use super::theme::*;
 use super::widgets::*;
 use crate::api::lyrics::{self, Lyrics};
 use crate::api::models::Track;
+use crate::api::released;
 use egui::{Align, Color32, CornerRadius, CursorIcon, Rect, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ph;
 
@@ -24,6 +25,22 @@ impl App {
     /// a échoué (réseau), pour pouvoir réessayer.
     pub fn has_lyrics(&mut self, t: &Track) -> bool {
         !t.is_on_air() && self.lyrics_of(t).get().is_some_and(|r| !matches!(r.as_ref(), Ok(Lyrics::NotFound | Lyrics::Instrumental)))
+    }
+
+    /// « 2011 », ou rien tant que la date n'est pas connue. Demandée une seule fois.
+    pub fn released_text(&mut self, t: &Track) -> Option<String> {
+        if t.is_on_air() {
+            return None;
+        }
+        if !self.released.contains_key(&t.id) {
+            if self.released.len() >= 200 {
+                self.released.clear();
+            }
+            let (http, track) = (self.api.http.clone(), t.clone());
+            self.released.insert(t.id.clone(), Load::spawn(&self.ctx, move || released::fetch(&http, &track)));
+        }
+        let date = self.released[&t.id].get()?.as_ref().as_ref().ok()?.clone()?;
+        Some(released::out_text(&date, chrono::Datelike::year(&chrono::Local::now())))
     }
 
     /// Paroles du titre, demandées une seule fois.

@@ -81,7 +81,7 @@ export function cleanTitle(s) {
 }
 
 /** Pour comparer : minuscules, sans accents ni ponctuation. */
-function norm(s) {
+export function norm(s) {
   const plain = s.toLowerCase().normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '');
   // Titre fait seulement de signes (« ??? ») : on compare tel quel.
   return plain || s.trim().toLowerCase();
