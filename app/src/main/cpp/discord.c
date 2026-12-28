@@ -12,8 +12,21 @@ static int answer = 0;
 /** Envoi dont on attend la réponse : celle d'un envoi plus ancien ne compte pas. */
 static uintptr_t sent = 0;
 static char error[200];
+/** Dernier avertissement du kit, pour comprendre un refus. */
+static char note[200];
 
 static void nothing(void* p) { (void)p; }
+
+static void keep(char* to, size_t max, Discord_String s) {
+    size_t n = s.size < max - 1 ? s.size : max - 1;
+    if (s.ptr) memcpy(to, s.ptr, n); else n = 0;
+    to[n] = 0;
+}
+
+static void on_log(Discord_String message, Discord_LoggingSeverity severity, void* data) {
+    keep(note, sizeof note, message);
+    Discord_Free(message.ptr);
+}
 
 static void on_result(Discord_ClientResult* result, void* which) {
     if ((uintptr_t)which == sent) {
@@ -22,9 +35,7 @@ static void on_result(Discord_ClientResult* result, void* which) {
         if (answer == 2) {
             Discord_String s = {0};
             Discord_ClientResult_ToString(result, &s);
-            size_t n = s.size < sizeof error - 1 ? s.size : sizeof error - 1;
-            if (s.ptr) memcpy(error, s.ptr, n);
-            error[n] = 0;
+            keep(error, sizeof error, s);
             Discord_Free(s.ptr);
         }
     }
@@ -32,8 +43,15 @@ static void on_result(Discord_ClientResult* result, void* which) {
 }
 
 JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_start(JNIEnv* env, jobject self, jlong app) {
-    if (started) return;
+    // Relancé après un refus : on repart d'une connexion neuve.
+    if (started) {
+        sent++;
+        answer = 0;
+        Discord_Client_Drop(&client);
+    }
+    memset(&client, 0, sizeof client);
     Discord_Client_Init(&client);
+    Discord_Client_AddLogCallback(&client, on_log, nothing, NULL, Discord_LoggingSeverity_Warning);
     Discord_Client_SetApplicationId(&client, (uint64_t)app);
     started = true;
 }
@@ -121,11 +139,14 @@ JNIEXPORT jint JNICALL Java_com_ttroyal_mamusique_discord_Kit_pump(JNIEnv* env, 
     return answer;
 }
 
+/** Le refus, puis le dernier avertissement. */
 JNIEXPORT jstring JNICALL Java_com_ttroyal_mamusique_discord_Kit_error(JNIEnv* env, jobject self) {
     // NewStringUTF n'accepte pas tout l'UTF-8 : on ne garde que l'ASCII.
-    char out[sizeof error];
+    char out[sizeof error + sizeof note + 3];
     size_t n = 0;
     for (const char* c = error; *c; c++) if (*c >= 32 && *c < 127) out[n++] = *c;
+    if (n && note[0]) { out[n++] = ' '; out[n++] = '/'; out[n++] = ' '; }
+    for (const char* c = note; *c; c++) if (*c >= 32 && *c < 127) out[n++] = *c;
     out[n] = 0;
     return (*env)->NewStringUTF(env, out);
 }

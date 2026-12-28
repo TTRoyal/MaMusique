@@ -3,6 +3,8 @@ package com.ttroyal.mamusique.discord
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
@@ -30,6 +32,7 @@ import kotlin.math.abs
 
 /** Le kit de Discord, à travers cpp/discord.c. Toujours appelé depuis le même fil. */
 internal object Kit {
+    /** Rappelé, il repart d'une connexion neuve. */
     external fun start(app: Long)
     external fun show(texts: Array<ByteArray?>, start: Long, end: Long)
     external fun clear()
@@ -93,6 +96,9 @@ object DiscordStatus {
     /** Identifiant public de l'application, le même que dans pc/src/config.rs. */
     private const val APP_ID = 1585705735914922116L
     private const val DISCORD = "com.discord"
+
+    /** Ce que l'app Discord ouvre aux autres apps, dans ses versions récentes. */
+    private const val SERVICE = "com.discord.socialsdk.rpc.IDiscordRpcService"
     private const val TAG = "DiscordStatus"
 
     /** Discord ignore les changements trop rapprochés (environ 5 en 20 secondes). */
@@ -173,13 +179,17 @@ object DiscordStatus {
             _problem.value = "L'app Discord n'est pas installée ici"
             return false
         }
-        val screen = activity.get() ?: return false // lancé par la voiture ou un casque : à la prochaine ouverture
-        val prefs = app.getSharedPreferences("discord", Context.MODE_PRIVATE)
-        // Un kit qui ferait planter l'app au démarrage est laissé de côté jusqu'à la version suivante.
-        val tries = if (prefs.getInt("version", 0) == BuildConfig.VERSION_CODE) prefs.getInt("tries", 0) else 0
-        val ok = tries < 2 && try {
-            @SuppressLint("ApplySharedPref") // écrit avant un plantage éventuel
-            prefs.edit().putInt("version", BuildConfig.VERSION_CODE).putInt("tries", tries + 1).commit()
+        if (app.packageManager.queryIntentServices(Intent(SERVICE).setPackage(DISCORD), 0).isEmpty()) {
+            _problem.value = "L'app Discord est trop ancienne : mets-la à jour"
+            return false
+        }
+        val screen = activity.get() ?: run {
+            // Lancé par la voiture ou un casque : à la prochaine ouverture.
+            _problem.value = "Ferme puis rouvre MaMusique"
+            return false
+        }
+        prefs = app.getSharedPreferences("discord", Context.MODE_PRIVATE)
+        val ok = attempt() && try {
             // Par son nom : le kit manque dans les compilations locales.
             Class.forName("com.discord.socialsdk.DiscordSocialSdkInit").getMethod("setEngineActivity", Activity::class.java).invoke(null, screen)
             System.loadLibrary("discord_partner_sdk")
@@ -192,14 +202,25 @@ object DiscordStatus {
             Log.w(TAG, "kit absent pour ce téléphone", e)
             false
         }
-        if (ok) handler.post {
-            Kit.start(APP_ID)
-            handler.postDelayed({ prefs.edit().putInt("tries", 0).apply() }, 10_000)
+        if (ok) {
+            _problem.value = null
+            handler.post(::connect)
         } else {
             _problem.value = "Indisponible sur ce téléphone"
         }
         loaded = ok
         return ok
+    }
+
+    private lateinit var prefs: SharedPreferences
+
+    /** Un kit qui ferait planter l'app deux fois de suite est laissé de côté jusqu'à la version suivante. */
+    @SuppressLint("ApplySharedPref") // écrit avant un plantage éventuel
+    private fun attempt(): Boolean {
+        val tries = if (prefs.getInt("version", 0) == BuildConfig.VERSION_CODE) prefs.getInt("tries", 0) else 0
+        if (tries >= 2) return false
+        prefs.edit().putInt("version", BuildConfig.VERSION_CODE).putInt("tries", tries + 1).commit()
+        return true
     }
 
     private fun installed(app: Context) = runCatching { app.packageManager.getPackageInfo(DISCORD, 0) }.isSuccess
@@ -211,6 +232,17 @@ object DiscordStatus {
     private var sentAt = 0L
     private var stopAt = 0L
     private var running = false
+
+    /** Le dernier envoi a échoué : le suivant repart d'une connexion neuve. */
+    private var broken = false
+    private val survived = Runnable { prefs.edit().putInt("tries", 0).apply() }
+
+    private fun connect() {
+        Kit.start(APP_ID)
+        broken = false
+        handler.removeCallbacks(survived)
+        handler.postDelayed(survived, 10_000)
+    }
 
     private fun want(s: Shown?) {
         if (loaded != true) return
@@ -243,10 +275,12 @@ object DiscordStatus {
                 when {
                     answer == 1 -> { _shown.value = true; _problem.value = null }
                     answer == 2 -> failed(Kit.error())
-                    sent != null && now - sentAt > SILENCE_MS -> failed("pas de réponse")
+                    sent != null && now - sentAt > SILENCE_MS -> failed("pas de réponse " + Kit.error())
                 }
                 val since = now - sentAt
-                if (since >= REFRESH_MS || (since >= GAP_MS && sent?.same(w) != true)) {
+                // Après un échec, sans se presser, même si le titre change.
+                if (since >= REFRESH_MS || (!broken && since >= GAP_MS && sent?.same(w) != true)) {
+                    if (broken && attempt()) connect()
                     Kit.show(w.texts(), w.start, w.end)
                     sent = w
                     sentAt = now
@@ -257,7 +291,8 @@ object DiscordStatus {
     }
 
     private fun failed(why: String) {
-        val text = "Discord ne l'affiche pas ($why)"
+        broken = true
+        val text = "Discord ne l'affiche pas (${why.trim()})"
         if (_problem.value != text) Log.w(TAG, text)
         _shown.value = false
         _problem.value = text
