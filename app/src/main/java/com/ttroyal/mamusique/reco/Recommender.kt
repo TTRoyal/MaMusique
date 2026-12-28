@@ -70,8 +70,8 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
      * Demande au serveur ce que tes écoutes disent des artistes de [tracks], par style et par moment
      * (`now`, `today` ou `any`). Sans réponse, on choisit sans.
      */
-    private suspend fun learn(p: Profile, tracks: List<Track>, moment: String) {
-        val artists = (tracks.asSequence() + p.known.values).map(::mainArtist).distinct().take(1500).toList()
+    private suspend fun learn(p: Profile, tracks: List<Track>, moment: String, names: List<String> = emptyList()) {
+        val artists = (names.asSequence() + (tracks.asSequence() + p.known.values).map(::mainArtist)).distinct().take(1500).toList()
         val body = JSONObject().put("artists", JSONArray(artists)).put("when", moment).put("car", CarLink.connected).put("tz", ZoneId.systemDefault().id)
         try {
             val found = withTimeoutOrNull(10_000) { server.call("POST", "/v1/tastes", body) }?.getJSONObject("artists") ?: return
@@ -89,7 +89,18 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
     private suspend fun nearArtists(ids: List<String>, seed: String): List<Track> = coroutineScope {
         val near = ids.map { id -> async { runCatching { api.relatedArtists(id) }.getOrDefault(emptyList()) } }.awaitAll()
             .flatMap { l -> l.filter { usable(it.id) }.sortedBy { noise(seed, it.id) }.take(2) }.distinctBy { it.id }
-        near.map { a -> async { runCatching { api.artistTopTracks(a.id) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
+        topTracks(near)
+    }
+    private suspend fun topTracks(artists: List<Artist>): List<Track> = coroutineScope {
+        artists.map { a -> async { runCatching { api.artistTopTracks(a.id) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
+    }
+
+    /** Titres des artistes proches de [id] qui te vont le mieux. */
+    private suspend fun closeTracks(p: Profile, id: String, seed: String): List<Track> {
+        val related = runCatching { api.relatedArtists(id) }.getOrDefault(emptyList()).filter { usable(it.id) }.distinctBy { it.id }
+        if (related.isEmpty()) return emptyList()
+        learn(p, emptyList(), "any", related.map { it.name.lowercase() })
+        return topTracks(p.closest(related, seed))
     }
 
     /** Appel au serveur sans faire attendre l'affichage : null s'il ne répond pas vite. */
@@ -229,7 +240,7 @@ class Recommender(context: Context, private val api: SbApi, private val server: 
             val from = (p.known.values.filter { mainArtist(it) == me && !p.rejected(it) } + own).take(3)
             coroutineScope {
                 val r = async { recs(from, ids) }
-                val close = nearArtists(ids, seed)
+                val close = ids.firstOrNull()?.let { closeTracks(p, it, seed) }.orEmpty()
                 Near(artist, own, close, r.await())
             }
         }

@@ -63,6 +63,23 @@ const WEEKLY = [
   'À redécouvrir | Des titres aimés, pas écoutés récemment | k45 k34 k37 k38 k41 k49 k32 k25 k31 k28 k5 k39 k47 k30 k40 k27 k33 k44 k29 k48 k46 k36',
 ];
 
+// Même jeu de données et même résultat attendu que `artist_mix_stays_close` dans pc/src/reco/algo.rs.
+test('un mix d’artiste reste proche de ce que tu écoutes', () => {
+  const p = new Profile({ liked: library.slice(0, 30), dislikedTracks: range(3, () => t('z', 'Nouveau 9')), now: NOW });
+  p.fits = new Map(range(15, (i) => [`nouveau ${i}`, [((i % 5) - 2) / 2, 0]]));
+  const artist = (name) => ({ id: `id ${name}`, name });
+  const related = [...range(12, (i) => artist(`Nouveau ${i}`)), artist('Artiste 1'), artist('Artiste 9')];
+  assert.equal(p.closest(related, 'week:1').map((a) => a.name).join(', '), CLOSEST);
+  const close = range(40, (i) => t(`c${i}`, `Nouveau ${i % 8}`));
+  const mix = weekly(p, { near: [{ artist: artist('Artiste 1'), own: range(10, (i) => t(`o${i}`, 'Artiste 1')), close, recs: [] }], recs: [] }, 'week:1').find((w) => w.id === 'artiste-1').tracks;
+  const heardOnce = mix.map((x) => x.artist).filter((a) => a.startsWith('Nouveau'));
+  assert.ok(heardOnce.length > 2);
+  assert.equal(new Set(heardOnce).size, heardOnce.length);
+  assert.equal(mix.map((x) => x.id).join(' '), CLOSE_MIX);
+});
+const CLOSEST = 'Artiste 1, Artiste 9, Nouveau 4, Nouveau 8, Nouveau 3, Nouveau 7';
+const CLOSE_MIX = 'k25 c5 k13 c33 k1 c19 c10 o2 c39 c14 c32 c4';
+
 // Même jeu de données et même résultat attendu que `best_artists_without_ids` dans pc/src/reco/algo.rs.
 test('artistes préférés quand SB’Music ne donne pas leur identifiant', () => {
   const p = new Profile({ liked: library.slice(0, 27), dislikedTracks: range(3, () => t('z', 'Artiste 2')), now: NOW });
