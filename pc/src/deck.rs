@@ -94,6 +94,16 @@ impl Deck {
         }
     }
 
+    /// Ce que tu écoutes, d'où que sorte le son : titre, position et durée. Rien en pause.
+    pub fn heard(&self) -> Option<(Track, f64, f64)> {
+        match self.there() {
+            Some((_, s)) if s.playing => Some((s.track.clone()?, s.position(), s.duration())),
+            Some(_) => None,
+            None if self.here.wants_play() => Some((self.here.current()?, self.here.position(), self.here.duration())),
+            None => None,
+        }
+    }
+
     pub fn is_playing(&self) -> bool {
         match self.there() {
             Some((_, s)) => s.playing,

@@ -1,10 +1,13 @@
-//! Statut Discord : le titre joué sur ce PC s'affiche sur ton profil (« Écoute … »). On parle à l'app
-//! Discord ouverte sur le même PC, par son canal local : ni compte à relier, ni mot de passe.
+//! Statut Discord : le titre que tu écoutes, ici ou sur un autre de tes appareils, s'affiche sur ton
+//! profil (« Écoute … »). On parle à l'app Discord ouverte sur le même PC, par son canal local : ni
+//! compte à relier, ni mot de passe.
 //! Doc : https://docs.discord.com/developers/topics/rpc
-//! PC seulement : Discord n'offre rien d'équivalent à un site web.
+//! PC seulement : le site ne peut pas, et l'app Android demanderait le kit fermé de Discord. Pour le
+//! téléphone, c'est donc ce PC, allumé, qui affiche ce qu'il joue.
 
 use crate::api::models::Track;
-use crate::player::{Player, now_ms};
+use crate::deck::Deck;
+use crate::player::now_ms;
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 use std::sync::Arc;
@@ -44,16 +47,16 @@ pub fn set_enabled(on: bool) {
     crate::shared::set("discord_status", on);
 }
 
-/// Suit le lecteur de ce PC, même fenêtre cachée.
-pub fn start(player: Arc<Player>) {
+/// Suit ta musique, même fenêtre cachée.
+pub fn start(player: Arc<Deck>) {
     if !available() {
         return;
     }
     std::thread::spawn(move || {
         let mut presence = Presence::new(crate::config::DISCORD_APP_ID);
         loop {
-            let track = if enabled() && player.wants_play() { player.current() } else { None };
-            presence.show(track.map(|t| Shown::of(t, player.position(), player.duration(), now_ms())));
+            let heard = if enabled() { player.heard() } else { None };
+            presence.show(heard.map(|(track, position, duration)| Shown::of(track, position, duration, now_ms())));
             std::thread::sleep(Duration::from_secs(1));
         }
     });

@@ -573,7 +573,7 @@ fn view(ui: &mut Ui) {
     }
     if crate::discord::available() {
         let on = crate::discord::enabled();
-        if switch(ui, "Statut Discord", "Le titre en cours sur ton profil", on) {
+        if switch(ui, "Statut Discord", "Ce que tu écoutes, même sur le téléphone", on) {
             crate::discord::set_enabled(!on);
         }
     }

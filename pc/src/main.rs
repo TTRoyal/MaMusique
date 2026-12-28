@@ -221,8 +221,6 @@ fn main() {
         });
     }
 
-    discord::start(player.clone());
-
     let s = store::settings();
     let w = s.get_f64("width").unwrap_or(1440.0) as f32;
     let h = s.get_f64("height").unwrap_or(900.0) as f32;
@@ -245,6 +243,7 @@ fn main() {
             ui::theme::install(&cc.egui_ctx);
             updater.start(&cc.egui_ctx);
             let app = ui::app::App::new(&cc.egui_ctx, api, player, images, updater.clone());
+            discord::start(app.player.clone());
             let tray = make_tray(cc, &app.player, &updater);
             Ok(Box::new(MainApp { app, tray, focused: true }))
         }),
