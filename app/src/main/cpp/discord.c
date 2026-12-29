@@ -226,17 +226,7 @@ JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_start(JNIEnv* env,
     started = true;
 }
 
-enum { TITLE, ARTIST, COVER, ALBUM, LOGO, LISTEN, PROJECT, TEXTS };
-
-static void button(Discord_Activity* a, const char* label, Discord_String url) {
-    if (!url.ptr) return;
-    Discord_ActivityButton b;
-    Discord_ActivityButton_Init(&b);
-    Discord_ActivityButton_SetLabel(&b, (Discord_String){(uint8_t*)label, strlen(label)});
-    Discord_ActivityButton_SetUrl(&b, url);
-    Discord_Activity_AddButton(a, &b);
-    Discord_ActivityButton_Drop(&b);
-}
+enum { TITLE, ARTIST, COVER, ALBUM, LOGO, TEXTS };
 
 /** [texts] en UTF-8, dans l'ordre de l'énumération ; null pour ce qui manque. [end] à 0 : pas de fin. */
 JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_show(JNIEnv* env, jobject self, jobjectArray texts, jlong start, jlong end) {
@@ -282,8 +272,6 @@ JNIEXPORT void JNICALL Java_com_ttroyal_mamusique_discord_Kit_show(JNIEnv* env, 
         Discord_Activity_SetAssets(&a, &p);
         Discord_ActivityAssets_Drop(&p);
     }
-    button(&a, "Écouter ce titre", s[LISTEN]);
-    button(&a, "Découvrir MaMusique", s[PROJECT]);
 
     write_log("> envoi", 7);
     answer = 0;
