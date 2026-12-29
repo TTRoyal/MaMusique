@@ -194,7 +194,7 @@ internal fun ProfileForm(
 }
 
 @Composable
-private fun SoftButton(label: String, onClick: () -> Unit) {
+internal fun SoftButton(label: String, onClick: () -> Unit) {
     Box(
         Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp)).background(AppColors.SurfaceAlt).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,

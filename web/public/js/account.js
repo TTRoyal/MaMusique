@@ -1,4 +1,5 @@
 // Menu de la pastille et réglages. Mêmes rubriques et mêmes textes que pc/src/ui/account.rs et AccountMenu.kt.
+import * as claude from './claude.js';
 import * as cuts from './cuts.js';
 import * as player from './deck.js';
 import { PODCASTS } from './homerows.js';
@@ -22,7 +23,7 @@ const FADES = {
   off: ['Aucune', 'Un titre finit, le suivant commence.'],
 };
 const CHANNELS = { prod: ['Prod', 'Stable, déjà testée'], dev: ['Bêta', 'Nouveautés en avance'] };
-const SECTIONS = [['me', 'person', 'Profil'], ['view', 'eye', 'Affichage'], ['play', 'note', 'Lecture'], ['update', 'sync', 'Mises à jour']];
+const SECTIONS = [['me', 'person', 'Profil'], ['view', 'eye', 'Affichage'], ['play', 'note', 'Lecture'], ['claude', 'star', 'Claude'], ['update', 'sync', 'Mises à jour']];
 
 const filled = (v, min, max) => `--v:${((v - min) / (max - min)) * 100}%`;
 /** Curseur d'un réglage partagé, avec sa valeur en face du nom. */
@@ -179,10 +180,11 @@ export function accountMenu(button, ctx) {
 
 /** Réglages : une fenêtre à rubriques sur ordinateur, une page entière sur téléphone. */
 function openSettings(ctx, tab = SECTIONS[0][0]) {
-  const big = wide(), data = { version: null, notes: [], failed: false };
+  const big = wide(), data = { version: null, notes: [], failed: false, claude: null };
   const parts = {
     play: () => html`<h3>Transitions entre les titres</h3>${transitions(true)}<h3>Styles</h3>${cutting()}${CUT_HINT}<h3>Recommandations</h3>${recos()}`,
     view: display,
+    claude: () => claude.view(data.claude),
     update: () => html`${updates(data)}${big && install && html`<button class="soft" data-do="install">${icon('download')}Installer l’app sur cet ordinateur</button>`}`,
     me: () => html`${profile(ctx.me)}<button class="soft" data-do="logout">${icon('logout')}Se déconnecter</button>`,
   };
@@ -190,17 +192,26 @@ function openSettings(ctx, tab = SECTIONS[0][0]) {
     ? html`<nav aria-label="Réglages"><h2>Réglages</h2>${SECTIONS.map(([id, glyph, name]) => html`<button data-do="tab" data-id="${id}" ${pressed(tab === id)}>${icon(glyph)}${name}</button>`)}</nav>
       <section><header><h2>${SECTIONS.find(([id]) => id === tab)[2]}</h2><button class="ib" data-do="close" aria-label="Fermer">${icon('close')}</button></header>${parts[tab]()}</section>`
     : html`<header><button class="ib" data-do="close" aria-label="Retour">${icon('back')}</button><h2>Réglages</h2></header>
-      <h3>Profil</h3><section>${profile(ctx.me)}</section><h3>Affichage</h3><section>${display()}</section><h3>Transitions</h3><section>${transitions(true)}</section><h3>Styles</h3><section>${cutting()}${CUT_HINT}</section><h3>Recommandations</h3><section>${recos()}</section><h3>Mises à jour</h3><section>${updates(data)}</section>`);
+      <h3>Profil</h3><section>${profile(ctx.me)}</section><h3>Affichage</h3><section>${display()}</section><h3>Transitions</h3><section>${transitions(true)}</section><h3>Styles</h3><section>${cutting()}${CUT_HINT}</section><h3>Recommandations</h3><section>${recos()}</section><h3>Claude</h3><section>${claude.view(data.claude)}</section><h3>Mises à jour</h3><section>${updates(data)}</section>`);
   const d = sheet(content(), {
     cls: `prefs ${big ? 'tabbed' : 'whole'}`,
     async onClick(what, b) {
-      if (what === 'tab') { tab = b.dataset.id; draw(); } else if (what === 'channel') {
+      if (what === 'tab') { tab = b.dataset.id; draw(); } else if (what?.startsWith('claude-')) {
+        const now = await claude.act(what, b);
+        if (now) { data.claude = now; if (d.isConnected) draw(); }
+      } else if (what === 'channel') {
         if (b.dataset.id !== data.version.channel) { b.disabled = true; await switchChannel(b.dataset.id); }
       } else await act(what, b, d, draw, ctx);
     },
   });
   const draw = () => redraw(d.firstElementChild, content());
   follow(d, draw, ctx);
+  const askClaude = () => claude.load().then((s) => { data.claude = s; if (d.isConnected) draw(); });
+  askClaude();
+  // De retour de Claude, la connexion vient peut-être d'être faite.
+  const back = () => { if (!document.hidden) askClaude(); };
+  document.addEventListener('visibilitychange', back);
+  d.addEventListener('close', () => document.removeEventListener('visibilitychange', back));
   // Hors ligne, le choix de version n'est pas proposé : l'autre ne pourrait pas se charger.
   Promise.all([fetch('/config.json').then((r) => r.json()), loadNotes()])
     .then(([version, notes]) => Object.assign(data, version.channels ? { version: { ...version, version: version.version.trim() }, notes } : { failed: true }), () => { data.failed = true; })

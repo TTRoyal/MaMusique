@@ -81,20 +81,22 @@ fn rows(ui: &Ui, at: egui::Pos2, width: f32, s: &outage::State) {
     }
 }
 
-/// Le site de SB'Music dans le navigateur : un code d'accès ne s'entre que là-bas.
-fn open_site() {
-    const SITE: &str = "https://sb-music.com";
+/// Le site de SB'Music : un code d'accès ne s'entre que là-bas.
+const SITE: &str = "https://sb-music.com";
+
+/// Ouvre une adresse dans le navigateur.
+pub(super) fn open_url(url: &str) {
     #[cfg(windows)]
     unsafe {
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-        let (verb, site) = (wide("open"), wide(SITE));
+        let (verb, site) = (wide("open"), wide(url));
         windows_sys::Win32::UI::Shell::ShellExecuteW(
             std::ptr::null_mut(), verb.as_ptr(), site.as_ptr(), std::ptr::null(), std::ptr::null(),
             windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
         );
     }
     #[cfg(not(windows))]
-    let _ = std::process::Command::new("xdg-open").arg(SITE).spawn();
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
 impl App {
@@ -177,7 +179,7 @@ impl App {
                 }
                 if pill_button(ui, second, 176.0, false, true).clicked() {
                     if closed.is_some() {
-                        open_site();
+                        open_url(SITE);
                     } else {
                         self.open(if kind == Kind::Music { Screen::Radios } else { Screen::Home });
                     }

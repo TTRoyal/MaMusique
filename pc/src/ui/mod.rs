@@ -1,6 +1,7 @@
 mod account;
 pub mod app;
 mod bilan;
+mod claude;
 pub mod home_rows;
 pub mod load;
 pub mod login;
