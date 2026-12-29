@@ -21,12 +21,20 @@ async function dig(songs, at, skip) {
   return { tracks: [], at };
 }
 
+const missing = (s) => new Error(`SB’Music n’a pas « ${s.title} ».`);
+/** Ce titre seul, pour l'ajouter à la file. */
+export async function one(s) {
+  const t = await api.findSong(s, true);
+  if (!t) throw missing(s);
+  return t;
+}
+
 /** Les titres à lancer à partir de `i`. `touched` : ce titre-là précisément, sinon le premier trouvé. */
 export async function start(source, songs, i = 0, touched = false) {
   let first;
   if (touched) {
     const found = await api.findTop(songs, i);
-    if (!found[0]) throw new Error(`SB’Music n’a pas « ${songs[i].title} ».`);
+    if (!found[0]) throw missing(songs[i]);
     first = { tracks: api.uniq([found[0], ...found.slice(1).filter(wanted)]), at: i + found.length };
   } else {
     first = await dig(songs, i, new Set());

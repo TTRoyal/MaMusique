@@ -148,17 +148,21 @@ impl App {
 
     /// Titre à lire juste après celui en cours.
     pub fn play_after(&self, t: Track) {
-        match self.devices.shown().filter(|d| d.party.is_some()) {
-            Some(d) => self.devices.send_party(&d, json!({ "action": "party_next", "tracks": [track_json(&t)] })),
-            None => self.player.play_next(t),
-        }
+        self.queuer()(t, true);
     }
 
     /// Titre ajouté à la file, avant les suggestions.
     pub fn play_later(&self, t: Track) {
-        match self.devices.shown().filter(|d| d.party.is_some()) {
-            Some(d) => self.devices.send_party(&d, json!({ "action": "party_add", "tracks": [track_json(&t)] })),
-            None => self.player.enqueue(t),
+        self.queuer()(t, false);
+    }
+
+    /// Ajoute un titre à la file : juste après celui en cours si `next`, sinon à la fin. Utilisable depuis un autre fil.
+    pub fn queuer(&self) -> impl Fn(Track, bool) + Send + 'static {
+        let (devices, player) = (self.devices.clone(), self.player.clone());
+        move |t, next| match devices.shown().filter(|d| d.party.is_some()) {
+            Some(d) => devices.send_party(&d, json!({ "action": if next { "party_next" } else { "party_add" }, "tracks": [track_json(&t)] })),
+            None if next => player.play_next(t),
+            None => player.enqueue(t),
         }
     }
 

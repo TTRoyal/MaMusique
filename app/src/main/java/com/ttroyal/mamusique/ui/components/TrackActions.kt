@@ -69,6 +69,13 @@ class TrackActions(val open: (Track, playlistId: String?) -> Unit)
 
 val LocalTrackActions = staticCompositionLocalOf<TrackActions?> { null }
 
+/** Appui long sur un titre : son menu. `null` s'il n'y a pas de titre ici, ou pas de menu dans cet écran. */
+@Composable
+fun trackMenu(track: Track?): (() -> Unit)? {
+    val actions = LocalTrackActions.current ?: return null
+    return track?.let { t -> { actions.open(t, null) } }
+}
+
 /** Id de la playlist affichée, pour proposer « Retirer de cette playlist ». */
 val LocalPlaylistContext = compositionLocalOf<String?> { null }
 
@@ -79,7 +86,7 @@ fun refreshPlaylists(vararg playlistIds: String) {
 
 /**
  * Fournit [LocalTrackActions] à [content] et affiche le menu du titre choisi :
- * lire ensuite, ajouter à une playlist (ou en créer une), retirer, aller à l'album / l'artiste.
+ * lire après, ajouter à une playlist (ou en créer une), retirer, aller à l'album / l'artiste.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,8 +128,8 @@ fun TrackActionsHost(
             Spacer(Modifier.padding(top = 8.dp))
             if (!picking) {
                 if (!track.isOnAir) SheetItem(Icons.AutoMirrored.Filled.PlaylistAdd, "Ajouter à une playlist") { picking = true }
-                SheetItem(Icons.AutoMirrored.Filled.QueueMusic, "Lire ensuite") {
-                    player.playNext(track); close(); toast("Ajouté à la file d’attente")
+                SheetItem(Icons.AutoMirrored.Filled.QueueMusic, "Lire après") {
+                    player.playNext(track); close(); toast("Sera lu juste après")
                 }
                 if (playlistId != null) {
                     SheetItem(Icons.Filled.RemoveCircleOutline, "Retirer de cette playlist") {

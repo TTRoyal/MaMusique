@@ -29,7 +29,7 @@ const row = (width, items) => html`<div style="--card:${width}px">${shelf(items)
 export const rows = (tracks, { list = 'main', numbered = true, album = true } = {}) => html`<ul class="rows tracks ${album ? 'albums' : ''}">${tracks.map((t, i) => html`
 <li class="row track" data-track="${t.id}">
   <button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>
-  ${numbered && html`<span class="num"><i>${i + 1}</i>${icon('play', 'go-on')}${icon('volume', 'here')}</span>`}
+  ${numbered && html`<span class="num"><i>${i + 1}</i>${icon('play', 'go-on')}${icon('pause', 'hold')}${icon('volume', 'here')}</span>`}
   ${art(t.thumbnail, seedOf(t), { cls: 's44' })}
   <span class="txt"><b>${t.title}</b>${withDate(t, artistLinks(t))}</span>
   ${album && html`<span class="alb">${t.album && (t.albumId ? html`<a href="#/album/${enc(t.albumId)}">${t.album}</a>` : t.album)}</span>`}
@@ -115,9 +115,9 @@ function best(q, r) {
   if (a) {
     know('artist', a);
     return html`<div class="best"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 's110')}<b class="name30">${a.name}</b><i class="tag">Artiste</i>
-      <button class="play" data-act="playartist" data-id="${a.id}" data-name="${a.name}" aria-label="Lire ${a.name}">${icon('play')}</button></div>`;
+      ${pickButton(a.name, a.id, 'artist')}</div>`;
   }
-  return t && html`<div class="best"><button class="hit" data-act="play" data-i="0" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, seedOf(t), { cls: 's110', big: true })}<b>${t.title}</b><small>${t.artist}</small><i class="tag">Titre</i><span class="play">${icon('play')}</span></div>`;
+  return t && html`<div class="best"><button class="hit" data-act="play" data-i="0" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, seedOf(t), { cls: 's110', big: true })}<b>${t.title}</b><small>${t.artist}</small><i class="tag">Titre</i>${trackPick(t, 'main', 0)}</div>`;
 }
 
 /* ---------- Artiste ---------- */

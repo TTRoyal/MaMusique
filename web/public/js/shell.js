@@ -383,7 +383,10 @@ async function onClick(e) {
   const i = Number(b.dataset.i);
   const options = list && { source: list.source, playlist: list.playlist };
   switch (b.dataset.act) {
-    case 'play': return player.playQueue(list.tracks, i, { ...options, chosen: true });
+    case 'play':
+      // Ligne numérotée du titre en cours : elle montre pause au survol, le clic fait pareil.
+      if (b.closest('.track.on')?.querySelector('.num')) return player.toggle();
+      return player.playQueue(list.tracks, i, { ...options, chosen: true });
     // Aléatoire déjà allumé : le premier titre est tiré au sort aussi.
     case 'toggle': return player.toggle();
     case 'playall': return player.playOrToggle(list.source, () => playList(list.tracks, options));
@@ -419,12 +422,19 @@ async function onClick(e) {
   }
 }
 
-/** Clic droit : les mêmes menus que dans l'app PC. */
+/** Clic droit : les mêmes menus que dans l'app PC. Sur téléphone, un appui long ouvre celui d'un titre. */
 async function onRightClick(e) {
-  if (!wide()) return;
-  const row = e.target.closest('.row');
+  const row = e.target.closest('.row, .card, .best');
   if (!row) return;
   const at = { x: e.clientX, y: e.clientY };
+  const hit = row.querySelector('.hit[data-act="play"], .hit[data-act="song"]');
+  if (hit) {
+    e.preventDefault();
+    if (hit.dataset.act === 'song') return page.acts.songmenu(ctx, hit, at);
+    const l = ctx.lists[hit.dataset.l || 'main'];
+    return pages.trackMenu(l.tracks[hit.dataset.i], ctx, l.playlist, at);
+  }
+  if (!wide()) return;
   const more = row.querySelector('[data-act="menu"], [data-act="episode"]'), jump = row.querySelector('[data-p="jump"]');
   const list = row.closest('#lib') && row.querySelector('a[href^="#/playlist/"]');
   if (!more && !jump && !list) return;
@@ -692,7 +702,10 @@ function marks() {
   markPicks();
   const s = player.state, id = player.current()?.id;
   document.querySelectorAll('#page [data-track]').forEach((el) => {
-    el.classList.toggle('on', el.dataset.track === id);
+    const here = el.dataset.track === id, runs = here && s.playing;
+    el.classList.toggle('on', here);
+    el.classList.toggle('runs', runs);
+    if (el.querySelector('.num')) el.querySelector('.hit').setAttribute('aria-label', `${runs ? 'Mettre en pause' : 'Lire'} ${el.querySelector('.txt b').textContent}`);
     const love = el.querySelector('.love'), on = likes.has(el.dataset.track);
     if (love) { love.classList.toggle('on', on); love.setAttribute('aria-pressed', String(on)); }
   });

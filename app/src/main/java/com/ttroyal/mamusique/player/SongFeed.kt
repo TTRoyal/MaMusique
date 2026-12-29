@@ -28,6 +28,12 @@ object SongFeed {
     /** Titres déjà trouvés sur SB'Music. Un titre pas trouvé n'est pas retenu : il sera cherché de nouveau. */
     val found = mutableStateMapOf<Song, Track>()
 
+    /** Ce titre seul sur SB'Music, cherché s'il n'est pas déjà connu. */
+    suspend fun one(api: SbApi, s: Song): Track =
+        found[s] ?: api.findSong(s, urgent = true)?.also { found[s] = it } ?: throw missing(s)
+
+    private fun missing(s: Song) = IllegalStateException("SB’Music n’a pas « ${s.title} ».")
+
     /** Les titres à partir de [at], autant que les requêtes libres le permettent. Le premier passe devant les pages. */
     private suspend fun find(api: SbApi, songs: List<Song>, at: Int): List<Result<Track?>> = supervisorScope {
         songs.drop(at).take(HomeRows.topCount(ApiQuota.shared.free())).mapIndexed { k, s ->
@@ -54,7 +60,7 @@ object SongFeed {
     suspend fun start(api: SbApi, source: String, songs: List<Song>, i: Int = 0, touched: Boolean = false): List<Track> {
         val (tracks, at) = if (touched) {
             val batch = find(api, songs, i)
-            val first = batch[0].getOrThrow() ?: throw IllegalStateException("SB’Music n’a pas « ${songs[i].title} ».")
+            val first = batch[0].getOrThrow() ?: throw missing(songs[i])
             (listOf(first) + Dislikes.filter(batch.drop(1).mapNotNull { it.getOrNull() })).distinctBy { it.id } to i + batch.size
         } else dig(api, songs, i, emptySet())
         if (tracks.isEmpty()) throw IllegalStateException("SB’Music n’a trouvé aucun de ces titres. Réessaie plus tard.")

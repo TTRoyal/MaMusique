@@ -157,11 +157,13 @@ impl App {
             }
             let items: Vec<CardItem> = recent.iter().map(|t| CardItem { key: t.album_id.clone().unwrap_or(t.id.clone()), image: t.thumbnail.clone(), title: t.title.clone(), sub: t.artist.clone(), round: false }).collect();
             self.want_styles(&recent);
-            let tracks = |app: &mut App, ui: &mut Ui, i: usize, art: Rect, over: bool| {
+            let tracks = |app: &mut App, ui: &mut Ui, i: usize, card: &egui::Response| {
+                let art = card_art(card.rect, 170.0);
                 style_tag(ui, art, cuts::style(&recent[i]), 12.0, 24.0);
-                if app.track_button(ui, art, &recent[i].id, over, false, None) {
+                if app.track_button(ui, art, &recent[i].id, card.contains_pointer(), false, None) {
                     app.play_row_of(recent.clone(), i, "tes écoutes récentes", None);
                 }
+                app.track_context(card, &recent[i]);
             };
             if let Some(i) = self.row_with(ui, "recent", &items, 170.0, tracks) {
                 self.play_row_of(recent.clone(), i, "tes écoutes récentes", None);
@@ -351,23 +353,23 @@ impl App {
 
     /// Rangée horizontale de cartes ; renvoie l'indice cliqué.
     pub(super) fn card_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], card_w: f32) -> Option<usize> {
-        self.row_with(ui, id, items, card_w, |_, _, _, _, _| {})
+        self.row_with(ui, id, items, card_w, |_, _, _, _| {})
     }
 
     /// Comme `card_row`, avec un bouton lecture au survol : `screens` dit ce que lance chaque carte.
     pub(super) fn play_row(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], screens: &[Screen], card_w: f32) -> Option<usize> {
-        self.row_with(ui, id, items, card_w, |app, ui, i, art, over| app.pick_button(ui, art, &screens[i], over, None))
+        self.row_with(ui, id, items, card_w, |app, ui, i, card| app.pick_button(ui, card_art(card.rect, card_w), &screens[i], card.contains_pointer(), None))
     }
 
-    /// `button` pose le bouton d'une carte : sa place, sa pochette, et si la souris est dessus.
-    fn row_with(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], card_w: f32, button: impl Fn(&mut App, &mut Ui, usize, Rect, bool)) -> Option<usize> {
+    /// `extras` ajoute ce qui va avec une carte : bouton lecture, menu du clic droit.
+    fn row_with(&mut self, ui: &mut Ui, id: &str, items: &[CardItem], card_w: f32, extras: impl Fn(&mut App, &mut Ui, usize, &egui::Response)) -> Option<usize> {
         let mut clicked = None;
         egui::ScrollArea::horizontal().id_salt(("row", id)).auto_shrink([false, true]).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (i, it) in items.iter().enumerate() {
                     let card = self.card(ui, it, card_w);
-                    button(self, ui, i, card_art(card.rect, card_w), card.contains_pointer());
+                    extras(self, ui, i, &card);
                     if card.clicked() {
                         clicked = Some(i);
                     }
@@ -575,6 +577,7 @@ impl App {
                             if self.track_button(ui, art, &t.id, over, false, None) {
                                 self.play_tracks(vec![t.clone()], 0, &t.title);
                             }
+                            self.track_context(&card, t);
                         }
                         _ => self.pick_button(ui, art, &found_screen(f), over, None),
                     }
@@ -650,42 +653,28 @@ impl App {
         let (r_card, resp) = ui.allocate_exact_size(vec2(w, 270.0), Sense::click());
         ui.painter().rect_filled(r_card, CornerRadius::same(24), if resp.hovered() { mix_c(HEADER, 0.05) } else { HEADER });
         let play = Rect::from_center_size(pos2(r_card.right() - 48.0, r_card.bottom() - 48.0), Vec2s::sq(52.0));
-        let pr = ui.interact(play, ui.id().with("bestplay"), Sense::click());
         if let Some(a) = artist {
             let art = Rect::from_min_size(r_card.min + vec2(22.0, 22.0), Vec2s::sq(110.0));
             artwork_at(ui, &self.images, art, a.image.as_deref(), &a.id, 0.0, true, ph::USER);
             let nr = text_at(ui, pos2(r_card.left() + 22.0, art.bottom() + 16.0), &a.name, extrabold(30.0), TEXT, w - 44.0);
             tag(ui, pos2(r_card.left() + 22.0, nr.bottom() + 12.0), "Artiste");
-            ui.painter().rect_filled(play, CornerRadius::same(18), ACCENT);
-            icon_char(ui, play.center(), egui_phosphor::fill::PLAY, 22.0, ON_ACCENT, true);
-            if pr.clicked() || resp.clicked() {
+            let picked = self.pick_button_at(ui, play, &artist_screen(&a), true, None);
+            if picked || resp.clicked() {
                 genres::remember(&Found::Artist(a.clone()));
             }
-            if pr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                let api = self.api.clone();
-                let play = self.starter();
-                let id = a.id.clone();
-                let name = a.name.clone();
-                std::thread::spawn(move || {
-                    if let Ok(p) = api.artist(&id) {
-                        if !p.top_tracks.is_empty() {
-                            play(p.top_tracks, 0, &name);
-                        }
-                    }
-                });
-            } else if resp.clicked() {
+            if !picked && resp.clicked() {
                 self.open(Screen::Artist(a.id.clone(), Some(a)));
             }
         } else if let Some(t) = r.tracks.first().cloned() {
+            self.track_context(&resp, &t);
             let art = Rect::from_min_size(r_card.min + vec2(22.0, 22.0), Vec2s::sq(110.0));
             artwork_at(ui, &self.images, art, t.thumbnail.as_deref(), t.album_id.as_deref().unwrap_or(&t.id), 16.0, false, ph::MUSIC_NOTES);
             let tr = text_at(ui, pos2(r_card.left() + 22.0, art.bottom() + 16.0), &t.title, extrabold(28.0), TEXT, w - 44.0);
             // L'étiquette suit le nom de l'artiste : placée depuis le bas, elle le chevauchait.
             let ar = text_at(ui, pos2(r_card.left() + 22.0, tr.bottom() + 2.0), &t.artist, semibold(14.0), ON_HEADER_MUTED, w - 120.0);
             tag(ui, pos2(r_card.left() + 22.0, ar.bottom() + 10.0), "Titre");
-            ui.painter().rect_filled(play, CornerRadius::same(18), ACCENT);
-            icon_char(ui, play.center(), egui_phosphor::fill::PLAY, 22.0, ON_ACCENT, true);
-            if pr.clicked() || resp.clicked() {
+            // Déjà dans le lecteur : le bouton montre pause et agit sur la lecture en cours.
+            if self.track_button_at(ui, play, &t.id, false, None) || resp.clicked() {
                 genres::remember(&Found::Track(t));
                 self.play_tracks(r.tracks.clone(), 0, "ta recherche");
             }
@@ -1263,7 +1252,7 @@ impl App {
             if numbered {
                 let c = Rect::from_center_size(pos2(x + 12.0, r.center().y), Vec2s::sq(24.0));
                 if hovered {
-                    icon_char(ui, c.center(), egui_phosphor::fill::PLAY, 16.0, TEXT, true);
+                    icon_char(ui, c.center(), play_icon(is_cur && self.player.is_playing()), 16.0, TEXT, true);
                 } else if is_cur {
                     icon_char(ui, c.center(), ph::SPEAKER_HIGH, 16.0, accent, false);
                 } else {
@@ -1331,46 +1320,14 @@ impl App {
             if hovered || mr.hovered() {
                 icon_char(ui, more.center(), ph::DOTS_THREE, 20.0, TEXT, false);
             }
-            let menu = |ui: &mut Ui, action: &mut Option<(usize, RowAction)>| {
-                if ui.button(format!("{}  Lire ensuite", ph::PLAY)).clicked() {
-                    *action = Some((i, RowAction::PlayNext));
-                    ui.close();
-                }
-                if ui.button(format!("{}  Ajouter à la file d'attente", ph::QUEUE)).clicked() {
-                    *action = Some((i, RowAction::Enqueue));
-                    ui.close();
-                }
-                ui.menu_button(format!("{}  Ajouter à une playlist", ph::LIST_PLUS), |ui| {
-                    match playlist_choices(ui, &playlists) {
-                        Some(PlaylistChoice::New) => *action = Some((i, RowAction::NewPlaylist)),
-                        Some(PlaylistChoice::Existing(p)) => *action = Some((i, RowAction::AddTo(p))),
-                        None => {}
-                    }
-                });
-                if let Some(pid) = playlist_id {
-                    if ui.button(format!("{}  Retirer de cette playlist", ph::TRASH)).clicked() {
-                        *action = Some((i, RowAction::RemoveFromPlaylist(pid.to_string())));
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                if let Some(aid) = &t.album_id {
-                    if ui.button("Aller à l'album").clicked() {
-                        *action = Some((i, RowAction::GoAlbum(aid.clone())));
-                        ui.close();
-                    }
-                }
-                let names = crate::api::split_artists(&t.artist);
-                for n in &names {
-                    let label = if names.len() > 1 { format!("Aller à {n}") } else { "Aller à l'artiste".to_string() };
-                    if ui.button(label).clicked() {
-                        *action = Some((i, RowAction::GoArtist(n.clone())));
-                        ui.close();
-                    }
+            let mut menu = |ui: &mut Ui| {
+                if let Some(a) = track_menu(ui, t, &playlists, playlist_id) {
+                    action = Some((i, a));
                 }
             };
-            egui::Popup::menu(&mr).show(|ui| menu(ui, &mut action));
-            resp.context_menu(|ui| menu(ui, &mut action));
+            egui::Popup::menu(&mr).show(&mut menu);
+            // Aussi sur le nom d'artiste, l'album ou le cœur de la ligne.
+            resp.container_context_menu(&mut menu);
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && action.is_none() && !mr.clicked() && !link_hit {
                 action = Some((i, RowAction::Play));
             }
@@ -1378,30 +1335,101 @@ impl App {
         released::want(&self.api, &self.ctx, undated, tracks);
         if let Some((i, a)) = action {
             let t = tracks[i].clone();
-            match a {
-                RowAction::Play => {
-                    if self.screen == Screen::Search {
-                        genres::remember(&Found::Track(t));
-                    }
-                    self.play_row_of(tracks.to_vec(), i, label_src, self.open_playlist());
+            if let RowAction::Play = a {
+                // Ligne numérotée du titre en cours : elle montre pause au survol, le clic fait pareil.
+                if numbered && current.as_deref() == Some(t.id.as_str()) {
+                    return self.player.toggle();
                 }
-                RowAction::PlayNext => {
-                    self.play_after(t);
-                    self.toast("Sera lu ensuite");
+                if self.screen == Screen::Search {
+                    genres::remember(&Found::Track(t));
                 }
-                RowAction::Enqueue => {
-                    self.play_later(t);
-                    self.toast("Ajouté à la file d'attente");
-                }
-                RowAction::Like => self.toggle_like(&t),
-                RowAction::AddTo(p) => self.add_to_playlist(&p, vec![t.id]),
-                RowAction::NewPlaylist => self.dialog = Some(NameDialog::Create { text: String::new(), add: vec![t.id] }),
-                RowAction::GoAlbum(id) => self.open(Screen::Album(id, None)),
-                RowAction::GoArtist(n) => self.open_artist_of(&t, &n),
-                RowAction::RemoveFromPlaylist(pid) => self.remove_from_playlist(pid, t.id),
+                self.play_row_of(tracks.to_vec(), i, label_src, self.open_playlist());
+            } else {
+                self.track_action(t, a);
             }
         }
     }
+
+    /// Clic droit sur la carte d'un titre : le même menu que dans une liste.
+    fn track_context(&mut self, card: &egui::Response, t: &Track) {
+        let mut action = None;
+        card.context_menu(|ui| action = track_menu(ui, t, &self.my_playlists(), None));
+        if let Some(a) = action {
+            self.track_action(t.clone(), a);
+        }
+    }
+
+    /// `next` : juste après le titre en cours, sinon à la fin de la file.
+    pub(super) fn queue_track(&self, t: Track, next: bool) {
+        self.queuer()(t, next);
+        self.toast(queued(next));
+    }
+
+    fn track_action(&mut self, t: Track, a: RowAction) {
+        match a {
+            RowAction::Play => self.play_tracks(vec![t.clone()], 0, &t.title),
+            RowAction::PlayNext => self.queue_track(t, true),
+            RowAction::Enqueue => self.queue_track(t, false),
+            RowAction::Like => self.toggle_like(&t),
+            RowAction::AddTo(p) => self.add_to_playlist(&p, vec![t.id]),
+            RowAction::NewPlaylist => self.dialog = Some(NameDialog::Create { text: String::new(), add: vec![t.id] }),
+            RowAction::GoAlbum(id) => self.open(Screen::Album(id, None)),
+            RowAction::GoArtist(n) => self.open_artist_of(&t, &n),
+            RowAction::RemoveFromPlaylist(pid) => self.remove_from_playlist(pid, t.id),
+        }
+    }
+}
+
+/// Confirme ce que `queue_choices` a fait.
+pub(super) fn queued(next: bool) -> &'static str {
+    if next { "Sera lu juste après" } else { "Ajouté à la file d'attente" }
+}
+
+/// « Lire après » (vrai) et « Ajouter à la file d'attente » (faux), en haut de tous les menus d'un titre.
+pub(super) fn queue_choices(ui: &mut Ui) -> Option<bool> {
+    let mut next = None;
+    if ui.button(format!("{}  Lire après", ph::PLAY)).clicked() {
+        next = Some(true);
+    }
+    if ui.button(format!("{}  Ajouter à la file d'attente", ph::QUEUE)).clicked() {
+        next = Some(false);
+    }
+    if next.is_some() {
+        ui.close();
+    }
+    next
+}
+
+/// Le menu d'un titre (clic droit ou « … »). `playlist_id` : la playlist affichée, si on peut l'en retirer.
+fn track_menu(ui: &mut Ui, t: &Track, playlists: &[Playlist], playlist_id: Option<&str>) -> Option<RowAction> {
+    let mut action = queue_choices(ui).map(|next| if next { RowAction::PlayNext } else { RowAction::Enqueue });
+    ui.menu_button(format!("{}  Ajouter à une playlist", ph::LIST_PLUS), |ui| match playlist_choices(ui, playlists) {
+        Some(PlaylistChoice::New) => action = Some(RowAction::NewPlaylist),
+        Some(PlaylistChoice::Existing(p)) => action = Some(RowAction::AddTo(p)),
+        None => {}
+    });
+    if let Some(pid) = playlist_id {
+        if ui.button(format!("{}  Retirer de cette playlist", ph::TRASH)).clicked() {
+            action = Some(RowAction::RemoveFromPlaylist(pid.to_string()));
+            ui.close();
+        }
+    }
+    ui.separator();
+    if let Some(aid) = &t.album_id {
+        if ui.button("Aller à l'album").clicked() {
+            action = Some(RowAction::GoAlbum(aid.clone()));
+            ui.close();
+        }
+    }
+    let names = crate::api::split_artists(&t.artist);
+    for n in &names {
+        let label = if names.len() > 1 { format!("Aller à {n}") } else { "Aller à l'artiste".to_string() };
+        if ui.button(label).clicked() {
+            action = Some(RowAction::GoArtist(n.clone()));
+            ui.close();
+        }
+    }
+    action
 }
 
 enum PlaylistChoice {

@@ -2,7 +2,7 @@
 
 use super::app::{App, Screen};
 use super::load::Load;
-use super::pages::{CardItem, play_icon};
+use super::pages::{CardItem, play_icon, queue_choices};
 use super::shell::{Vec2s, first_line};
 use super::theme::*;
 use super::widgets::*;
@@ -351,15 +351,8 @@ impl App {
                 progress_line(ui, Rect::from_min_size(pos2(ir.right() + 14.0, ir.center().y - 2.0), vec2(120.0, 4.0)), &p);
             }
             resp.context_menu(|ui| {
-                if ui.button(format!("{}  Lire ensuite", ph::PLAY)).clicked() {
-                    self.play_after(t.clone());
-                    self.toast("Sera lu ensuite");
-                    ui.close();
-                }
-                if ui.button(format!("{}  Ajouter à la file d'attente", ph::QUEUE)).clicked() {
-                    self.play_later(t.clone());
-                    self.toast("Ajouté à la file d'attente");
-                    ui.close();
+                if let Some(next) = queue_choices(ui) {
+                    self.queue_track(t.clone(), next);
                 }
             });
             if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {

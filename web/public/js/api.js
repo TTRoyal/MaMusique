@@ -344,24 +344,25 @@ async function readReady(r, day) {
   return ordered(r, list, day);
 }
 const topFound = new Map();
+const topKey = (s) => `${s.title}|${s.artist}`;
+/** Ce titre sur SB'Music, null si absent. Un titre pas trouvé n'est pas retenu : il sera cherché de nouveau au prochain appui. */
+export async function findSong(s, urgent) {
+  const key = topKey(s);
+  if (topFound.has(key)) return topFound.get(key);
+  for (const q of homerows.songQueries(s)) {
+    const { tracks } = n.searchResults(await call(`/search?q=${enc(q)}&limit=50&type=track,artist,album`, 'GET', undefined, true, urgent));
+    const t = homerows.findSong(s, tracks);
+    if (t) { topFound.set(key, t); return t; }
+  }
+  return null;
+}
 /** Les titres du top à partir de `i`, trouvés sur SB'Music (null si absent). Le premier passe devant les pages, et son erreur est rendue. */
 export function findTop(songs, i) {
   return Promise.all(songs.slice(i, i + homerows.topCount(quota.free())).map(async (s, k) => {
-    const key = `${s.title}|${s.artist}`;
-    if (!topFound.has(key)) {
-      try {
-        for (const q of homerows.songQueries(s)) {
-          const { tracks } = n.searchResults(await call(`/search?q=${enc(q)}&limit=50&type=track,artist,album`, 'GET', undefined, true, !k));
-          const t = homerows.findSong(s, tracks);
-          // Un titre pas trouvé n'est pas retenu : il sera cherché de nouveau au prochain appui.
-          if (t) { topFound.set(key, t); break; }
-        }
-      } catch (e) { if (!k) throw e; return null; }
-    }
-    return topFound.get(key) || null;
+    try { return await findSong(s, !k); } catch (e) { if (!k) throw e; return null; }
   }));
 }
-export const topId = (s) => topFound.get(`${s.title}|${s.artist}`)?.id || null;
+export const topId = (s) => topFound.get(topKey(s))?.id || null;
 
 export const newReleases = async () => n.items(await call('/browse/new-releases'), ['albums']).map(n.album).filter((a) => a.id);
 export const relatedArtists = async (id) => n.items(await call(`/artists/${enc(id)}/related-artists`), ['artists']).map(n.artist);
