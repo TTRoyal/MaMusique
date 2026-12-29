@@ -85,6 +85,12 @@ const HEADERS = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
 const CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 const html = (res, code, body, extra = {}) => res.writeHead(code, { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP, ...extra }).end(body);
 const go = (res, url, extra = {}) => res.writeHead(303, { ...HEADERS, Location: url, ...extra }).end();
+/**
+ * Dernier pas, vers Claude, depuis la page d'autorisation de SB'Music. Pas une redirection : la politique de
+ * leur page (`form-action`) n'admet que notre site, et le navigateur bloquerait sans rien dire l'étape d'après.
+ */
+const leave = (res, url) => html(res, 200, page('Retour à Claude', `<h1>Retour à Claude…</h1><p class="c">Si rien ne se passe, appuie sur Continuer.</p><form><a class="b go" href="${esc(url)}">Continuer</a></form>`)
+  .replace('</title>', `</title><meta http-equiv="refresh" content="0;url=${esc(url)}">`), setCookie('', 0));
 const back = (ask, values) => {
   const u = new URL(ask.redirect);
   for (const [k, v] of Object.entries({ ...values, ...(ask.state ? { state: ask.state } : {}), iss: SITE })) u.searchParams.set(k, v);
@@ -127,7 +133,7 @@ async function returned(res, q, cookie) {
   const id = q.get('state').slice(7);
   const w = cookie === id && takeFrom(waiting, id);
   if (!w?.verifier) return html(res, 400, failure('La demande a expiré.'));
-  if (!q.get('code')) return go(res, back(w.request, { error: 'access_denied' }), setCookie('', 0));
+  if (!q.get('code')) return leave(res, back(w.request, { error: 'access_denied' }));
   let g;
   try {
     const sb = await sbToken({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: `${SITE}/callback`, client_id: CLIENT_ID, code_verifier: w.verifier });
@@ -139,7 +145,7 @@ async function returned(res, q, cookie) {
   }
   const code = store.random();
   keep(codes, code, { grant: g, request: w.request }, CODE);
-  go(res, back(w.request, { code }), setCookie('', 0));
+  leave(res, back(w.request, { code }));
 }
 
 /* ---------- Jetons ---------- */
@@ -240,7 +246,7 @@ async function status(req) {
   if (!me) return [401, { error: 'Jeton SB’Music refusé' }];
   const mine = store.ofAccount(me.id);
   if (req.method === 'DELETE') { await revoke(mine); return [200, { connected: false, url: RESOURCE, actions: [] }]; }
-  return [200, { connected: mine.length > 0, url: RESOURCE, actions: (mine.toSorted((a, b) => b.used - a.used)[0]?.actions || []).slice(0, 5) }];
+  return [200, { connected: mine.some((g) => g.refresh.length), url: RESOURCE, actions: (mine.toSorted((a, b) => b.used - a.used)[0]?.actions || []).slice(0, 5) }];
 }
 
 const WELL = /^\/\.well-known\/(oauth-protected-resource|oauth-authorization-server)(\/mcp)?$/;
