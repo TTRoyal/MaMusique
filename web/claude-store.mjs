@@ -42,10 +42,12 @@ export function save() {
 export function create({ sbId, name, sb, ma }) {
   const all = open(), now = Date.now();
   const g = { id: crypto.randomUUID(), sbId, name, sb, ma, at: now, used: now, access: [], refresh: [], actions: [] };
-  const mine = all.filter((x) => x.sbId === sbId).sort((a, b) => b.used - a.used);
+  // Une connexion que Claude n'a jamais terminée ne compte pas.
+  const lost = (x) => !x.refresh.length && now - x.at > GRACE;
+  const mine = all.filter((x) => x.sbId === sbId && !lost(x)).sort((a, b) => b.used - a.used);
   // Les actions déjà faites restent visibles après une reconnexion.
   g.actions = mine.flatMap((x) => x.actions).sort((a, b) => b.at - a.at).slice(0, ACTIONS);
-  grants = [...all.filter((x) => now - x.used < UNUSED && !mine.slice(PER_ACCOUNT - 1).includes(x)), g];
+  grants = [...all.filter((x) => now - x.used < UNUSED && !lost(x) && !mine.slice(PER_ACCOUNT - 1).includes(x)), g];
   save();
   return g;
 }

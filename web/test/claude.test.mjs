@@ -113,7 +113,9 @@ async function connect() {
   // Un autre navigateur ne peut pas finir la connexion à la place de la personne.
   assert.equal((await fetch(url, { redirect: 'manual' })).status, 400);
   const back = await fetch(url, { redirect: 'manual', headers: { Cookie: cookieOf(yes) } });
-  const end = new URL(back.headers.get('location'));
+  // Une page, pas une redirection : celle de SB'Music interdit aux siennes d'aller plus loin que notre site.
+  assert.equal(back.status, 200);
+  const end = new URL(/http-equiv="refresh" content="0;url=([^"]+)"/.exec(await back.text())[1].replace(/&#(\d+);/g, (_, c) => String.fromCharCode(c)));
   assert.equal(end.origin + end.pathname, RETURN);
   assert.equal(end.searchParams.get('state'), 's1');
   const ask = { grant_type: 'authorization_code', code: end.searchParams.get('code'), redirect_uri: RETURN, client_id: client.client_id, code_verifier: verifier };
