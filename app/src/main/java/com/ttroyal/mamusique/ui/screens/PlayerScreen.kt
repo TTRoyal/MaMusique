@@ -75,6 +75,7 @@ import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.player.AudioQuality
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.rememberPlayerLook
+import com.ttroyal.mamusique.reco.EventLog
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.LocalOpenShow
 import com.ttroyal.mamusique.ui.components.PageCache
@@ -298,7 +299,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                     if (next) {
                         if (liked == true) {
                             liked = false
-                            scope.launch { runCatching { api.setLiked(listOf(track.id), false) }.onSuccess { PageCache.refresh("liked") } }
+                            scope.launch { runCatching { api.setLiked(listOf(track.id), false) }.onSuccess { EventLog.like(track, false); PageCache.refresh("liked") } }
                         }
                         PageCache.refresh("mix", "home")
                         Toast.makeText(context, "Tu ne verras plus ce titre dans ton mix", Toast.LENGTH_SHORT).show()
@@ -323,7 +324,7 @@ fun PlayerScreen(api: SbApi, player: PlayerConnection, onClose: () -> Unit, onAr
                         }
                         scope.launch {
                             runCatching { api.setLiked(listOf(track.id), next) }
-                                .onSuccess { PageCache.refresh("liked") }
+                                .onSuccess { EventLog.like(track, next); PageCache.refresh("liked") }
                                 .onFailure {
                                     liked = isLiked
                                     Toast.makeText(context, it.message ?: "Impossible d’aimer ce titre", Toast.LENGTH_LONG).show()

@@ -71,6 +71,8 @@ export async function add(type, data, { hold = false, closing = false } = {}) {
   wake();
   return e;
 }
+/** Décalage avec l'heure universelle, en minutes : l'heure qu'il était là où tu étais. */
+export const zone = () => -new Date().getTimezoneOffset();
 export async function release(uid) {
   const e = await tx('events', 'readonly', (s) => s.get(uid));
   if (e) await tx('outbox', 'readwrite', (s) => s.add(e));

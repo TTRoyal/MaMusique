@@ -290,6 +290,14 @@ let skipped = [];
 let filling = false;
 let tried = { key: 0, at: 0 };
 
+const tenth = (x) => Math.round(x * 10) / 10;
+/** Les circonstances d'une écoute qui commence : gardées pour plus tard, voir server/README.md. */
+const begin = (t) => ({
+  start: Date.now(), from: tenth(position()), volume: Math.round(state.volume * 100) / 100,
+  ...(state.source ? { source: state.source } : {}), ...(t.auto ? { auto: true } : {}),
+  ...(state.shuffle ? { shuffle: true } : {}), ...(state.repeat !== 'off' ? { repeat: state.repeat } : {}),
+});
+
 function tick() {
   const now = performance.now();
   const step = Math.min(1, (now - lastTick) / 1000);
@@ -309,11 +317,12 @@ function tick() {
     if (now - savedAt > 5000) save();
     return;
   }
-  if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0, playlist: t.auto ? null : state.playlist }; if (!recoPause.on()) log.started(t); }
+  if (listening?.key !== t.key) { endListen('stop'); listening = { key: t.key, track: t, played: 0, duration: 0, playlist: t.auto ? null : state.playlist, how: begin(t) }; if (!recoPause.on()) log.started(t); }
   // Recommandations en pause, même un moment : ce titre ne sera pas noté.
   listening.unnoted ||= recoPause.on();
   listening.played += step;
   listening.duration = duration();
+  listening.to = position();
   if (now - savedAt > 5000) save();
   if (sift()) return;
   maybeFade();
@@ -395,7 +404,7 @@ function endAir() {
   const a = air;
   air = null;
   if (!a || a.played < 1 || party || recoPause.on()) return;
-  log.add('onair', { track: log.trackJson(a.track), played: Math.round(a.played * 10) / 10 }).catch((x) => console.warn('temps d’antenne non noté', x));
+  log.add('onair', { track: log.trackJson(a.track), played: tenth(a.played), tz: log.zone() }).catch((x) => console.warn('temps d’antenne non noté', x));
 }
 
 /** L'écoute en cours est terminée : à appeler avant de changer de titre. */
@@ -406,8 +415,7 @@ function endListen(end) {
   if (!l || l.played < 0.5 || party) return;
   // « Suivant » tout à la fin, ou un fondu : c'est une écoute complète.
   if (end === 'skip' && l.duration > 0 && l.played >= l.duration * 0.8) end = 'done';
-  const round = (x) => Math.round(x * 10) / 10;
-  const e = { track: log.trackJson(l.track), played: round(l.played), duration: round(l.duration), end, ...(l.playlist ? { playlist: { id: l.playlist } } : {}) };
+  const e = { track: log.trackJson(l.track), played: tenth(l.played), duration: tenth(l.duration), end, ...l.how, to: tenth(l.to), tz: log.zone(), ...(l.playlist ? { playlist: { id: l.playlist } } : {}) };
   if (earlySkip(e) && l.track.auto) skipped.push(mainArtist(l.track));
   else if (weight(e) > 0) skipped = [];
   if (l.unnoted || recoPause.on()) return log.unstart(l.track.id);

@@ -23,6 +23,7 @@ import com.ttroyal.mamusique.reco.mainArtist
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
  * Note chaque écoute (finie, passée, arrêtée) dans [EventLog], et continue la musique :
@@ -36,6 +37,10 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
     private var from = player.currentPosition
     private var played = 0L
     private var durationMs = 0L
+    /** Où en était le titre au dernier passage (ms). */
+    private var to = 0L
+    /** Quand et comment l'écoute a commencé ; rien tant que le son n'est pas parti. */
+    private var how: JSONObject? = null
     /** Relié à Android Auto pendant ce titre, même s'il a été débranché avant la fin. */
     private var inCar = false
     /** Recommandations en pause pendant ce titre, même un moment : il ne sera pas noté. */
@@ -78,7 +83,7 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
     private fun soon() { handler.removeCallbacks(tick); handler.post(tick) }
 
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
-        played += (old.positionMs - from).coerceAtLeast(0)
+        count(old.positionMs)
         val changed = old.mediaItemIndex != new.mediaItemIndex || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION ||
             reason == Player.DISCONTINUITY_REASON_REMOVE || item?.mediaId != new.mediaItem?.mediaId
         if (changed) {
@@ -98,12 +103,34 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         from = new.positionMs
     }
 
+    /** Ajoute ce qui a été écouté jusqu'à [position]. */
+    private fun count(position: Long) {
+        played += (position - from).coerceAtLeast(0)
+        from = position
+        to = position
+    }
+
+    /** Les circonstances d'une écoute qui commence : gardées pour plus tard, voir server/README.md. */
+    private fun begin(p: Player) = JSONObject().apply {
+        put("start", System.currentTimeMillis())
+        put("from", tenths(p.currentPosition))
+        memory.source?.let { put("source", it) }
+        if (p.currentMediaItem?.isAuto == true) put("auto", true)
+        if (p.shuffleModeEnabled) put("shuffle", true)
+        if (p.repeatMode != Player.REPEAT_MODE_OFF) put("repeat", if (p.repeatMode == Player.REPEAT_MODE_ONE) "one" else "all")
+        runCatching { AudioOut.describe(MaMusiqueApp.instance, this) }.onFailure { Log.w("SmartQueue", "sortie audio", it) }
+    }
+
+    private fun tenths(ms: Long) = Math.round(ms / 100.0) / 10.0
+
     private fun finish(end: End) {
         val added = item?.isAuto == true
         val t = item?.toTrack()
         val secs = played / 1000.0
         val car = inCar || CarLink.connected
         val skipLog = unnoted || SharedSettings.recoPaused
+        val how = (this.how ?: JSONObject()).put("to", tenths(to))
+        this.how = null
         played = 0
         inCar = false
         unnoted = false
@@ -120,24 +147,23 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         // La fin d'une transition DJ passe au titre suivant un peu avant la fin : c'est une écoute complète.
         val l = Listen(t, System.currentTimeMillis(), secs, duration, if (end == End.SKIP && duration > 0 && secs >= duration * 0.8) End.DONE else end, car, item?.playlistId)
         // Pendant une soirée, ce sont aussi les goûts des invités.
-        if (skipLog) PlayHistory.remove(t.id) else if (!MaMusiqueApp.instance.party.active) EventLog.listen(l)
+        if (skipLog) PlayHistory.remove(t.id) else if (!MaMusiqueApp.instance.party.active) EventLog.listen(l, how)
         if (l.earlySkip && added) skipped += mainArtist(t) else if (l.weight > 0) skipped.clear()
     }
 
     override fun onEvents(p: Player, events: Player.Events) {
         if (item == null) { item = p.currentMediaItem; from = p.currentPosition }
+        if (p.isPlaying && how == null) how = begin(p)
         if (p.isPlaying && CarLink.connected) inCar = true
         if (p.isPlaying && SharedSettings.recoPaused) unnoted = true
         if (p.duration != C.TIME_UNSET && p.currentMediaItem?.mediaId == item?.mediaId) durationMs = p.duration
         // Une radio n'a pas de fin : son temps est noté à chaque pause, pour ne rien perdre.
         if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) && !p.isPlaying && isOnAirId(item?.mediaId) && p.currentMediaItem?.mediaId == item?.mediaId) {
-            played += (p.currentPosition - from).coerceAtLeast(0)
-            from = p.currentPosition
+            count(p.currentPosition)
             finish(End.STOP)
         }
         if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && p.playbackState == Player.STATE_ENDED) {
-            played += (p.currentPosition - from).coerceAtLeast(0)
-            from = p.currentPosition
+            count(p.currentPosition)
             finish(End.DONE)
         }
         continueIfNeeded()
@@ -208,8 +234,7 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
 
     /** L'écoute du titre en cours s'arrête là. */
     private fun endListen() {
-        played += (player.currentPosition - from).coerceAtLeast(0)
-        from = player.currentPosition
+        count(player.currentPosition)
         finish(End.STOP)
     }
 
@@ -218,6 +243,7 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         player.seekTo(quietAt)
         played = 0
         from = quietAt
+        how = null
         speak()
     }
 
@@ -272,7 +298,7 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         learning?.cancel()
         handler.removeCallbacksAndMessages(null)
         held.value = Hold.NONE
-        played += (player.currentPosition - from).coerceAtLeast(0)
+        count(player.currentPosition)
         finish(End.STOP)
         player.removeListener(this)
     }

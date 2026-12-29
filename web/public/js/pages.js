@@ -656,7 +656,7 @@ export function trackMenu(t, ctx, playlistId, at) {
       try {
         if (what === 'next') { player.playNext(t); toast('Sera lu juste après'); }
         if (what === 'last') { player.enqueue(t); toast('Ajouté à la file d’attente'); }
-        if (what === 'like') { await likes.set(t.id, true); ctx.stale('liked'); toast('Ajouté à tes titres likés'); }
+        if (what === 'like') { await likes.set(t, true); ctx.stale('liked'); toast('Ajouté à tes titres likés'); }
         if (what === 'dislike') { await log.add('dislike', { track: log.trackJson(t), on: !no }); toast(no ? 'Ce titre peut revenir dans ton mix' : 'Tu ne verras plus ce titre dans ton mix'); }
         if (what === 'remove') await removeFrom(playlistId, t, ctx);
         if (what === 'add') await pickPlaylist(t, ctx, title);

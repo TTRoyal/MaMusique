@@ -2,6 +2,7 @@ package com.ttroyal.mamusique.reco
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.api.Artist
 import com.ttroyal.mamusique.api.ArtistNames
 import com.ttroyal.mamusique.api.Dislikes
@@ -20,6 +21,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -51,7 +53,9 @@ internal fun trackFrom(o: JSONObject) = Track(
  * fusionnent en gardant une ligne par `uid`.
  *
  *     {"v":1,"uid":"…","device":"android","deviceId":"…","type":"listen","at":<ms>,"track":{…},"played":<s>,"duration":<s>,"end":"done|skip|stop"}
+ *       et les circonstances de l'écoute (« Une écoute » dans server/README.md)
  *     {"v":1,"uid":"…","device":"android","deviceId":"…","type":"dislike","at":<ms>,"track":{…},"on":true}
+ *     {…,"type":"like","at":<ms>,"track":{…},"on":true}  (titre liké ou plus ; le compte SB'Music fait foi, ceci garde la date)
  *     {…,"type":"hide","at":<ms>,"playlist":{"id":"…"},"on":true}
  *     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
  *     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}  (tous les réglages, voir PlaylistStyle)
@@ -88,15 +92,25 @@ object EventLog {
     fun air(t: Track, played: Double) = append(json("onair", System.currentTimeMillis()) {
         put("track", t.toJson())
         put("played", Math.round(played * 10) / 10.0)
+        put("tz", zone()); put("app", BuildConfig.VERSION_CODE)
     })
 
-    fun listen(l: Listen) = append(json("listen", l.at) {
+    /** Décalage avec l'heure universelle, en minutes : l'heure qu'il était là où tu étais. */
+    private fun zone() = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+
+    /** Titre liké, ou plus : SB'Music garde les likes mais pas leur date. */
+    fun like(t: Track, on: Boolean) = append(json("like", System.currentTimeMillis()) { put("track", t.toJson()); put("on", on) })
+
+    /** [how] : les circonstances de l'écoute, voir SmartQueue. */
+    fun listen(l: Listen, how: JSONObject) = append(json("listen", l.at) {
         put("track", l.track.toJson())
         put("played", Math.round(l.played * 10) / 10.0)
         put("duration", Math.round(l.duration * 10) / 10.0)
         put("end", l.end.name.lowercase())
         if (l.car) put("car", true)
         l.playlist?.let { put("playlist", JSONObject().put("id", it)) }
+        how.keys().forEach { put(it, how.get(it)) }
+        put("tz", zone()); put("app", BuildConfig.VERSION_CODE)
     })
 
     fun dislike(t: Track, on: Boolean) = append(dislikeJson(t, on, System.currentTimeMillis()))

@@ -52,6 +52,7 @@ import com.ttroyal.mamusique.discord.DiscordStatus
 import com.ttroyal.mamusique.onair.Directory
 import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.isOnAirId
+import com.ttroyal.mamusique.reco.EventLog
 import com.ttroyal.mamusique.reco.SharedSettings
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -300,13 +301,15 @@ class PlaybackService : MediaLibraryService() {
 
     private fun toggleLiked() {
         val p = session?.player ?: return
-        val id = p.currentMediaItem?.mediaId ?: return
+        val track = p.currentMediaItem?.toTrack() ?: return
+        val id = track.id
         val next = !currentLiked
-        if (isOnAirId(id)) return OnAir.like(p.currentMediaItem!!.toTrack(), next)
+        if (isOnAirId(id)) return OnAir.like(track, next)
         currentLiked = next
         session?.setMediaButtonPreferences(buttons(p))
         scope.launch {
             val ok = runCatching { (application as MaMusiqueApp).api.setLiked(listOf(id), next) }.isSuccess
+            if (ok) EventLog.like(track, next)
             if (!ok && p.currentMediaItem?.mediaId == id) {
                 currentLiked = !next
                 session?.setMediaButtonPreferences(buttons(p))

@@ -3,7 +3,9 @@
 //! plus : deux journaux se fusionnent en gardant une ligne par `uid`.
 //!
 //!     {"v":1,"uid":"…","device":"pc","deviceId":"…","type":"listen","at":<ms>,"track":{…},"played":<s>,"duration":<s>,"end":"done|skip|stop"}
+//!       et les circonstances de l'écoute (« Une écoute » dans server/README.md)
 //!     {"v":1,"uid":"…","device":"pc","deviceId":"…","type":"dislike","at":<ms>,"track":{…},"on":true}
+//!     {…,"type":"like","at":<ms>,"track":{…},"on":true}   (titre liké ou plus ; le compte SB'Music fait foi, ceci garde la date)
 //!     {…,"type":"hide","at":<ms>,"playlist":{"id":"…"},"on":true}
 //!     {…,"type":"follow","at":<ms>,"artist":{"name":"…","image":"…"},"on":true}
 //!     {…,"type":"playlist","at":<ms>,"playlist":{"id":"…"},"settings":{…}}   (tous les réglages, voir playlists.rs)
@@ -82,7 +84,30 @@ pub fn track_from(v: &Value) -> Option<Track> {
     })
 }
 
-fn listen_json(l: &Listen) -> Value {
+/// Les circonstances d'une écoute, gardées pour plus tard (voir server/README.md).
+#[derive(Clone, Default)]
+pub struct How {
+    /// Quand le son est parti (ms).
+    pub start: i64,
+    /// Où en était le titre au début et à la fin (s).
+    pub from: f64,
+    pub to: f64,
+    pub volume: f32,
+    /// Nom de la liste lancée.
+    pub source: String,
+    /// Ajouté par la suite automatique.
+    pub auto: bool,
+    pub shuffle: bool,
+    /// « one » ou « all ».
+    pub repeat: Option<&'static str>,
+}
+
+/// Décalage avec l'heure universelle, en minutes : l'heure qu'il était là où tu étais.
+fn zone() -> i32 {
+    chrono::Local::now().offset().local_minus_utc() / 60
+}
+
+fn listen_json(l: &Listen, h: &How) -> Value {
     let r = |x: f64| (x * 10.0).round() / 10.0;
     let end = match l.end {
         End::Done => "done",
@@ -90,7 +115,19 @@ fn listen_json(l: &Listen) -> Value {
         End::Stop => "stop",
     };
     let mut o = json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "listen", "at": l.at, "track": track_json(&l.track),
-        "played": r(l.played), "duration": r(l.duration), "end": end });
+        "played": r(l.played), "duration": r(l.duration), "end": end, "start": h.start, "from": r(h.from), "to": r(h.to),
+        "volume": (h.volume as f64 * 100.0).round() / 100.0, "tz": zone(), "app": crate::config::build_number() });
+    if !h.source.is_empty() {
+        o["source"] = json!(h.source);
+    }
+    for (k, on) in [("auto", h.auto), ("shuffle", h.shuffle)] {
+        if on {
+            o[k] = json!(true);
+        }
+    }
+    if let Some(v) = h.repeat {
+        o["repeat"] = json!(v);
+    }
     if let Some(id) = &l.playlist {
         o["playlist"] = json!({ "id": id });
     }
@@ -321,12 +358,18 @@ fn share_settings() {
 
 /// Du temps passé sur une radio ou un épisode de podcast : pour le bilan seulement.
 pub fn air(t: &Track, played: f64) {
-    append(json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "onair", "at": now_ms(), "track": track_json(t), "played": (played * 10.0).round() / 10.0 }));
+    append(json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "onair", "at": now_ms(), "track": track_json(t), "played": (played * 10.0).round() / 10.0, "tz": zone(), "app": crate::config::build_number() }));
     super::sync::wake();
 }
 
-pub fn listen(l: &Listen) {
-    append(listen_json(l));
+/// Titre liké, ou plus : SB'Music garde les likes mais pas leur date.
+pub fn like(t: &Track, on: bool) {
+    append(json!({ "v": 1, "uid": uid(), "device": "pc", "deviceId": device_id(), "type": "like", "at": now_ms(), "track": track_json(t), "on": on }));
+    super::sync::wake();
+}
+
+pub fn listen(l: &Listen, how: &How) {
+    append(listen_json(l, how));
     super::sync::wake();
 }
 
@@ -477,7 +520,12 @@ mod tests {
         let t = Track { id: "1".into(), title: "É".into(), artist: "A".into(), album_id: Some("x".into()), duration: Some(180.5), ..Default::default() };
         let l = Listen { track: t.clone(), at: 1_797_948_000_000, played: 12.34, duration: 180.5, end: End::Skip, playlist: Some("p".into()) };
         let android = r#"{"v":1,"uid":"u","device":"android","type":"dislike","at":5,"track":{"id":"2","title":"B","artist":"C"},"on":true}"#;
-        let text = format!("{}\nligne abîmée\n{android}", listen_json(&l));
+        let how = How { start: 1_797_947_980_000, from: 3.0, to: 15.34, volume: 0.8, source: "ton mix du jour".into(), auto: true, shuffle: false, repeat: Some("all") };
+        let v = listen_json(&l, &how);
+        assert_eq!((v["start"].as_i64(), v["from"].as_f64(), v["to"].as_f64(), v["volume"].as_f64()), (Some(how.start), Some(3.0), Some(15.3), Some(0.8)));
+        assert_eq!((&v["source"], &v["auto"], v.get("shuffle"), &v["repeat"]), (&json!("ton mix du jour"), &json!(true), None, &json!("all")));
+        assert!(v["tz"].is_i64());
+        let text = format!("{}\nligne abîmée\n{android}", listen_json(&l, &how));
         let s = parse(text.lines());
         assert_eq!(s.listens.len(), 1);
         assert_eq!(s.listens[0].playlist.as_deref(), Some("p"));
