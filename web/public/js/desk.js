@@ -115,9 +115,9 @@ function best(q, r) {
   if (a) {
     know('artist', a);
     return html`<div class="best"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 's110')}<b class="name30">${a.name}</b><i class="tag">Artiste</i>
-      <button class="play" data-act="playartist" data-id="${a.id}" data-name="${a.name}" aria-label="Lire ${a.name}">${icon('play')}</button></div>`;
+      ${pickButton(a.name, a.id, 'artist')}</div>`;
   }
-  return t && html`<div class="best"><button class="hit" data-act="play" data-i="0" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, seedOf(t), { cls: 's110', big: true })}<b>${t.title}</b><small>${t.artist}</small><i class="tag">Titre</i><span class="play">${icon('play')}</span></div>`;
+  return t && html`<div class="best"><button class="hit" data-act="play" data-i="0" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, seedOf(t), { cls: 's110', big: true })}<b>${t.title}</b><small>${t.artist}</small><i class="tag">Titre</i>${trackPick(t, 'main', 0)}</div>`;
 }
 
 /* ---------- Artiste ---------- */

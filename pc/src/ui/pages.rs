@@ -653,30 +653,16 @@ impl App {
         let (r_card, resp) = ui.allocate_exact_size(vec2(w, 270.0), Sense::click());
         ui.painter().rect_filled(r_card, CornerRadius::same(24), if resp.hovered() { mix_c(HEADER, 0.05) } else { HEADER });
         let play = Rect::from_center_size(pos2(r_card.right() - 48.0, r_card.bottom() - 48.0), Vec2s::sq(52.0));
-        let pr = ui.interact(play, ui.id().with("bestplay"), Sense::click());
         if let Some(a) = artist {
             let art = Rect::from_min_size(r_card.min + vec2(22.0, 22.0), Vec2s::sq(110.0));
             artwork_at(ui, &self.images, art, a.image.as_deref(), &a.id, 0.0, true, ph::USER);
             let nr = text_at(ui, pos2(r_card.left() + 22.0, art.bottom() + 16.0), &a.name, extrabold(30.0), TEXT, w - 44.0);
             tag(ui, pos2(r_card.left() + 22.0, nr.bottom() + 12.0), "Artiste");
-            ui.painter().rect_filled(play, CornerRadius::same(18), ACCENT);
-            icon_char(ui, play.center(), egui_phosphor::fill::PLAY, 22.0, ON_ACCENT, true);
-            if pr.clicked() || resp.clicked() {
+            let picked = self.pick_button_at(ui, play, &artist_screen(&a), true, None);
+            if picked || resp.clicked() {
                 genres::remember(&Found::Artist(a.clone()));
             }
-            if pr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                let api = self.api.clone();
-                let play = self.starter();
-                let id = a.id.clone();
-                let name = a.name.clone();
-                std::thread::spawn(move || {
-                    if let Ok(p) = api.artist(&id) {
-                        if !p.top_tracks.is_empty() {
-                            play(p.top_tracks, 0, &name);
-                        }
-                    }
-                });
-            } else if resp.clicked() {
+            if !picked && resp.clicked() {
                 self.open(Screen::Artist(a.id.clone(), Some(a)));
             }
         } else if let Some(t) = r.tracks.first().cloned() {
@@ -687,9 +673,8 @@ impl App {
             // L'étiquette suit le nom de l'artiste : placée depuis le bas, elle le chevauchait.
             let ar = text_at(ui, pos2(r_card.left() + 22.0, tr.bottom() + 2.0), &t.artist, semibold(14.0), ON_HEADER_MUTED, w - 120.0);
             tag(ui, pos2(r_card.left() + 22.0, ar.bottom() + 10.0), "Titre");
-            ui.painter().rect_filled(play, CornerRadius::same(18), ACCENT);
-            icon_char(ui, play.center(), egui_phosphor::fill::PLAY, 22.0, ON_ACCENT, true);
-            if pr.clicked() || resp.clicked() {
+            // Déjà dans le lecteur : le bouton montre pause et agit sur la lecture en cours.
+            if self.track_button_at(ui, play, &t.id, false, None) || resp.clicked() {
                 genres::remember(&Found::Track(t));
                 self.play_tracks(r.tracks.clone(), 0, "ta recherche");
             }
