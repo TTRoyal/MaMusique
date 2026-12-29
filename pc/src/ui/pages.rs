@@ -1252,7 +1252,7 @@ impl App {
             if numbered {
                 let c = Rect::from_center_size(pos2(x + 12.0, r.center().y), Vec2s::sq(24.0));
                 if hovered {
-                    icon_char(ui, c.center(), egui_phosphor::fill::PLAY, 16.0, TEXT, true);
+                    icon_char(ui, c.center(), play_icon(is_cur && self.player.is_playing()), 16.0, TEXT, true);
                 } else if is_cur {
                     icon_char(ui, c.center(), ph::SPEAKER_HIGH, 16.0, accent, false);
                 } else {
@@ -1336,6 +1336,10 @@ impl App {
         if let Some((i, a)) = action {
             let t = tracks[i].clone();
             if let RowAction::Play = a {
+                // Ligne numérotée du titre en cours : elle montre pause au survol, le clic fait pareil.
+                if numbered && current.as_deref() == Some(t.id.as_str()) {
+                    return self.player.toggle();
+                }
                 if self.screen == Screen::Search {
                     genres::remember(&Found::Track(t));
                 }
