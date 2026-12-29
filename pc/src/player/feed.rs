@@ -6,6 +6,7 @@ use crate::api::Api;
 use crate::api::models::Track;
 use crate::home_rows::{self, Song};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 /// Lots essayés d'affilée quand SB'Music n'a aucun titre d'un lot.
@@ -89,6 +90,8 @@ fn dig(api: &Api, songs: &[Song], mut at: usize, mut skip: HashSet<String>) -> R
 
 /// Les titres à lancer à partir de `i`. `touched` : ce titre-là précisément, sinon le premier trouvé.
 pub fn start(api: &Api, source: &str, songs: Arc<Vec<Song>>, i: usize, touched: bool) -> Result<Vec<Track>, String> {
+    let received = || api.received.load(Ordering::Relaxed);
+    let before = received();
     let (tracks, at) = if touched {
         let mut found = find(api, &songs, i);
         let at = i + found.len();
@@ -101,7 +104,7 @@ pub fn start(api: &Api, source: &str, songs: Arc<Vec<Song>>, i: usize, touched: 
         dig(api, &songs, i, HashSet::new())?
     };
     if tracks.is_empty() {
-        return Err("SB’Music n’a trouvé aucun de ces titres. Réessaie plus tard.".into());
+        return Err(format!("SB’Music n’a trouvé aucun de ces titres. Réessaie plus tard. ({} résultats reçus)", received() - before));
     }
     *lock(&FEED) = Some(Feed { source: source.into(), songs, at });
     Ok(tracks)

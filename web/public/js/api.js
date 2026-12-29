@@ -161,7 +161,9 @@ export async function album(id) {
 
 /** Page d'une sortie vue sur l'accueil, connue par son artiste et son titre. */
 async function releaseAlbum(wanted) {
-  const found = homerows.findRelease(wanted, await search(`${wanted.title} ${wanted.artist}`, 50));
+  const look = async (q) => homerows.findRelease(wanted, await search(q, 50));
+  // Le titre seul peut sortir quand le titre et l'artiste ensemble ne donnent rien.
+  const found = (await look(`${wanted.title} ${wanted.artist}`)) || (await look(wanted.title));
   if (!found) throw new Error(`SB’Music n’a pas encore « ${wanted.title} » de ${wanted.artist}.`);
   return album(found.album?.id || found.track.albumId || found.track.id);
 }
@@ -265,16 +267,32 @@ async function deezerList(path) {
   return deezer(path);
 }
 
-const DOCUMENTED = ['&type=track,artist,album'], EVERY = [...DOCUMENTED, '&type=track', ''];
+/** Façons de demander des titres, la forme documentée d'abord. SB'Music répond `{}` à certaines. */
+const FORMS = ['&type=track,artist,album', '&type=track', ''];
+/** La forme qui a donné des titres, et la recherche en train de la trouver. */
+let form = null, learning = Promise.resolve();
+let received = 0;
+/** Titres reçus de SB'Music depuis l'ouverture : dit si un échec vient d'une réponse vide. */
+export const receivedCount = () => received;
+
 /**
- * Titres trouvés pour ce nom. `type=track,artist,album` est la seule forme documentée : avec un seul
- * type, SB'Music peut répondre `{}`. [forms] : les formes essayées l'une après l'autre.
+ * Titres trouvés pour ces mots, avec la forme qui marche. Tant qu'elle n'est pas connue, une seule
+ * recherche à la fois essaie toutes les formes et les autres l'attendent, pour ménager le quota.
+ * `every` : essayer toutes les formes même si elle est connue.
  */
-async function tracksNamed(name, forms) {
-  const base = `/search?q=${enc(name)}&limit=50`;
-  for (const type of forms) {
-    const { tracks } = n.searchResults(await call(base + type));
-    if (tracks.length) return tracks;
+async function tracksNamed(name, every, urgent) {
+  if (form !== null) return ask(name, every, urgent);
+  const mine = learning.then(() => ask(name, every || form === null, urgent));
+  learning = mine.catch(() => {});
+  return mine;
+}
+async function ask(name, every, urgent) {
+  const first = form ?? 0;
+  for (const i of every ? [first, ...FORMS.keys()].filter((x, k, l) => l.indexOf(x) === k) : [first]) {
+    const answer = call(`/search?q=${enc(name)}&limit=50${FORMS[i]}`, 'GET', undefined, true, urgent);
+    // Seule l'erreur de la première forme compte : les autres peuvent être refusées.
+    const { tracks } = n.searchResults(await (i === first ? answer : quiet(answer, null)));
+    if (tracks.length) { form = i; received += tracks.length; return tracks; }
   }
   return [];
 }
@@ -295,7 +313,7 @@ async function readStyle(g, day) {
   const found = await Promise.all(genres.artistsNow(today.length ? today : g.usual, quota.free()).map(async (raw) => {
     const name = n.cleanName(raw);
     const [songs, image] = await Promise.all([
-      tracksNamed(name, DOCUMENTED).then((l) => { received += l.length; return find.songsOf(name, l); }, (e) => { error = e; return []; }),
+      tracksNamed(name, false, false).then((l) => { received += l.length; return find.songsOf(name, l); }, (e) => { error = e; return []; }),
       artistPhoto(name),
     ]);
     return { artist: { id: `name:${name}`, name, image }, songs: find.byPopularity(songs, known) };
@@ -303,7 +321,7 @@ async function readStyle(g, day) {
   let kept = found.filter((x) => x.songs.length);
   if (!kept.length) {
     // Aucun titre par artiste : on se contente de ce que SB'Music trouve avec le nom du style.
-    const tracks = await tracksNamed(g.query, EVERY).catch((e) => { error = e; return []; });
+    const tracks = await tracksNamed(g.query, true, false).catch((e) => { error = e; return []; });
     received += tracks.length;
     kept = await Promise.all(genres.groupsOf(tracks).map(async ({ name, songs }) => ({ artist: { id: `name:${name}`, name, image: await artistPhoto(name) }, songs })));
   }
@@ -350,8 +368,7 @@ export async function findSong(s, urgent) {
   const key = topKey(s);
   if (topFound.has(key)) return topFound.get(key);
   for (const q of homerows.songQueries(s)) {
-    const { tracks } = n.searchResults(await call(`/search?q=${enc(q)}&limit=50&type=track,artist,album`, 'GET', undefined, true, urgent));
-    const t = homerows.findSong(s, tracks);
+    const t = homerows.findSong(s, await tracksNamed(q, urgent, urgent));
     if (t) { topFound.set(key, t); return t; }
   }
   return null;

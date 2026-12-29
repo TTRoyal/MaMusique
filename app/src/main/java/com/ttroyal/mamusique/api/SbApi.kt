@@ -9,6 +9,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -251,7 +253,9 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     }
 
     private suspend fun releaseAlbum(artist: String, title: String): AlbumPage {
-        val id = HomeRows.findRelease(artist, title, search("$title $artist", limit = 50)) ?: throw IOException("SB’Music n’a pas encore « $title » de $artist.")
+        // Le titre seul peut sortir quand le titre et l'artiste ensemble ne donnent rien.
+        val id = HomeRows.findRelease(artist, title, search("$title $artist", limit = 50))
+            ?: HomeRows.findRelease(artist, title, search(title, limit = 50)) ?: throw IOException("SB’Music n’a pas encore « $title » de $artist.")
         return album(id)
     }
 
@@ -272,14 +276,36 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
 
     private fun JsonObject.field(k: String) = (this[k] as? JsonPrimitive)?.content
 
+    /** La forme de [FORMS] qui a donné des titres, null tant qu'on ne sait pas. */
+    @Volatile private var form: Int? = null
+    private val learning = Mutex()
+
+    /** Titres reçus de SB'Music depuis le lancement : dit si un échec vient d'une réponse vide. */
+    val received = AtomicInteger()
+
     /**
-     * Titres trouvés pour ce nom. `type=track,artist,album` est la seule forme documentée : avec un
-     * seul type, SB'Music peut répondre `{}`. [forms] : les formes essayées l'une après l'autre.
+     * Titres trouvés pour ces mots, avec la forme qui marche. Tant qu'elle n'est pas connue, une seule
+     * recherche à la fois essaie toutes les formes et les autres l'attendent, pour ménager le quota.
+     * [every] : essayer toutes les formes même si elle est connue.
      */
-    private suspend fun tracksNamed(name: String, forms: List<String>): List<Track> {
-        val base = "/search?q=${enc(name)}&limit=50"
-        for (type in forms) {
-            N.searchResults(call(base + type)).tracks.ifEmpty { null }?.let { return it }
+    private suspend fun tracksNamed(name: String, every: Boolean, urgent: Boolean = false): List<Track> =
+        if (form != null) ask(name, every, urgent) else learning.withLock { ask(name, every || form == null, urgent) }
+
+    private suspend fun ask(name: String, every: Boolean, urgent: Boolean): List<Track> {
+        val first = form ?: 0
+        for (i in if (every) (listOf(first) + FORMS.indices).distinct() else listOf(first)) {
+            val answer = try {
+                call("/search?q=${enc(name)}&limit=50${FORMS[i]}", urgent = urgent)
+            } catch (e: IOException) {
+                // Seule l'erreur de la première forme compte : les autres peuvent être refusées.
+                if (i == first) throw e else null
+            }
+            val tracks = N.searchResults(answer).tracks
+            if (tracks.isNotEmpty()) {
+                form = i
+                received.addAndGet(tracks.size)
+                return tracks
+            }
         }
         return emptyList()
     }
@@ -313,7 +339,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
                 val name = ArtistNames.clean(raw)
                 val photo = async { deezerPhoto(name) }
                 try {
-                    val songs = tracksNamed(name, EVERY_FORM.take(1)).let { received.addAndGet(it.size); SearchExtras.byPopularity(SearchExtras.songsOf(name, it), known) }
+                    val songs = tracksNamed(name, every = false).let { received.addAndGet(it.size); SearchExtras.byPopularity(SearchExtras.songsOf(name, it), known) }
                     Result.success(Artist(ArtistNames.id(name), name, photo.await()) to songs)
                 } catch (e: IOException) {
                     Result.failure(e)
@@ -324,7 +350,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         if (ok.isEmpty()) {
             // Aucun titre par artiste : on se contente de ce que SB'Music trouve avec le nom du style.
             var error = read.firstNotNullOfOrNull { it.exceptionOrNull() }
-            val tracks = try { tracksNamed(g.query, EVERY_FORM) } catch (e: IOException) { error = e; emptyList() }
+            val tracks = try { tracksNamed(g.query, every = true) } catch (e: IOException) { error = e; emptyList() }
             received.addAndGet(tracks.size)
             ok = Genres.groupsOf(tracks).map { (name, songs) -> async { Artist(ArtistNames.id(name), name, deezerPhoto(name)) to songs } }.awaitAll()
             if (ok.isEmpty()) throw error ?: IOException(
@@ -380,8 +406,7 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     /** Ce titre du top sur SB'Music, ou null s'il n'y est pas. [urgent] : celui qu'on vient de toucher. */
     suspend fun findSong(song: Song, urgent: Boolean): Track? {
         for (q in HomeRows.songQueries(song)) {
-            val found = N.searchResults(call("/search?q=${enc(q)}&limit=50&type=track,artist,album", urgent = urgent))
-            HomeRows.findSong(song, found.tracks)?.let { return it }
+            HomeRows.findSong(song, tracksNamed(q, every = urgent, urgent = urgent))?.let { return it }
         }
         return null
     }
@@ -836,8 +861,8 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     companion object {
         const val TAG = "SbApi"
 
-        /** Façons de demander des titres à SB'Music, la forme documentée d'abord. */
-        private val EVERY_FORM = listOf("&type=track,artist,album", "&type=track", "")
+        /** Façons de demander des titres, la forme documentée d'abord. SB'Music répond `{}` à certaines. */
+        private val FORMS = listOf("&type=track,artist,album", "&type=track", "")
 
         /** URL du flux audio (Ogg/Opus, Range supporté). À appeler avec le header Authorization. */
         fun streamUrl(trackId: String) =
