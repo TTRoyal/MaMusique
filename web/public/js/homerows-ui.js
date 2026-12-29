@@ -114,7 +114,7 @@ function newCards(today) {
 /** Des titres Deezer, sur trois colonnes en grand écran. `list` : leur nom dans `ctx.songs` ; `all` : tous les titres de la liste. */
 export function songRows(ctx, list, shown, ranked = true) {
   const rows = wide() ? Math.ceil(shown.length / 3) : shown.length;
-  return html`<ol class="ranking ${ranked ? '' : 'plain'}" style="--rows:${rows}">${shown.map((s, i) => html`
+  return html`<ol class="ranking ${ranked ? '' : 'unranked'}" style="--rows:${rows}">${shown.map((s, i) => html`
     <li class="row ${ctx.songBusy === `${list}:${i}` ? 'busy' : ''}" data-track="${api.topId(s) || ''}"><button class="hit" data-act="song" data-l="${list}" data-i="${i}" aria-label="Lire ${s.title}"></button>
       ${ranked && html`<span class="place">${i + 1}</span>`}${art(s.image, seedOf({ id: s.title }), { cls: 's44' })}${trackPick({ id: api.topId(s), title: s.title }, list, i, 'song')}<span class="txt"><b>${s.title}</b><small>${s.artist}</small></span><i class="spin"></i></li>`)}</ol>`;
 }
