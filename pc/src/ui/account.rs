@@ -565,6 +565,10 @@ fn view(ui: &mut Ui) {
     if switch(ui, "Style des titres", "Sur les pochettes et dans les listes", on) {
         crate::shared::set(crate::reco::cuts::SHOW, !on);
     }
+    let on = crate::home_rows::podcasts_shown();
+    if switch(ui, "Podcasts sur l'accueil", "Les tiens, puis les plus écoutés en France", on) {
+        crate::shared::set(crate::home_rows::PODCASTS, !on);
+    }
     if super::quota::available() {
         let on = super::quota::shown();
         if switch(ui, "Compteur de requêtes", "En Bêta, à côté de l'avatar", on) {

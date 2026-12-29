@@ -1,11 +1,12 @@
 // Menu de la pastille et réglages. Mêmes rubriques et mêmes textes que pc/src/ui/account.rs et AccountMenu.kt.
 import * as cuts from './cuts.js';
 import * as player from './deck.js';
+import { PODCASTS } from './homerows.js';
 import { discoveryPercent } from './mix.js';
 import * as log from './log.js';
 import { loadNotes } from './notes.js';
 import * as pause from './pause.js';
-import { COLORS, squareJpeg } from './playlists.js';
+import { COLORS, changed, squareJpeg } from './playlists.js';
 import { NAME_MAX, PHOTO, color, face, faceStyle, nameOf, photo } from './profile.js';
 import * as quotaUi from './quota-ui.js';
 import * as shared from './shared.js';
@@ -51,9 +52,10 @@ function cutting() {
 }
 const recos = () => html`${discovery()}${pausing()}<p class="hint">Rien n’entre dans « Récemment écoutés » ni dans ton bilan. Tout reprend seul à 5 h du matin.</p>`;
 const CUT_HINT = html`<p class="hint">Un titre que tu lances toi-même passe quand même. Tout revient seul à 5 h du matin.</p>`;
-const toggle = (key, name, note) => html`<label class="switch"><span>${name}<small>${note}</small></span><input class="sw" type="checkbox" role="switch" data-set="${key}" ${settings.get(key, true) ? html`checked` : ''}></label>`;
+const toggle = (key, name, note, on = true) => html`<label class="switch"><span>${name}<small>${note}</small></span><input class="sw" type="checkbox" role="switch" data-set="${key}" ${settings.get(key, on) ? html`checked` : ''}></label>`;
 const display = () => html`${toggle('show_audio_quality', 'Qualité audio', 'Opus · 48 kHz · 140 kb/s')}
   ${toggle(cuts.SHOW, 'Style des titres', 'Sur les pochettes et dans les listes')}
+  ${toggle(PODCASTS, 'Podcasts sur l’accueil', 'Les tiens, puis les plus écoutés en France', false)}
   ${quotaUi.available() && toggle('show_quota', 'Compteur de requêtes', wide() ? 'En Bêta, à côté de l’avatar' : html`<span data-quota>${quotaUi.summary()}</span> en 30 s`)}`;
 const disc = (me) => html`<span class="face" style="${faceStyle()}" aria-hidden="true">${face(me)}</span>`;
 /** La pastille du téléphone, en haut de l'accueil et de la page de panne. */
@@ -135,7 +137,8 @@ function follow(d, draw, ctx) {
     if (!t.dataset.set) return;
     if (t.dataset.set === cuts.SHOW) return cuts.show(t.checked);
     shared.set(t.dataset.set, t.checked);
-    if (t.dataset.set === 'show_quota') quotaUi.refresh(); else ctx.onQuality();
+    if (t.dataset.set === PODCASTS) changed();
+    else if (t.dataset.set === 'show_quota') quotaUi.refresh(); else ctx.onQuality();
   });
   const off = shared.onReceive(draw);
   every = false;

@@ -57,19 +57,23 @@ import com.ttroyal.mamusique.api.Release
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Song
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.onair.Directory
 import com.ttroyal.mamusique.onair.OnAir
 import com.ttroyal.mamusique.onair.Progress
+import com.ttroyal.mamusique.onair.Show
 import com.ttroyal.mamusique.onair.started
 import com.ttroyal.mamusique.player.PlayHistory
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.player.SongFeed
 import com.ttroyal.mamusique.reco.EventLog
 import com.ttroyal.mamusique.reco.Listen
+import com.ttroyal.mamusique.reco.SharedSettings
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.Previews
 import com.ttroyal.mamusique.ui.components.ProgressLine
 import com.ttroyal.mamusique.ui.components.SectionTitle
+import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
 import kotlinx.coroutines.CancellationException
@@ -81,7 +85,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 /*
- * Les rangées de l'accueil « Reprendre », « Nouveautés de tes artistes », « Tes styles »,
+ * Les rangées de l'accueil « Reprendre », « Podcasts », « Nouveautés de tes artistes », « Tes styles »,
  * « Playlists toutes prêtes » et « Le top du moment ». Comme pc/src/ui/home_rows.rs et web/public/js/homerows-ui.js.
  */
 
@@ -233,6 +237,28 @@ private fun ResumeCard(image: String?, seed: String, title: String, sub: String,
         }
         Box(Modifier.size(44.dp).clip(RoundedCornerShape(15.dp)).background(AppColors.Accent), contentAlignment = Alignment.Center) {
             Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, tint = AppColors.OnAccent, modifier = Modifier.size(24.dp))
+        }
+    }
+}
+
+/* ---------- Podcasts ---------- */
+
+/** Ce que montre la rangée « Podcasts » ; vide si le réglage est éteint. */
+@Composable
+internal fun rememberHomeShows(): List<Show> {
+    if (!SharedSettings.flag(SharedSettings.HOME_PODCASTS)) return emptyList()
+    val mine by OnAir.shows.collectAsState()
+    // La même liste que la page Podcasts.
+    val top = rememberLoad("podcasts:0") { Directory.topShows(0) }.data.orEmpty()
+    return remember(mine, top) { HomeRows.homeShows(mine, top) }
+}
+
+internal fun LazyListScope.podcastsRow(shows: List<Show>, onShow: (Show) -> Unit, onAll: () -> Unit) {
+    if (shows.isEmpty()) return
+    item(key = "podcasts") {
+        SectionTitle("Podcasts", "Tout voir", onAll)
+        LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(shows, key = { it.id }) { s -> CoverCard(s.image, s.name, s.author, size = 120) { onShow(s) } }
         }
     }
 }

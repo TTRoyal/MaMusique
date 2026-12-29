@@ -79,6 +79,7 @@ export function home(d, ctx) {
     ${forYou(music && picks, music && d.bilan)}
     ${music && homerows.resume(ctx)}
     ${music && recent.length > 0 && section('Récemment écoutés', row(170, recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}
+    ${!f && homerows.podcasts()}
     ${music && homerows.after(ctx)}
     ${lists && d.playlists.length > 0 && section('Tes playlists', row(170, d.playlists.map(playlistCard())))}
     ${music && d.artists.length > 0 && section('Tes artistes préférés', row(160, d.artists.map(artistCard)))}

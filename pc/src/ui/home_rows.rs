@@ -1,9 +1,9 @@
-//! Les rangées de l'accueil « Reprendre », « Nouveautés de tes artistes », « Tes styles » et « Le top du
+//! Les rangées de l'accueil « Reprendre », « Podcasts », « Nouveautés de tes artistes », « Tes styles » et « Le top du
 //! moment ». Comme web/public/js/homerows-ui.js et ui/screens/HomeRows.kt sur Android.
 
 use super::app::{App, Screen};
 use super::load::Load;
-use super::onair::{minutes, share_line};
+use super::onair::{cards, minutes, share_line};
 use super::pages::{CardItem, album_screen, play_icon};
 use super::shell::{Vec2s, first_line, titles};
 use super::theme::*;
@@ -19,7 +19,7 @@ use egui::{CornerRadius, CursorIcon, Rect, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ph;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Un album commencé et la place du titre à jouer.
 #[derive(Clone)]
@@ -41,6 +41,8 @@ pub struct HomeRows {
     albums: Arc<Mutex<HashMap<String, Arc<AlbumPage>>>>,
     news: Option<(i64, Load<Vec<Release>>)>,
     top: Option<(i64, Load<Vec<Song>>)>,
+    /// Podcasts les plus écoutés : le jour, l'heure de la demande et la liste.
+    shows: Option<(i64, Instant, Load<Vec<onair::Show>>)>,
     /// « Tout voir ».
     whole: bool,
     /// Titres du jour des playlists toutes prêtes déjà ouvertes.
@@ -160,6 +162,30 @@ impl App {
             Some((Resume::Episode(p), _)) => self.play_on_air(vec![p.track.clone()], 0, &p.track.artist.clone()),
             Some((Resume::Station(t), _)) => self.play_on_air(vec![t.clone()], 0, "tes radios"),
             Some((Resume::Album(a), _)) => self.play_on_air(a.page.tracks.clone(), a.at, &a.title),
+        }
+    }
+
+    /// La rangée « Podcasts », si le réglage est allumé.
+    pub(super) fn podcasts_section(&mut self, ui: &mut Ui) {
+        if !home_rows::podcasts_shown() {
+            return;
+        }
+        let day = crate::reco::today();
+        // Pas de réponse : on redemande une minute plus tard.
+        let failed = |at: &Instant, l: &Load<Vec<onair::Show>>| at.elapsed() > Duration::from_secs(60) && l.get().is_some_and(|r| r.is_err());
+        if self.rows.shows.as_ref().is_none_or(|(d, at, l)| *d != day || failed(at, l)) {
+            self.rows.shows = Some((day, Instant::now(), Load::spawn(&self.ctx, || onair::top_shows(0))));
+        }
+        let top = self.rows.shows.as_ref().and_then(|(_, _, l)| l.ok());
+        let list = home_rows::home_shows(onair::my_shows(), top.as_deref().map_or(&[], |l| l.as_slice()));
+        if list.is_empty() {
+            return;
+        }
+        if section_title(ui, "Podcasts", Some("Tout voir")) {
+            self.open(Screen::Podcasts);
+        }
+        if let Some(i) = self.card_row(ui, "podcasts", &cards(&list), 170.0) {
+            self.open(Screen::Show(list[i].id.clone(), Some(list[i].clone())));
         }
     }
 

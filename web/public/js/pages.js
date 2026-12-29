@@ -66,6 +66,7 @@ const ALT = '#22304A';
 const albumCard = (a) => { know('album', a); return card(`#/album/${enc(a.id)}`, html`${art(a.image, a.id, { cls: 'fill', big: true })}${pickButton(a.title, a.id, 'album')}`, a.title, a.artist || a.year || 'Album'); };
 const artistCard = (a) => { know('artist', a); return html`<li class="card person"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 'fill')}${pickButton(a.name, a.id, 'artist')}<b>${a.name}</b></li>`; };
 const playlistCard = (p) => { know('playlist', p); return card(`#/playlist/${enc(p.id)}`, html`${playlistLook(p).art('fill', true)}${pickButton(p.name, p.id)}`, p.name, p.count ? titles(p.count) : 'Playlist'); };
+export const showCard = (s) => { know('podcast', s); return card(`#/podcast/${enc(s.id)}`, art(s.image, s.id, { cls: 'fill', glyph: 'podcast' }), s.name, s.author); };
 const trackCard = (list) => (t, i) => html`<li class="card" data-track="${t.id}"><button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}${styleBadge(t)}${trackPick(t, list, i)}<b>${t.title}</b><small>${t.artist}</small></li>`;
 
 /* ---------- Playlists de la semaine ---------- */
@@ -132,6 +133,7 @@ const home = {
       ${forYou(music && picks, music && d.bilan) || (music && section('Pour toi', empty('Écoute ou aime quelques titres et tes recommandations apparaîtront ici.')))}
       ${music && homerows.resume(ctx)}
       ${music && recent.length > 0 && section('Récemment écoutés', shelf(recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}
+      ${!f && homerows.podcasts()}
       ${music && homerows.after(ctx)}
       ${music && d.artists.length > 0 && section('Tes artistes préférés', shelf(d.artists.map(artistCard)))}
       ${lists && section('Tes playlists', shelf([html`<li class="card"><button class="hit" data-act="newplaylist" aria-label="Nouvelle playlist"></button><span class="art fill new">${icon('add')}</span><b>Nouvelle playlist</b></li>`, ...d.playlists.map(playlistCard)]))}
@@ -609,6 +611,8 @@ export async function newPlaylist(track) {
   return p;
 }
 
+const playlistChoices = (list) => html`${menuItem('new', 'add', 'Nouvelle playlist')}<hr><div class="long">${list.map((p) => menuItem('add', '', p.name, html`data-id="${p.id}"`))}</div>`;
+
 /** Le menu d'un titre dans l'app PC. `at` : le bouton, ou l'endroit du clic droit. */
 async function trackPopup(at, t, ctx, playlistId) {
   const list = await none(playlists());
@@ -618,7 +622,7 @@ async function trackPopup(at, t, ctx, playlistId) {
     ${playlistId && menuItem('remove', 'trash', 'Retirer de cette playlist')}<hr>
     ${t.albumId && html`<a href="#/album/${enc(t.albumId)}">Aller à l'album</a>`}
     ${names.map((n) => html`<a href="${artistRoute(names.length < 2 ? t.artistId : null, n)}">${names.length > 1 ? `Aller à ${n}` : 'Aller à l’artiste'}</a>`)}`, {
-    sub: html`${menuItem('new', 'add', 'Nouvelle playlist')}<hr><div class="long">${list.map((p) => menuItem('add', '', p.name, html`data-id="${p.id}"`))}</div>`,
+    sub: playlistChoices(list),
     async onClick(what, b, d) {
       d.close();
       try {
@@ -666,15 +670,16 @@ export function trackMenu(t, ctx, playlistId, at) {
   });
 }
 
-export async function pickPlaylist(t, ctx, title) {
+/** Le choix d'une playlist. `at` : le bouton cliqué, sous lequel s'ouvre le menu sur ordinateur. */
+export async function pickPlaylist(t, ctx, title, at) {
   const list = await playlists();
-  sheet(html`${title || html`<h2>Ajouter à une playlist</h2>`}${sheetItem('new', 'add', 'Nouvelle playlist')}<ul class="rows">${list.map((p) => html`<li class="row"><button class="hit" data-do="p" data-id="${p.id}" aria-label="${p.name}"></button>${playlistLook(p).art('s48')}<span class="txt"><b>${p.name}</b><small>${p.count ? titles(p.count) : 'Playlist'}</small></span></li>`)}</ul>`, {
-    async onClick(what, b, d) {
-      d.close();
-      try {
-        if (what === 'new') { if (await newPlaylist(t)) ctx.stale('library', 'home'); return; }
-        await addTo(list.find((p) => p.id === b.dataset.id), t, ctx);
-      } catch (e) { fail(e, 'Impossible d’ajouter le titre'); }
-    },
-  });
+  const onClick = async (what, b, d) => {
+    d.close();
+    try {
+      if (what === 'new') { if (await newPlaylist(t)) ctx.stale('library', 'home'); return; }
+      await addTo(list.find((p) => p.id === b.dataset.id), t, ctx);
+    } catch (e) { fail(e, 'Impossible d’ajouter le titre'); }
+  };
+  if (at && wide()) return menu(at, playlistChoices(list), { onClick });
+  sheet(html`${title || html`<h2>Ajouter à une playlist</h2>`}${sheetItem('new', 'add', 'Nouvelle playlist')}<ul class="rows">${list.map((p) => html`<li class="row"><button class="hit" data-do="add" data-id="${p.id}" aria-label="${p.name}"></button>${playlistLook(p).art('s48')}<span class="txt"><b>${p.name}</b><small>${p.count ? titles(p.count) : 'Playlist'}</small></span></li>`)}</ul>`, { onClick });
 }

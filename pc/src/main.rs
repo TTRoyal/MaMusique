@@ -94,6 +94,8 @@ impl eframe::App for MainApp {
                         egui::Key::Escape if app.bilan.escape() => {}
                         egui::Key::ArrowRight if app.bilan.recap_on() => app.bilan.step(1),
                         egui::Key::ArrowLeft if app.bilan.recap_on() => app.bilan.step(-1),
+                        // La fenêtre ouverte se ferme elle-même, le lecteur reste.
+                        egui::Key::Escape if app.dialog.is_some() => {}
                         egui::Key::Escape => {
                             app.full_player = false;
                             app.party_tv = false;
@@ -150,6 +152,7 @@ impl eframe::App for MainApp {
                     app.full_player_ui(ui);
                 });
                 if t >= 1.0 {
+                    app.name_dialog(&ctx);
                     app.player_bar_overlay_toast(ui);
                 }
             }

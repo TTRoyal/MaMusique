@@ -1,5 +1,6 @@
 package com.ttroyal.mamusique.api
 
+import com.ttroyal.mamusique.onair.Show
 import com.ttroyal.mamusique.reco.Listen
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -32,6 +33,13 @@ object HomeRows {
         val order = (listOfNotNull(playing) + heard).distinct()
         return playlists.sortedBy { p -> order.indexOf(p.id).let { if (it < 0) order.size else it } }
     }
+
+    /* ---------- Podcasts ---------- */
+
+    private const val SHOWS = 12
+
+    /** Tes podcasts d'abord, puis les plus écoutés que tu ne suis pas. */
+    fun homeShows(mine: List<Show>, top: List<Show>): List<Show> = (mine + top).distinctBy { it.id }.take(SHOWS)
 
     /* ---------- Reprendre ---------- */
 

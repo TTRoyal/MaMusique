@@ -200,6 +200,9 @@ fun SettingsScreen(onBack: () -> Unit) {
         SettingsGroup("Affichage") {
             SwitchRow("Qualité audio", "Opus · 48 kHz · 140 kb/s", AudioQuality.shown) { AudioQuality.show(it) }
             SwitchRow("Style des titres", "Sur les pochettes et dans les listes", StyleCuts.shown) { StyleCuts.show(it) }
+            SwitchRow("Podcasts sur l’accueil", "Les tiens, puis les plus écoutés en France", SharedSettings.flag(SharedSettings.HOME_PODCASTS)) {
+                SharedSettings.setFlag(SharedSettings.HOME_PODCASTS, it)
+            }
             if (QuotaDisplay.available) SwitchRow("Compteur de requêtes", quotaSummary(), QuotaDisplay.shown) { QuotaDisplay.set(it) }
             if (DiscordStatus.available) {
                 val problem by DiscordStatus.problem.collectAsState()

@@ -167,6 +167,9 @@ impl App {
                 self.play_row_of(recent.clone(), i, "tes écoutes récentes", None);
             }
         }
+        if self.home_filter == 0 {
+            self.podcasts_section(ui);
+        }
         if music {
             self.discover_sections(ui, &d.top_artists);
         }
@@ -1338,19 +1341,11 @@ impl App {
                     ui.close();
                 }
                 ui.menu_button(format!("{}  Ajouter à une playlist", ph::LIST_PLUS), |ui| {
-                    if ui.button(format!("{}  Nouvelle playlist", ph::PLUS)).clicked() {
-                        *action = Some((i, RowAction::NewPlaylist));
-                        ui.close();
+                    match playlist_choices(ui, &playlists) {
+                        Some(PlaylistChoice::New) => *action = Some((i, RowAction::NewPlaylist)),
+                        Some(PlaylistChoice::Existing(p)) => *action = Some((i, RowAction::AddTo(p))),
+                        None => {}
                     }
-                    ui.separator();
-                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                        for p in &playlists {
-                            if ui.button(&p.name).clicked() {
-                                *action = Some((i, RowAction::AddTo(p.clone())));
-                                ui.close();
-                            }
-                        }
-                    });
                 });
                 if let Some(pid) = playlist_id {
                     if ui.button(format!("{}  Retirer de cette playlist", ph::TRASH)).clicked() {
@@ -1405,6 +1400,44 @@ impl App {
                 RowAction::GoArtist(n) => self.open_artist_of(&t, &n),
                 RowAction::RemoveFromPlaylist(pid) => self.remove_from_playlist(pid, t.id),
             }
+        }
+    }
+}
+
+enum PlaylistChoice {
+    New,
+    Existing(Playlist),
+}
+
+/// « Nouvelle playlist », puis les playlists : le même choix dans le menu d'un titre et dans le lecteur.
+fn playlist_choices(ui: &mut Ui, playlists: &[Playlist]) -> Option<PlaylistChoice> {
+    let mut choice = None;
+    if ui.button(format!("{}  Nouvelle playlist", ph::PLUS)).clicked() {
+        choice = Some(PlaylistChoice::New);
+    }
+    ui.separator();
+    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+        for p in playlists {
+            if ui.button(&p.name).clicked() {
+                choice = Some(PlaylistChoice::Existing(p.clone()));
+            }
+        }
+    });
+    if choice.is_some() {
+        ui.close();
+    }
+    choice
+}
+
+impl App {
+    /// Bouton « Ajouter à une playlist » du lecteur : ouvre la liste des playlists.
+    pub(super) fn playlist_menu(&mut self, button: &egui::Response, track: &Track) {
+        let playlists = self.my_playlists();
+        let choice = egui::Popup::menu(button).show(|ui| playlist_choices(ui, &playlists)).and_then(|r| r.inner);
+        match choice {
+            Some(PlaylistChoice::New) => self.dialog = Some(NameDialog::Create { text: String::new(), add: vec![track.id.clone()] }),
+            Some(PlaylistChoice::Existing(p)) => self.add_to_playlist(&p, vec![track.id.clone()]),
+            None => {}
         }
     }
 }

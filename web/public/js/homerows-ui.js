@@ -1,4 +1,4 @@
-// Les rangées de l'accueil « Reprendre », « Nouveautés de tes artistes », « Tes styles » et « Le top du
+// Les rangées de l'accueil « Reprendre », « Podcasts », « Nouveautés de tes artistes », « Tes styles » et « Le top du
 // moment », sur téléphone comme sur grand écran. Comme pc/src/ui/home_rows.rs et HomeRowsScreen.kt.
 import * as api from './api.js';
 import * as player from './deck.js';
@@ -6,11 +6,11 @@ import { drawing } from './playlists.js';
 import * as readyPlay from './ready-play.js';
 import { featured } from './ready.js';
 import { byTaste } from './genres.js';
-import { artistsToWatch, heardFirst, heardPlaylists, lastOfAlbum, nextIn, releaseId, resumeOrder, when } from './homerows.js';
+import { PODCASTS, artistsToWatch, heardFirst, heardPlaylists, homeShows, lastOfAlbum, nextIn, releaseId, resumeOrder, when } from './homerows.js';
 import * as log from './log.js';
 import { dayNumber } from './mix.js';
 import * as onair from './onair.js';
-import { genreTile, know, pickButton, trackPick } from './pages.js';
+import { genreTile, know, pickButton, showCard, trackPick } from './pages.js';
 import { changed } from './playlists.js';
 import { settings } from './store.js';
 import { art, card, fail, html, icon, section, seedOf, shelf, wide } from './ui.js';
@@ -79,6 +79,26 @@ export function resume(ctx) {
       ${art(c.image, c.seed, { cls: 's64', glyph: c.glyph })}<span class="txt"><b>${c.title}</b><small>${c.sub}</small>${c.more}</span>
       <span class="play" ${c.source ? html`data-source="${c.source}"` : ''}>${playIcons}</span></li>`;
   })}</ul>`);
+}
+
+/* ---------- Podcasts ---------- */
+
+const RETRY = 60_000;
+/** Les plus écoutés : `day` où ils ont été lus, `asked` dernière demande. */
+let shows = { day: null, asked: 0, list: [] };
+
+function askShows() {
+  const day = dayNumber();
+  if (shows.day === day || Date.now() - shows.asked < RETRY) return;
+  shows.asked = Date.now();
+  onair.topShows(0).then((list) => { if (list.length) { shows = { ...shows, day, list }; changed(); } }, (e) => console.warn('podcasts', e.message));
+}
+
+export function podcasts() {
+  if (!settings.get(PODCASTS, false)) return '';
+  askShows();
+  const list = homeShows(log.shows(), shows.list);
+  return list.length > 0 && section('Podcasts', wide() ? html`<div style="--card:170px">${shelf(list.map(showCard))}</div>` : shelf(list.map(showCard)), html`<a href="#/podcasts">Tout voir</a>`);
 }
 
 /* ---------- Sorties, styles et top ---------- */

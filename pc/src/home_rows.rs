@@ -3,6 +3,7 @@
 
 use crate::api::models::{Album, Playlist, SearchResults, Track};
 use crate::api::search::{fold, plays, song_key};
+use crate::onair::Show;
 use crate::reco::algo::Listen;
 use chrono::{Datelike, NaiveDate, Weekday};
 use serde_json::Value;
@@ -22,6 +23,22 @@ pub fn heard_playlists(listens: &[Listen]) -> Vec<String> {
 pub fn heard_first(mut playlists: Vec<Playlist>, heard: &[String], playing: Option<&str>) -> Vec<Playlist> {
     playlists.sort_by_key(|p| if playing == Some(p.id.as_str()) { 0 } else { 1 + heard.iter().position(|id| *id == p.id).unwrap_or(heard.len()) });
     playlists
+}
+
+/* ---------- Podcasts ---------- */
+
+/// Réglage partagé : la rangée « Podcasts », éteinte par défaut.
+pub const PODCASTS: &str = "home_podcasts";
+const SHOWS: usize = 12;
+
+pub fn podcasts_shown() -> bool {
+    crate::store::settings().get_bool(PODCASTS).unwrap_or(false)
+}
+
+/// Tes podcasts d'abord, puis les plus écoutés que tu ne suis pas.
+pub fn home_shows(mine: Vec<Show>, top: &[Show]) -> Vec<Show> {
+    let more: Vec<Show> = top.iter().filter(|s| !mine.iter().any(|m| m.id == s.id)).cloned().collect();
+    mine.into_iter().chain(more).take(SHOWS).collect()
 }
 
 /* ---------- Reprendre ---------- */
@@ -236,6 +253,15 @@ mod tests {
         let order = |playing| heard_first(["x", "a", "y", "b"].map(|id| Playlist { id: id.into(), ..Default::default() }).to_vec(), &heard, playing).into_iter().map(|p| p.id).collect::<Vec<_>>();
         assert_eq!(order(None), ["b", "a", "x", "y"]);
         assert_eq!(order(Some("a")), ["a", "b", "x", "y"]);
+    }
+
+    #[test]
+    fn my_podcasts_first() {
+        let l = |ids: &[&str]| ids.iter().map(|id| Show { id: id.to_string(), ..Default::default() }).collect::<Vec<_>>();
+        let ids = |l: Vec<Show>| l.into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(home_shows(l(&["b", "x"]), &l(&["a", "b", "c"]))), ["b", "x", "a", "c"]);
+        assert_eq!(home_shows(vec![], &l(&["a"; 20])).len(), 12);
+        assert!(home_shows(vec![], &[]).is_empty());
     }
 
     #[test]
