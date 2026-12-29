@@ -38,16 +38,19 @@ impl App {
         self.pick_button_at(ui, place(art, small), what, over, small);
     }
 
-    pub(super) fn pick_button_at(&mut self, ui: &mut Ui, r: Rect, what: &Screen, over: bool, small: Option<CornerRadius>) {
+    /// Vrai si le bouton vient d'être cliqué.
+    pub(super) fn pick_button_at(&mut self, ui: &mut Ui, r: Rect, what: &Screen, over: bool, small: Option<CornerRadius>) -> bool {
         let busy = self.starting.as_ref().is_some_and(|s| same(&s.0, what));
         let busy = busy || matches!(what, Screen::Ready(id) if self.searching(id));
         if !over && !busy {
-            return;
+            return false;
         }
         let playing = self.player.is_playing() && self.picked(what);
-        if draw(ui, r, playing, busy, small) {
+        let clicked = draw(ui, r, playing, busy, small);
+        if clicked {
             self.pick(what);
         }
+        clicked
     }
 
     /// Le bouton d'un titre. Il met en pause ou reprend celui qui est dans le lecteur ; sinon renvoie vrai : à lancer.
@@ -55,8 +58,12 @@ impl App {
         if !over && !busy {
             return false;
         }
+        self.track_button_at(ui, place(art, small), id, busy, small)
+    }
+
+    pub(super) fn track_button_at(&self, ui: &mut Ui, r: Rect, id: &str, busy: bool, small: Option<CornerRadius>) -> bool {
         let here = self.player.current().is_some_and(|t| t.id == id);
-        if !draw(ui, place(art, small), here && self.player.is_playing(), busy, small) {
+        if !draw(ui, r, here && self.player.is_playing(), busy, small) {
             return false;
         }
         if here {

@@ -144,7 +144,7 @@
   .best > b { display: block; margin-top: 16px; font-size: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .best > .name30 { font-size: 30px; margin-bottom: 2px; }
   .best > small { display: block; margin-top: 2px; max-width: calc(100% - 76px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px !important; font-weight: 600 !important; letter-spacing: 0 !important; color: var(--soft) !important; }
   .best .tag { display: inline-block; margin-top: 10px; padding: 6px 10px; border-radius: 8px; background: var(--bg); font: 700 12px/1.366 Manrope, sans-serif; }
-  .best .play { position: absolute; right: 22px; bottom: 22px; width: 52px; height: 52px; border-radius: 18px; } .best .play .i { width: 22px; height: 22px; }
+  .best .play { display: grid; position: absolute; right: 22px; bottom: 22px; width: 52px; height: 52px; border-radius: 18px; } .best .play .i { width: 22px; height: 22px; }
 
   /* En-têtes */
   .head { display: block; height: 260px; margin: 0; padding: 28px; border-radius: 24px; text-align: left; }
