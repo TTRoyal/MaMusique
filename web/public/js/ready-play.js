@@ -32,13 +32,14 @@ export async function one(s) {
 /** Les titres à lancer à partir de `i`. `touched` : ce titre-là précisément, sinon le premier trouvé. */
 export async function start(source, songs, i = 0, touched = false) {
   let first;
+  const before = api.receivedCount();
   if (touched) {
     const found = await api.findTop(songs, i);
     if (!found[0]) throw missing(songs[i]);
     first = { tracks: api.uniq([found[0], ...found.slice(1).filter(wanted)]), at: i + found.length };
   } else {
     first = await dig(songs, i, new Set());
-    if (!first.tracks.length) throw new Error('SB’Music n’a trouvé aucun de ces titres. Réessaie plus tard.');
+    if (!first.tracks.length) throw new Error(`SB’Music n’a trouvé aucun de ces titres. Réessaie plus tard. (${api.receivedCount() - before} résultats reçus)`);
   }
   feed = { source, songs, at: first.at };
   return first.tracks;

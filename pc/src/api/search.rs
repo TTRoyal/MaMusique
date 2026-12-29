@@ -14,8 +14,8 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-/// Façons de demander des titres à SB'Music, la forme documentée d'abord.
-const EVERY_FORM: [&str; 3] = ["&type=track,artist,album", "&type=track", ""];
+/// Façons de demander des titres, la forme documentée d'abord. SB'Music répond `{}` à certaines.
+const FORMS: [&str; 3] = ["&type=track,artist,album", "&type=track", ""];
 
 const MAX_ARTISTS: usize = 10;
 const MAX_ALBUMS: usize = 20;
@@ -267,13 +267,26 @@ impl Api {
         top.map(|v| ranked_titles(&v)).unwrap_or_default()
     }
 
-    /// Titres trouvés pour ce nom. `type=track,artist,album` est la seule forme documentée : avec un
-    /// seul type, SB'Music peut répondre `{}`. `forms` : les formes essayées l'une après l'autre.
-    fn tracks_named(&self, name: &str, forms: &[&str]) -> R<Vec<Track>> {
-        let base = format!("/search?q={}&limit=50", enc(name));
-        for kind in forms {
-            let tracks = n::search_results(&self.get(&format!("{base}{kind}"))?).tracks;
+    /// Titres trouvés pour ces mots, avec la forme qui marche. Tant qu'elle n'est pas connue, une seule
+    /// recherche à la fois essaie toutes les formes et les autres l'attendent, pour ménager le quota.
+    /// `every` : essayer toutes les formes même si elle est connue.
+    fn tracks_named(&self, name: &str, every: bool, urgent: bool) -> R<Vec<Track>> {
+        let known = || usize::try_from(self.form.load(Ordering::Relaxed)).ok();
+        let _alone = known().is_none().then(|| self.learning.lock().unwrap_or_else(|e| e.into_inner()));
+        let every = every || known().is_none();
+        let first = known().unwrap_or(0);
+        let others = (0..FORMS.len()).filter(|i| every && *i != first);
+        for i in std::iter::once(first).chain(others) {
+            let v = match self.call_inner(&format!("/search?q={}&limit=50{}", enc(name), FORMS[i]), "GET", None, true, urgent) {
+                Ok(v) => v,
+                // Seule l'erreur de la première forme compte : les autres peuvent être refusées.
+                Err(e) if i == first => return Err(e),
+                Err(_) => continue,
+            };
+            let tracks = n::search_results(&v).tracks;
             if !tracks.is_empty() {
+                self.form.store(i as isize, Ordering::Relaxed);
+                self.received.fetch_add(tracks.len(), Ordering::Relaxed);
                 return Ok(tracks);
             }
         }
@@ -308,7 +321,7 @@ impl Api {
             let name = clean_artist_name(raw);
             let (v, image) = std::thread::scope(|s| {
                 let photo = s.spawn(|| self.artist_photo_by_name(&name));
-                (self.tracks_named(&name, &EVERY_FORM[..1]), photo.join().ok().flatten())
+                (self.tracks_named(&name, false, false), photo.join().ok().flatten())
             });
             let v = v?;
             received.fetch_add(v.len(), Ordering::Relaxed);
@@ -333,7 +346,7 @@ impl Api {
         }
         if artists.is_empty() {
             // Aucun titre par artiste : on se contente de ce que SB'Music trouve avec le nom du style.
-            let tracks = self.tracks_named(g.query, &EVERY_FORM).unwrap_or_else(|e| {
+            let tracks = self.tracks_named(g.query, true, false).unwrap_or_else(|e| {
                 error = Some(e);
                 vec![]
             });
@@ -380,7 +393,12 @@ impl Api {
 
     /// Page d'une sortie vue sur l'accueil, connue par son artiste et son titre.
     pub(super) fn release_album(&self, artist: &str, title: &str) -> R<AlbumPage> {
-        let found = home_rows::find_release(artist, title, &self.search(&format!("{title} {artist}"), 50)?);
+        let look = |q: &str| self.search(q, 50).map(|r| home_rows::find_release(artist, title, &r));
+        // Le titre seul peut sortir quand le titre et l'artiste ensemble ne donnent rien.
+        let found = match look(&format!("{title} {artist}"))? {
+            None => look(title)?,
+            found => found,
+        };
         let id = match found {
             Some(FoundRelease::Album(a)) => a.id,
             Some(FoundRelease::Track(t)) => t.album_id.filter(|a| !a.is_empty()).unwrap_or(t.id),
@@ -424,8 +442,7 @@ impl Api {
     /// Ce titre du top sur SB'Music. `urgent` : celui qu'on vient de toucher passe devant les pages.
     pub fn find_song(&self, s: &Song, urgent: bool) -> R<Option<Track>> {
         for q in home_rows::song_queries(s) {
-            let v = self.call_inner(&format!("/search?q={}&limit=50&type=track,artist,album", enc(&q)), "GET", None, true, urgent)?;
-            let found = home_rows::find_song(s, &n::search_results(&v).tracks);
+            let found = home_rows::find_song(s, &self.tracks_named(&q, urgent, urgent)?);
             if found.is_some() {
                 return Ok(found);
             }

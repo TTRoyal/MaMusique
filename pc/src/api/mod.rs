@@ -13,7 +13,7 @@ use models::*;
 use normalize as n;
 use serde_json::{Value, json};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 
 #[derive(Debug, Clone)]
 pub struct ApiError {
@@ -43,11 +43,16 @@ pub struct Api {
     pub quota: quota::Quota,
     add_variant: AtomicIsize,
     pub last_recommendation_error: Mutex<Option<String>>,
+    /// La forme de `search::FORMS` qui a donné des titres, -1 tant qu'on ne sait pas.
+    form: AtomicIsize,
+    learning: Mutex<()>,
+    /// Titres reçus de SB'Music depuis le lancement : dit si un échec vient d'une réponse vide.
+    pub received: AtomicUsize,
 }
 
 impl Api {
     pub fn new(http: reqwest::blocking::Client, auth: Auth) -> Self {
-        Api { http, auth, quota: Default::default(), add_variant: AtomicIsize::new(-1), last_recommendation_error: Mutex::new(None) }
+        Api { http, auth, quota: Default::default(), add_variant: AtomicIsize::new(-1), last_recommendation_error: Mutex::new(None), form: AtomicIsize::new(-1), learning: Mutex::new(()), received: AtomicUsize::new(0) }
     }
 
     /// Appel authentifié. 401 : rafraîchit puis réessaie ; 429 : attend Retry-After puis réessaie.

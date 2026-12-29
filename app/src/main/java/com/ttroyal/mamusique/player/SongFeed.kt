@@ -58,12 +58,13 @@ object SongFeed {
 
     /** Les titres à lancer à partir de [i]. [touched] : ce titre-là précisément, sinon le premier trouvé. */
     suspend fun start(api: SbApi, source: String, songs: List<Song>, i: Int = 0, touched: Boolean = false): List<Track> {
+        val before = api.received.get()
         val (tracks, at) = if (touched) {
             val batch = find(api, songs, i)
             val first = batch[0].getOrThrow() ?: throw missing(songs[i])
             (listOf(first) + Dislikes.filter(batch.drop(1).mapNotNull { it.getOrNull() })).distinctBy { it.id } to i + batch.size
         } else dig(api, songs, i, emptySet())
-        if (tracks.isEmpty()) throw IllegalStateException("SB’Music n’a trouvé aucun de ces titres. Réessaie plus tard.")
+        if (tracks.isEmpty()) throw IllegalStateException("SB’Music n’a trouvé aucun de ces titres. Réessaie plus tard. (${api.received.get() - before} résultats reçus)")
         feed = Feed(source, songs, at, tracks.mapTo(HashSet()) { it.id })
         return tracks
     }
