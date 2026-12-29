@@ -1025,6 +1025,13 @@ impl App {
     fn dialogs(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.party_end_dialog(&ctx);
+        self.name_dialog(&ctx);
+        self.debug_dialog(&ctx);
+        self.settings_ui(&ctx);
+    }
+
+    /// Créer, renommer ou supprimer une playlist ; aussi par-dessus le lecteur plein écran.
+    pub fn name_dialog(&mut self, ctx: &egui::Context) {
         if let Some(d) = &mut self.dialog {
             let mut close = false;
             let mut action: Option<Box<dyn FnOnce(&mut App)>> = None;
@@ -1033,7 +1040,7 @@ impl App {
                 NameDialog::Rename { .. } => "Renommer la playlist",
                 NameDialog::ConfirmDelete { .. } => "Supprimer la playlist ?",
             };
-            egui::Modal::new(egui::Id::new("dialog")).frame(card_frame(SURFACE, 24, 24)).show(&ctx, |ui| {
+            egui::Modal::new(egui::Id::new("dialog")).frame(card_frame(SURFACE, 24, 24)).show(ctx, |ui| {
                 ui.set_width(380.0);
                 ui.label(egui::RichText::new(title).font(extrabold(20.0)));
                 ui.add_space(10.0);
@@ -1098,9 +1105,12 @@ impl App {
                 a(self);
             }
         }
+    }
+
+    fn debug_dialog(&mut self, ctx: &egui::Context) {
         if let Some(text) = self.debug_text.clone() {
             let mut close = false;
-            egui::Modal::new(egui::Id::new("debug")).frame(card_frame(SURFACE, 24, 24)).show(&ctx, |ui| {
+            egui::Modal::new(egui::Id::new("debug")).frame(card_frame(SURFACE, 24, 24)).show(ctx, |ui| {
                 ui.set_width(620.0);
                 ui.label(egui::RichText::new("Artiste introuvable").font(extrabold(20.0)));
                 ui.add_space(6.0);
@@ -1125,7 +1135,6 @@ impl App {
                 self.debug_text = None;
             }
         }
-        self.settings_ui(&ctx);
     }
 
     fn toast_ui(&self, ui: &mut Ui) {
