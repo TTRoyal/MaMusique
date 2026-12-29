@@ -4,7 +4,7 @@
 use super::app::{App, Screen};
 use super::load::Load;
 use super::onair::{cards, minutes, share_line};
-use super::pages::{CardItem, album_screen, play_icon};
+use super::pages::{CardItem, album_screen, play_icon, queue_choices, queued};
 use super::shell::{Vec2s, first_line, titles};
 use super::theme::*;
 use super::widgets::*;
@@ -277,6 +277,11 @@ impl App {
             if busy {
                 ui.put(Rect::from_center_size(pos2(r.right() - 24.0, r.center().y), Vec2s::sq(20.0)), egui::Spinner::new().size(20.0).color(ACCENT));
             }
+            resp.context_menu(|ui| {
+                if let Some(next) = queue_choices(ui) {
+                    self.queue_song(s.clone(), next);
+                }
+            });
             if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 clicked = Some((i, here));
             }
@@ -289,6 +294,23 @@ impl App {
             }
             None => {}
         }
+    }
+
+    /// Cherche ce titre sur SB'Music puis l'ajoute à la file : juste après celui en cours si `next`.
+    fn queue_song(&self, s: Song, next: bool) {
+        let (api, queue) = (self.api.clone(), self.queuer());
+        let (toast, ctx) = self.toast_handle();
+        std::thread::spawn(move || {
+            let msg = match feed::one(&api, &s) {
+                Ok(t) => {
+                    queue(t, next);
+                    queued(next).to_string()
+                }
+                Err(e) => first_line(&e),
+            };
+            *toast.lock().unwrap() = Some((msg, Instant::now()));
+            ctx.request_repaint();
+        });
     }
 
     /// Cherche ces titres sur SB'Music puis les lance. `touched` : celui sur lequel on a cliqué ; sinon depuis le début.

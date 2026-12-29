@@ -153,12 +153,12 @@ export const podcast = (id) => ({
     episode(ctx, b, at = b) {
       const t = ctx.lists.main.tracks[b.dataset.i];
       if (wide()) {
-        return menu(at, html`${menuItem('next', 'playO', 'Lire ensuite')}${menuItem('queue', 'queue', 'Ajouter à la file d’attente')}`, {
-          onClick(what, _, d) { d.close(); if (what === 'next') player.playNext(t); else player.enqueue(t); toast(what === 'next' ? 'Sera lu ensuite' : 'Ajouté à la file d’attente'); },
+        return menu(at, html`${menuItem('next', 'playO', 'Lire après')}${menuItem('queue', 'queue', 'Ajouter à la file d’attente')}`, {
+          onClick(what, _, d) { d.close(); if (what === 'next') player.playNext(t); else player.enqueue(t); toast(what === 'next' ? 'Sera lu juste après' : 'Ajouté à la file d’attente'); },
         });
       }
-      sheet(html`<div class="row">${art(t.thumbnail, t.id, { cls: 's48', glyph: 'podcast' })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span></div>${sheetItem('next', 'queue', 'Lire ensuite')}`, {
-        onClick(_, __, d) { d.close(); player.playNext(t); toast('Sera lu ensuite'); },
+      sheet(html`<div class="row">${art(t.thumbnail, t.id, { cls: 's48', glyph: 'podcast' })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span></div>${sheetItem('next', 'queue', 'Lire après')}`, {
+        onClick(_, __, d) { d.close(); player.playNext(t); toast('Sera lu juste après'); },
       });
     },
   },

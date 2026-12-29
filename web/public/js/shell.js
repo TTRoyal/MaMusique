@@ -419,12 +419,19 @@ async function onClick(e) {
   }
 }
 
-/** Clic droit : les mêmes menus que dans l'app PC. */
+/** Clic droit : les mêmes menus que dans l'app PC. Sur téléphone, un appui long ouvre celui d'un titre. */
 async function onRightClick(e) {
-  if (!wide()) return;
-  const row = e.target.closest('.row');
+  const row = e.target.closest('.row, .card, .best');
   if (!row) return;
   const at = { x: e.clientX, y: e.clientY };
+  const hit = row.querySelector('.hit[data-act="play"], .hit[data-act="song"]');
+  if (hit) {
+    e.preventDefault();
+    if (hit.dataset.act === 'song') return page.acts.songmenu(ctx, hit, at);
+    const l = ctx.lists[hit.dataset.l || 'main'];
+    return pages.trackMenu(l.tracks[hit.dataset.i], ctx, l.playlist, at);
+  }
+  if (!wide()) return;
   const more = row.querySelector('[data-act="menu"], [data-act="episode"]'), jump = row.querySelector('[data-p="jump"]');
   const list = row.closest('#lib') && row.querySelector('a[href^="#/playlist/"]');
   if (!more && !jump && !list) return;

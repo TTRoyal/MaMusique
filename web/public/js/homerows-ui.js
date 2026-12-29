@@ -13,7 +13,7 @@ import * as onair from './onair.js';
 import { genreTile, know, pickButton, showCard, trackPick } from './pages.js';
 import { changed } from './playlists.js';
 import { settings } from './store.js';
-import { art, card, fail, html, icon, section, seedOf, shelf, wide } from './ui.js';
+import { art, card, fail, html, icon, menu, menuItem, section, seedOf, sheet, sheetItem, shelf, toast, wide } from './ui.js';
 
 const enc = encodeURIComponent;
 let releases = [];
@@ -116,7 +116,7 @@ export function songRows(ctx, list, shown, ranked = true) {
   const rows = wide() ? Math.ceil(shown.length / 3) : shown.length;
   return html`<ol class="ranking ${ranked ? '' : 'unranked'}" style="--rows:${rows}">${shown.map((s, i) => html`
     <li class="row ${ctx.songBusy === `${list}:${i}` ? 'busy' : ''}" data-track="${api.topId(s) || ''}"><button class="hit" data-act="song" data-l="${list}" data-i="${i}" aria-label="Lire ${s.title}"></button>
-      ${ranked && html`<span class="place">${i + 1}</span>`}${art(s.image, seedOf({ id: s.title }), { cls: 's44' })}${trackPick({ id: api.topId(s), title: s.title }, list, i, 'song')}<span class="txt"><b>${s.title}</b><small>${s.artist}</small></span><i class="spin"></i></li>`)}</ol>`;
+      ${ranked && html`<span class="place">${i + 1}</span>`}${art(s.image, seedOf({ id: s.title }), { cls: 's44' })}${trackPick({ id: api.topId(s), title: s.title }, list, i, 'song')}<span class="txt"><b>${s.title}</b><small>${s.artist}</small></span><i class="spin"></i>${!wide() && html`<button class="ib" data-act="songmenu" data-l="${list}" data-i="${i}" aria-label="Options pour ${s.title}">${icon('more')}</button>`}</li>`)}</ol>`;
 }
 function ranking(ctx) {
   const few = wide() ? 9 : 5;
@@ -156,6 +156,20 @@ export const acts = {
     return player.playQueue([t], 0, { source: x.kind === 'station' ? 'tes radios' : t.artist, shuffle: false });
   },
   topall(ctx) { ctx.topAll = !ctx.topAll; ctx.redraw(); },
+  /** Menu d'un titre Deezer, cherché sur SB'Music une fois l'action choisie. `at` : l'endroit du clic droit. */
+  songmenu(ctx, b, at = b) {
+    const s = ctx.songs[b.dataset.l].songs[b.dataset.i];
+    const onClick = async (what, _, d) => {
+      d.close();
+      try {
+        const t = await readyPlay.one(s);
+        if (what === 'next') player.playNext(t); else player.enqueue(t);
+        toast(what === 'next' ? 'Sera lu juste après' : 'Ajouté à la file d’attente');
+      } catch (e) { fail(e, 'Impossible d’ajouter ce titre'); }
+    };
+    if (wide()) return menu(at, html`${menuItem('next', 'playO', 'Lire après')}${menuItem('queue', 'queue', 'Ajouter à la file d’attente')}`, { onClick });
+    sheet(html`<div class="row">${art(s.image, seedOf({ id: s.title }), { cls: 's48' })}<span class="txt"><b>${s.title}</b><small>${s.artist}</small></span></div>${sheetItem('next', 'queue', 'Lire après')}${sheetItem('queue', 'add', 'Ajouter à la file')}`, { onClick });
+  },
   /** Ces titres viennent de Deezer : celui-ci et les suivants sont cherchés sur SB'Music au moment de les jouer. */
   async song(ctx, b) {
     const { songs, source } = ctx.songs[b.dataset.l], i = Number(b.dataset.i), here = api.topId(songs[i]);

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import android.widget.Toast
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +75,7 @@ import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.rememberLoad
 import com.ttroyal.mamusique.ui.components.rememberStyle
 import com.ttroyal.mamusique.ui.components.titles
+import com.ttroyal.mamusique.ui.components.trackMenu
 import com.ttroyal.mamusique.ui.components.pagePadding
 import com.ttroyal.mamusique.ui.theme.AppColors
 import com.ttroyal.mamusique.ui.theme.AppShapes
@@ -392,7 +394,7 @@ private fun NewPlaylistCard(onClick: () -> Unit) {
 @Composable
 fun CoverCard(image: String?, title: String, subtitle: String?, active: Boolean = false, size: Int = 140, round: Boolean = false, track: Track? = null, onClick: () -> Unit) {
     Column(
-        Modifier.width(size.dp).clickable(onClick = onClick),
+        Modifier.width(size.dp).combinedClickable(onClick = onClick, onLongClick = trackMenu(track)),
         horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         Box {

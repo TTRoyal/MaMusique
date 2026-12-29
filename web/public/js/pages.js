@@ -394,6 +394,7 @@ const prete = (id) => {
     },
     acts: {
       song: homerows.acts.song,
+      songmenu: homerows.acts.songmenu,
       playready: (ctx) => player.playOrToggle(r.name, () => startReady(ctx, r.name, ctx.data)),
       mixready: (ctx) => startReady(ctx, r.name, player.shuffled(ctx.data)),
     },
@@ -617,7 +618,7 @@ const playlistChoices = (list) => html`${menuItem('new', 'add', 'Nouvelle playli
 async function trackPopup(at, t, ctx, playlistId) {
   const list = await none(playlists());
   const names = splitArtists(t.artist || '');
-  menu(at, html`${menuItem('next', 'playO', 'Lire ensuite')}${menuItem('queue', 'queue', 'Ajouter à la file d’attente')}
+  menu(at, html`${menuItem('next', 'playO', 'Lire après')}${menuItem('queue', 'queue', 'Ajouter à la file d’attente')}
     <button data-sub aria-haspopup="true">${icon('enqueue')}<span>Ajouter à une playlist</span><i class="tri"></i></button>
     ${playlistId && menuItem('remove', 'trash', 'Retirer de cette playlist')}<hr>
     ${t.albumId && html`<a href="#/album/${enc(t.albumId)}">Aller à l'album</a>`}
@@ -626,7 +627,7 @@ async function trackPopup(at, t, ctx, playlistId) {
     async onClick(what, b, d) {
       d.close();
       try {
-        if (what === 'next') { player.playNext(t); toast('Sera lu ensuite'); }
+        if (what === 'next') { player.playNext(t); toast('Sera lu juste après'); }
         if (what === 'queue') { player.enqueue(t); toast('Ajouté à la file d’attente'); }
         if (what === 'remove') await removeFrom(playlistId, t, ctx);
         if (what === 'new' && (await newPlaylist(t))) ctx.stale('library', 'home');
@@ -651,7 +652,7 @@ export function trackMenu(t, ctx, playlistId, at) {
   if (wide()) return trackPopup(at, t, ctx, playlistId);
   const title = html`<div class="row">${art(t.thumbnail, t.id, { cls: 's48' })}<span class="txt"><b>${t.title}</b><small>${t.artist}</small></span></div>`;
   const no = log.isDisliked(t.id);
-  sheet(html`${title}${sheetItem('add', 'playlistAdd', 'Ajouter à une playlist')}${sheetItem('next', 'queue', 'Lire ensuite')}${sheetItem('last', 'add', 'Ajouter à la file')}${sheetItem('like', 'heart', 'Aimer')}
+  sheet(html`${title}${sheetItem('add', 'playlistAdd', 'Ajouter à une playlist')}${sheetItem('next', 'queue', 'Lire après')}${sheetItem('last', 'add', 'Ajouter à la file')}${sheetItem('like', 'heart', 'Aimer')}
     ${sheetItem('dislike', no ? 'down' : 'downO', no ? 'Annuler « Je n’aime pas »' : 'Je n’aime pas')}
     ${playlistId && sheetItem('remove', 'remove', 'Retirer de cette playlist')}
     ${t.albumId && html`<a class="item" href="#/album/${enc(t.albumId)}">${icon('album')}<span>Voir l’album</span></a>`}
@@ -659,7 +660,7 @@ export function trackMenu(t, ctx, playlistId, at) {
     async onClick(what, _, d) {
       d.close();
       try {
-        if (what === 'next') { player.playNext(t); toast('Sera lu ensuite'); }
+        if (what === 'next') { player.playNext(t); toast('Sera lu juste après'); }
         if (what === 'last') { player.enqueue(t); toast('Ajouté à la file d’attente'); }
         if (what === 'like') { await likes.set(t.id, true); ctx.stale('liked'); toast('Ajouté à tes titres likés'); }
         if (what === 'dislike') { await log.add('dislike', { track: log.trackJson(t), on: !no }); toast(no ? 'Ce titre peut revenir dans ton mix' : 'Tu ne verras plus ce titre dans ton mix'); }
