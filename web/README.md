@@ -102,6 +102,7 @@ doit rester compatible avec la version Prod, comme les données gardées dans le
 | `claude-auth.mjs` | OAuth 2.1 (PKCE) : page « Autoriser », puis autorisation de SB'Music. Seules les adresses de retour de Claude sont acceptées |
 | `claude-store.mjs` | Accès donnés, chiffrés dans `CLAUDE_DIR` (`../claude` par défaut), jamais servis |
 | `claude-tools.mjs` | Les outils et leurs descriptions |
+| `claude-party.mjs` | Les soirées : ouvertes par Claude, reprises par l'appareil comme celle d'un autre appareil (`party_take`) |
 | `claude-api.mjs` | SB'Music et serveur MaMusique au nom du compte |
 | `claude-card.mjs` | La carte affichée dans la conversation à chaque action (MCP Apps). Changer son adresse (`CARD`) quand elle change |
 

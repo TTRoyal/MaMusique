@@ -25,6 +25,22 @@ function obey(d, c) {
   else if (c.action === 'next') { s.index++; s.track = s.queue[s.index]; }
   else if (c.action === 'volume') s.volume = c.value;
   else if (c.action === 'sleep') s.sleep = c.value;
+  // Comme party.js : la soirée se reprend de l'appareil qui a envoyé la commande, l'ancien la lâche.
+  else if (c.action === 'party_take') {
+    const from = world.claude;
+    if (from?.party?.code === c.code) {
+      d.state = { ...s, queue: from.queue, index: from.index, track: from.track, position: from.position, playing: from.playing, party: { ...from.party, hop: from.party.hop + 1 } };
+      for (const x of world.devices) if (x !== d && x.state.party) x.state = { ...x.state, party: null, playing: false, track: null, queue: [] };
+    }
+  } else if (c.action.startsWith('party_') && c.code === s.party?.code) {
+    const p = s.party, at = s.queue.findIndex((t, i) => i > s.index && t.id === c.id);
+    if (c.action === 'party_end') s.party = null;
+    else if (c.action === 'party_fill') s.queue = [...s.queue, { id: 't20', title: 'Titre 20', artist: 'Avicii', auto: true }];
+    else if (c.action === 'party_control') p.control = c.value;
+    else if (c.action === 'party_guest') p.people = p.people.map((x) => (x.id === c.guest ? { ...x, control: c.control ?? x.control, blocked: c.blocked ?? x.blocked } : x));
+    else if (c.action === 'party_add') s.queue = [...s.queue, ...c.tracks];
+    else if (c.action === 'party_remove') s.queue = s.queue.filter((_, i) => i !== at);
+  }
   world.rev++;
 }
 
@@ -54,7 +70,15 @@ const fake = http.createServer(async (req, res) => {
     for (let i = 0; i < 40 && Number(u.searchParams.get('rev')) === world.rev; i++) await new Promise((r) => setTimeout(r, 25));
     return J({ rev: world.rev, commands: [], devices: world.devices });
   }
-  if (p === '/v1/player') { world.published = JSON.parse(body); return J(undefined, 204); }
+  if (p === '/v1/player') { world.published = JSON.parse(body); if (!world.published.gone) world.claude = world.published; return J(undefined, 204); }
+  if (p === '/party') return world.taken ? J({}, 409) : J({ code: 'abc', token: 'secret-soiree', path: '/p/abc' });
+  if (p === '/party/abc' && req.method === 'DELETE') { world.closed = bearer; return J(undefined, 204); }
+  if (p.startsWith('/v1/mix/')) return J({ tracks: [TRACKS[1], TRACKS[8]] });
+  if (p.startsWith('/v1/week/')) return J({ playlists: [{ id: 'decouvertes', name: 'Découvertes', about: 'Du neuf', tracks: [TRACKS[2]] }] });
+  if (p === '/v1/styles') return J({ tracks: { t1: ['Trance'] } });
+  if (p === '/v1/bilan') return J({ title: 'Novembre', stats: [['1 h', 'd’écoute']], titles: [{ track: TRACKS[1], time: '1 h' }] });
+  if (p === '/search/track') return J({ data: [{ id: 5, title: 'Titre 1', artist: { name: 'Tiësto' }, album: { id: 1 } }] });
+  if (p === '/track/5') return J({ release_date: '2011-10-28' });
   if (p === '/v1/player/cmd') {
     const c = JSON.parse(body), d = world.devices.find((x) => x.id === c.to);
     if (!d?.online) return J({}, 404);
@@ -286,6 +310,90 @@ test('chaque action donne de quoi dessiner sa carte', async () => {
     assert.equal(r.data?.view, view, name);
     assert.match(told, seen, name);
   }
+});
+
+test('une soirée : lancée, gérée, déplacée puis terminée', async () => {
+  both();
+  assert.match((await tool('soiree', { action: 'etat' })).text, /Aucune soirée/);
+  assert.equal((await tool('soiree', { action: 'remplir' })).bad, true);
+  const on = await tool('soiree', { action: 'demarrer', appareil: 'pc', titres: ['t1', 't2'] });
+  assert.equal(on.bad, false, on.text);
+  assert.match(on.text, /lancée sur PC du salon.*\/p\/abc/);
+  assert.equal(on.data.url, `${site}/p/abc`);
+  assert.ok(on.data.qr.path.startsWith('M'));
+  assert.doesNotMatch(JSON.stringify(on), /secret-soiree/, 'le jeton de la soirée reste entre nous et l’appareil');
+  assert.deepEqual(playing(), ['pc']);
+  assert.deepEqual(world.published, { gone: true });
+  assert.equal((await tool('soiree', { action: 'demarrer' })).bad, true);
+  const pc = world.devices[1];
+  pc.state.party.people = [{ id: 'g1', name: 'Léa', control: true, blocked: false }];
+  pc.state.party.guests = 1;
+  world.rev++;
+  assert.match((await tool('soiree', { action: 'etat' })).text, /Léa · pilote \[id: g1\]/);
+  assert.match((await tool('soiree', { action: 'invite', invite: 'g1', pilote: false })).text, /ne peut plus piloter/);
+  assert.match((await tool('soiree', { action: 'invites_pilotent', pilote: false })).text, /ne pourront pas/);
+  assert.match((await tool('soiree', { action: 'remplir' })).text, /suggestions sont ajoutées/);
+  await tool('file_attente', { action: 'retirer', titres: ['t2'] });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(pc.state.queue.map((t) => t.id), ['t1', 't20']);
+  assert.match((await tool('piloter', { action: 'transferer', appareil: 'telephone' })).text, /continue sur Galaxy S24/);
+  assert.deepEqual(playing(), ['ph']);
+  assert.equal(pc.state.party, null);
+  assert.equal(world.devices[0].state.party.code, 'abc');
+  assert.match((await tool('soiree', { action: 'terminer' })).text, /terminée/);
+  assert.equal(world.devices[0].state.party, null);
+});
+
+test('une soirée que l’appareil ne prend pas est refermée', async () => {
+  both();
+  world.deaf = true;
+  const no = await tool('soiree', { action: 'demarrer', appareil: 'pc' });
+  assert.equal(no.bad, true);
+  assert.equal(world.closed, 'secret-soiree');
+  world.deaf = false;
+  world.taken = true;
+  assert.match((await tool('soiree', { action: 'demarrer', appareil: 'pc' })).text, /déjà en cours/);
+  world.taken = false;
+});
+
+test('écoutes d’un jour ou d’une soirée, à l’heure de Paris', async () => {
+  const listen = (at, i, more) => ({ uid: crypto.randomUUID(), type: 'listen', at: Date.parse(at), device: 'pc', track: { id: `t${i}`, title: `Titre ${i}`, artist: 'Avicii' }, played: 60, duration: 200, end: 'done', ...more });
+  world.events.push(listen('2026-12-01T20:31:00Z', 1), listen('2026-12-01T22:59:30Z', 2, { device: 'android', car: true }), listen('2026-12-02T08:01:00Z', 3));
+  const day = await tool('bilan', { periode: '2026-12-01' });
+  assert.match(day.text, /21 h 30 · Titre 1 .*PC.*23 h 58 · Titre 2 .*voiture/s);
+  assert.doesNotMatch(day.text, /Titre 3/);
+  const night = await tool('ecoutes', { depuis: '2026-12-01T22:00', jusqua: '2026-12-02T03:00' });
+  assert.match(night.text, /: 1, 1 min/);
+  assert.equal(night.data.rows[0].title, 'Titre 2');
+  assert.equal((await tool('ecoutes', { depuis: '2026-13-45' })).bad, true);
+  assert.equal((await tool('ecoutes')).bad, false);
+  assert.equal((await tool('bilan', { periode: '2026-11' })).data.title, 'Novembre');
+});
+
+test('mix, playlists prêtes, apparence, file, infos et radios', async () => {
+  both();
+  assert.match((await tool('bibliotheque', { quoi: 'pour_toi' })).text, /mix du jour · 1 titre .*Découvertes/s, 'un titre écarté n’y est pas');
+  assert.match((await tool('bibliotheque', { quoi: 'playlists_pretes' })).text, /Mode relax.*id: relax/);
+  for (const quoi of ['ecartes', 'a_reprendre', 'nouveautes']) assert.equal((await tool('bibliotheque', { quoi })).bad, false, quoi);
+  await tool('noter', { type: 'titres', ids: ['t8'], avis: 'pardonne' });
+  assert.match((await tool('ouvrir', { type: 'mix_du_jour' })).text, /2 titres/);
+  assert.match((await tool('lire', { type: 'semaine', id: 'decouvertes', appareil: 'pc' })).text, /Titre 2.*joue sur PC/);
+  await tool('lire', { titres: ['t1', 't2', 't3', 't4'], appareil: 'pc' });
+  const queue = async () => { await new Promise((r) => setTimeout(r, 60)); return world.devices[1].state.queue.map((t) => t.id); };
+  await tool('file_attente', { action: 'deplacer', titres: ['t4'], avant: 't2' });
+  assert.deepEqual(await queue(), ['t1', 't4', 't2', 't3']);
+  assert.match((await tool('file_attente', { action: 'aller', titres: ['t2'] })).text, /Titre 2 » de Avicii joue/);
+  await tool('file_attente', { action: 'vider' });
+  assert.deepEqual(await queue(), ['t1', 't4', 't2']);
+  assert.equal((await tool('file_attente', { action: 'retirer', titres: ['t29'] })).bad, true);
+  const id = [...world.lists.keys()].at(-1) || (await tool('creer_playlist', { nom: 'X', titres: ['t1'] })).data.what.id;
+  world.lists.set('p9', { name: 'Route', ids: ['t1'] });
+  assert.ok(id);
+  assert.equal((await tool('personnaliser_playlist', { id: 'p9', couleur: 'rouge', motif: 'disque', transition: 'dj' })).bad, false);
+  await tool('personnaliser_playlist', { id: 'p9', description: 'Pour rouler' });
+  const look = world.events.findLast((e) => e.type === 'playlist').settings;
+  assert.deepEqual([look.color, look.cover.kind, look.cover.motif, look.transition, look.description], ['#983A3A', 'drawn', 'disque', 'dj', 'Pour rouler'], 'le reste de l’apparence ne change pas');
+  assert.match((await tool('infos_titre', { id: 't1' })).text, /Style : Trance.*28 octobre 2011/s);
 });
 
 test('les pochettes : seulement les adresses signées', async () => {

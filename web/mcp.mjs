@@ -10,7 +10,7 @@ import * as onair from './onair.mjs';
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const MIME = 'text/html;profile=mcp-app';
 const UI = { ui: { csp: { resourceDomains: [auth.SITE], connectDomains: [] }, prefersBorder: false } };
-const INSTRUCTIONS = `MaMusique est l’app de musique de la personne, liée à son compte SB’Music. Tu as tous les droits : chercher, lancer et piloter la musique sur ses appareils, gérer playlists, titres likés, albums, artistes suivis et réglages.
+const INSTRUCTIONS = `MaMusique est l’app de musique de la personne, liée à son compte SB’Music. Tu as tous les droits : chercher, lancer et piloter la musique sur ses appareils, gérer la file, les playlists et leur apparence, les titres likés, albums, artistes, radios et podcasts, les soirées avec invités, le bilan et les réglages.
 Les identifiants viennent des outils : n’en invente jamais. Pour créer une playlist, cherche d’abord les titres, puis crée-la avec tous les identifiants d’un coup.
 Quand la personne demande de la musique, lance-la avec « lire » sans nommer d’appareil : elle part sur celui d’où elle te parle. SB’Music accepte 40 requêtes par 30 secondes : évite les longues séries de recherches.
 Chaque action affiche une carte qui montre déjà le résultat : réponds en une phrase, sans les répéter.`;

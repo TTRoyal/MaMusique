@@ -3,15 +3,25 @@
 import crypto from 'node:crypto';
 import { fresh, maAgain } from './claude-auth.mjs';
 import * as find from './public/js/find.js';
+import * as homerows from './public/js/homerows.js';
+import { cleanTitle } from './public/js/lyrics.js';
 import * as n from './public/js/normalize.js';
 import { pack, parse } from './public/js/playback.js';
 import { quota } from './public/js/quota.js';
+import { ordered, readyList } from './public/js/ready.js';
+import { earliest, versions } from './public/js/versions.js';
 
 const SB = process.env.SB_BASE || 'https://sb-music.com';
 const MA = process.env.MA_BASE || 'https://mamusique.dev.tweastly.com';
 const DEEZER = process.env.DEEZER_BASE || 'https://api.deezer.com';
 const enc = encodeURIComponent;
 const FORMAT = new Set([400, 404, 405, 415, 422]);
+/** Titres d'une playlist toute prête cherchés sur SB'Music : assez pour lancer, sans épuiser les requêtes. */
+const READY = 12;
+/** Écoutes gardées en mémoire, les plus récentes. */
+const KEPT = 10_000;
+/** Numéro du jour à Paris, comme `dayNumber` de mix.js. */
+export const today = (now = Date.now()) => Date.parse(`${new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(now)}T00:00:00Z`) / 86_400_000;
 const quiet = (p, fallback) => p.catch(() => fallback);
 
 export class Failure extends Error { constructor(message, status = 0) { super(message); this.status = status; } }
@@ -25,7 +35,7 @@ function memory(g) {
   let m = memories.get(g.id);
   if (!m) {
     if (memories.size > 50) memories.delete(memories.keys().next().value);
-    memories.set(g.id, (m = { quota: quota(), tracks: new Map(), cursor: 0, choices: new Map(), listens: [], syncing: Promise.resolve(), hidden: 0 }));
+    memories.set(g.id, (m = { quota: quota(), tracks: new Map(), found: new Map(), cursor: 0, choices: new Map(), listens: [], syncing: Promise.resolve(), hidden: 0 }));
   }
   return m;
 }
@@ -109,12 +119,13 @@ export function api(g) {
     r.tracks.forEach(seen);
     return r;
   }
-  async function deezerArtists(q) {
+  async function deezer(path) {
     try {
-      const res = await fetch(`${DEEZER}/search/artist?q=${enc(q)}&limit=10`, { signal: AbortSignal.timeout(4000) });
-      return res.ok ? find.publicArtists(await res.json()) : [];
-    } catch { return []; }
+      const res = await fetch(DEEZER + path, { signal: AbortSignal.timeout(4000) });
+      return res.ok ? await res.json() : null;
+    } catch { return null; }
   }
+  const deezerArtists = async (q) => find.publicArtists(await deezer(`/search/artist?q=${enc(q)}&limit=10`));
   async function searchAll(q) {
     const [r, known] = await Promise.all([search(q), deezerArtists(q)]);
     return { tracks: n.uniqBy(r.tracks, (t) => t.id), artists: find.artistsFor(q, r.artists, r.tracks, known), albums: find.albumsFor(q, r.albums, r.tracks) };
@@ -146,6 +157,57 @@ export function api(g) {
     }
     const name = n.cleanName(id.slice(5)), r = await search(name);
     return { name, image: null, tracks: n.uniqBy(find.songsOf(name, r.tracks), (t) => t.id) };
+  }
+
+  /* ---------- Préparé par MaMusique ---------- */
+
+  const prepared = (list) => (list || []).filter((t) => t?.id && mem.choices.get(`dislike:${t.id}`)?.on !== true).map((t) => seen({ title: '', artist: '', ...t }));
+  const ofDay = (path) => server(path).catch((e) => { throw e.status === 404 ? new Failure('Ce n’est pas encore prêt : MaMusique le prépare à l’ouverture de l’app. Ouvre-la, puis réessaie.', 404) : e; });
+  async function mix() {
+    await journal();
+    return { name: 'Ton mix du jour', tracks: prepared((await ofDay(`/v1/mix/${today()}`)).tracks) };
+  }
+  /** Les playlists de la semaine : [{ id, name, about, tracks }]. */
+  async function weekly() {
+    await journal();
+    const day = today();
+    return ((await ofDay(`/v1/week/${day - ((day + 3) % 7)}`)).playlists || []).filter((x) => x.id && x.name).map((x) => ({ ...x, tracks: prepared(x.tracks) }));
+  }
+  async function week(id) {
+    const w = (await weekly()).find((x) => x.id === id);
+    if (!w) throw new Failure('Cette playlist de la semaine n’existe pas.', 404);
+    return w;
+  }
+  /** Un titre du catalogue public, trouvé sur SB'Music, ou null. */
+  async function findSong(s) {
+    const key = `${s.title}|${s.artist}`;
+    if (mem.found.has(key)) return mem.found.get(key);
+    for (const q of homerows.songQueries(s).slice(0, 2)) {
+      const t = homerows.findSong(s, (await search(q, 20)).tracks);
+      if (t) { mem.found.set(key, t); return t; }
+    }
+    return null;
+  }
+  async function ready(id) {
+    const r = readyList(id);
+    if (!r) throw new Failure('Playlist toute prête inconnue. Regarde bibliotheque, playlists_pretes.', 404);
+    const songs = ordered(r, homerows.topSongs(await deezer(`/playlist/${r.deezer}/tracks?limit=100`), 100), today());
+    if (!songs.length) throw new Failure('Cette playlist ne répond pas. Réessaie plus tard.');
+    const found = await Promise.all(songs.slice(0, READY).map((s) => quiet(findSong(s), null)));
+    return { name: r.name, tracks: n.uniqBy(found.filter((t) => t && mem.choices.get(`dislike:${t.id}`)?.on !== true), (t) => t.id) };
+  }
+  /** Dernières sorties des artistes suivis et préférés. */
+  async function releases(names) {
+    const lists = await Promise.all(names.map(async (raw) => {
+      const artist = n.cleanName(raw), known = (await deezerArtists(artist)).filter((a) => find.fold(a.name) === find.fold(artist)).sort((a, b) => b.fans - a.fans)[0];
+      return { artist, albums: (known && (await deezer(`/artist/${known.id}/albums?limit=100`))?.data) || [] };
+    }));
+    return homerows.releasesOf(lists, today());
+  }
+  /** « 2011-10-28 », ou '' : la première sortie d'un titre. */
+  async function released(t) {
+    const list = (await deezer(`/search/track?q=${enc(`${n.splitArtists(t.artist)[0] ?? t.artist} ${cleanTitle(t.title)}`)}&limit=25`))?.data || [];
+    return earliest((await Promise.all(versions(list, t).map((id) => deezer(`/track/${id}`)))).map((s) => s?.release_date));
   }
 
   async function firstWorking(variants) {
@@ -218,6 +280,8 @@ export function api(g) {
       case 'dislike': return e.track?.id && `dislike:${e.track.id}`;
       case 'hide': return e.playlist?.id && `hide:${e.playlist.id}`;
       case 'setting': return e.setting?.id && `setting:${e.setting.id}`;
+      case 'playlist': return e.playlist?.id && `playlist:${e.playlist.id}`;
+      case 'episode': return e.track?.id && `episode:${e.track.id}`;
       case 'follow': return e.artist?.name && `follow:${n.cleanName(e.artist.name).toLowerCase()}`;
       case 'station': return e.station?.id && `station:${e.station.id}`;
       case 'show': return e.show?.id && `show:${e.show.id}`;
@@ -239,7 +303,7 @@ export function api(g) {
         more = r.more;
       }
       mem.listens.sort((a, b) => a.at - b.at);
-      mem.listens.splice(0, Math.max(0, mem.listens.length - 3000));
+      mem.listens.splice(0, Math.max(0, mem.listens.length - KEPT));
     });
     mem.syncing = run.catch(() => {});
     return run;
@@ -260,7 +324,27 @@ export function api(g) {
   }
   const command = (d, cmd) => server('/v1/player/cmd', { method: 'POST', body: { to: d.id, cmd } }).catch((e) => { throw e.status === 404 ? new Failure(`MaMusique vient de se fermer sur « ${d.name} ».`, 404) : e; });
 
+  /** Montre `state` comme si Claude jouait, le temps qu'un appareil le reprenne (claude-party.mjs). */
+  const publish = (state) => { mem.hidden = Date.now(); return server('/v1/player', { method: 'POST', body: state }); };
+  const openParty = () => server('/party', { method: 'POST', body: {} }).catch((e) => { throw e.status === 409 ? new Failure('Une soirée est déjà en cours sur un de tes appareils.', 409) : e; });
+  const closeParty = (p) => quiet(fetch(`${MA}/party/${p.code}`, { method: 'DELETE', headers: { Authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(8000) }).then((r) => r.body?.cancel()), null);
+  /** Épisodes commencés, le plus récent d'abord, avec l'endroit où reprendre. */
+  const started = () => [...mem.choices.values()].filter((e) => e.type === 'episode' && e.position > 0 && !(e.duration > 0 && e.position >= e.duration - 30)).sort((a, b) => b.at - a.at);
+
   return {
+    mix, weekly, week, ready, releases, released, publish, openParty, closeParty,
+    me: async () => { const u = n.unwrap(await call('/me'), 'user'); return n.user(u); },
+    async episodes() { await journal(); return started(); },
+    async resumeAt(id) { await journal(); return started().find((e) => e.track.id === id)?.position || 0; },
+    /** Les écoutes entre deux instants (ms), dans l'ordre. `at` d'une écoute est sa fin. `since` : la plus ancienne connue. */
+    async listens(from, to) {
+      await journal();
+      const start = (e) => e.at - (e.played || 0) * 1000;
+      return { since: mem.listens[0] && start(mem.listens[0]), list: mem.listens.filter((e) => e.at > from && start(e) < to).map((e) => ({ ...e, start: start(e), track: { title: '', artist: '', ...e.track } })) };
+    },
+    async dislikes() { await journal(); return [...mem.choices.values()].filter((e) => e.type === 'dislike' && e.on).sort((a, b) => b.at - a.at).map((e) => seen({ title: '', artist: '', ...mem.tracks.get(e.track.id), ...e.track })); },
+    async look(id) { await journal(); return mem.choices.get(`playlist:${id}`)?.settings || null; },
+    async styles(list) { return (await server('/v1/styles', { method: 'POST', body: { tracks: list.map(({ id, title, artist }) => ({ id, title, artist })) } })).tracks || {}; },
     call, tracks, seen, searchAll, album, artist, playlists, playlist, deletePlaylist, server, journal, event, devices, command,
     pack: (state) => pack(state, line),
     setLiked: saver('tracks'), setAlbumSaved: saver('albums'),
