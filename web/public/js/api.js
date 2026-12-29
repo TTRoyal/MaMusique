@@ -7,6 +7,7 @@ import * as log from './log.js';
 import * as n from './normalize.js';
 import { isOutage, outage } from './outage.js';
 import { shared as quota } from './quota.js';
+import { ordered } from './ready.js';
 
 const BASE = 'https://sb-music.com/api/v1';
 const enc = encodeURIComponent;
@@ -324,6 +325,24 @@ export async function releases(names, day) {
 }
 
 export const topSongs = async () => homerows.topSongs(await deezerList(`/style-songs?id=${homerows.TOP_LIST}`));
+const readyPages = new Map();
+/** Titres Deezer d'une playlist toute prête, gardés jusqu'au lendemain. */
+export function readySongs(r, day) {
+  const key = `${r.id}:${day}`;
+  if (!readyPages.has(key)) readyPages.set(key, readReady(r, day).catch((e) => { readyPages.delete(key); throw e; }));
+  return readyPages.get(key);
+}
+async function readReady(r, day) {
+  const songs = async (id) => homerows.topSongs(await deezerList(`/style-songs?id=${id}`), 100);
+  let list = await songs(r.deezer);
+  if (!list.length) {
+    // Playlist supprimée par Deezer : une autre du même nom.
+    const [other] = genres.listsFor(await deezerList(`/style-lists?q=${enc(r.name)}`), r.name);
+    if (other) list = await songs(other);
+  }
+  if (!list.length) throw new Error('Cette playlist ne répond pas. Réessaie plus tard.');
+  return ordered(r, list, day);
+}
 const topFound = new Map();
 /** Les titres du top à partir de `i`, trouvés sur SB'Music (null si absent). Le premier passe devant les pages, et son erreur est rendue. */
 export function findTop(songs, i) {

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -68,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.api.Dislikes
 import com.ttroyal.mamusique.api.Genres
+import com.ttroyal.mamusique.api.ReadyLists
+import com.ttroyal.mamusique.api.ReadyOrder
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.player.PlayHistory
@@ -114,6 +117,10 @@ private class HeaderInfo(
     val playlist: String? = null,
     val shuffle: Boolean = false,
     val action: HeaderAction? = null,
+    /** Lance la page autrement qu'avec ses titres ; true : dans le désordre. */
+    val onPlay: ((Boolean) -> Unit)? = null,
+    /** On cherche les titres à lancer. */
+    val busy: Boolean = false,
 )
 
 /** Bouton avec un texte, à côté de « Aléatoire ». */
@@ -369,6 +376,54 @@ fun GenreScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> 
     }
 }
 
+/** Une playlist toute prête : ses titres viennent de Deezer et sont cherchés sur SB'Music quand on les lance. */
+@Composable
+fun ReadyScreen(id: String, api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
+    val r = ReadyLists.find(id) ?: return
+    val order = ReadyLists.orderOf(r)
+    val day = remember { LocalDate.now().toEpochDay() }
+    val load = rememberLoad("prete:$id:$day") { api.readySongs(r, day) }
+    val context = LocalContext.current
+    val songs = load.data
+    val info = HeaderInfo(
+        image = r.cover,
+        title = r.name,
+        subtitle = songs?.let {
+            val sub = when (order) { ReadyOrder.TOP -> "mis à jour chaque jour"; ReadyOrder.KEEP -> "mis à jour par Deezer"; ReadyOrder.MIX -> "nouvel ordre chaque jour" }
+            "${titles(it.size)} · $sub"
+        } ?: "Playlist toute prête",
+        description = r.about,
+        header = PlaylistColors.parse(r.color)?.let { Color(PlaylistColors.header(it)) },
+        onPlay = songs?.let { list ->
+            { mixed ->
+                HomeRowsData.play(r.name, if (mixed) list.shuffled() else list, null, api, player) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+            }
+        },
+        busy = HomeRowsData.busy == r.name,
+    )
+    CollectionPage(load, info, onBack, tracks = emptyList(), player = player, source = r.name) { list ->
+        item { Spacer(Modifier.height(6.dp)) }
+        songRows(r.name, list, list.size, numbered = order == ReadyOrder.TOP, api, player)
+    }
+}
+
+/** Toutes les playlists toutes prêtes, par famille. */
+@Composable
+fun ReadyListsScreen(onBack: () -> Unit, onReady: (String) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = pagePadding()) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BackButton(onBack)
+                Text("Playlists toutes prêtes", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 4.dp, end = 18.dp))
+            }
+        }
+        items(ReadyLists.GROUPS, key = { it.name }) { g ->
+            SectionTitle(g.name)
+            ReadyRow(g.lists, onReady)
+        }
+    }
+}
+
 @Composable
 fun LikedScreen(api: SbApi, player: PlayerConnection, onBack: () -> Unit) {
     val load = rememberLoad("liked") { api.likedTracks() }
@@ -491,7 +546,9 @@ private fun Header(
                     )
                 }
             }
-            IconButton(onClick = { if (tracks.isNotEmpty()) player.playQueue(tracks, 0, source = source, shuffle = true, playlist = info.playlist) }, enabled = tracks.isNotEmpty()) {
+            val ready = tracks.isNotEmpty() || info.onPlay != null
+            val start = info.onPlay ?: { mixed: Boolean -> if (tracks.isNotEmpty()) player.playQueue(tracks, 0, source = source, shuffle = mixed, playlist = info.playlist) }
+            IconButton(onClick = { start(true) }, enabled = ready) {
                 Icon(Icons.Filled.Shuffle, "Aléatoire", tint = AppColors.OnHeaderMuted)
             }
             info.action?.let { a ->
@@ -516,16 +573,17 @@ private fun Header(
                     .padding(end = 10.dp)
                     .size(56.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(if (tracks.isNotEmpty()) info.accent ?: AppColors.Accent else AppColors.SurfaceAlt)
-                    .clickable(enabled = tracks.isNotEmpty(), role = Role.Button) {
-                        player.playOrToggle(source) { player.playQueue(tracks, 0, source = source, shuffle = info.shuffle, playlist = info.playlist) }
+                    .background(if (ready) info.accent ?: AppColors.Accent else AppColors.SurfaceAlt)
+                    .clickable(enabled = ready, role = Role.Button) {
+                        player.playOrToggle(source) { start(info.shuffle) }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 // Cette page est en cours de lecture : le bouton devient pause.
                 val st by player.state.collectAsState()
                 val playingHere = source != null && st.source == source && st.queue.isNotEmpty() && st.isPlaying
-                Icon(if (playingHere) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playingHere) "Pause" else "Lire", tint = AppColors.OnAccent, modifier = Modifier.size(28.dp))
+                if (info.busy) CircularProgressIndicator(Modifier.size(24.dp), color = AppColors.OnAccent, strokeWidth = 3.dp)
+                else Icon(if (playingHere) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playingHere) "Pause" else "Lire", tint = AppColors.OnAccent, modifier = Modifier.size(28.dp))
             }
         }
     }

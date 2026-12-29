@@ -169,7 +169,7 @@ function profileChanged() {
 }
 
 /** Pages faites avec SB'Music. Radios, podcasts, soirée, bilan et réglages vivent sans lui. */
-const NEEDS_SB = /^(home|search|library|liked|recent|mix|(pourtoi|style|album|playlist|artist):.*)$/;
+const NEEDS_SB = /^(home|search|library|liked|recent|mix|(pourtoi|style|album|playlist|artist|prete):.*|pretes)$/;
 const blocked = () => outage.isDown('sb') && NEEDS_SB.test(page?.key);
 function drawOutage() {
   // Sans le compteur de requêtes, qui se met à jour seul.
@@ -359,7 +359,7 @@ async function pick(b) {
   }
 }
 /** Une liste depuis le début, ou mélangée si la playlist ou le lecteur est réglé ainsi. */
-const playList = (tracks, options) => player.playQueue(tracks, 0, { ...options, shuffle: (options.playlist && looks.styleOf(options.playlist)?.shuffle) ?? (player.state.shuffle || undefined) });
+const playList = (tracks, options) => player.playQueue(tracks, 0, { ...options, shuffle: options.shuffle ?? (options.playlist && looks.styleOf(options.playlist)?.shuffle) ?? (player.state.shuffle || undefined) });
 
 function markPicks() {
   document.querySelectorAll('.pick').forEach((b) => {

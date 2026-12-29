@@ -9,6 +9,7 @@ use super::{Api, ApiError, R, clean_artist_name, dedup_by, enc, split_artists};
 use super::normalize as n;
 use crate::genres::{self, Genre, GenrePage};
 use crate::home_rows::{self, FoundRelease, Release, Song};
+use crate::ready;
 use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -388,14 +389,36 @@ impl Api {
         self.album(&id)
     }
 
-    pub fn top_songs(&self) -> Vec<Song> {
-        let ask = || self.deezer(&format!("/playlist/{}/tracks?limit=100", home_rows::TOP_LIST)).map(|v| home_rows::top_songs(&v)).filter(|l| !l.is_empty());
+    /// Titres d'une playlist Deezer. Il signale ses erreurs par une réponse sans « data » : on redemande une fois.
+    fn list_songs(&self, id: u64, max: usize) -> Vec<Song> {
+        let ask = || self.deezer(&format!("/playlist/{id}/tracks?limit=100")).map(|v| home_rows::songs_of(&v, max)).filter(|l| !l.is_empty());
         ask()
             .or_else(|| {
                 std::thread::sleep(Duration::from_millis(1500));
                 ask()
             })
             .unwrap_or_default()
+    }
+
+    pub fn top_songs(&self) -> Vec<Song> {
+        self.list_songs(home_rows::TOP_LIST, home_rows::TOP_ALL)
+    }
+
+    /// Les titres du jour d'une playlist toute prête.
+    pub fn ready_songs(&self, id: &str, day: i64) -> Result<Vec<Song>, String> {
+        let (r, order) = ready::ready(id).ok_or("Cette playlist n’existe plus.")?;
+        let mut songs = self.list_songs(r.deezer, 100);
+        if songs.is_empty() {
+            // Playlist supprimée par Deezer : une autre du même nom.
+            let found = self.deezer(&format!("/search/playlist?q={}&limit=25", enc(r.name))).unwrap_or_default();
+            if let Some(other) = genres::lists_for(&found, r.name).first() {
+                songs = self.list_songs(*other, 100);
+            }
+        }
+        if songs.is_empty() {
+            return Err("Cette playlist ne répond pas. Réessaie plus tard.".into());
+        }
+        Ok(ready::ordered(id, order, songs, day))
     }
 
     /// Ce titre du top sur SB'Music. `urgent` : celui qu'on vient de toucher passe devant les pages.

@@ -68,6 +68,8 @@ import com.ttroyal.mamusique.ui.screens.PlayerScreen
 import com.ttroyal.mamusique.ui.screens.PlaylistScreen
 import com.ttroyal.mamusique.ui.screens.PodcastsScreen
 import com.ttroyal.mamusique.ui.screens.RadiosScreen
+import com.ttroyal.mamusique.ui.screens.ReadyListsScreen
+import com.ttroyal.mamusique.ui.screens.ReadyScreen
 import com.ttroyal.mamusique.ui.screens.SearchScreen
 import com.ttroyal.mamusique.ui.screens.ShowScreen
 import com.ttroyal.mamusique.ui.theme.AppColors
@@ -214,6 +216,8 @@ private fun MainApp(app: MaMusiqueApp) {
     val toMix: () -> Unit = { push("mix") }
     val toForYou: (String) -> Unit = { push("pourtoi:$it") }
     val toGenre: (String) -> Unit = { push("style:$it") }
+    val toReady: (String) -> Unit = { push("prete:$it") }
+    val toReadyLists: () -> Unit = { push("pretes") }
     val toBilan: (String) -> Unit = { push("bilan:$it") }
     val toSearch: () -> Unit = { pages.clear(); nav.switchTab(Routes.SEARCH) }
     val toRadios: () -> Unit = { pages.clear(); nav.switchTab(Routes.RADIOS) }
@@ -281,7 +285,7 @@ private fun MainApp(app: MaMusiqueApp) {
         ) {
             composable(Routes.HOME) {
                 TabRoot { NeedsMusic(toRadios, profile) {
-                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onGenre = toGenre, onSearch = toSearch, onShow = toShow, onPodcasts = toPodcasts, onSettings = toSettings, onLogout = logout)
+                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onGenre = toGenre, onSearch = toSearch, onReady = toReady, onReadyLists = toReadyLists, onShow = toShow, onPodcasts = toPodcasts, onSettings = toSettings, onLogout = logout)
                 } }
             }
             composable(Routes.SEARCH) {
@@ -316,6 +320,8 @@ private fun MainApp(app: MaMusiqueApp) {
                         r.startsWith("bilan:") -> BilanScreen(r.removePrefix("bilan:"), player, back, toMix)
                         r.startsWith("pourtoi:") -> Music { ForYouScreen(r.removePrefix("pourtoi:"), api, player, back) }
                         r.startsWith("style:") -> Music { GenreScreen(r.removePrefix("style:"), api, player, back, toArtist) }
+                        r.startsWith("prete:") -> Music { ReadyScreen(r.removePrefix("prete:"), api, player, back) }
+                        r == "pretes" -> Music { ReadyListsScreen(back, toReady) }
                         r == "liked" -> Music { LikedScreen(api, player, back) }
                         r == "recent" -> Music { RecentScreen(api, player, back) }
                         r == "reglages" -> com.ttroyal.mamusique.ui.screens.SettingsScreen(back)

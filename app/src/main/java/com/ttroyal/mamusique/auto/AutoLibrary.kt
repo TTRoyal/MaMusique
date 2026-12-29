@@ -21,6 +21,8 @@ import com.ttroyal.mamusique.api.ApiQuota
 import com.ttroyal.mamusique.api.Genres
 import com.ttroyal.mamusique.api.HeardStyles
 import com.ttroyal.mamusique.api.HomeRows
+import com.ttroyal.mamusique.api.ReadyLists
+import com.ttroyal.mamusique.api.Song
 import com.ttroyal.mamusique.reco.EventLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -81,7 +83,8 @@ class AutoLibrary(private val context: Context) {
             parentId == TAB_LIKED -> api.likedTracks()
             parentId == TAB_RECENT -> api.recentlyPlayed().take(50)
             parentId == MIX -> app.reco.mix().tracks
-            parentId == TOP -> topTracks()
+            parentId == TOP -> found(api.topSongs())
+            parentId.startsWith(READY) -> ReadyLists.find(parentId.removePrefix(READY))?.let { found(api.readySongs(it, LocalDate.now().toEpochDay())) }.orEmpty()
             parentId.startsWith(WEEK) -> app.reco.week().firstOrNull { it.id == parentId.removePrefix(WEEK) }?.tracks.orEmpty()
             parentId.startsWith(STYLE) -> Genres.ALL.firstOrNull { it.id == parentId.removePrefix(STYLE) }
                 ?.let { api.genre(it, LocalDate.now().toEpochDay()).tracks }.orEmpty()
@@ -104,7 +107,7 @@ class AutoLibrary(private val context: Context) {
     /**
      * Accueil, dans l'ordre de celui du PC et du téléphone : raccourcis (Titres likés et dernières
      * playlists écoutées), Pour toi (mix du jour, playlists de la semaine), Reprendre, Récemment
-     * écoutés, Nouveautés de tes artistes, Tes styles, Le top du moment, Tes artistes préférés,
+     * écoutés, Nouveautés de tes artistes, Tes styles, Playlists toutes prêtes, Le top du moment, Tes artistes préférés,
      * Tes playlists, Parce que tu écoutes…, Nouveautés. Chaque source a un temps limité : une
      * rangée lente est laissée de côté plutôt que de faire attendre la voiture.
      */
@@ -171,6 +174,8 @@ class AutoLibrary(private val context: Context) {
             Genres.byTaste(HeardStyles.names()).take(4).forEach { g ->
                 add(folder(STYLE + g.id, g.name, "Style", g.cover, "Tes styles", STYLE_LIST))
             }
+            // Playlists toutes prêtes (Deezer, cherchées sur SB'Music à l'ouverture)
+            ReadyLists.featured.take(10).forEach { add(folder(READY + it.id, it.name, it.about, it.cover, "Playlists toutes prêtes", STYLE_LIST)) }
             // Le top du moment (Deezer, cherché sur SB'Music à l'ouverture)
             if (top.await().isNotEmpty()) {
                 add(folder(TOP, "Le top du moment", "Les titres les plus écoutés", top.await().firstNotNullOfOrNull { it.image }, "Le top du moment", STYLE_LIST))
@@ -188,9 +193,8 @@ class AutoLibrary(private val context: Context) {
         }
     }
 
-    /** Le top du moment : les premiers titres, retrouvés sur SB'Music sans dépasser la limite de requêtes. */
-    private suspend fun topTracks(): List<Track> = coroutineScope {
-        val songs = api.topSongs()
+    /** Les premiers titres d'une liste Deezer, retrouvés sur SB'Music sans dépasser la limite de requêtes. */
+    private suspend fun found(songs: List<Song>): List<Track> = coroutineScope {
         val count = (ApiQuota.shared.free() / HomeRows.TRIES).coerceIn(1, 20)
         songs.take(count).map { s -> async { runCatching { api.findSong(s, urgent = false) }.getOrNull() } }
             .awaitAll().filterNotNull()
@@ -338,6 +342,7 @@ class AutoLibrary(private val context: Context) {
         const val TOP = "top"
         const val WEEK = "week/"
         const val STYLE = "style/"
+        const val READY = "prete/"
         const val PLAYLIST = "playlist/"
         const val ALBUM = "album/"
         const val ARTIST = "artist/"

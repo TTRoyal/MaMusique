@@ -40,6 +40,7 @@ impl App {
 
     pub(super) fn pick_button_at(&mut self, ui: &mut Ui, r: Rect, what: &Screen, over: bool, small: Option<CornerRadius>) {
         let busy = self.starting.as_ref().is_some_and(|s| same(&s.0, what));
+        let busy = busy || matches!(what, Screen::Ready(id) if self.searching(id));
         if !over && !busy {
             return;
         }
@@ -71,6 +72,7 @@ impl App {
             Screen::Liked => self.player.plays_from(LIKED_LABEL),
             Screen::ForYou(id) => self.week_list(id).is_some_and(|(name, _)| self.player.plays_from(&name)),
             Screen::Genre(id) => genres::genre(id).is_some_and(|g| self.player.plays_from(g.name)),
+            Screen::Ready(id) => crate::ready::ready(id).is_some_and(|(r, _)| self.player.plays_from(r.name)),
             // Un album porte parfois le nom de son artiste : on compare les titres.
             Screen::Album(id, _) => self.albums.get(id).and_then(|l| l.get()).is_some_and(|r| r.as_ref().as_ref().is_ok_and(|p| self.player.is_source(&p.tracks))),
             Screen::Artist(id, _) => self.artists.get(id).and_then(|l| l.get()).is_some_and(|r| r.as_ref().as_ref().is_ok_and(|p| self.player.is_source(&p.top_tracks))),
@@ -81,6 +83,9 @@ impl App {
     fn pick(&mut self, what: &Screen) {
         if self.picked(what) {
             return self.player.toggle();
+        }
+        if let Screen::Ready(id) = what {
+            return self.play_ready(id, false);
         }
         match what {
             Screen::Playlist(id, _) if missing(self.playlist_pages.get(id)) => self.load_playlist(id),

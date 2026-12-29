@@ -60,6 +60,9 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
     private var alone: String? = null
     private var learning: Job? = null
 
+    /** D'où vient la file (nom de la liste lancée). */
+    private val memory = PlaybackMemory(MaMusiqueApp.instance)
+
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -231,7 +234,9 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         if (job?.isActive == true || !player.playWhenReady || player.repeatMode != Player.REPEAT_MODE_OFF) return
         val current = player.currentMediaItem?.mediaId ?: return
         if (isOnAirId(current)) return
-        val turn = skipped.size >= 2 && player.currentMediaItem?.isAuto == true
+        // Une playlist toute prête continue avec ses propres titres, même si tu en passes.
+        val fed = SongFeed.has(memory.source, current)
+        val turn = !fed && skipped.size >= 2 && player.currentMediaItem?.isAuto == true
         if (!turn) {
             if (player.nextMediaItemIndex != C.INDEX_UNSET) return
             // Un seul essai par minute pour un même titre (hors ligne…).
@@ -245,7 +250,8 @@ class SmartQueue(private val player: ExoPlayer, private val reco: Recommender, p
         val heard = items.take(player.currentMediaItemIndex + 1).map { it.toTrack() }.filter { !it.isOnAir }
         val inQueue = items.map { it.mediaId }.toSet()
         job = scope.launch {
-            val tracks = runCatching { reco.next(heard, inQueue, avoid) }.getOrDefault(emptyList())
+            var tracks = if (fed) runCatching { SongFeed.more(MaMusiqueApp.instance.api, inQueue) }.getOrDefault(emptyList()) else emptyList()
+            if (tracks.isEmpty()) tracks = runCatching { reco.next(heard, inQueue, avoid) }.getOrDefault(emptyList())
             if (tracks.isEmpty()) alone = current
             soon()
             // Entre-temps tu as pu lancer autre chose.

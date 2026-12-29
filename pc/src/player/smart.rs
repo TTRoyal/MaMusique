@@ -2,7 +2,7 @@
 //! la file commence, on ajoute des titres proches à la suite. Deux titres ajoutés passés
 //! d'affilée : on remplace la suite par une autre direction. Comme SmartQueue.kt sur Android.
 
-use super::{ALL_CUT, Player, Repeat, Status, cuts_now};
+use super::{ALL_CUT, Player, Repeat, Status, cuts_now, feed};
 use crate::api::models::Track;
 use crate::reco;
 use crate::reco::algo::{End, Listen, main_artist};
@@ -234,22 +234,24 @@ impl Player {
         }
         // Pris avant la file : end_listen verrouille dans l'ordre inverse.
         let skips = self.smart.lock().unwrap().skipped.len();
-        let (heard, in_queue, is_auto) = {
+        let (heard, in_queue, is_auto, source) = {
             let q = self.queue.lock().unwrap();
             if q.repeat != Repeat::Off {
                 return;
             }
             let is_auto = q.auto.contains(&cur.id);
             let last = q.pos + 1 >= q.order.len();
-            if !last && !(is_auto && skips >= 2) {
+            // Une playlist toute prête continue avec ses propres titres, même si tu en passes.
+            let source = Some(q.label.clone()).filter(|s| feed::has(s));
+            if !last && !(is_auto && skips >= 2 && source.is_none()) {
                 return;
             }
             let heard: Vec<Track> = q.order.iter().take(q.pos + 1).filter_map(|i| q.tracks.get(*i)).filter(|t| !t.is_on_air()).cloned().collect();
-            (heard, q.tracks.iter().map(|t| t.id.clone()).collect::<HashSet<_>>(), is_auto)
+            (heard, q.tracks.iter().map(|t| t.id.clone()).collect::<HashSet<_>>(), is_auto, source)
         };
         let avoid: HashSet<String> = {
             let mut s = self.smart.lock().unwrap();
-            let turn = is_auto && s.skipped.len() >= 2;
+            let turn = source.is_none() && is_auto && s.skipped.len() >= 2;
             // Un seul essai par minute pour un même titre (hors ligne…).
             let tried = s.tried.as_ref().is_some_and(|(id, at)| *id == cur.id && at.elapsed() < Duration::from_secs(60));
             if s.busy || (tried && !turn) {
@@ -263,7 +265,10 @@ impl Player {
         let from = cur.id.clone();
         std::thread::spawn(move || {
             let turn = !avoid.is_empty();
-            let tracks = reco::next(&me.api, &me.history(), &heard, in_queue, avoid);
+            let mut tracks = source.map(|s| feed::more(&me.api, &s, in_queue.clone())).unwrap_or_default();
+            if tracks.is_empty() {
+                tracks = reco::next(&me.api, &me.history(), &heard, in_queue, avoid);
+            }
             if tracks.is_empty() {
                 me.smart.lock().unwrap().alone = Some(from.clone());
             }
