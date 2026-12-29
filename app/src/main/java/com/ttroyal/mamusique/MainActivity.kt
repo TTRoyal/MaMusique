@@ -217,6 +217,7 @@ private fun MainApp(app: MaMusiqueApp) {
     val toBilan: (String) -> Unit = { push("bilan:$it") }
     val toSearch: () -> Unit = { pages.clear(); nav.switchTab(Routes.SEARCH) }
     val toRadios: () -> Unit = { pages.clear(); nav.switchTab(Routes.RADIOS) }
+    val toPodcasts: () -> Unit = { pages.clear(); nav.switchTab(Routes.PODCASTS) }
     val toSettings: () -> Unit = { push("reglages") }
     val logout: () -> Unit = {
         app.party.stopHere()
@@ -280,7 +281,7 @@ private fun MainApp(app: MaMusiqueApp) {
         ) {
             composable(Routes.HOME) {
                 TabRoot { NeedsMusic(toRadios, profile) {
-                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onGenre = toGenre, onSearch = toSearch, onSettings = toSettings, onLogout = logout)
+                    HomeScreen(api, player, toAlbum, toArtist, toPlaylist, onLiked = toLiked, onRecent = toRecent, onMix = toMix, onForYou = toForYou, onBilan = toBilan, onGenre = toGenre, onSearch = toSearch, onShow = toShow, onPodcasts = toPodcasts, onSettings = toSettings, onLogout = logout)
                 } }
             }
             composable(Routes.SEARCH) {

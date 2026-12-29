@@ -57,6 +57,7 @@ import com.ttroyal.mamusique.api.HomeRows
 import com.ttroyal.mamusique.api.Playlist
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Track
+import com.ttroyal.mamusique.onair.Show
 import com.ttroyal.mamusique.player.PlayerConnection
 import com.ttroyal.mamusique.playlists.playlistCover
 import com.ttroyal.mamusique.profile.Profile
@@ -111,6 +112,8 @@ fun HomeScreen(
     onBilan: (String) -> Unit,
     onGenre: (String) -> Unit,
     onSearch: () -> Unit,
+    onShow: (Show) -> Unit,
+    onPodcasts: () -> Unit,
     onSettings: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -159,6 +162,7 @@ fun HomeScreen(
 
     val recentShown = withHistory(data.recent).take(12)
     val rows = rememberHomeRows(api, player, data.topArtists, key = data)
+    val shows = rememberHomeShows()
     val music = filter != 2
     val lists = filter != 1
 
@@ -231,6 +235,7 @@ fun HomeScreen(
                     }
                 }
             }
+            if (filter == 0) podcastsRow(shows, onShow, onPodcasts)
             if (music) discoverRows(rows, player, onAlbum, onGenre, onSearch)
             if (music && data.topArtists.isNotEmpty()) {
                 item { SectionTitle("Tes artistes préférés") }

@@ -1,7 +1,7 @@
 // Mêmes cas que les tests de pc/src/home_rows.rs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { artistsToWatch, dayOf, findRelease, findSong, heardFirst, heardPlaylists, lastOfAlbum, nextIn, releaseId, releaseOf, releasesOf, resumeOrder, songQueries, topCount, topSongs, when } from '../public/js/homerows.js';
+import { artistsToWatch, dayOf, findRelease, findSong, heardFirst, heardPlaylists, homeShows, lastOfAlbum, nextIn, releaseId, releaseOf, releasesOf, resumeOrder, songQueries, topCount, topSongs, when } from '../public/js/homerows.js';
 
 const T = (id, title = id, artist = 'X', album = '', albumId = '') => ({ id, title, artist, album, albumId });
 const DAY = 86_400_000;
@@ -22,6 +22,13 @@ test('raccourcis : dernières playlists écoutées d’abord', () => {
   assert.deepEqual(heard, ['b', 'a']);
   assert.deepEqual(heardPlaylists([e(1, 'a'), e(4, 'b')], 'a'), ['a', 'b']);
   assert.deepEqual(heardFirst(['x', 'a', 'y', 'b'].map((id) => ({ id })), heard).map((p) => p.id), ['b', 'a', 'x', 'y']);
+});
+
+test('podcasts : les tiens, puis les plus écoutés sans doublon', () => {
+  const l = (...ids) => ids.map((id) => ({ id }));
+  assert.deepEqual(homeShows(l('b', 'x'), l('a', 'b', 'c')), l('b', 'x', 'a', 'c'));
+  assert.equal(homeShows([], Array.from({ length: 20 }, (_, i) => ({ id: i }))).length, 12);
+  assert.deepEqual(homeShows([], []), []);
 });
 
 test('titre suivant de l’album, sauf s’il est fini', () => {

@@ -6,6 +6,7 @@ import * as bilan from './bilan.js';
 import * as cuts from './cuts.js';
 import * as decks from './decks.js';
 import * as devices from './devices.js';
+import { PODCASTS } from './homerows.js';
 import * as homerows from './homerows-ui.js';
 import * as likes from './likes.js';
 import * as log from './log.js';
@@ -123,6 +124,7 @@ export function mount(root) {
   shared.onReceive((key) => {
     if (key === 'show_quota') quotaUi.refresh();
     if (key === 'show_audio_quality') quality(player.current());
+    if (key === PODCASTS) looks.changed();
     if (key.startsWith('profile_')) profileChanged();
   });
   looks.onLook(() => { redraw(); sideLibrary(); tint(player.current()); });

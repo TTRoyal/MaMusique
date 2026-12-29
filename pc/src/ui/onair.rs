@@ -122,7 +122,7 @@ pub(super) fn minutes(secs: f64) -> String {
     if m < 60 { format!("{m} min") } else { format!("{} h {:02}", m / 60, m % 60) }
 }
 
-fn cards(shows: &[Show]) -> Vec<CardItem> {
+pub(super) fn cards(shows: &[Show]) -> Vec<CardItem> {
     shows.iter().map(|s| CardItem { key: s.id.clone(), image: s.image.clone(), title: s.name.clone(), sub: s.author.clone(), round: false }).collect()
 }
 
