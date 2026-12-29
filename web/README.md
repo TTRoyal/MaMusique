@@ -103,7 +103,7 @@ doit rester compatible avec la version Prod, comme les données gardées dans le
 | `claude-store.mjs` | Accès donnés, chiffrés dans `CLAUDE_DIR` (`../claude` par défaut), jamais servis |
 | `claude-tools.mjs` | Les outils et leurs descriptions |
 | `claude-api.mjs` | SB'Music et serveur MaMusique au nom du compte |
-| `claude-card.mjs` | La carte affichée dans la conversation (MCP Apps) |
+| `claude-card.mjs` | La carte affichée dans la conversation à chaque action (MCP Apps). Changer son adresse (`CARD`) quand elle change |
 
 Musique lancée sans appareil nommé : elle part sur celui d'où la personne écrit. Claude ne le sait pas, la carte si : elle réclame la lecture avec un ticket à usage unique. Sans carte (Claude Code), c'est le dernier appareil utilisé. L'app doit être ouverte sur l'appareil.
 
