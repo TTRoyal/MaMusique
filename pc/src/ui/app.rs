@@ -142,6 +142,7 @@ pub struct App {
     /// Fenêtre Réglages, sur la rubrique ouverte.
     pub settings: Option<super::account::Tab>,
     pub profile: super::account::ProfileEdit,
+    pub claude: super::claude::Link,
     pub dialog: Option<NameDialog>,
     /// « Personnaliser » ouvert sur une playlist.
     pub editor: Option<super::playlist_editor::Editor>,
@@ -239,6 +240,7 @@ impl App {
             os_fullscreen: false,
             settings: None,
             profile: Default::default(),
+            claude: Default::default(),
             dialog: None,
             editor: None,
             renamed: Default::default(),

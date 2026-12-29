@@ -41,7 +41,7 @@ class MaServer(context: Context, http: OkHttpClient, private val tokens: TokenSt
 
     /** Requête JSON, annulable. */
     suspend fun send(method: String, path: String, token: String? = null, body: JSONObject? = null): JSONObject {
-        val req = Request.Builder().url(BASE + path)
+        val req = Request.Builder().url((if (path == CLAUDE) SITE else BASE) + path)
             .method(method, body?.toString()?.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .apply { if (token != null) header("Authorization", "Bearer $token") }
             .build()
@@ -59,6 +59,9 @@ class MaServer(context: Context, http: OkHttpClient, private val tokens: TokenSt
 
     /** Appel au nom de ce téléphone : le connecte au serveur la première fois, ou s'il a été oublié. */
     suspend fun call(method: String, path: String, body: JSONObject? = null): JSONObject = signed { send(method, path, it, body) }
+
+    /** Claude relié à ce compte (GET), ou à couper (DELETE). C'est le site qui le sait, et il veut le jeton SB'Music. */
+    suspend fun claude(method: String): JSONObject = send(method, CLAUDE, tokens.validAccessToken() ?: throw ServerException(401, "Connecte-toi d'abord à SB'Music."))
 
     /** Photo d'une playlist : PUT ([jpeg]), GET (null si le serveur n'en a pas) ou DELETE. */
     suspend fun cover(method: String, playlistId: String, jpeg: ByteArray? = null): ByteArray? = signed { token ->
@@ -129,6 +132,7 @@ class MaServer(context: Context, http: OkHttpClient, private val tokens: TokenSt
         /** Le site : le lien des invités d'une soirée y mène (il relaie leurs demandes au serveur). */
         const val SITE = "https://mamusique-web.dev.tweastly.com"
         private const val TOKEN = "token"
+        private const val CLAUDE = "/claude/status"
 
         /** Une seule connexion à la fois (synchro comprise) : chacune annule le jeton de la précédente. */
         val LOGIN = Mutex()

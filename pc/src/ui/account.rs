@@ -12,7 +12,7 @@ use egui::{Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeK
 use egui_phosphor::regular as ph;
 use std::sync::{Arc, Mutex};
 
-const GREEN: Color32 = Color32::from_rgb(0x4F, 0xB8, 0x9B);
+pub(super) const GREEN: Color32 = Color32::from_rgb(0x4F, 0xB8, 0x9B);
 const MODES: [Transition; 3] = [Transition::Dj, Transition::Fade, Transition::Off];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -20,13 +20,15 @@ pub enum Tab {
     Me,
     View,
     Play,
+    Claude,
     Update,
 }
 
-const TABS: [(Tab, &str, &str); 4] = [
+const TABS: [(Tab, &str, &str); 5] = [
     (Tab::Me, ph::USER, "Profil"),
     (Tab::View, ph::EYE, "Affichage"),
     (Tab::Play, ph::MUSIC_NOTES, "Lecture"),
+    (Tab::Claude, ph::SPARKLE, "Claude"),
     (Tab::Update, ph::ARROWS_CLOCKWISE, "Mises à jour"),
 ];
 
@@ -50,7 +52,7 @@ fn hand(r: Response) -> Response {
 }
 
 /// Texte centré en hauteur, coupé s'il est trop long.
-fn line(ui: &Ui, left: f32, y: f32, text: &str, font: egui::FontId, color: Color32, w: f32) {
+pub(super) fn line(ui: &Ui, left: f32, y: f32, text: &str, font: egui::FontId, color: Color32, w: f32) {
     let g = galley(ui, text, font, color, w);
     ui.painter().galley(pos2(left, y - g.size().y / 2.0), g, color);
 }
@@ -203,7 +205,7 @@ fn switch(ui: &mut Ui, name: &str, note: &str, on: bool) -> bool {
     resp.clicked()
 }
 
-fn soft_button(ui: &mut Ui, glyph: &str, text: &str, right_center: egui::Pos2) -> bool {
+pub(super) fn soft_button(ui: &mut Ui, glyph: &str, text: &str, right_center: egui::Pos2) -> bool {
     let g = galley(ui, text, bold(14.0), TEXT, 260.0);
     let size = vec2(g.size().x + 58.0, 44.0);
     let r = Rect::from_min_size(right_center - vec2(size.x, 22.0), size);
@@ -436,6 +438,7 @@ impl App {
                         ui.add_space(20.0);
                     }
                     Tab::View => view(ui),
+                    Tab::Claude => self.claude_tab(ui),
                     Tab::Update => self.updates(ui),
                     Tab::Me => {
                         self.profile_tab(ui);
