@@ -29,7 +29,7 @@ const row = (width, items) => html`<div style="--card:${width}px">${shelf(items)
 export const rows = (tracks, { list = 'main', numbered = true, album = true } = {}) => html`<ul class="rows tracks ${album ? 'albums' : ''}">${tracks.map((t, i) => html`
 <li class="row track" data-track="${t.id}">
   <button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>
-  ${numbered && html`<span class="num"><i>${i + 1}</i>${icon('play', 'go-on')}${icon('volume', 'here')}</span>`}
+  ${numbered && html`<span class="num"><i>${i + 1}</i>${icon('play', 'go-on')}${icon('pause', 'hold')}${icon('volume', 'here')}</span>`}
   ${art(t.thumbnail, seedOf(t), { cls: 's44' })}
   <span class="txt"><b>${t.title}</b>${withDate(t, artistLinks(t))}</span>
   ${album && html`<span class="alb">${t.album && (t.albumId ? html`<a href="#/album/${enc(t.albumId)}">${t.album}</a>` : t.album)}</span>`}
