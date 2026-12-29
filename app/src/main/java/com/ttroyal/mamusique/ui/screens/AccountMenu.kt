@@ -258,6 +258,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 color = AppColors.TextMuted, fontSize = 13.sp, lineHeight = 19.sp,
             )
         }
+        SettingsGroup("Claude") { ClaudeSettings() }
         SettingsGroup("Mises à jour") { Updates(context) }
     }
 }

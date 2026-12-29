@@ -25,8 +25,10 @@ function token(change = {}, key = privateKey) {
   return `${body}.${crypto.sign('RSA-SHA256', Buffer.from(body), key).toString('base64url')}`;
 }
 const code = (name) => fs.readFileSync(path.join(src, name), 'utf8');
+// Le code du serveur, et les règles qu'il partage avec le site.
+const shared = [...fs.readdirSync(src).filter((f) => f.endsWith('.mjs')), ...fs.readdirSync(path.join(src, 'public/js')).map((f) => `public/js/${f}`)];
 const bundle = (page, change = {}) => Object.fromEntries(Object.entries({
-  'server.mjs': code('server.mjs'), 'deploy.mjs': code('deploy.mjs'), 'onair.mjs': code('onair.mjs'), 'kit.mjs': code('kit.mjs'), 'public/index.html': page, 'public/version.txt': page, ...change,
+  ...Object.fromEntries(shared.map((f) => [f, code(f)])), 'public/index.html': page, 'public/version.txt': page, ...change,
 }).map(([k, v]) => [k, Buffer.from(v).toString('base64')]));
 const send = (files, jwt = token()) => fetch(`${site}/deploy`, { method: 'POST', headers: { Authorization: `Bearer ${jwt}` }, body: JSON.stringify(files) });
 const served = (channel) => fetch(site, { headers: { Cookie: `mm_channel=${channel}` } }).then((r) => r.text());
@@ -34,8 +36,8 @@ const served = (channel) => fetch(site, { headers: { Cookie: `mm_channel=${chann
 before(async () => {
   await new Promise((r) => jwks.listen(0, '127.0.0.1', r));
   issuer = `http://127.0.0.1:${jwks.address().port}`;
-  fs.mkdirSync(path.join(dir, 'web/public'), { recursive: true });
-  for (const f of ['server.mjs', 'deploy.mjs', 'onair.mjs', 'kit.mjs']) fs.copyFileSync(path.join(src, f), path.join(dir, 'web', f));
+  fs.mkdirSync(path.join(dir, 'web/public/js'), { recursive: true });
+  for (const f of shared) fs.copyFileSync(path.join(src, f), path.join(dir, 'web', f));
   fs.writeFileSync(path.join(dir, 'web/public/index.html'), 'v0');
   const port = 20_000 + crypto.randomInt(20_000);
   site = `http://127.0.0.1:${port}`;

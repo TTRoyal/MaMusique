@@ -376,6 +376,13 @@ button.who2 { flex: 1; text-align: left; }
 .fades { display: grid; gap: 14px; padding: 16px; border-radius: 20px; background: var(--surface2); } .fades h3 { font-size: 15px; font-weight: 700; }
 .switch { display: flex; align-items: center; gap: 16px; min-height: 60px; font-size: 15px; font-weight: 700; cursor: pointer; } .switch > span { flex: 1; min-width: 0; }
 .uptodate { display: flex; align-items: center; gap: 14px; font-size: 15px; font-weight: 700; } .uptodate i { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--bg); color: #4FB89B; } .uptodate .i { width: 20px; height: 20px; }
+/* Rubrique Claude (claude.js) */
+.prefs section:has(.did, .steps) { grid-template-columns: minmax(0, 1fr); } .prefs .soft { white-space: nowrap; }
+.uptodate .grow { flex: 1; min-width: 0; } h4.did { margin: 8px 0 0; font-size: 15px; font-weight: 700; } ul.did { margin: 0; padding: 0; list-style: none; }
+.did li { display: flex; align-items: center; gap: 12px; min-height: 48px; } .did .i { flex: none; width: 18px; height: 18px; color: var(--muted); } .did span { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .did small { font-size: 13px; color: var(--muted); }
+.steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 0; padding: 0; list-style: none; counter-reset: s; } .steps li { display: flex; gap: 12px; counter-increment: s; font-size: 14px; line-height: 1.45; } .steps li > div { flex: 1; min-width: 0; padding-top: 4px; }
+.steps li::before { content: counter(s); flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--surface2); font-size: 13px; font-weight: 800; }
+.copy { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 4px 4px 4px 14px; border-radius: 16px; background: var(--bg); font-size: 13px; } .copy > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .soft.open { background: var(--accent); color: var(--on-accent); }
 .canals { display: flex; gap: 10px; }
 .canals button { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 14px; border-radius: 16px; background: var(--bg); box-shadow: inset 0 0 0 2px var(--track); text-align: left; } .canals [aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); } .canals :disabled { opacity: .55; }
 .canals b { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 20px; font-size: 15px; font-weight: 800; } .canals .i { width: 18px; height: 18px; color: var(--accent); }

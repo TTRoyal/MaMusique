@@ -12,6 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import * as deploy from './deploy.mjs';
 import * as kit from './kit.mjs';
+import * as mcp from './mcp.mjs';
 import * as onair from './onair.mjs';
 
 const WEB = path.dirname(fileURLToPath(import.meta.url));
@@ -229,6 +230,7 @@ async function handle(req, res) {
     return json(res, 404, { error: 'Introuvable' });
   }
   if (pathname === '/deploy' && req.method === 'POST') return update(req, res);
+  if (mcp.isMcp(pathname, query)) return mcp.handle(req, res, pathname, query, { json, readBody, cookie, font: () => channels.dev.get('/manrope.woff2').body });
   if (kit.isKit(pathname)) return kit.handle(req, res, pathname, { json });
   if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, { error: 'Méthode refusée' });
   // La page des invités d'une soirée, à la même adresse que le site (server/src/party.html).

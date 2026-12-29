@@ -144,6 +144,9 @@ function page(name, query) {
   return value;
 }
 
+/** Annuaires pour Claude (mcp.mjs) : `stations` et `shows` avec `q`, `show` avec `id`. */
+export const directoryPage = (name, query) => page(name, new URLSearchParams(query));
+
 /* ---------- Relais du son ---------- */
 
 const inside = new net.BlockList();
@@ -170,7 +173,7 @@ function lookup(name, options, done) {
 }
 
 /** Ouvre une adresse en suivant ses redirections, chacune vérifiée. */
-function open(url, headers, signal, hops = 6) {
+export function open(url, headers, signal, hops = 6) {
   return new Promise((resolve, reject) => {
     const u = URL.parse(url);
     if (!u || !/^https?:$/.test(u.protocol) || u.username || u.password) return reject(failure(400, 'Adresse invalide'));

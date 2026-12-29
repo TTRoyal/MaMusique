@@ -91,3 +91,20 @@ taille et l'empreinte dans `kit.mjs`, effacer l'ancien fichier, puis déposer le
 Le choix est dans les réglages de l'app (cookie `mm_channel`), à la même adresse. Bêta est
 `/workspace/web/public`, Prod est `/workspace/prod`. `server.mjs` est commun aux deux et suit `dev` : il
 doit rester compatible avec la version Prod, comme les données gardées dans le navigateur.
+
+## Claude (serveur MCP)
+
+`https://mamusique-web.dev.tweastly.com/mcp` relie Claude au compte SB'Music de la personne : chercher, lancer et piloter la musique sur ses appareils, gérer playlists, likes et réglages. À ajouter dans Claude, sur ordinateur : Connecteurs, puis connecteur personnalisé.
+
+| Fichier | Rôle |
+| --- | --- |
+| `mcp.mjs` | Protocole (HTTP simple, sans session) et pochettes signées pour les cartes |
+| `claude-auth.mjs` | OAuth 2.1 (PKCE) : page « Autoriser », puis autorisation de SB'Music. Seules les adresses de retour de Claude sont acceptées |
+| `claude-store.mjs` | Accès donnés, chiffrés dans `CLAUDE_DIR` (`../claude` par défaut), jamais servis |
+| `claude-tools.mjs` | Les outils et leurs descriptions |
+| `claude-api.mjs` | SB'Music et serveur MaMusique au nom du compte |
+| `claude-card.mjs` | La carte affichée dans la conversation (MCP Apps) |
+
+Musique lancée sans appareil nommé : elle part sur celui d'où la personne écrit. Claude ne le sait pas, la carte si : elle réclame la lecture avec un ticket à usage unique. Sans carte (Claude Code), c'est le dernier appareil utilisé. L'app doit être ouverte sur l'appareil.
+
+Test de bout en bout, avec de faux serveurs : `node --test test/claude.test.mjs`.
