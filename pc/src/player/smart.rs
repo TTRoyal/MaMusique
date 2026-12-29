@@ -7,6 +7,7 @@ use crate::api::models::Track;
 use crate::reco;
 use crate::reco::algo::{End, Listen, main_artist};
 use crate::reco::cuts::{self, Cuts};
+use crate::reco::log::How;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -16,6 +17,8 @@ use std::time::{Duration, Instant};
 pub(super) struct Smart {
     /// Titre en cours d'écoute, temps réellement écouté et durée (s).
     listening: Option<(Track, f64, f64)>,
+    /// Quand et comment cette écoute a commencé, et où elle en est.
+    how: How,
     /// Radio ou épisode en cours, et le temps écouté pas encore noté (s) : il compte dans le bilan.
     air: Option<(Track, f64)>,
     /// Recommandations en pause pendant ce titre, même un moment : il ne sera pas noté.
@@ -46,6 +49,7 @@ impl Player {
         self.end_air();
         let mut s = self.smart.lock().unwrap();
         let Some((track, played, duration)) = s.listening.take() else { return };
+        let how = std::mem::take(&mut s.how);
         let paused = std::mem::take(&mut s.paused) || reco::pause::on();
         if played < 0.5 {
             return;
@@ -68,7 +72,7 @@ impl Player {
         }
         // Pendant une soirée, ce sont aussi les goûts des invités.
         if !crate::party::active() {
-            reco::log::listen(&l);
+            reco::log::listen(&l, &how);
         }
     }
 
@@ -101,6 +105,18 @@ impl Player {
         self.smart.lock().unwrap().air.get_or_insert_with(|| (cur.clone(), 0.0));
     }
 
+    /// Les circonstances d'une écoute qui commence.
+    fn begin(&self, cur: &Track, position: f64) -> How {
+        let volume = self.volume();
+        let q = self.queue.lock().unwrap();
+        let repeat = match q.repeat {
+            Repeat::Off => None,
+            Repeat::One => Some("one"),
+            Repeat::All => Some("all"),
+        };
+        How { start: reco::log::now_ms(), from: position, to: position, volume, source: q.label.clone(), auto: q.auto.contains(&cur.id), shuffle: q.shuffle, repeat }
+    }
+
     pub(super) fn smart_step(self: &Arc<Self>) {
         let elapsed = {
             let mut s = self.smart.lock().unwrap();
@@ -123,12 +139,18 @@ impl Player {
         }
         {
             let paused = reco::pause::on();
+            let position = self.position();
+            let begun = self.smart.lock().unwrap().listening.is_none().then(|| self.begin(&cur, position));
             let mut s = self.smart.lock().unwrap();
+            if let Some(how) = begun {
+                s.how = how;
+            }
             s.paused |= paused;
             let l = s.listening.get_or_insert_with(|| (cur.clone(), 0.0, 0.0));
             if l.0.id == cur.id {
                 l.1 += elapsed.as_secs_f64();
                 l.2 = duration;
+                s.how.to = position;
             }
         }
         self.continue_if_needed(&cur);

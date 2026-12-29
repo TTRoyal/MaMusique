@@ -85,6 +85,7 @@ Le plus grand `at` gagne pour une même cible ; `on: false` annule. Le détail e
 | --- | --- | --- |
 | `listen` | | une écoute |
 | `dislike` | `track.id` | « Je n'aime pas » |
+| `like` | `track.id` | titre liké, ou plus (`on: false`) : garde la date ; le compte SB'Music fait foi |
 | `hide` | `playlist.id` | playlist masquée, faute de pouvoir la supprimer sur SB'Music |
 | `follow` | `artist.name` | artiste suivi par son nom, faute d'identifiant SB'Music |
 | `playlist` | `playlist.id` | tous les réglages d'une playlist, dans `settings` |
@@ -92,6 +93,31 @@ Le plus grand `at` gagne pour une même cible ; `on: false` annule. Le détail e
 | `setting` | `setting.id` | réglage commun, dans `value` : `transition`, `transition_secs`, `party_control`, `show_audio_quality`, `show_quota`, `discord_status`, `party_tv_qr` |
 | `show` | `show.id` | podcast suivi |
 | `episode` | `track.id` | où tu en es dans un épisode de podcast : `position` et `duration` en secondes, sans `on` |
+
+### Une écoute
+
+Un événement `listen` est noté à la fin du titre. Depuis le 30/12/2026, il dit aussi dans quelles circonstances il
+a été écouté. Rien ne s'en sert encore : ces champs sont gardés pour plus tard, et absents des écoutes d'avant.
+
+| Champ | Sens |
+| --- | --- |
+| `at` | heure de fin (ms depuis 1970) |
+| `start` | heure où le son est parti ; `at` - `start` - `played` donne le temps en pause, à une seconde près |
+| `tz` | décalage avec l'heure universelle, en minutes (60 : heure d'hiver à Paris) |
+| `played`, `duration` | temps écouté et durée du titre (s) |
+| `from`, `to` | où en était le titre au début et à la fin (s) : `to` dit à quel moment il a été passé |
+| `end` | `done`, `skip` (« suivant ») ou `stop` (autre chose lancé, app fermée) |
+| `source` | nom de la liste lancée (« ton mix du jour », un album, une recherche…) |
+| `playlist.id` | playlist d'où vient le titre |
+| `auto` | `true` : ajouté par la suite automatique, pas choisi |
+| `shuffle`, `repeat` | `true` en aléatoire ; `one` ou `all` en répétition |
+| `volume` | de 0 à 1 (sur Android, celui du téléphone) |
+| `output` | Android : `bluetooth`, `wired`, `speaker` ou `other` |
+| `car` | `true` : relié à Android Auto |
+| `device`, `deviceId`, `app` | appareil, et numéro de version de l'app (absent sur le site) |
+
+`source`, `volume`, `output`, `shuffle` et `repeat` sont ceux du début de l'écoute. Un `onair` (radio, podcast) porte
+`tz` et `app`.
 
 ## Mix du jour : `/v1/mix/{day}`
 

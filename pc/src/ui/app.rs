@@ -401,10 +401,13 @@ impl App {
         }
         let api = self.api.clone();
         let liked = self.liked.clone();
-        let id = t.id.clone();
+        let (id, track) = (t.id.clone(), t.clone());
         let (toast, ctx) = self.toast_handle();
         std::thread::spawn(move || {
             let r = api.set_liked(std::slice::from_ref(&id), like);
+            if r.is_ok() {
+                crate::reco::log::like(&track, like);
+            }
             let msg = match r {
                 Ok(()) => if like { "Ajouté aux titres likés" } else { "Retiré des titres likés" }.to_string(),
                 Err(e) => {

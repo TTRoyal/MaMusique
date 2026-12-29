@@ -396,7 +396,7 @@ async function onClick(e) {
     case 'love': {
       const t = list.tracks[i], on = !likes.has(t.id);
       if (t.id === player.current()?.id) return like(t, on);
-      return likes.set(t.id, on).then(() => stale('liked'), (x) => fail(x, 'Impossible d’aimer ce titre'));
+      return likes.set(t, on).then(() => stale('liked'), (x) => fail(x, 'Impossible d’aimer ce titre'));
     }
     case 'shelf': shelf = i; $('#lib .rows').innerHTML = html`${skeleton()}`; return sideLibrary();
     case 'goback': return history.back();
@@ -582,7 +582,7 @@ async function like(t, on) {
   }
   liked = { id: t.id, on };
   render();
-  try { await likes.set(t.id, on); stale('liked'); } catch (e) {
+  try { await likes.set(t, on); stale('liked'); } catch (e) {
     if (liked.id === t.id) liked.on = !on;
     render();
     fail(e, 'Impossible d’aimer ce titre');
