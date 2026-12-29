@@ -14,6 +14,11 @@ pub const GAP: f32 = 8.0;
 /// Ce qu'affiche le lecteur quand il est vide.
 const NOTHING_PLAYING: (&str, &str) = ("Rien en lecture", "Choisis un titre.");
 
+/// Largeur des commandes au centre de la barre de lecture.
+fn controls_width(bar: Rect) -> f32 {
+    (bar.width() * 0.42).clamp(360.0, 620.0)
+}
+
 impl App {
     pub fn shell(&mut self, ui: &mut Ui) {
         let full = ui.max_rect().shrink(GAP);
@@ -454,7 +459,8 @@ impl App {
             if ui.interact(art, ui.id().with("bar_art"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.full_player = !self.full_player;
             }
-            let tw = (rect.width() * 0.25 - 186.0).max(80.0);
+            // Le titre s'arrête avant les commandes du centre : pochette, marges et trois boutons font 236 px.
+            let tw = (rect.width() * 0.25 - 186.0).min((rect.width() - controls_width(rect)) / 2.0 - 240.0).max(80.0);
             // Barre du bas : le titre ouvre le lecteur, chaque nom d'artiste ouvre sa page.
             let tr = text_at(ui, pos2(art.right() + 14.0, art.top() + 8.0), &t.title, bold(14.0), TEXT, tw);
             if ui.interact(tr, ui.id().with("bar_info"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Ouvrir le lecteur").clicked() {
@@ -493,6 +499,16 @@ impl App {
                 let t = t.clone();
                 self.toggle_like(&t);
             }
+            if music {
+                let add = heart.translate(vec2(36.0, 0.0));
+                let ar = ui.interact(add, ui.id().with("bar_add"), Sense::click());
+                if ar.hovered() {
+                    ui.painter().circle_filled(add.center(), 16.0, Color32::from_white_alpha(16));
+                }
+                icon_char(ui, add.center(), ph::LIST_PLUS, 18.0, TEXT, false);
+                let ar = ar.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Ajouter à une playlist");
+                self.playlist_menu(&ar, t);
+            }
         } else {
             let (title, text) = NOTHING_PLAYING;
             let (x, tw) = (rect.left() + 24.0, (rect.width() * 0.25 - 24.0).max(120.0));
@@ -501,7 +517,7 @@ impl App {
         }
 
         // Centre : commandes + progression
-        let cw = (rect.width() * 0.42).clamp(360.0, 620.0);
+        let cw = controls_width(rect);
         let center = Rect::from_center_size(rect.center(), vec2(cw, rect.height()));
         ui.scope_builder(UiBuilder::new().max_rect(center.shrink2(vec2(0.0, 10.0))), |ui| {
             self.controls(ui, 44.0);
@@ -803,14 +819,14 @@ impl App {
         let tg_h = title_g.size().y;
         ui.painter().galley(pos2(x, y), title_g, TEXT);
         y += tg_h + 10.0;
-        let (_, picked) = artist_and_date(ui, ui.id().with("fp_artist"), pos2(x, y), &cur.artist, released, semibold(20.0), ON_HEADER_MUTED, col_w - 124.0);
+        let (_, picked) = artist_and_date(ui, ui.id().with("fp_artist"), pos2(x, y), &cur.artist, released, semibold(20.0), ON_HEADER_MUTED, col_w - 180.0);
         if let Some(n) = picked {
             self.full_player = false;
             self.open_artist_of(&cur, &n);
         }
         y += 26.0;
         if let Some(q) = &quality {
-            let qr = text_at(ui, pos2(x, y + 6.0), q, semibold(13.0), ON_HEADER_MUTED, col_w - 124.0);
+            let qr = text_at(ui, pos2(x, y + 6.0), q, semibold(13.0), ON_HEADER_MUTED, col_w - 180.0);
             ui.interact(qr, ui.id().with("fp_q"), Sense::hover()).on_hover_text("Qualité du flux");
             y += 24.0;
         }
@@ -838,6 +854,12 @@ impl App {
             if dr.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if disliked { "Annuler « Je n'aime pas »" } else { "Je n'aime pas" }).clicked() {
                 self.toggle_dislike(&cur);
             }
+            let add = thumb.translate(vec2(-56.0, 0.0));
+            let ar = ui.interact(add, ui.id().with("fp_add"), Sense::click());
+            ui.painter().rect_filled(add, CornerRadius::same(18), hover_bg(&ar));
+            icon_char(ui, add.center(), ph::LIST_PLUS, 24.0, TEXT, false);
+            let ar = ar.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Ajouter à une playlist");
+            self.playlist_menu(&ar, &cur);
         }
         y += 28.0;
 
@@ -1003,6 +1025,13 @@ impl App {
     fn dialogs(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.party_end_dialog(&ctx);
+        self.name_dialog(&ctx);
+        self.debug_dialog(&ctx);
+        self.settings_ui(&ctx);
+    }
+
+    /// Créer, renommer ou supprimer une playlist ; aussi par-dessus le lecteur plein écran.
+    pub fn name_dialog(&mut self, ctx: &egui::Context) {
         if let Some(d) = &mut self.dialog {
             let mut close = false;
             let mut action: Option<Box<dyn FnOnce(&mut App)>> = None;
@@ -1011,7 +1040,7 @@ impl App {
                 NameDialog::Rename { .. } => "Renommer la playlist",
                 NameDialog::ConfirmDelete { .. } => "Supprimer la playlist ?",
             };
-            egui::Modal::new(egui::Id::new("dialog")).frame(card_frame(SURFACE, 24, 24)).show(&ctx, |ui| {
+            egui::Modal::new(egui::Id::new("dialog")).frame(card_frame(SURFACE, 24, 24)).show(ctx, |ui| {
                 ui.set_width(380.0);
                 ui.label(egui::RichText::new(title).font(extrabold(20.0)));
                 ui.add_space(10.0);
@@ -1076,9 +1105,12 @@ impl App {
                 a(self);
             }
         }
+    }
+
+    fn debug_dialog(&mut self, ctx: &egui::Context) {
         if let Some(text) = self.debug_text.clone() {
             let mut close = false;
-            egui::Modal::new(egui::Id::new("debug")).frame(card_frame(SURFACE, 24, 24)).show(&ctx, |ui| {
+            egui::Modal::new(egui::Id::new("debug")).frame(card_frame(SURFACE, 24, 24)).show(ctx, |ui| {
                 ui.set_width(620.0);
                 ui.label(egui::RichText::new("Artiste introuvable").font(extrabold(20.0)));
                 ui.add_space(6.0);
@@ -1103,7 +1135,6 @@ impl App {
                 self.debug_text = None;
             }
         }
-        self.settings_ui(&ctx);
     }
 
     fn toast_ui(&self, ui: &mut Ui) {

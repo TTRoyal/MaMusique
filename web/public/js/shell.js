@@ -45,11 +45,11 @@ const controls = html`
   <button class="go" data-p="toggle" aria-label="Lecture">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>
   <button class="ib big" data-p="next" aria-label="Suivant">${icon('next')}</button>
   <button class="ib" data-p="repeat" aria-label="Répéter">${icon('repeat', 'r')}${icon('repeatOne', 'r1')}</button>`;
-// Comme l'app PC : « Je n'aime pas » puis le cœur, à côté du titre.
-const likesButtons = html`<span class="likes"><button class="ib" data-p="dislike" title="Je n’aime pas" aria-label="Je n’aime pas">${icon('downO', 'off')}${icon('down', 'onn')}</button><button class="ib" data-p="like" aria-label="Aimer">${icon('heartO', 'off')}${icon('heart', 'onn')}</button></span>`;
+// Comme l'app PC : « Je n'aime pas », le cœur, puis l'ajout à une playlist, à côté du titre.
+const likesButtons = html`<span class="likes"><button class="ib" data-p="dislike" title="Je n’aime pas" aria-label="Je n’aime pas">${icon('downO', 'off')}${icon('down', 'onn')}</button><button class="ib" data-p="like" aria-label="Aimer">${icon('heartO', 'off')}${icon('heart', 'onn')}</button><button class="ib" data-p="add" title="Ajouter à une playlist" aria-label="Ajouter à une playlist">${icon('playlistAdd')}</button></span>`;
 const volumeIcons = html`${icon('volume', 'loud')}${icon('volumeLow', 'low')}${icon('mute', 'none')}`;
 const thumbs = html`
-  <button class="ib" data-p="add" aria-label="Ajouter à une playlist">${icon('playlistAdd')}</button>
+  <button class="ib" data-p="add" title="Ajouter à une playlist" aria-label="Ajouter à une playlist">${icon('playlistAdd')}</button>
   <button class="ib" data-p="dislike" aria-label="Je n’aime pas">${icon('downO', 'off')}${icon('down', 'onn')}</button>
   <button class="ib" data-p="like" aria-label="Aimer">${icon('heartO', 'off')}${icon('heart', 'onn')}</button>`;
 
@@ -547,7 +547,7 @@ function playerAction(name, el) {
     case 'openlyrics': lyrics.show(true); return playerAction('open');
     case 'queue': return queueSheet();
     case 'sleep': if (t) sleepMenu(el); return;
-    case 'add': if (onair.isOnAir(t)) return; return pages.pickPlaylist(t, ctx).catch((e) => fail(e, 'Impossible de charger tes playlists'));
+    case 'add': if (onair.isOnAir(t)) return; return pages.pickPlaylist(t, ctx, null, el).catch((e) => fail(e, 'Impossible de charger tes playlists'));
     case 'like': return like(t, !liked.on);
     case 'dislike': {
       if (onair.isOnAir(t)) return;
