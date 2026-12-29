@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -19,7 +18,6 @@ import com.ttroyal.mamusique.BuildConfig
 import com.ttroyal.mamusique.api.Track
 import com.ttroyal.mamusique.auth.SecurePrefs
 import com.ttroyal.mamusique.auth.Tokens
-import com.ttroyal.mamusique.onair.isOnAir
 import com.ttroyal.mamusique.onair.isRadio
 import com.ttroyal.mamusique.player.toTrack
 import com.ttroyal.mamusique.reco.SharedSettings
@@ -64,14 +62,8 @@ internal data class Shown(val track: Track, /** Début et fin (ms depuis 1970) ;
     /** Dans l'ordre attendu par cpp/discord.c. */
     fun texts(): Array<ByteArray?> {
         val cover = track.thumbnail?.takeIf { it.startsWith("https://") && it.length <= MAX_URL }
-        return listOf(text(track.title), text(track.artist), cover, text(track.album), LOGO, listenUrl(), PROJECT)
+        return listOf(text(track.title), text(track.artist), cover, text(track.album), LOGO)
             .map { it?.toByteArray() }.toTypedArray()
-    }
-
-    /** Le morceau sur YouTube, pour l'écouter sans compte SB'Music. Rien pour une radio ou un podcast. */
-    private fun listenUrl(): String? {
-        if (track.isOnAir || track.title.isBlank()) return null
-        return ("https://www.youtube.com/results?search_query=" + Uri.encode("${track.artist} ${track.title}".trim())).takeIf { it.length <= MAX_BUTTON_URL }
     }
 
     companion object {
@@ -79,8 +71,6 @@ internal data class Shown(val track: Track, /** Début et fin (ms depuis 1970) ;
         private const val DRIFT_MS = 3_000L
         private const val MAX_TEXT = 128
         private const val MAX_URL = 256
-        private const val MAX_BUTTON_URL = 512
-        private const val PROJECT = "https://github.com/TTRoyal/MaMusique"
         private const val LOGO = "https://raw.githubusercontent.com/TTRoyal/MaMusique/main/pc/assets/icon.png"
 
         fun of(track: Track, positionMs: Long, durationMs: Long, now: Long): Shown {
