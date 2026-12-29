@@ -1,9 +1,9 @@
-// La carte affichée dans la conversation avec Claude (norme MCP Apps) : playlist, recherche ou lecteur.
+// La carte affichée dans la conversation avec Claude (norme MCP Apps) : lecteur, playlist, recherche ou liste de ce qui a été fait.
 // Une page seule, dans un cadre isolé : elle ne parle qu'à Claude, qui appelle nos outils pour elle.
 import { SITE } from './claude-auth.mjs';
 import { ICONS } from './public/js/icons.js';
 
-const used = Object.fromEntries(['play', 'pause', 'next', 'prev', 'heart', 'heartO', 'add', 'check', 'share', 'note'].map((k) => [k, ICONS[k]]));
+const used = Object.fromEntries(['play', 'pause', 'next', 'prev', 'heart', 'heartO', 'add', 'check', 'share', 'note', 'star', 'queue', 'album', 'remove', 'trash', 'tune'].map((k) => [k, ICONS[k]]));
 used.android = '<path d="M16 1H8C6.34 1 5 2.34 5 4v16c0 1.66 1.34 3 3 3h8c1.66 0 3-1.34 3-3V4c0-1.66-1.34-3-3-3zm-2.5 20h-3c-.28 0-.5-.22-.5-.5s.22-.5.5-.5h3c.28 0 .5.22.5.5s-.22.5-.5.5zM17 18H7V4h10v14z"/>';
 used.pc = '<path d="M20 3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h5v1c0 .55-.45 1-1 1s-1 .45-1 1h10c0-.55-.45-1-1-1s-1-.45-1-1v-1h5c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 13H4V5h16v11z"/>';
 used.web = '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm6.9 6h-2.95a15.65 15.65 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.9 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14a8.2 8.2 0 0 1 0-4h3.38a16.5 16.5 0 0 0 0 4H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 0 1 5.08 16zm2.95-8H5.08a7.99 7.99 0 0 1 4.33-3.56A15.65 15.65 0 0 0 8.03 8zM12 19.96A14.1 14.1 0 0 1 10.09 16h3.82A14.1 14.1 0 0 1 12 19.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38a8.2 8.2 0 0 1 0 4h-3.38z"/>';
@@ -14,6 +14,8 @@ export const CARD_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MaMusique</title>
+<!-- Sans ceci, le navigateur peint les coins en blanc quand Claude est en thème sombre. -->
+<meta name="color-scheme" content="light dark">
 <style>
 @font-face { font-family: Manrope; src: url(${SITE}/claude/manrope.woff2) format('woff2'); font-weight: 200 800; font-display: swap; }
 * { box-sizing: border-box; }
@@ -43,6 +45,7 @@ svg { width: 20px; height: 20px; fill: currentColor; flex: none; }
 .time { font-size: 13px; font-variant-numeric: tabular-nums; }
 .round { flex: none; width: 44px; height: 44px; border-radius: 22px; }
 .more { padding: 6px 0 14px; font-size: 13px; }
+.more:last-child { padding-bottom: 0; }
 .actions { display: flex; gap: 10px; margin-top: 4px; }
 .actions button { flex: 1; height: 44px; border-radius: 14px; background: #22304A; font-weight: 700; gap: 8px; }
 .actions .main, .main { background: #5AB8FF; color: #07111D; }
@@ -58,6 +61,13 @@ svg { width: 20px; height: 20px; fill: currentColor; flex: none; }
 .devices { display: flex; gap: 6px; margin-top: 14px; padding: 4px; border-radius: 16px; background: #0B1018; }
 .devices button { flex: 1 1 auto; min-width: 0; height: 44px; padding: 0 6px; border-radius: 12px; font-size: 13px; font-weight: 700; gap: 7px; }
 .devices button[aria-pressed=true] { background: #2B4A7A; }
+h1 + .muted { overflow-wrap: anywhere; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+.stats b { display: block; font-size: 18px; font-weight: 800; }
+.stats small { font-size: 13px; }
+.fact { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; }
+.fact b { font-weight: 700; text-align: right; overflow-wrap: anywhere; }
+.rows + .actions { margin-top: 12px; }
 .note { margin: 12px 0 0; font-size: 13px; }
 </style>
 </head>
@@ -82,7 +92,7 @@ addEventListener('message', (e) => {
     waiting.delete(m.id);
     if (w) m.error ? w[1](new Error(m.error.message)) : w[0](m.result);
   } else if (m.method === 'ui/notifications/tool-result') ready.then(() => receive(m.params));
-  else if (m.method === 'ui/notifications/host-context-changed') Object.assign(host, m.params);
+  else if (m.method === 'ui/notifications/host-context-changed') { Object.assign(host, m.params); theme(); }
   else if (m.id !== undefined) post({ id: m.id, result: {} });
 });
 async function tool(name, args) {
@@ -111,14 +121,25 @@ function playlist() {
     el('div', 'head', pic, el('div', '', el('h1', '', view.name), el('div', 'muted', view.about))),
     el('div', 'rows', ...view.tracks.map((t) => row(t, el('span', 'time muted', t.duration ? clock(t.duration) : '')))),
     el('div', 'more muted', rest > 0 ? 'et ' + rest + (rest > 1 ? ' autres titres' : ' autre titre') : ''),
-    el('div', 'actions', view.count > 0 && button('Lire ' + view.name, 'main', [icon('play'), 'Lire'], () => start({ type: 'playlist', id: view.id })),
-      button('Ouvrir dans MaMusique', '', [icon('share'), 'Ouvrir'], () => ask('ui/open-link', { url: view.url }).catch(() => say('Claude n’a pas pu ouvrir le site.')))),
+    el('div', 'actions', view.count > 0 && button('Lire ' + view.name, 'main', [icon('play'), 'Lire'], () => start(view.what)),
+      open()),
   ];
 }
 function search() {
   return view.tracks.map((t) => row(t,
     button('Lire ' + t.title, 'round', [icon('play')], () => start({ type: 'titres', titres: [t.id] })),
     button('Demander à Claude d’ajouter ' + t.title + ' à une playlist', 'round', [icon('add')], () => ask('ui/message', { role: 'user', content: [{ type: 'text', text: 'Ajoute « ' + t.title + ' » de ' + t.artist + ' à ma playlist.' }] }).catch(() => say('Demande à Claude de l’ajouter.')))));
+}
+const open = () => button('Ouvrir dans MaMusique', '', [icon('share'), 'Ouvrir'], () => ask('ui/open-link', { url: view.url }).catch(() => say('Claude n’a pas pu ouvrir le site.')));
+function list() {
+  return [
+    el('div', 'head', el('span', 'art', icon(view.icon)), el('div', '', el('h1', '', view.title), view.about && el('div', 'muted', view.about))),
+    view.stats && view.stats.length > 0 && el('div', 'stats', ...view.stats.map(([v, l]) => el('div', '', el('b', '', v), el('small', 'muted', l)))),
+    view.facts && el('div', 'rows', ...view.facts.map(([k, v]) => el('div', 'fact', el('span', 'muted', k), el('b', '', String(v))))),
+    view.rows.length > 0 && el('div', 'rows', ...view.rows.map((t) => row(t, el('span', 'time muted', t.right || (t.duration ? clock(t.duration) : '')), t.what && button('Lire ' + t.title, 'round', [icon('play')], () => start(t.what))))),
+    view.more > 0 && el('div', 'more muted', 'et ' + view.more + (view.more > 1 ? ' autres' : ' autre')),
+    view.url && el('div', 'actions', open()),
+  ].filter(Boolean);
 }
 function player() {
   const t = view.track;
@@ -154,7 +175,7 @@ function draw() {
   if (!view) return;
   const line = note && el('p', 'note muted', note);
   if (line) line.setAttribute('role', 'status');
-  card.replaceChildren(...{ playlist, search, player }[view.view](), ...(line ? [line] : []));
+  card.replaceChildren(...{ playlist, search, player, list }[view.view](), ...(line ? [line] : []));
   tick();
   size();
 }
@@ -223,13 +244,16 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && Da
 
 function receive(r) {
   const data = r && r.structuredContent;
+  if (r && r.isError) show({ view: 'list', icon: 'remove', title: 'Ça n’a pas marché', about: (r.content && r.content[0] && r.content[0].text) || '', rows: [] });
   if (!data || !data.view) { size(); return; }
+  note = data.done || '';
   show(data);
   if (data.ticket) run(() => tool('carte_lancer', { ticket: data.ticket, mobile: mobile() }));
   else watch();
 }
+const theme = () => { if (/^(light|dark)$/.test(host.theme)) document.documentElement.style.colorScheme = host.theme; };
 const ready = ask('ui/initialize', { protocolVersion: '2026-01-26', appCapabilities: { availableDisplayModes: ['inline'] }, appInfo: { name: 'MaMusique', version: '1.0.0' }, clientInfo: { name: 'MaMusique', version: '1.0.0' } })
-  .then((r) => { host = (r && r.hostContext) || {}; post({ method: 'ui/notifications/initialized', params: {} }); });
+  .then((r) => { host = (r && r.hostContext) || {}; theme(); post({ method: 'ui/notifications/initialized', params: {} }); });
 ready.catch(() => {});
 new ResizeObserver(size).observe(document.documentElement);
 </script>

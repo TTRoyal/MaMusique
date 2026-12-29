@@ -13,7 +13,7 @@ const UI = { ui: { csp: { resourceDomains: [auth.SITE], connectDomains: [] }, pr
 const INSTRUCTIONS = `MaMusique est l’app de musique de la personne, liée à son compte SB’Music. Tu as tous les droits : chercher, lancer et piloter la musique sur ses appareils, gérer playlists, titres likés, albums, artistes suivis et réglages.
 Les identifiants viennent des outils : n’en invente jamais. Pour créer une playlist, cherche d’abord les titres, puis crée-la avec tous les identifiants d’un coup.
 Quand la personne demande de la musique, lance-la avec « lire » sans nommer d’appareil : elle part sur celui d’où elle te parle. SB’Music accepte 40 requêtes par 30 secondes : évite les longues séries de recherches.
-Les cartes montrent déjà les titres et le lecteur : réponds en une phrase, sans les répéter.`;
+Chaque action affiche une carte qui montre déjà le résultat : réponds en une phrase, sans les répéter.`;
 
 export const isMcp = (pathname, query) => ['/mcp', '/claude/cover', '/claude/manrope.woff2'].includes(pathname) || auth.isAuth(pathname, query);
 
@@ -31,8 +31,8 @@ async function answer(g, m) {
     case 'tools/list': return ok({ tools: tools.list() });
     case 'resources/list': return ok({ resources: [{ uri: tools.CARD, name: 'Carte MaMusique', mimeType: MIME, _meta: UI }] });
     case 'resources/templates/list': return ok({ resourceTemplates: [] });
-    case 'resources/read': return m.params?.uri === tools.CARD
-      ? ok({ contents: [{ uri: tools.CARD, mimeType: MIME, text: CARD_HTML, _meta: UI }] }) : error(m.id, -32002, 'Ressource inconnue');
+    case 'resources/read': return /^ui:\/\/mamusique\/carte(-\d+)?$/.test(m.params?.uri)
+      ? ok({ contents: [{ uri: m.params.uri, mimeType: MIME, text: CARD_HTML, _meta: UI }] }) : error(m.id, -32002, 'Ressource inconnue');
     case 'tools/call': {
       const name = m.params?.name;
       if (!tools.has(name)) return error(m.id, -32602, 'Outil inconnu');

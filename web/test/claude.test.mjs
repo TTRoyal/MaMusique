@@ -178,7 +178,9 @@ test('protocole : version, outils et carte', async () => {
   for (const t of tools) { assert.match(t.name, /^[a-z_]{1,64}$/); assert.equal(t.inputSchema.type, 'object'); }
   assert.deepEqual(tools.find((t) => t.name === 'carte_lancer')._meta.ui.visibility, ['app']);
   assert.equal(tools.find((t) => t.name === 'supprimer_playlist').annotations.destructiveHint, true);
+  for (const t of tools.filter((x) => !x.name.startsWith('carte_'))) assert.match(t._meta.ui.resourceUri || '', /^ui:/, `${t.name} a une carte`);
   const uri = tools.find((t) => t.name === 'lire')._meta.ui.resourceUri;
+  assert.match((await rpc('resources/read', { uri: 'ui://mamusique/carte' })).contents[0].text, /^<!doctype html>/, 'une adresse déjà gardée par Claude marche encore');
   assert.match((await rpc('resources/read', { uri })).contents[0].text, /^<!doctype html>/);
   assert.equal((await tool('chercher', { texte: 'x', autre: 1 })).bad, true);
 });
@@ -262,6 +264,28 @@ test('aimer, écarter et régler', async () => {
   assert.deepEqual(world.events.at(-1).track.id, 't8');
   assert.match((await tool('reglages', { duree_transition: 8, pause_recommandations: true })).text, /duree_transition : 8 .*pause_recommandations : true/s);
   assert.equal((await tool('reglages', { duree_transition: 99 })).bad, true);
+});
+
+test('chaque action donne de quoi dessiner sa carte', async () => {
+  both();
+  // « p1 », supprimée plus haut, reste masquée : la deuxième sert ici.
+  for (const nom of ['Autre', 'À moi']) await tool('creer_playlist', { nom, titres: ['t1', 't2'] });
+  await tool('lire', { titres: ['t1', 't2'], appareil: 'pc' });
+  const id = [...world.lists.keys()].at(-1);
+  for (const [name, args, view, seen] of [
+    ['chercher', { texte: 'Avicii' }, 'search', /Titre/], ['ouvrir', { type: 'playlist', id }, 'playlist', /À moi/],
+    ...['playlists', 'titres_likes', 'recents', 'radios_podcasts'].map((quoi) => ['bibliotheque', { quoi }, 'list', /./]),
+    ['lecture_en_cours', {}, 'player', /Titre 1/], ['piloter', { action: 'volume', valeur: 40 }, 'player', /Volume à 40 %/], ['piloter', { action: 'pause' }, 'player', /Titre 1/],
+    ['file_attente', { action: 'ajouter', titres: ['t9'] }, 'player', /« Titre 9 » ajouté à la file/],
+    ['noter', { type: 'titres', ids: ['t5'], avis: 'aime' }, 'list', /Ajouté aux titres likés.*Titre 5/], ['noter', { type: 'titres', ids: ['t6'], avis: 'deteste' }, 'list', /plus recommandé.*Titre 6/],
+    ['reglages', { duree_transition: 6 }, 'list', /"facts":\[\["Durée des transitions","6 s"\]\]/], ['reglages', {}, 'list', /Pseudo/],
+    ['supprimer_playlist', { id, confirme: true }, 'list', /supprimée.*À moi/],
+  ]) {
+    const r = await tool(name, args), told = JSON.stringify(r.data);
+    assert.equal(r.bad, false, `${name} : ${r.text}`);
+    assert.equal(r.data?.view, view, name);
+    assert.match(told, seen, name);
+  }
 });
 
 test('les pochettes : seulement les adresses signées', async () => {

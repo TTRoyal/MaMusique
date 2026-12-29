@@ -1,5 +1,5 @@
-// Les outils donnés à Claude. Chacun rend un texte pour lui (avec les identifiants à réutiliser) et, pour
-// ceux qui ont une carte (claude-card.mjs), de quoi la dessiner.
+// Les outils donnés à Claude. Chacun rend un texte pour lui (avec les identifiants à réutiliser) et de quoi
+// dessiner la carte (claude-card.mjs) : toute action de Claude se voit dans la conversation.
 import crypto from 'node:crypto';
 import { SITE } from './claude-auth.mjs';
 import { Failure, api } from './claude-api.mjs';
@@ -9,7 +9,8 @@ import { positionOf } from './public/js/playback.js';
 import * as sleep from './public/js/sleep.js';
 
 const TZ = 'Europe/Paris';
-export const CARD = 'ui://mamusique/carte';
+/** À changer quand la carte change : Claude garde une adresse déjà lue. */
+export const CARD = 'ui://mamusique/carte-2';
 /** Temps laissé à la carte pour dire d'où la personne parle. Au-delà (Claude Code), la musique part sur le dernier appareil utilisé. */
 const CARD_WAIT = Number(process.env.CLAUDE_CARD_WAIT || 6000);
 const TICKET = 60_000;
@@ -26,6 +27,12 @@ const say = (t) => `- ${t.title}${t.artist ? ` · ${t.artist}` : ''}${t.album ? 
 const listed = (list, max, line = say) => `${list.slice(0, max).map(line).join('\n') || '(rien)'}${list.length > max ? `\n… et ${list.length - max} de plus` : ''}`;
 const cover = (url) => { const p = store.coverPath(url); return p && SITE + p; };
 const small = (t) => ({ id: t.id, title: t.title, artist: t.artist || '', duration: t.duration || 0, image: cover(t.thumbnail) });
+/** Carte de liste : ce que Claude a trouvé ou fait. `what` d'une ligne : ce que lance son bouton Lire. */
+const SHOWN = 5;
+const sheet = (icon, title, about = '', { rows = [], count = rows.length, ...more } = {}) => ({ view: 'list', icon, title, about, rows: rows.slice(0, SHOWN), more: Math.max(0, count - SHOWN), ...more });
+const songs = (list) => list.slice(0, SHOWN).map((t) => ({ ...small(t), what: { type: 'titres', titres: [t.id] } }));
+const songSheet = (icon, title, list) => sheet(icon, title, many(list.length, 'titre'), { rows: songs(list), count: list.length });
+const things = (list, type, about) => list.slice(0, SHOWN).map((x) => ({ id: x.id, title: x.title || x.name, artist: about(x) || '', image: cover(x.image), ...(type ? { what: { type, id: x.id } } : {}) }));
 const DEVICE = { android: 'Téléphone', pc: 'PC', web: 'Site' };
 const isPhone = (d) => d.kind === 'android' || (d.kind === 'web' && /Android|iPhone|iPad/.test(d.name));
 
@@ -150,7 +157,7 @@ const READ = { readOnlyHint: true, openWorldHint: false }, WRITE = { readOnlyHin
 
 const TOOLS = {
   chercher: {
-    title: 'Chercher', card: true, annotations: READ,
+    title: 'Chercher', annotations: READ,
     description: 'Cherche dans le catalogue SB’Music (titres, artistes, albums), les playlists de la personne, les radios ou les podcasts. Rend des identifiants à utiliser avec les autres outils. Pour une envie vague, cherche plusieurs titres ou artistes précis plutôt qu’une phrase.',
     input: object({ texte: text, quoi: { type: 'string', enum: ['musique', 'radios', 'podcasts'], default: 'musique' } }, ['texte']),
     async run({ a }, { texte, quoi = 'musique' }) {
@@ -160,7 +167,7 @@ const TOOLS = {
       }
       if (quoi === 'podcasts') {
         const list = await onair.directoryPage('shows', { q: texte });
-        return { text: `Podcasts (épisodes avec ouvrir, type podcast) :\n${listed(list, 12, (s) => `- ${s.name} · ${s.author} [id: ${s.id}]`)}` };
+        return { text: `Podcasts (épisodes avec ouvrir, type podcast) :\n${listed(list, 12, (s) => `- ${s.name} · ${s.author} [id: ${s.id}]`)}`, data: sheet('note', 'Podcasts', `« ${texte} »`, { rows: things(list, null, (s) => s.author), count: list.length }) };
       }
       const [r, mine] = await Promise.all([a.searchAll(texte), a.playlists().catch(() => [])]);
       const words = texte.toLowerCase(), own = mine.filter((p) => p.name.toLowerCase().includes(words));
@@ -177,10 +184,11 @@ const TOOLS = {
     async run({ a }, { type, id }) {
       if (type === 'podcast') {
         const p = await onair.directoryPage('show', { id });
-        return { text: `${p.show.name}\n${listed(p.episodes.map((e) => a.seen(e.track)), 30)}` };
+        const list = p.episodes.map((e) => a.seen(e.track));
+        return { text: `${p.show.name}\n${listed(list, 30)}`, data: sheet('note', p.show.name, many(list.length, 'épisode'), { rows: songs(list), count: list.length }) };
       }
       const r = await a[type](id);
-      return { text: `${r.name} · ${many(r.tracks.length, 'titre')} · ${span(total(r.tracks))}\n${listed(r.tracks, 200)}` };
+      return { text: `${r.name} · ${many(r.tracks.length, 'titre')} · ${span(total(r.tracks))}\n${listed(r.tracks, 200)}`, data: listView(id, r.name, r.tracks, type) };
     },
   },
   bibliotheque: {
@@ -190,16 +198,29 @@ const TOOLS = {
     async run({ a }, { quoi }) {
       const named = (x) => `- ${x.name} [id: ${x.id}]`;
       switch (quoi) {
-        case 'playlists': return { text: listed(await a.playlists(), 200, (p) => `- ${p.name}${p.count ? ` · ${many(p.count, 'titre')}` : ''} [id: ${p.id}]`) };
-        case 'titres_likes': return { text: listed(await a.liked(), 200) };
-        case 'albums': return { text: listed(await a.albums(), 100, (x) => `- ${x.title} · ${x.artist || ''} [id: ${x.id}]`) };
-        case 'artistes': return { text: listed(await a.artists(), 100, named) };
-        case 'recents': return { text: listed(await a.recent(), 60) };
-        case 'top_titres': return { text: listed(await a.topTracks(), 50) };
-        case 'top_artistes': return { text: listed(await a.topArtists(), 50, named) };
+        case 'playlists': {
+          const list = await a.playlists(), size = (p) => (p.count ? many(p.count, 'titre') : '');
+          return { text: listed(list, 200, (p) => `- ${p.name}${p.count ? ` · ${size(p)}` : ''} [id: ${p.id}]`), data: sheet('queue', 'Tes playlists', many(list.length, 'playlist'), { rows: things(list, 'playlist', size), count: list.length }) };
+        }
+        case 'albums': {
+          const list = await a.albums();
+          return { text: listed(list, 100, (x) => `- ${x.title} · ${x.artist || ''} [id: ${x.id}]`), data: sheet('album', 'Tes albums', many(list.length, 'album'), { rows: things(list, 'album', (x) => x.artist), count: list.length }) };
+        }
+        case 'artistes': case 'top_artistes': {
+          const mine = quoi === 'artistes', list = await (mine ? a.artists() : a.topArtists());
+          return { text: listed(list, mine ? 100 : 50, named), data: sheet('star', mine ? 'Artistes suivis' : 'Tes artistes les plus écoutés', many(list.length, 'artiste'), { rows: things(list, 'artist', () => ''), count: list.length }) };
+        }
+        case 'titres_likes': case 'recents': case 'top_titres': {
+          const [read, max, icon, title] = { titres_likes: [a.liked, 200, 'heart', 'Titres likés'], recents: [a.recent, 60, 'note', 'Écoutés récemment'], top_titres: [a.topTracks, 50, 'star', 'Tes titres les plus écoutés'] }[quoi];
+          const list = await read();
+          return { text: listed(list, max), data: songSheet(icon, title, list) };
+        }
         default: {
-          const k = await a.kept();
-          return { text: `Radios :\n${listed(k.stations.map((s) => a.seen({ id: `radio:${s.id}`, title: s.name, artist: s.about || '', album: s.about || '', thumbnail: s.image, url: s.url })), 50)}\n\nPodcasts :\n${listed(k.shows, 50, named)}` };
+          const k = await a.kept(), stations = k.stations.map((s) => a.seen({ id: `radio:${s.id}`, title: s.name, artist: s.about || '', album: s.about || '', thumbnail: s.image, url: s.url }));
+          return {
+            text: `Radios :\n${listed(stations, 50)}\n\nPodcasts :\n${listed(k.shows, 50, named)}`,
+            data: sheet('note', 'Radios et podcasts', `${many(stations.length, 'radio')}, ${many(k.shows.length, 'podcast')}`, { rows: [...songs(stations), ...things(k.shows, null, (s) => s.author)], count: stations.length + k.shows.length }),
+          };
         }
       }
     },
@@ -210,32 +231,36 @@ const TOOLS = {
     input: object({ periode: { type: 'string', pattern: '^\\d{4}(-\\d{2})?$', description: 'AAAA-MM ou AAAA' } }, ['periode']),
     async run({ a }, { periode }) {
       const b = await a.server(`/v1/bilan?${new URLSearchParams({ period: periode, tz: TZ })}`, { wait: 25_000 });
-      return { text: JSON.stringify(Object.fromEntries(['title', 'text', 'stats', 'artists', 'titles', 'moments', 'style', 'soundtrack', 'note'].filter((k) => b[k] !== undefined && b[k] !== null).map((k) => [k, b[k]])), (k, v) => (['image', 'thumbnail', 'color', 'cover'].includes(k) ? undefined : v)) };
+      const top = (b.titles || []).filter((x) => x.track).slice(0, SHOWN);
+      return { data: sheet('star', b.title || 'Bilan', b.text || '', { stats: (b.stats || []).slice(0, 3), rows: top.map((x) => ({ ...songs([x.track])[0], right: x.time })), url: `${SITE}/#/bilan/${periode}` }), text: JSON.stringify(Object.fromEntries(['title', 'text', 'stats', 'artists', 'titles', 'moments', 'style', 'soundtrack', 'note'].filter((k) => b[k] !== undefined && b[k] !== null).map((k) => [k, b[k]])), (k, v) => (['image', 'thumbnail', 'color', 'cover'].includes(k) ? undefined : v)) };
     },
   },
   recommander: {
     title: 'Recommander', annotations: READ,
     description: 'Des titres proches de titres ou d’artistes donnés (identifiants), sans ceux que la personne n’aime pas.',
     input: object({ titres: { ...ids, maxItems: 3 }, artistes: { ...ids, maxItems: 2 }, nombre: { type: 'integer', minimum: 1, maximum: 50, default: 25 } }),
-    async run({ a }, { titres = [], artistes = [], nombre = 25 }) { return { text: listed(await a.recommendations(titres, artistes.filter((x) => !x.startsWith('name:')), nombre), 50) }; },
+    async run({ a }, { titres = [], artistes = [], nombre = 25 }) {
+      const list = await a.recommendations(titres, artistes.filter((x) => !x.startsWith('name:')), nombre);
+      return { text: listed(list, 50), data: songSheet('star', 'Recommandations', list) };
+    },
   },
   lecture_en_cours: {
-    title: 'Voir la lecture en cours', card: true, annotations: READ,
+    title: 'Voir la lecture en cours', annotations: READ,
     description: 'Les appareils de la personne (téléphone, PC, site), ouverts ou non, et ce qui joue : titre, position, file d’attente, volume.',
     input: object({}),
     async run({ a }) {
       const { list } = await a.devices(), d = lastUsed(list.filter((x) => x.online));
-      if (!list.length) return { text: 'Aucun appareil n’a MaMusique ouvert.' };
+      if (!list.length) return { text: 'Aucun appareil n’a MaMusique ouvert.', data: { ...playerView([], null), done: 'MaMusique n’est ouvert sur aucun appareil.' } };
       const show = (x) => {
         const s = x.state, t = s?.track;
         return `- ${x.name} [id: ${x.id}] · ${x.online ? 'ouvert' : 'fermé'}${x.party ? ' · tient une soirée' : ''}${t ? ` · ${s.playing ? 'joue' : 'en pause sur'} « ${t.title} » de ${t.artist} (${clock(positionOf(s))} sur ${clock(t.duration)}) [id: ${t.id}] · volume ${Math.round(s.volume * 100)} %` : ''}`;
       };
       const next = d?.state?.queue.slice(d.state.index + 1) || [];
-      return { text: `${list.map(show).join('\n')}${next.length ? `\n\nÀ suivre sur ${d.name} :\n${listed(next, 15)}` : ''}`, data: d?.state?.track ? playerView(list, d) : null };
+      return { text: `${list.map(show).join('\n')}${next.length ? `\n\nÀ suivre sur ${d.name} :\n${listed(next, 15)}` : ''}`, data: playerView(list, d) };
     },
   },
   lire: {
-    title: 'Lancer la musique', card: true, annotations: WRITE,
+    title: 'Lancer la musique', annotations: WRITE,
     description: 'Lance de la musique, une radio ou un épisode sur un appareil de la personne. Donne « titres » (identifiants, dans l’ordre voulu), ou « type » et « id ». IMPORTANT : laisse « appareil » vide sauf si la personne nomme un appareil. Sans lui, la musique part toute seule sur l’appareil d’où elle te parle : son téléphone si elle est sur son téléphone, son PC si elle est sur son PC.',
     input: object({
       type: { type: 'string', enum: ['titres', 'playlist', 'album', 'artist', 'titres_likes'], default: 'titres' }, id: text, titres: ids,
@@ -255,7 +280,7 @@ const TOOLS = {
     },
   },
   piloter: {
-    title: 'Piloter la lecture', app: true, annotations: WRITE,
+    title: 'Piloter la lecture', annotations: WRITE,
     description: 'Agit sur ce qui joue. Actions : lecture, pause, suivant, precedent ; aller_a (secondes) ; volume (0 à 100) ; aleatoire (vrai ou faux) ; repeter (off, all, one) ; minuteur (minutes avant l’arrêt, « fin » pour la fin du titre, 0 pour l’enlever) ; transferer (continuer la musique sur « appareil »).',
     input: object({ action: { type: 'string', enum: ['lecture', 'pause', 'suivant', 'precedent', 'aller_a', 'volume', 'aleatoire', 'repeter', 'minuteur', 'transferer'] }, valeur: { type: ['number', 'string', 'boolean'] }, appareil: device }, ['action']),
     async run({ a }, { action, valeur, appareil }) {
@@ -284,7 +309,13 @@ const TOOLS = {
       }[action]();
       await a.command(d, cmd);
       const r = await confirm(a, d.id, done, 4000), s = r.d?.state;
-      return { text: `${r.ok ? 'Fait' : 'Demande envoyée, pas encore confirmée'} sur ${d.name}.${s?.track ? ` ${s.playing ? 'Joue' : 'En pause sur'} « ${s.track.title} » de ${s.track.artist}.` : ''}`, data: playerView(r.list, r.d || d) };
+      // Ce que le lecteur de la carte ne montre pas.
+      const told = !r.ok ? `Demande envoyée, ${d.name} n’a pas encore répondu.` : {
+        volume: () => `Volume à ${Math.round(real(0, 100))} %`, aleatoire: () => (s.shuffle ? 'Lecture aléatoire activée' : 'Lecture aléatoire coupée'),
+        repeter: () => ({ off: 'Répétition coupée', all: 'La file se répète', one: 'Le titre se répète' })[valeur],
+        minuteur: () => (!s.sleep ? 'Minuteur enlevé' : valeur === 'fin' ? 'Arrêt à la fin du titre' : `Arrêt dans ${span(real(0, 720) * 60)}`),
+      }[action]?.();
+      return { text: `${r.ok ? 'Fait' : 'Demande envoyée, pas encore confirmée'} sur ${d.name}.${s?.track ? ` ${s.playing ? 'Joue' : 'En pause sur'} « ${s.track.title} » de ${s.track.artist}.` : ''}`, data: { ...playerView(r.list, r.d || d), ...(told ? { done: told } : {}) } };
     },
   },
   file_attente: {
@@ -292,25 +323,26 @@ const TOOLS = {
     description: 'Ajoute des titres juste après celui en cours (ensuite) ou à la fin (ajouter), ou retire des titres à venir (retirer), sans couper la musique.',
     input: object({ action: { type: 'string', enum: ['ensuite', 'ajouter', 'retirer'] }, titres: { ...ids, minItems: 1 }, appareil: device }, ['action', 'titres']),
     async run({ a }, { action, titres, appareil }) {
-      const d = choose((await a.devices()).list, appareil), s = d.state;
+      const { list } = await a.devices(), d = choose(list, appareil), s = d.state;
       if (!s?.track) throw new Failure(`Rien n’est en cours sur ${d.name}. Utilise lire.`);
       const adding = action !== 'retirer', tracks = adding ? await a.tracks(titres) : [];
       if (adding && !tracks.length) throw new Failure('Titres introuvables.');
       if (d.party) {
         if (adding) await a.command(d, { action: action === 'ensuite' ? 'party_next' : 'party_add', code: d.party.code, tracks });
         else for (const id of titres) await a.command(d, { action: 'party_remove', code: d.party.code, id });
-        return { text: `File de la soirée changée sur ${d.name}.` };
+        return { text: `File de la soirée changée sur ${d.name}.`, data: { ...playerView(list, d), done: 'File de la soirée changée' } };
       }
       const past = s.queue.slice(0, s.index + 1), next = s.queue.slice(s.index + 1), mine = tracks.map((t) => ({ ...t, chosen: true }));
       // Les suggestions automatiques passent après les titres demandés.
       const auto = next.findIndex((t) => t.auto), end = auto < 0 ? next.length : auto;
       const queue = [...past, ...(action === 'ensuite' ? [...mine, ...next] : adding ? next.toSpliced(end, 0, ...mine) : next.filter((t) => !titres.includes(t.id)))];
       await a.command(d, { action: 'queue', state: a.pack({ ...s, position: positionOf(s), queue }) });
-      return { text: `${adding ? `${many(tracks.length, 'titre')} ajouté${tracks.length > 1 ? 's' : ''}` : 'File changée'} sur ${d.name}.` };
+      const what = adding ? `${tracks.length === 1 ? `« ${tracks[0].title} »` : many(tracks.length, 'titre')} ajouté${tracks.length > 1 ? 's' : ''} ${action === 'ensuite' ? 'juste après' : 'à la file'}` : 'Titres retirés de la file';
+      return { text: `${what}, sur ${d.name}.`, data: { ...playerView(list, d), done: what } };
     },
   },
   creer_playlist: {
-    title: 'Créer une playlist', card: true, annotations: WRITE,
+    title: 'Créer une playlist', annotations: WRITE,
     description: 'Crée une playlist sur le compte, avec des titres (identifiants obtenus avec chercher, recommander ou bibliotheque), dans l’ordre donné. Vise 15 à 30 titres si la personne ne dit rien.',
     input: object({ nom: { ...text, maxLength: 100 }, titres: ids }, ['nom']),
     async run({ g, a }, { nom, titres = [] }) {
@@ -322,7 +354,7 @@ const TOOLS = {
     },
   },
   modifier_playlist: {
-    title: 'Modifier une playlist', card: true, annotations: WRITE,
+    title: 'Modifier une playlist', annotations: WRITE,
     description: 'Renomme une playlist, y ajoute ou en retire des titres.',
     input: object({ id: text, nom: { ...text, maxLength: 100 }, ajouter: ids, retirer: ids }, ['id']),
     async run({ g, a }, { id, nom, ajouter = [], retirer = [] }) {
@@ -347,27 +379,29 @@ const TOOLS = {
       if (confirme !== true) throw new Failure(`Demande d’abord à la personne si elle veut vraiment supprimer « ${p.name} ».`);
       const gone = await a.deletePlaylist(id);
       store.note(g, 'list', `Playlist « ${p.name} » supprimée`);
-      return { text: gone ? `« ${p.name} » est supprimée.` : `« ${p.name} » est masquée dans MaMusique : SB’Music ne permet pas de la supprimer.` };
+      return { text: gone ? `« ${p.name} » est supprimée.` : `« ${p.name} » est masquée dans MaMusique : SB’Music ne permet pas de la supprimer.`, data: sheet('trash', gone ? 'Playlist supprimée' : 'Playlist masquée', p.name) };
     },
   },
   noter: {
-    title: 'Aimer, suivre ou écarter', app: true, annotations: WRITE,
+    title: 'Aimer, suivre ou écarter', annotations: WRITE,
     description: 'Aimer ou ne plus aimer des titres, garder ou retirer des albums, suivre ou ne plus suivre des artistes. « deteste » (titres seulement) : ne plus jamais les recommander.',
     input: object({ type: { type: 'string', enum: ['titres', 'albums', 'artistes'] }, ids: { ...ids, minItems: 1 }, avis: { type: 'string', enum: ['aime', 'retire', 'deteste'] } }, ['type', 'ids', 'avis']),
     async run({ g, a }, { type, ids: list, avis }) {
       const on = avis === 'aime', all = [...new Set(list)];
       if (avis === 'deteste') {
         if (type !== 'titres') throw new Failure('« deteste » ne vaut que pour des titres.');
-        for (const t of await a.tracks(all)) await a.event('dislike', { track: { id: t.id, title: t.title, artist: t.artist }, on: true });
-        return { text: 'Ces titres ne seront plus recommandés.' };
+        const list = await a.tracks(all);
+        for (const t of list) await a.event('dislike', { track: { id: t.id, title: t.title, artist: t.artist }, on: true });
+        return { text: 'Ces titres ne seront plus recommandés.', data: { ...songSheet('remove', 'Ne sera plus recommandé', list) } };
       }
       if (type === 'artistes') for (const id of all) await a.setFollowing(id, on);
       else for (let i = 0; i < all.length; i += 50) await a[type === 'titres' ? 'setLiked' : 'setAlbumSaved'](all.slice(i, i + 50), on);
-      const [t] = type === 'titres' && all.length === 1 ? await a.tracks(all) : [];
+      const known = type === 'titres' ? await a.tracks(all.slice(0, SHOWN)).catch(() => []) : [], t = all.length === 1 ? known[0] : null;
       const what = t ? t.title : many(all.length, type.slice(0, -1));
       if (type === 'titres') store.note(g, 'heart', `${what} ${on ? 'ajouté aux' : 'retiré des'} titres likés`);
       else store.note(g, 'heart', `${what} ${on ? 'ajouté' : 'retiré'}${all.length > 1 ? 's' : ''}`);
-      return { text: 'Fait.' };
+      const title = { titres: on ? 'Ajouté aux titres likés' : 'Retiré des titres likés', albums: on ? 'Album gardé' : 'Album retiré', artistes: on ? 'Artiste suivi' : 'Artiste plus suivi' }[type];
+      return { text: 'Fait.', data: sheet(on ? 'heart' : 'heartO', title, many(all.length, type.slice(0, -1)), { rows: songs(known), count: known.length && all.length }) };
     },
   },
   reglages: {
@@ -390,13 +424,17 @@ const TOOLS = {
       if (Object.keys(args).length) store.note(g, 'tune', 'Réglages changés');
       const s = await a.settings(), now = Date.now();
       const all = Object.entries(SETTINGS).map(([k, [id, , about]]) => `- ${k} : ${s[id] ?? 'par défaut'} (${about})`);
-      return { text: `${Object.keys(args).length ? 'Changé. ' : ''}Réglages :\n${all.join('\n')}\n- couper_styles : ${s.styles_pause_until > now ? (s.muted_styles || '').split('|').join(', ') : 'rien'}\n- pause_recommandations : ${s.reco_pause_until > now}` };
+      const paused = s.styles_pause_until > now ? (s.muted_styles || '').split('|').join(', ') : 'Rien', said = { true: 'Oui', false: 'Non', dj: 'DJ', fade: 'Fondu', off: 'Aucune' };
+      const facts = [...Object.entries(SETTINGS).map(([k, [id, , about]]) => [k, about.split(/,| :/)[0], s[id] === undefined ? 'Par défaut' : `${said[s[id]] ?? s[id]}${{ duree_transition: ' s', decouvertes: ' %' }[k] || ''}`]),
+        ['couper_styles', 'Styles coupés jusqu’à 5 h', paused], ['pause_recommandations', 'Écoutes notées', s.reco_pause_until > now ? 'Non, jusqu’à 5 h' : 'Oui']];
+      const touched = Object.keys(args), data = sheet('tune', touched.length ? 'Réglages changés' : 'Réglages', '', { facts: facts.filter(([k]) => !touched.length || touched.includes(k)).map(([, ...f]) => f) });
+      return { data, text: `${Object.keys(args).length ? 'Changé. ' : ''}Réglages :\n${all.join('\n')}\n- couper_styles : ${s.styles_pause_until > now ? (s.muted_styles || '').split('|').join(', ') : 'rien'}\n- pause_recommandations : ${s.reco_pause_until > now}` };
     },
   },
 
   /* Réservés à la carte : Claude ne les voit pas. */
   carte_lancer: {
-    only: 'app', annotations: WRITE, input: object({ ticket: text, type: text, id: text, titres: ids, mobile: flag }),
+    only: 'app', annotations: WRITE, input: object({ ticket: text, type: { type: 'string', enum: ['titres', 'playlist', 'album', 'artist'] }, id: text, titres: ids, mobile: flag }),
     async run({ g, a }, { ticket: id, mobile, type, id: what, titres }) {
       const { list } = await a.devices(), wanted = mobile ? 'telephone' : 'pc';
       if (!id) {
@@ -425,11 +463,11 @@ const TOOLS = {
     },
   },
 };
-const listView = (id, name, tracks) => ({ view: 'playlist', id, name, count: tracks.length, about: `${many(tracks.length, 'titre')}${total(tracks) ? ` · ${span(total(tracks))}` : ''}`, tracks: tracks.slice(0, 4).map(small), url: `${SITE}/#/playlist/${encodeURIComponent(id)}` });
+const listView = (id, name, tracks, type = 'playlist') => ({ view: 'playlist', what: { type, id }, name, count: tracks.length, about: `${many(tracks.length, 'titre')}${total(tracks) ? ` · ${span(total(tracks))}` : ''}`, tracks: tracks.slice(0, 4).map(small), url: `${SITE}/#/${type}/${encodeURIComponent(id)}` });
 
 export const list = () => Object.entries(TOOLS).map(([name, t]) => ({
   name, title: t.title || name, description: t.description || 'Réservé à la carte MaMusique.', inputSchema: t.input, annotations: { title: t.title || name, ...t.annotations },
-  ...(t.card || t.app || t.only ? { _meta: { ui: { ...(t.card ? { resourceUri: CARD } : {}), visibility: t.only ? ['app'] : t.app || t.card ? ['model', 'app'] : ['model'] } } } : {}),
+  _meta: { ui: t.only ? { visibility: ['app'] } : { resourceUri: CARD, visibility: ['model', 'app'] } },
 }));
 
 /** Le strict nécessaire de JSON Schema pour nos outils. Rend l'erreur, ou null. */
