@@ -2,6 +2,9 @@
 // moment », sur téléphone comme sur grand écran. Comme pc/src/ui/home_rows.rs et HomeRowsScreen.kt.
 import * as api from './api.js';
 import * as player from './deck.js';
+import { drawing } from './playlists.js';
+import * as readyPlay from './ready-play.js';
+import { featured } from './ready.js';
 import { byTaste } from './genres.js';
 import { artistsToWatch, heardFirst, heardPlaylists, lastOfAlbum, nextIn, releaseId, resumeOrder, when } from './homerows.js';
 import * as log from './log.js';
@@ -88,15 +91,24 @@ function newCards(today) {
   });
 }
 
+/** Des titres Deezer, sur trois colonnes en grand écran. `list` : leur nom dans `ctx.songs` ; `all` : tous les titres de la liste. */
+export function songRows(ctx, list, shown, ranked = true) {
+  const rows = wide() ? Math.ceil(shown.length / 3) : shown.length;
+  return html`<ol class="ranking ${ranked ? '' : 'plain'}" style="--rows:${rows}">${shown.map((s, i) => html`
+    <li class="row ${ctx.songBusy === `${list}:${i}` ? 'busy' : ''}" data-track="${api.topId(s) || ''}"><button class="hit" data-act="song" data-l="${list}" data-i="${i}" aria-label="Lire ${s.title}"></button>
+      ${ranked && html`<span class="place">${i + 1}</span>`}${art(s.image, seedOf({ id: s.title }), { cls: 's44' })}${trackPick({ id: api.topId(s), title: s.title }, list, i, 'song')}<span class="txt"><b>${s.title}</b><small>${s.artist}</small></span><i class="spin"></i></li>`)}</ol>`;
+}
 function ranking(ctx) {
   const few = wide() ? 9 : 5;
-  const list = ctx.topAll ? top : top.slice(0, few);
-  const rows = wide() ? Math.ceil(list.length / 3) : list.length;
-  return section('Le top du moment', html`<ol class="ranking" style="--rows:${rows}">${list.map((s, i) => html`
-    <li class="row ${ctx.topBusy === i ? 'busy' : ''}" data-track="${api.topId(s) || ''}"><button class="hit" data-act="toptrack" data-i="${i}" aria-label="Lire ${s.title}"></button>
-      <span class="place">${i + 1}</span>${art(s.image, seedOf({ id: s.title }), { cls: 's44' })}${trackPick({ id: api.topId(s), title: s.title }, '', i, 'toptrack')}<span class="txt"><b>${s.title}</b><small>${s.artist}</small></span><i class="spin"></i></li>`)}</ol>`,
-  top.length > few && html`<button data-act="topall">${ctx.topAll ? 'Voir moins' : 'Tout voir'}</button>`);
+  ctx.songs = { ...ctx.songs, top: { songs: top, source: 'le top du moment' } };
+  return section('Le top du moment', songRows(ctx, 'top', ctx.topAll ? top : top.slice(0, few)),
+    top.length > few && html`<button data-act="topall">${ctx.topAll ? 'Voir moins' : 'Tout voir'}</button>`);
 }
+
+/* ---------- Playlists toutes prêtes ---------- */
+
+export const readyCover = (r, cls) => html`<span class="art ${cls}">${drawing(r.motif, r.icon, r.color)}</span>`;
+export const readyRow = (lists) => html`<div class="fresh">${shelf(lists.map((r) => card(`#/prete/${r.id}`, html`${readyCover(r, 'fill')}${pickButton(r.name, r.id, 'ready')}`, r.name, r.about)))}</div>`;
 
 /** Ce qui suit « Récemment écoutés ». */
 export function after(ctx) {
@@ -105,6 +117,7 @@ export function after(ctx) {
   const news = newCards(dayNumber());
   return html`${news.length > 0 && section('Nouveautés de tes artistes', html`<div class="fresh">${shelf(news)}</div>`)}
     ${section('Tes styles', html`<div class="genres">${ctx.styles.map(genreTile)}</div>`, html`<a href="#/search">Tout voir</a>`)}
+    ${section('Playlists toutes prêtes', readyRow(featured()), html`<a href="#/pretes">Tout voir</a>`)}
     ${top.length > 0 && ranking(ctx)}`;
 }
 
@@ -123,17 +136,15 @@ export const acts = {
     return player.playQueue([t], 0, { source: x.kind === 'station' ? 'tes radios' : t.artist, shuffle: false });
   },
   topall(ctx) { ctx.topAll = !ctx.topAll; ctx.redraw(); },
-  /** Le top vient de Deezer : ce titre et les suivants sont cherchés sur SB'Music au moment de les jouer. */
-  async toptrack(ctx, b) {
-    const i = Number(b.dataset.i), here = api.topId(top[i]);
+  /** Ces titres viennent de Deezer : celui-ci et les suivants sont cherchés sur SB'Music au moment de les jouer. */
+  async song(ctx, b) {
+    const { songs, source } = ctx.songs[b.dataset.l], i = Number(b.dataset.i), here = api.topId(songs[i]);
     if (here && player.current()?.id === here) return player.toggle();
-    if (ctx.topBusy !== undefined) return;
-    ctx.topBusy = i;
+    if (ctx.songBusy) return;
+    ctx.songBusy = `${b.dataset.l}:${i}`;
     ctx.redraw();
     try {
-      const found = await api.findTop(top, i);
-      if (!found[0]) throw new Error(`SB’Music n’a pas « ${top[i].title} ».`);
-      player.playQueue(found.filter(Boolean), 0, { source: 'le top du moment', shuffle: false });
-    } catch (e) { fail(e, 'Impossible de lire ce titre'); } finally { ctx.topBusy = undefined; ctx.redraw(); }
+      await player.playQueue(await readyPlay.start(source, songs, i, true), 0, { source, shuffle: false, chosen: true });
+    } catch (e) { fail(e, 'Impossible de lire ce titre'); } finally { ctx.songBusy = null; ctx.redraw(); }
   },
 };

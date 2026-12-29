@@ -111,6 +111,8 @@ fun HomeScreen(
     onBilan: (String) -> Unit,
     onGenre: (String) -> Unit,
     onSearch: () -> Unit,
+    onReady: (String) -> Unit,
+    onReadyLists: () -> Unit,
     onSettings: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -231,7 +233,7 @@ fun HomeScreen(
                     }
                 }
             }
-            if (music) discoverRows(rows, player, onAlbum, onGenre, onSearch)
+            if (music) discoverRows(rows, player, onAlbum, onGenre, onSearch, onReady, onReadyLists)
             if (music && data.topArtists.isNotEmpty()) {
                 item { SectionTitle("Tes artistes préférés") }
                 item { ArtistRow(data.topArtists, onArtist) }

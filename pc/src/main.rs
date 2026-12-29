@@ -19,6 +19,7 @@ mod party;
 mod player;
 mod playlists;
 mod profile;
+mod ready;
 mod reco;
 mod server;
 mod shared;

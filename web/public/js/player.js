@@ -9,6 +9,7 @@ import * as onair from './onair.js';
 import { isOutage, outage } from './outage.js';
 import * as recoPause from './pause.js';
 import { shared as quota } from './quota.js';
+import * as ready from './ready-play.js';
 import { earlySkip, weight } from './reco.js';
 import * as sleep from './sleep.js';
 import { settings } from './store.js';
@@ -419,14 +420,17 @@ async function continueQueue() {
   const t = current();
   if (filling || !follows(t)) return;
   const last = state.pos + 1 >= state.queue.length;
-  const turn = !!t.auto && skipped.length >= 2;
+  // Une playlist toute prête continue avec ses propres titres, même si tu en passes.
+  const fed = ready.has(state.source), turn = !fed && !!t.auto && skipped.length >= 2;
   if (!last && !turn) return;
   if (tried.key === t.key && performance.now() - tried.at < 60_000 && !turn) return;
   filling = true;
   tried = { key: t.key, at: performance.now() };
   const avoid = new Set(turn ? skipped.splice(0) : []);
   try {
-    const tracks = await mix.next(state.queue.slice(0, state.pos + 1).filter((x) => !onair.isOnAir(x)), new Set(state.queue.map((x) => x.id)), avoid);
+    const inQueue = new Set(state.queue.map((x) => x.id));
+    let tracks = fed ? await ready.more(state.source, inQueue).catch(() => []) : [];
+    if (!tracks.length) tracks = await mix.next(state.queue.slice(0, state.pos + 1).filter((x) => !onair.isOnAir(x)), inQueue, avoid);
     // Entre-temps tu as pu lancer autre chose.
     if (!tracks.length) alone = t.key;
     if (!tracks.length || (turn ? !current()?.auto : current()?.key !== t.key || state.pos + 1 < state.queue.length)) return;
@@ -692,7 +696,7 @@ function go(pos, at = 0) {
   return fadeAway().then(() => { if (current() === track && state.playing) return start(track, pendingSeek, true); });
 }
 
-const shuffled = (list) => {
+export const shuffled = (list) => {
   const a = [...list];
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;

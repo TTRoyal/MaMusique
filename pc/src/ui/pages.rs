@@ -53,6 +53,8 @@ impl App {
             Screen::Mix => self.mix_page(ui),
             Screen::ForYou(id) => self.for_you_page(ui, &id),
             Screen::Genre(id) => self.genre_page(ui, &id),
+            Screen::ReadyLists => self.ready_lists_page(ui),
+            Screen::Ready(id) => self.ready_page(ui, &id),
             Screen::Party => self.party_page(ui),
             Screen::Radios => self.radios_page(ui),
             Screen::Podcasts => self.podcasts_page(ui),

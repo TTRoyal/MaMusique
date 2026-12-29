@@ -168,7 +168,7 @@ pub fn find_release(artist: &str, title: &str, r: &SearchResults) -> Option<Foun
 
 /// Playlist « Top France » de Deezer.
 pub const TOP_LIST: u64 = 1109890291;
-const TOP_ALL: usize = 30;
+pub const TOP_ALL: usize = 30;
 /// Titres cherchés d'un coup sur SB'Music : celui qu'on touche et les suivants.
 const TOP_QUEUE: usize = 8;
 
@@ -186,14 +186,14 @@ impl Song {
     }
 }
 
-/// Réponse Deezer → les titres du top.
-pub fn top_songs(v: &Value) -> Vec<Song> {
+/// Réponse Deezer → ses titres, `max` au plus.
+pub fn songs_of(v: &Value, max: usize) -> Vec<Song> {
     let text = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
     let one = |t: &Value| {
         let title = text(&t["title"])?;
         Some(Song { short: text(&t["title_short"]).unwrap_or_else(|| title.clone()), title, artist: text(&t["artist"]["name"])?, image: cover(&t["album"]) })
     };
-    v["data"].as_array().into_iter().flatten().filter_map(one).take(TOP_ALL).collect()
+    v["data"].as_array().into_iter().flatten().filter_map(one).take(max).collect()
 }
 
 /// Combien en chercher, selon les requêtes libres : au moins le titre touché.
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn the_right_song_or_nothing() {
         let v = json!({ "data": [{ "title": "Come and Get Your Love (Single Version)", "title_short": "Come and Get Your Love", "artist": { "name": "Redbone" }, "album": { "cover_xl": "c" } }, { "title": "Sans artiste" }] });
-        let l = top_songs(&v);
+        let l = songs_of(&v, TOP_ALL);
         let s = Song { title: "Come and Get Your Love (Single Version)".into(), short: "Come and Get Your Love".into(), artist: "Redbone".into(), image: Some("c".into()) };
         assert_eq!(l, std::slice::from_ref(&s));
         let (long, short, remaster) = (t("1", "Come And Get Your Love (Single Version)", "Redbone", ""), t("2", "Come and Get Your Love", "Redbone", ""), t("3", "Come and Get Your Love - Remastered", "Redbone", ""));

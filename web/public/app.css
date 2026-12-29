@@ -146,6 +146,7 @@ main:focus { outline: none; }
   .card > .pick { right: 8px; top: calc(var(--w, 132px) - 52px); width: 44px; height: 44px; border-radius: 15px; } .pick .i { width: 22px; height: 22px; }
   .row > .pick { left: var(--pad); top: calc(50% - 24px); width: 48px; height: 48px; border-radius: 9px; } .row > .art.round + .pick { border-radius: 50%; } .before .row > .pick { top: calc(50% - 23px); width: 46px; height: 46px; }
   .ranking .row > .pick { left: calc(var(--pad) + 32px); top: calc(50% - 22px); width: 44px; height: 44px; border-radius: 10px; }
+  .ranking.plain .row > .pick { left: var(--pad); }
   .quick li > .pick { left: 0; top: 0; width: 56px; height: 100%; border-radius: 12px 0 0 12px; }
   :is(.row, .quick li) > .pick { background: rgb(0 0 0 / .62); color: var(--text); } :is(.row, .quick li) > .pick:hover { background: rgb(0 0 0 / .72); }
   :is(.card, .row, .genre, .quick li):hover > .pick, .genre > .pick.ispicked, .pick:focus-visible, .pick.busy { opacity: 1 !important; }
@@ -176,6 +177,7 @@ main:focus { outline: none; }
 .ranking .on b { color: var(--accent-text); }
 .place { flex: none; width: 20px; text-align: center; font-size: 15px; font-weight: 800; color: var(--muted); } .ranking li:nth-child(-n+3) .place { color: var(--accent); }
 .ranking .spin { position: static; width: 20px; margin-left: auto; color: var(--accent); }
+.ranking.plain .place { display: none; } .head .play.busy .i, .acts .play.busy .i { display: none; }
 section > .genres { padding-bottom: 0; } .before .genres { padding-bottom: var(--pad); }
 
 /* Recherche */

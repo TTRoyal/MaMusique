@@ -4,6 +4,7 @@ pub mod audio;
 pub mod beats;
 pub mod cache;
 pub mod dj;
+pub mod feed;
 pub mod history;
 pub mod mixer;
 mod output;

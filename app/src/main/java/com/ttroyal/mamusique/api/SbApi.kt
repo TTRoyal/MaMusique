@@ -284,17 +284,22 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
         return emptyList()
     }
 
+    /** Deezer signale ses erreurs (trop de demandes…) par une réponse 200 sans « data » : on redemande une fois. */
+    private suspend fun deezer(url: String): List<JsonObject> {
+        suspend fun ask() = withContext(Dispatchers.IO) { runCatching { publicData(url, 6) }.getOrDefault(emptyList()) }
+        return ask().ifEmpty { delay(1500); ask() }
+    }
+
+    /** Playlists publiques de Deezer trouvées avec ces mots. */
+    private suspend fun publicLists(query: String) = deezer("https://api.deezer.com/search/playlist?q=${enc(query)}&limit=25").mapNotNull { p ->
+        PublicList(p.field("id") ?: return@mapNotNull null, p.field("title").orEmpty(), p.field("nb_tracks")?.toIntOrNull() ?: 0)
+    }
+
+    private suspend fun listSongs(id: String) = deezer("https://api.deezer.com/playlist/$id/tracks?limit=100")
+
     /** Page d'un style : ses artistes du jour et leurs titres (une recherche SB'Music par artiste). */
     suspend fun genre(g: Genre, day: Long): GenrePage = coroutineScope {
-        // Deezer signale ses erreurs (trop de demandes…) par une réponse 200 sans « data » : on redemande une fois.
-        suspend fun data(url: String): List<JsonObject> {
-            suspend fun ask() = withContext(Dispatchers.IO) { runCatching { publicData(url, 6) }.getOrDefault(emptyList()) }
-            return ask().ifEmpty { delay(1500); ask() }
-        }
-        val found = data("https://api.deezer.com/search/playlist?q=${enc(g.query)}&limit=25").mapNotNull { p ->
-            PublicList(p.field("id") ?: return@mapNotNull null, p.field("title").orEmpty(), p.field("nb_tracks")?.toIntOrNull() ?: 0)
-        }
-        val lists = Genres.listsFor(found, g.query).map { id -> async { data("https://api.deezer.com/playlist/$id/tracks?limit=100") } }.awaitAll().map { songs ->
+        val lists = Genres.listsFor(publicLists(g.query), g.query).map { id -> async { listSongs(id) } }.awaitAll().map { songs ->
             songs.mapNotNull { t ->
                 val title = t.field("title").orEmpty()
                 val artist = (t["artist"] as? JsonObject)?.field("name").orEmpty()
@@ -359,8 +364,17 @@ class SbApi(private val http: OkHttpClient, private val tokens: TokenStore) {
     }
 
     /** Titres les plus écoutés en France, d'après Deezer. Vide s'il ne répond pas. */
-    suspend fun topSongs(): List<Song> = withContext(Dispatchers.IO) {
-        runCatching { HomeRows.topSongs(publicData("https://api.deezer.com/playlist/${HomeRows.TOP_LIST}/tracks?limit=100", 6)) }.getOrDefault(emptyList())
+    suspend fun topSongs(): List<Song> = HomeRows.topSongs(listSongs("${HomeRows.TOP_LIST}"))
+
+    /** Les titres du jour d'une playlist toute prête. */
+    suspend fun readySongs(r: Ready, day: Long): List<Song> {
+        var songs = HomeRows.topSongs(listSongs("${r.deezer}"), 100)
+        if (songs.isEmpty()) {
+            // Playlist supprimée par Deezer : une autre du même nom.
+            Genres.listsFor(publicLists(r.name), r.name).firstOrNull()?.let { songs = HomeRows.topSongs(listSongs(it), 100) }
+        }
+        if (songs.isEmpty()) throw IOException("Cette playlist ne répond pas. Réessaie plus tard.")
+        return ReadyLists.ordered(r, songs, day)
     }
 
     /** Ce titre du top sur SB'Music, ou null s'il n'y est pas. [urgent] : celui qu'on vient de toucher. */

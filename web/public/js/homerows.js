@@ -119,7 +119,7 @@ export const TOP_ALL = 30;
 const TOP_QUEUE = 8;
 
 /** Réponse Deezer → [{ title, short, artist, image }]. */
-export const topSongs = (v) => (v?.data || []).filter((t) => t?.title && t.artist?.name).slice(0, TOP_ALL)
+export const topSongs = (v, max = TOP_ALL) => (v?.data || []).filter((t) => t?.title && t.artist?.name).slice(0, max)
   .map((t) => ({ title: t.title, short: t.title_short || t.title, artist: t.artist.name, image: t.album?.cover_xl || t.album?.cover_big || null }));
 
 /** Combien en chercher, selon les requêtes libres : au moins le titre touché. */

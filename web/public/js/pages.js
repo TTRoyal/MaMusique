@@ -6,6 +6,8 @@ import * as desk from './desk.js';
 import * as find from './find.js';
 import { ALL, byTaste, genre } from './genres.js';
 import * as homerows from './homerows-ui.js';
+import * as readyPlay from './ready-play.js';
+import { GROUPS, readyList } from './ready.js';
 import * as likes from './likes.js';
 import * as log from './log.js';
 import * as mix from './mix.js';
@@ -34,7 +36,7 @@ export const know = (kind, x) => { previews.set(`${kind}:${x.id}`, x); return x;
 export const playButton = (source, cls = '', list = 'main') => html`
 <button class="play ${cls}" data-act="playall" data-l="${list}" data-source="${source}" aria-label="Lire ${source}">${icon('play', 'p')}${icon('pause', 'q')}</button>`;
 
-/** Bouton lecture sur une pochette, montré au survol (`.pick` dans app.css). `from` : playlist, liked, week, album, artist ou style. */
+/** Bouton lecture sur une pochette, montré au survol (`.pick` dans app.css). `from` : playlist, liked, week, album, artist, style ou ready. */
 export const pickButton = (name, id, from = 'playlist') => html`
 <button class="play pick" data-act="pick" data-from="${from}" data-id="${id}" data-name="${name}" aria-label="Lire ${name}">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>`;
 /** Le même sur un titre : `i` est sa place dans la liste `list` de la page. */
@@ -51,6 +53,7 @@ export async function picked({ from, id, name }) {
   }
   if (from === 'artist') { const { artist: a, tracks } = await api.artist(id); return { tracks, source: a.name }; }
   if (from === 'style') return { tracks: mix.allowed((await api.style(genre(id), mix.dayNumber())).tracks), source: name };
+  if (from === 'ready') return { tracks: await readyPlay.start(name, await api.readySongs(readyList(id), mix.dayNumber())), source: name, shuffle: false };
   const { playlist: p, tracks } = await api.playlist(id);
   looks.learn(id, tracks);
   return { tracks, source: `la playlist ${p.name}`, playlist: id };
@@ -360,6 +363,49 @@ const style = (id) => {
   };
 };
 
+/** Toutes les playlists toutes prêtes, par famille. */
+const pretes = {
+  key: 'pretes',
+  load: async () => null,
+  view: () => html`<div class="${wide() ? 'hello' : 'pad stick'}"><h1>Playlists toutes prêtes</h1></div>${GROUPS.map((g) => section(g.name, homerows.readyRow(g.lists)))}`,
+};
+const READY_SUB = { TOP: 'mis à jour chaque jour', KEEP: 'mis à jour par Deezer', MIX: 'nouvel ordre chaque jour' };
+/** Une playlist toute prête : ses titres viennent de Deezer et sont cherchés sur SB'Music quand on les lance. */
+const prete = (id) => {
+  const r = readyList(id);
+  if (!r) return pretes;
+  const tint = looks.header(r.color);
+  const top = { pic: homerows.readyCover(r, 'xl'), kind: 'Playlist toute prête', title: r.name, description: r.about, tint, color: tint };
+  return {
+    key: `prete:${id}`,
+    load: () => api.readySongs(r, mix.dayNumber()),
+    color: () => ({ fixed: tint }),
+    skeleton: () => waiting(top),
+    broken: () => (wide() ? desk.head(top) : head(top)),
+    view(songs, ctx) {
+      ctx.songs = { main: { songs, source: r.name } };
+      const busy = ctx.songBusy === 'all' ? 'busy' : '';
+      const play = html`<button class="play ${busy}" data-act="playready" data-source="${r.name}" aria-label="Lire ${r.name}">${icon('play', 'p')}${icon('pause', 'q')}<i class="spin"></i></button>`;
+      const h = { ...top, sub: `${titles(songs.length)} · ${READY_SUB[r.order]}` };
+      return html`${wide() ? desk.head({ ...h, buttons: html`${play}${desk.round('mixready', 'shuffle', 'Lecture aléatoire')}` })
+        : head({ ...h, buttons: html`<button class="ib" data-act="mixready" aria-label="Lecture aléatoire">${icon('shuffle')}</button><span class="grow"></span>${play}` })}${homerows.songRows(ctx, 'main', songs, r.order === 'TOP')}`;
+    },
+    acts: {
+      song: homerows.acts.song,
+      playready: (ctx) => player.playOrToggle(r.name, () => startReady(ctx, r.name, ctx.data)),
+      mixready: (ctx) => startReady(ctx, r.name, player.shuffled(ctx.data)),
+    },
+  };
+};
+async function startReady(ctx, source, songs) {
+  if (ctx.songBusy) return;
+  ctx.songBusy = 'all';
+  ctx.redraw();
+  try {
+    await player.playQueue(await readyPlay.start(source, songs), 0, { source, shuffle: false });
+  } catch (e) { fail(e, 'Impossible de lancer la lecture'); } finally { ctx.songBusy = null; ctx.redraw(); }
+}
+
 /** « Mix Ninho (21/12) » : deux semaines enregistrées ne se confondent pas. */
 const savedName = (w) => `${w.name} (${new Date(mix.mondayOf(mix.dayNumber()) * 86_400_000).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' })})`;
 
@@ -539,8 +585,8 @@ const artist = (id) => ({
   },
 });
 
-const FIXED = { '': home, search, library, liked, recent, mix: mixPage, party, radios, podcasts, get bilan() { return bilan.page(); } };
-const WITH_ID = { bilan: bilan.page, album, playlist, pourtoi, style, artist, podcast };
+const FIXED = { '': home, search, library, liked, recent, mix: mixPage, pretes, party, radios, podcasts, get bilan() { return bilan.page(); } };
+const WITH_ID = { bilan: bilan.page, album, playlist, pourtoi, style, prete, artist, podcast };
 export function route(hash) {
   const [name = '', id] = hash.replace(/^#?\/?/, '').split('/');
   let decoded;

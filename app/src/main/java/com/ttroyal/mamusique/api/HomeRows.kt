@@ -117,16 +117,16 @@ object HomeRows {
 
     /** Playlist « Top France » de Deezer. */
     const val TOP_LIST = 1109890291L
-    private const val TOP_ALL = 30
+    const val TOP_ALL = 30
 
     /** Titres cherchés d'un coup sur SB'Music : celui qu'on touche et les suivants. */
     private const val TOP_QUEUE = 8
 
-    fun topSongs(data: List<JsonObject>): List<Song> = data.mapNotNull { t ->
+    fun topSongs(data: List<JsonObject>, max: Int = TOP_ALL): List<Song> = data.mapNotNull { t ->
         val title = t.text("title") ?: return@mapNotNull null
         val artist = (t["artist"] as? JsonObject)?.text("name") ?: return@mapNotNull null
         Song(title, t.text("title_short") ?: title, artist, (t["album"] as? JsonObject)?.cover())
-    }.take(TOP_ALL)
+    }.take(max)
 
     /** Combien en chercher, selon les requêtes libres : au moins le titre touché. */
     fun topCount(free: Int) = (free / TRIES).coerceIn(1, TOP_QUEUE)

@@ -30,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,12 +46,13 @@ import androidx.compose.ui.unit.sp
 import com.ttroyal.mamusique.MaMusiqueApp
 import com.ttroyal.mamusique.api.Album
 import com.ttroyal.mamusique.api.AlbumPage
-import com.ttroyal.mamusique.api.ApiQuota
 import com.ttroyal.mamusique.api.Artist
 import com.ttroyal.mamusique.api.Genre
 import com.ttroyal.mamusique.api.Genres
 import com.ttroyal.mamusique.api.HeardStyles
 import com.ttroyal.mamusique.api.HomeRows
+import com.ttroyal.mamusique.api.Ready
+import com.ttroyal.mamusique.api.ReadyLists
 import com.ttroyal.mamusique.api.Release
 import com.ttroyal.mamusique.api.SbApi
 import com.ttroyal.mamusique.api.Song
@@ -62,6 +62,7 @@ import com.ttroyal.mamusique.onair.Progress
 import com.ttroyal.mamusique.onair.started
 import com.ttroyal.mamusique.player.PlayHistory
 import com.ttroyal.mamusique.player.PlayerConnection
+import com.ttroyal.mamusique.player.SongFeed
 import com.ttroyal.mamusique.reco.EventLog
 import com.ttroyal.mamusique.reco.Listen
 import com.ttroyal.mamusique.ui.components.Artwork
@@ -74,16 +75,14 @@ import com.ttroyal.mamusique.ui.theme.AppShapes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 /*
- * Les rangées de l'accueil « Reprendre », « Nouveautés de tes artistes », « Tes styles » et « Le top du
- * moment ». Comme pc/src/ui/home_rows.rs et web/public/js/homerows-ui.js.
+ * Les rangées de l'accueil « Reprendre », « Nouveautés de tes artistes », « Tes styles »,
+ * « Playlists toutes prêtes » et « Le top du moment ». Comme pc/src/ui/home_rows.rs et web/public/js/homerows-ui.js.
  */
 
 /** Ce qui reste d'une ouverture de l'accueil à l'autre. */
@@ -96,11 +95,8 @@ object HomeRowsData {
     /** Playlists écoutées, la dernière d'abord. */
     internal var heard by mutableStateOf(emptyList<String>())
 
-    /** Titres du top déjà trouvés sur SB'Music. Un titre pas trouvé sera cherché de nouveau au prochain appui. */
-    internal val found = mutableStateMapOf<Song, Track>()
-
-    /** Place du titre du top qu'on cherche. */
-    internal var busy by mutableStateOf<Int?>(null)
+    /** Ce qu'on cherche sur SB'Music : « liste:place », ou le nom de la liste pour son bouton lecture. */
+    internal var busy by mutableStateOf<String?>(null)
 
     /** Un titre touché se cherche même si on quitte l'accueil. */
     private val scope = MainScope()
@@ -112,21 +108,16 @@ object HomeRowsData {
     internal suspend fun readHeard(): List<Listen> =
         withContext(Dispatchers.IO) { EventLog.read().listens }.also { heard = HomeRows.heardPlaylists(it) }
 
-    /** Le top vient de Deezer : ce titre et les suivants sont cherchés sur SB'Music au moment de les jouer. */
-    internal fun playTop(songs: List<Song>, i: Int, api: SbApi, player: PlayerConnection, onError: (String) -> Unit) {
+    /**
+     * Joue une liste de titres Deezer, cherchés sur SB'Music au moment de les jouer ([SongFeed]) :
+     * à partir de la place [i] si tu as touché un titre, depuis le début sinon.
+     */
+    internal fun play(source: String, songs: List<Song>, i: Int?, api: SbApi, player: PlayerConnection, onError: (String) -> Unit) {
         if (busy != null) return
-        busy = i
+        busy = if (i == null) source else "$source:$i"
         scope.launch {
             try {
-                val list = supervisorScope {
-                    val jobs = songs.drop(i).take(HomeRows.topCount(ApiQuota.shared.free())).mapIndexed { k, s ->
-                        async { found[s] ?: api.findSong(s, urgent = k == 0)?.also { found[s] = it } }
-                    }
-                    // Seule l'erreur du titre touché compte.
-                    listOf(jobs[0].await()) + jobs.drop(1).map { runCatching { it.await() }.getOrNull() }
-                }
-                if (list[0] == null) onError("SB’Music n’a pas « ${songs[i].title} ».")
-                else player.playQueue(list.filterNotNull(), 0, source = "le top du moment")
+                player.playQueue(SongFeed.start(api, source, songs, i ?: 0, touched = i != null), 0, source = source)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -249,9 +240,10 @@ private fun ResumeCard(image: String?, seed: String, title: String, sub: String,
 /* ---------- Sorties, styles et top ---------- */
 
 private const val TOP_FEW = 5
+private const val TOP_SOURCE = "le top du moment"
 
 /** Ce qui suit « Récemment écoutés ». */
-internal fun LazyListScope.discoverRows(rows: HomeRowsState, player: PlayerConnection, onAlbum: (String) -> Unit, onGenre: (String) -> Unit, onSearch: () -> Unit) {
+internal fun LazyListScope.discoverRows(rows: HomeRowsState, player: PlayerConnection, onAlbum: (String) -> Unit, onGenre: (String) -> Unit, onSearch: () -> Unit, onReady: (String) -> Unit, onReadyLists: () -> Unit) {
     val news = HomeRowsData.news?.second.orEmpty()
     if (news.isNotEmpty()) item(key = "news") {
         SectionTitle("Nouveautés de tes artistes")
@@ -269,33 +261,52 @@ internal fun LazyListScope.discoverRows(rows: HomeRowsState, player: PlayerConne
         SectionTitle("Tes styles", "Tout voir", onSearch)
         rows.styles.chunked(2).forEach { GenrePair(it, player, onGenre) }
     }
+    item(key = "ready") {
+        SectionTitle("Playlists toutes prêtes", "Tout voir", onReadyLists)
+        ReadyRow(ReadyLists.featured, onReady)
+    }
     val top = HomeRowsData.top?.second.orEmpty()
     if (top.isEmpty()) return
     item(key = "top") {
         SectionTitle("Le top du moment", (if (rows.topOpen) "Voir moins" else "Tout voir").takeIf { top.size > TOP_FEW }) { rows.topOpen = !rows.topOpen }
     }
-    itemsIndexed(if (rows.topOpen) top else top.take(TOP_FEW), key = { i, _ -> "top-$i" }) { i, s ->
+    songRows(TOP_SOURCE, top, if (rows.topOpen) top.size else TOP_FEW, numbered = true, rows.api, player)
+}
+
+/** Pochettes de playlists toutes prêtes. */
+@Composable
+internal fun ReadyRow(lists: List<Ready>, onReady: (String) -> Unit) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(lists, key = { it.id }) { r -> CoverCard(r.cover, r.name, r.about) { onReady(r.id) } }
+    }
+}
+
+/** Les [shown] premiers titres d'une liste Deezer ; en toucher un joue la liste à partir de lui. */
+internal fun LazyListScope.songRows(source: String, songs: List<Song>, shown: Int, numbered: Boolean, api: SbApi, player: PlayerConnection) {
+    itemsIndexed(songs.take(shown), key = { i, _ -> "$source-$i" }) { i, s ->
         val context = LocalContext.current
         val st by player.state.collectAsState()
-        val here = st.current != null && st.current?.id == HomeRowsData.found[s]?.id
-        TopRow(i + 1, s, here, busy = HomeRowsData.busy == i) {
+        val here = st.current != null && st.current?.id == SongFeed.found[s]?.id
+        TopRow(if (numbered) i + 1 else null, s, here, busy = HomeRowsData.busy == "$source:$i") {
             if (here) player.toggle()
-            else HomeRowsData.playTop(top, i, rows.api, player) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+            else HomeRowsData.play(source, songs, i, api, player) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
         }
     }
 }
 
 @Composable
-private fun TopRow(place: Int, s: Song, here: Boolean, busy: Boolean, onClick: () -> Unit) {
+private fun TopRow(place: Int?, s: Song, here: Boolean, busy: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            "$place", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 1,
-            color = if (place <= 3) AppColors.AccentText else AppColors.TextMuted, modifier = Modifier.width(28.dp),
-        )
-        Spacer(Modifier.width(8.dp))
+        if (place != null) {
+            Text(
+                "$place", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 1,
+                color = if (place <= 3) AppColors.AccentText else AppColors.TextMuted, modifier = Modifier.width(28.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         Artwork(s.image, 44.dp, radius = 10.dp, seed = s.title)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(s.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (here) AppColors.AccentText else AppColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)

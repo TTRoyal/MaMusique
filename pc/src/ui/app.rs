@@ -27,6 +27,10 @@ pub enum Screen {
     /// Une des playlists de la semaine, par son identifiant.
     ForYou(String),
     Genre(String),
+    /// Toutes les playlists toutes prêtes.
+    ReadyLists,
+    /// L'une d'elles (ready.rs).
+    Ready(String),
     Party,
     Radios,
     Podcasts,
