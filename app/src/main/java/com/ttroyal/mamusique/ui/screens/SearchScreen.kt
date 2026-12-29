@@ -2,6 +2,7 @@ package com.ttroyal.mamusique.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -67,6 +68,7 @@ import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.TrackRow
 import com.ttroyal.mamusique.ui.components.TrackRowSkeleton
 import com.ttroyal.mamusique.ui.components.titles
+import com.ttroyal.mamusique.ui.components.trackMenu
 import com.ttroyal.mamusique.ui.components.pagePadding
 import com.ttroyal.mamusique.ui.components.LocalDock
 import com.ttroyal.mamusique.ui.theme.AppColors
@@ -305,7 +307,7 @@ private fun BestCard(best: Best, r: SearchResults, onPlay: (Int) -> Unit, onOpen
             .fillMaxWidth()
             .clip(RoundedCornerShape(AppShapes.Card))
             .background(AppColors.Surface)
-            .clickable {
+            .combinedClickable(onLongClick = trackMenu((best as? Best.OfTrack)?.let { r.tracks[it.index] })) {
                 when (best) {
                     is Best.OfArtist -> onOpen(Found.OfArtist(best.a))
                     is Best.OfAlbum -> onOpen(Found.OfAlbum(best.a))

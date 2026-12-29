@@ -2,6 +2,7 @@ package com.ttroyal.mamusique.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ import com.ttroyal.mamusique.playlists.playlistCover
 import com.ttroyal.mamusique.ui.components.Artwork
 import com.ttroyal.mamusique.ui.components.SectionTitle
 import com.ttroyal.mamusique.ui.components.pagePadding
+import com.ttroyal.mamusique.ui.components.trackMenu
 import com.ttroyal.mamusique.ui.theme.AppColors
 
 /** Page Recherche avant la frappe : les recherches récentes, puis les styles à parcourir. */
@@ -90,7 +92,9 @@ private fun RecentRow(f: Found, onOpen: () -> Unit, onRemove: () -> Unit) {
         is Found.OfTrack -> "Titre"
     }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 58.dp).clickable(onClick = onOpen).padding(start = 18.dp, end = 6.dp),
+        Modifier.fillMaxWidth().heightIn(min = 58.dp)
+            .combinedClickable(onClick = onOpen, onLongClick = trackMenu((f as? Found.OfTrack)?.t))
+            .padding(start = 18.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Artwork(if (f is Found.OfPlaylist) playlistCover(f.p) else f.image, 46.dp, round = f is Found.OfArtist, seed = f.title)

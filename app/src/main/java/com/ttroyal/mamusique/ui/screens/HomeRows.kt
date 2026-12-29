@@ -3,6 +3,7 @@ package com.ttroyal.mamusique.ui.screens
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +22,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +72,7 @@ import com.ttroyal.mamusique.reco.EventLog
 import com.ttroyal.mamusique.reco.Listen
 import com.ttroyal.mamusique.reco.SharedSettings
 import com.ttroyal.mamusique.ui.components.Artwork
+import com.ttroyal.mamusique.ui.components.LocalTrackActions
 import com.ttroyal.mamusique.ui.components.PageCache
 import com.ttroyal.mamusique.ui.components.Previews
 import com.ttroyal.mamusique.ui.components.ProgressLine
@@ -116,12 +120,22 @@ object HomeRowsData {
      * Joue une liste de titres Deezer, cherchés sur SB'Music au moment de les jouer ([SongFeed]) :
      * à partir de la place [i] si tu as touché un titre, depuis le début sinon.
      */
-    internal fun play(source: String, songs: List<Song>, i: Int?, api: SbApi, player: PlayerConnection, onError: (String) -> Unit) {
+    internal fun play(source: String, songs: List<Song>, i: Int?, api: SbApi, player: PlayerConnection, onError: (String) -> Unit) =
+        search(if (i == null) source else "$source:$i", onError) {
+            player.playQueue(SongFeed.start(api, source, songs, i ?: 0, touched = i != null), 0, source = source)
+        }
+
+    /** Cherche ce seul titre sur SB'Music, pour ouvrir son menu. */
+    internal fun find(source: String, songs: List<Song>, i: Int, api: SbApi, onError: (String) -> Unit, onFound: (Track) -> Unit) =
+        search("$source:$i", onError) { onFound(SongFeed.one(api, songs[i])) }
+
+    /** Une recherche à la fois ; [what] : la ligne qui montre qu'on cherche. */
+    private fun search(what: String, onError: (String) -> Unit, job: suspend () -> Unit) {
         if (busy != null) return
-        busy = if (i == null) source else "$source:$i"
+        busy = what
         scope.launch {
             try {
-                player.playQueue(SongFeed.start(api, source, songs, i ?: 0, touched = i != null), 0, source = source)
+                job()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -313,17 +327,20 @@ internal fun LazyListScope.songRows(source: String, songs: List<Song>, shown: In
         val context = LocalContext.current
         val st by player.state.collectAsState()
         val here = st.current != null && st.current?.id == SongFeed.found[s]?.id
-        TopRow(if (numbered) i + 1 else null, s, here, busy = HomeRowsData.busy == "$source:$i") {
-            if (here) player.toggle()
-            else HomeRowsData.play(source, songs, i, api, player) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+        val actions = LocalTrackActions.current
+        val fail = { msg: String -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+        val menu = actions?.let { a -> { HomeRowsData.find(source, songs, i, api, fail) { a.open(it, null) } } }
+        TopRow(if (numbered) i + 1 else null, s, here, busy = HomeRowsData.busy == "$source:$i", onMenu = menu) {
+            if (here) player.toggle() else HomeRowsData.play(source, songs, i, api, player, fail)
         }
     }
 }
 
 @Composable
-private fun TopRow(place: Int?, s: Song, here: Boolean, busy: Boolean, onClick: () -> Unit) {
+private fun TopRow(place: Int?, s: Song, here: Boolean, busy: Boolean, onMenu: (() -> Unit)?, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().combinedClickable(role = Role.Button, onLongClick = onMenu, onClick = onClick)
+            .padding(start = 18.dp, end = if (onMenu != null) 4.dp else 18.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (place != null) {
@@ -339,5 +356,10 @@ private fun TopRow(place: Int?, s: Song, here: Boolean, busy: Boolean, onClick: 
             Text(s.artist, fontSize = 12.sp, color = AppColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = AppColors.Accent, strokeWidth = 2.dp)
+        if (onMenu != null) {
+            IconButton(onClick = onMenu, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Filled.MoreVert, "Plus d’options", tint = AppColors.TextMuted, modifier = Modifier.size(20.dp))
+            }
+        }
     }
 }

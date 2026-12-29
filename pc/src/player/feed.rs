@@ -32,6 +32,20 @@ pub fn known(s: &Song) -> Option<Track> {
     lock(&FOUND).get(&s.key()).cloned()
 }
 
+/// Ce titre seul sur SB'Music, cherché s'il n'est pas déjà connu.
+pub fn one(api: &Api, s: &Song) -> Result<Track, String> {
+    if let Some(t) = known(s) {
+        return Ok(t);
+    }
+    let t = api.find_song(s, true).map_err(|e| e.message)?.ok_or_else(|| missing(s))?;
+    lock(&FOUND).insert(s.key(), t.clone());
+    Ok(t)
+}
+
+fn missing(s: &Song) -> String {
+    format!("SB’Music n’a pas « {} ».", s.title)
+}
+
 /// Les titres à partir de `at`, autant que les requêtes libres le permettent. Le premier passe devant les pages.
 fn find(api: &Api, songs: &[Song], at: usize) -> Vec<Result<Option<Track>, String>> {
     let n = home_rows::top_count(api.quota.free());
@@ -78,7 +92,7 @@ pub fn start(api: &Api, source: &str, songs: Arc<Vec<Song>>, i: usize, touched: 
     let (tracks, at) = if touched {
         let mut found = find(api, &songs, i);
         let at = i + found.len();
-        let first = found.remove(0)?.ok_or_else(|| format!("SB’Music n’a pas « {} ».", songs[i].title))?;
+        let first = found.remove(0)?.ok_or_else(|| missing(&songs[i]))?;
         let mut skip = crate::api::disliked();
         skip.insert(first.id.clone());
         let rest = found.into_iter().filter_map(|r| r.ok().flatten()).filter(|t| skip.insert(t.id.clone()));
