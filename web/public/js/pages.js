@@ -223,10 +223,10 @@ const search = {
   },
   /** Un résultat vient d'être ouvert ou lancé : il rejoint les recherches récentes. */
   picked(ctx, el) {
-    const b = el.closest('#results a[href], #results [data-act="play"], #results [data-act="playartist"]');
+    const b = el.closest('#results a[href], #results [data-act="play"], #results .best [data-act="pick"]');
     // Le nom d'artiste ou d'album écrit dans la ligne d'un titre ne compte pas.
     if (!b || (b.matches('a') && b.closest('.track'))) return;
-    if (b.dataset.act === 'play') {
+    if (b.dataset.act === 'play' || b.dataset.from === 'track') {
       const t = ctx.lists[b.dataset.l || 'main'].tracks[b.dataset.i];
       return remember('track', t, t.title, t.artist, t.thumbnail, { track: log.trackJson(t) });
     }
@@ -238,12 +238,6 @@ const search = {
   acts: {
     forget(_, b) { log.add('search', { search: { id: b.dataset.id }, on: false }); },
     kind(ctx, b) { ctx.kind = Number(b.dataset.i); ctx.redraw(); },
-    async playartist(_, b) {
-      try {
-        const { tracks } = await api.artist(b.dataset.id);
-        if (tracks.length) player.playQueue(tracks, 0, { source: b.dataset.name, shuffle: false });
-      } catch (e) { fail(e, 'Impossible de lire cet artiste'); }
-    },
   },
 };
 
