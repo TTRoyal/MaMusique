@@ -60,7 +60,9 @@ impl App {
         }
         ui.ctx().request_repaint_after(AGAIN);
         match self.claude.last.clone() {
-            None => label(ui, "Vérification…", regular(13.0), MUTED),
+            None => {
+                label(ui, "Vérification…", regular(13.0), MUTED);
+            }
             Some(Err(_)) => {
                 label(ui, "L'état de la connexion n'a pas pu être lu.", regular(13.0), MUTED);
                 ui.add_space(16.0);
