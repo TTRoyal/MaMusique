@@ -165,6 +165,9 @@ impl App {
                 self.play_row_of(recent.clone(), i, "tes écoutes récentes", None);
             }
         }
+        if self.home_filter == 0 {
+            self.podcasts_section(ui);
+        }
         if music {
             self.discover_sections(ui, &d.top_artists);
         }

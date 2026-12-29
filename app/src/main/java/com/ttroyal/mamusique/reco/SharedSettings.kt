@@ -39,6 +39,9 @@ object SharedSettings {
     /** Montrer le style des titres, sur les pochettes et dans les listes (voir [StyleCuts]). */
     const val STYLE = "show_style"
 
+    /** La rangée « Podcasts » de l'accueil, éteinte par défaut. */
+    const val HOME_PODCASTS = "home_podcasts"
+
     /** Profil (voir Profile) : vide, c'est celui de SB'Music. */
     const val PROFILE_NAME = "profile_name"
     const val PROFILE_PHOTO = "profile_photo"
@@ -46,8 +49,8 @@ object SharedSettings {
     private val TEXTS = listOf(PROFILE_NAME, PROFILE_PHOTO, PROFILE_COLOR)
     private val texts = mutableStateMapOf<String, String>()
 
-    /** Interrupteurs de l'écran Réglages, activés par défaut ; lus par l'interface, donc suivis par Compose. */
-    private val FLAGS = listOf(AUDIO_QUALITY, QUOTA, DISCORD, STYLE)
+    /** Interrupteurs de l'écran Réglages, activés par défaut sauf [HOME_PODCASTS] ; lus par l'interface, donc suivis par Compose. */
+    private val FLAGS = listOf(AUDIO_QUALITY, QUOTA, DISCORD, STYLE, HOME_PODCASTS)
     private val flags = mutableStateMapOf<String, Boolean>()
 
     private val MODES = mapOf("dj" to PlaybackSettings.DJ, "fade" to PlaybackSettings.FADE, "off" to PlaybackSettings.OFF)
@@ -130,7 +133,7 @@ object SharedSettings {
     internal fun resumeAt(now: ZonedDateTime): Long =
         now.toLocalDate().plusDays(if (now.hour >= 5) 1 else 0).atTime(5, 0).atZone(now.zone).toInstant().toEpochMilli()
 
-    fun flag(id: String): Boolean = flags[id] ?: true
+    fun flag(id: String): Boolean = flags[id] ?: (id != HOME_PODCASTS)
 
     fun setFlag(id: String, on: Boolean) {
         keep(id, on)

@@ -18,6 +18,14 @@ export function heardFirst(playlists, heard) {
   return [...playlists].sort((a, b) => place(a) - place(b));
 }
 
+/* ---------- Podcasts ---------- */
+
+/** Réglage partagé : la rangée « Podcasts », éteinte par défaut. */
+export const PODCASTS = 'home_podcasts';
+const SHOWS = 12;
+/** Tes podcasts d'abord, puis les plus écoutés que tu ne suis pas. */
+export const homeShows = (mine, top) => [...mine, ...top.filter((s) => !mine.some((m) => m.id === s.id))].slice(0, SHOWS);
+
 /* ---------- Reprendre ---------- */
 
 export const RESUME = 3;

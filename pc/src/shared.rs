@@ -4,9 +4,10 @@
 use crate::store::settings;
 use serde_json::{Value, json};
 
-pub const KEYS: [&str; 15] = [
+pub const KEYS: [&str; 16] = [
     "transition", "transition_secs", "party_control", "show_audio_quality", "show_quota", "discord_status", "party_tv_qr", "discovery_share",
     crate::reco::pause::KEY, crate::reco::cuts::STYLES, crate::reco::cuts::UNTIL, crate::reco::cuts::SHOW,
+    crate::home_rows::PODCASTS,
     // Profil (profile.rs) : vide, c'est celui de SB'Music.
     "profile_name", "profile_photo", "profile_color",
 ];
@@ -19,7 +20,7 @@ fn valid(key: &str, v: &Value) -> Option<Value> {
         "discovery_share" => v.as_f64().map(|s| json!(s.clamp(0.0, 100.0).round())),
         crate::reco::pause::KEY | crate::reco::cuts::UNTIL => v.as_i64().filter(|t| *t >= 0).map(|t| json!(t)),
         crate::reco::cuts::STYLES => v.as_str().filter(|s| s.len() <= 2000).map(|s| json!(s)),
-        crate::reco::cuts::SHOW | "party_control" | "show_audio_quality" | "show_quota" | "discord_status" | "party_tv_qr" => v.as_bool().map(|b| json!(b)),
+        crate::reco::cuts::SHOW | crate::home_rows::PODCASTS | "party_control" | "show_audio_quality" | "show_quota" | "discord_status" | "party_tv_qr" => v.as_bool().map(|b| json!(b)),
         "profile_name" => v.as_str().map(|s| json!(crate::profile::clean_name(s))),
         "profile_photo" => v.as_str().filter(|s| crate::profile::is_photo(s)).map(|s| json!(s)),
         "profile_color" => v.as_str().filter(|s| crate::profile::is_color(s)).map(|s| json!(s)),
@@ -59,6 +60,7 @@ mod tests {
         assert_eq!(valid("styles_pause_until", &json!(true)), None);
         assert_eq!(valid("party_control", &json!("non")), None);
         assert_eq!(valid("show_quota", &json!(false)), Some(json!(false)));
+        assert_eq!(valid("home_podcasts", &json!(true)), Some(json!(true)));
         assert_eq!(valid("profile_name", &json!("  DJ \n Test  ")), Some(json!("DJ Test")));
         assert_eq!(valid("profile_name", &json!("")), Some(json!("")));
         assert_eq!(valid("profile_name", &json!("🎧".repeat(40))), Some(json!("🎧".repeat(30))));

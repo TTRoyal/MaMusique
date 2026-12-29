@@ -2,12 +2,11 @@
 import * as desk from './desk.js';
 import * as log from './log.js';
 import * as onair from './onair.js';
-import { head, previews, waiting } from './pages.js';
+import { head, previews, showCard, waiting } from './pages.js';
 import * as player from './deck.js';
-import { art, card, empty, fail, html, icon, menu, menuItem, pcTint, section, sheet, sheetItem, shelf, skeleton, toast, wide } from './ui.js';
+import { art, empty, fail, html, icon, menu, menuItem, pcTint, section, sheet, sheetItem, shelf, skeleton, toast, wide } from './ui.js';
 
 const FRESH = 10 * 60_000;
-const enc = encodeURIComponent;
 
 const chips = (genres, on) => html`<div class="chips">${genres.map(([name], i) => html`<button data-act="genre" data-i="${i}" aria-pressed="${String(i === on)}">${name}</button>`)}</div>`;
 const over = html`<span class="over">${icon('play', 'p')}${icon('pause', 'q')}</span>`;
@@ -93,8 +92,6 @@ export const radios = finder({
 });
 
 /* ---------- Podcasts ---------- */
-
-const showCard = (s) => { previews.set(`podcast:${s.id}`, s); return card(`#/podcast/${enc(s.id)}`, art(s.image, s.id, { cls: 'fill', glyph: 'podcast' }), s.name, s.author); };
 
 /** Épisodes commencés : toucher reprend là où tu en étais. */
 function resume(ctx) {

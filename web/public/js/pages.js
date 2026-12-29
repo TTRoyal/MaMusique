@@ -63,6 +63,7 @@ const ALT = '#22304A';
 const albumCard = (a) => { know('album', a); return card(`#/album/${enc(a.id)}`, html`${art(a.image, a.id, { cls: 'fill', big: true })}${pickButton(a.title, a.id, 'album')}`, a.title, a.artist || a.year || 'Album'); };
 const artistCard = (a) => { know('artist', a); return html`<li class="card person"><a class="hit" href="${artistRoute(a.id)}" aria-label="${a.name}"></a>${avatar(a, 'fill')}${pickButton(a.name, a.id, 'artist')}<b>${a.name}</b></li>`; };
 const playlistCard = (p) => { know('playlist', p); return card(`#/playlist/${enc(p.id)}`, html`${playlistLook(p).art('fill', true)}${pickButton(p.name, p.id)}`, p.name, p.count ? titles(p.count) : 'Playlist'); };
+export const showCard = (s) => { know('podcast', s); return card(`#/podcast/${enc(s.id)}`, art(s.image, s.id, { cls: 'fill', glyph: 'podcast' }), s.name, s.author); };
 const trackCard = (list) => (t, i) => html`<li class="card" data-track="${t.id}"><button class="hit" data-act="play" data-l="${list}" data-i="${i}" aria-label="Lire ${t.title}"></button>${art(t.thumbnail, t.id, { cls: 'fill', big: true })}${styleBadge(t)}${trackPick(t, list, i)}<b>${t.title}</b><small>${t.artist}</small></li>`;
 
 /* ---------- Playlists de la semaine ---------- */
@@ -129,6 +130,7 @@ const home = {
       ${forYou(music && picks, music && d.bilan) || (music && section('Pour toi', empty('Écoute ou aime quelques titres et tes recommandations apparaîtront ici.')))}
       ${music && homerows.resume(ctx)}
       ${music && recent.length > 0 && section('Récemment écoutés', shelf(recent.map(trackCard('recent'))), html`<a href="#/recent">Tout voir</a>`)}
+      ${!f && homerows.podcasts()}
       ${music && homerows.after(ctx)}
       ${music && d.artists.length > 0 && section('Tes artistes préférés', shelf(d.artists.map(artistCard)))}
       ${lists && section('Tes playlists', shelf([html`<li class="card"><button class="hit" data-act="newplaylist" aria-label="Nouvelle playlist"></button><span class="art fill new">${icon('add')}</span><b>Nouvelle playlist</b></li>`, ...d.playlists.map(playlistCard)]))}
