@@ -3,7 +3,7 @@
 import { SITE } from './claude-auth.mjs';
 import { ICONS } from './public/js/icons.js';
 
-const used = Object.fromEntries(['play', 'pause', 'next', 'prev', 'heart', 'heartO', 'add', 'check', 'share', 'note', 'star', 'queue', 'album', 'remove', 'trash', 'tune'].map((k) => [k, ICONS[k]]));
+const used = Object.fromEntries(['play', 'pause', 'next', 'prev', 'heart', 'heartO', 'add', 'check', 'share', 'note', 'star', 'queue', 'album', 'remove', 'trash', 'tune', 'person'].map((k) => [k, ICONS[k]]));
 used.android = '<path d="M16 1H8C6.34 1 5 2.34 5 4v16c0 1.66 1.34 3 3 3h8c1.66 0 3-1.34 3-3V4c0-1.66-1.34-3-3-3zm-2.5 20h-3c-.28 0-.5-.22-.5-.5s.22-.5.5-.5h3c.28 0 .5.22.5.5s-.22.5-.5.5zM17 18H7V4h10v14z"/>';
 used.pc = '<path d="M20 3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h5v1c0 .55-.45 1-1 1s-1 .45-1 1h10c0-.55-.45-1-1-1s-1-.45-1-1v-1h5c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 13H4V5h16v11z"/>';
 used.web = '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm6.9 6h-2.95a15.65 15.65 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.9 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14a8.2 8.2 0 0 1 0-4h3.38a16.5 16.5 0 0 0 0 4H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 0 1 5.08 16zm2.95-8H5.08a7.99 7.99 0 0 1 4.33-3.56A15.65 15.65 0 0 0 8.03 8zM12 19.96A14.1 14.1 0 0 1 10.09 16h3.82A14.1 14.1 0 0 1 12 19.96zM14.34 14H9.66a14.7 14.7 0 0 1 0-4h4.68a14.7 14.7 0 0 1 0 4zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14a16.5 16.5 0 0 0 0-4h3.38a8.2 8.2 0 0 1 0 4h-3.38z"/>';
@@ -68,6 +68,10 @@ h1 + .muted { overflow-wrap: anywhere; }
 .fact { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; }
 .fact b { font-weight: 700; text-align: right; overflow-wrap: anywhere; }
 .rows + .actions { margin-top: 12px; }
+.qr { flex: none; width: 132px; height: 132px; padding: 0; border-radius: 14px; background: #FFF; }
+.party { align-items: flex-start; }
+.party h1 { margin-top: 4px; }
+.party small { display: block; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
 .note { margin: 12px 0 0; font-size: 13px; }
 </style>
 </head>
@@ -141,6 +145,23 @@ function list() {
     view.url && el('div', 'actions', open()),
   ].filter(Boolean);
 }
+function party() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(svg.namespaceURI, 'path'), n = Number(view.qr.size);
+  svg.setAttribute('viewBox', '0 0 ' + n + ' ' + n);
+  svg.setAttribute('class', 'qr');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'QR code de la soirée');
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  path.setAttribute('fill', '#07111D');
+  path.setAttribute('d', view.qr.path);
+  svg.append(path);
+  const here = view.guests ? view.guests + (view.guests > 1 ? ' invités' : ' invité') : 'Personne pour l’instant';
+  return [
+    el('div', 'head party', svg, el('div', '', el('h1', '', 'Soirée en cours'), el('div', 'muted', here + ' · ' + view.device), el('small', 'muted', view.url.replace('https://', '')))),
+    view.people.length > 0 && el('div', 'rows', ...view.people.map((p) => el('div', 'fact', el('span', 'cut', p.name), el('b', 'muted', p.blocked ? 'Retiré' : p.control ? 'Peut piloter' : 'Ajoute seulement')))),
+    el('div', 'actions', button('Ajouter des suggestions à la file', 'main', [icon('add'), 'Remplir'], () => run(() => tool('soiree', { action: 'remplir' }))), open()),
+  ].filter(Boolean);
+}
 function player() {
   const t = view.track;
   if (!t) return [el('div', 'muted', 'Rien ne joue en ce moment.')];
@@ -175,7 +196,7 @@ function draw() {
   if (!view) return;
   const line = note && el('p', 'note muted', note);
   if (line) line.setAttribute('role', 'status');
-  card.replaceChildren(...{ playlist, search, player, list }[view.view](), ...(line ? [line] : []));
+  card.replaceChildren(...{ playlist, search, player, list, party }[view.view](), ...(line ? [line] : []));
   tick();
   size();
 }
@@ -214,6 +235,7 @@ async function run(work) {
     busy = false;
     if (r && r.structuredContent) {
       show(r.structuredContent);
+      if (r.structuredContent.done) say(r.structuredContent.done);
       if (view.view === 'player' && !view.playing && /confirmé/.test(r.content[0].text)) say(r.content[0].text);
     }
   } catch (e) { busy = false; if (!view.device) view.playing = false; say(e.message); }
