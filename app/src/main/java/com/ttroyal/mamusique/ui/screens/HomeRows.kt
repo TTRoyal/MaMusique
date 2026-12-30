@@ -201,8 +201,10 @@ internal fun LazyListScope.resumeRow(rows: HomeRowsState, player: PlayerConnecti
         val progress by OnAir.progress.collectAsState()
         val stations by OnAir.stations.collectAsState()
         val st by player.state.collectAsState()
+        // Réglage éteint : aucun podcast sur l'accueil, pas même un épisode commencé.
+        val podcasts = SharedSettings.flag(SharedSettings.HOME_PODCASTS)
         val list = HomeRows.resumeOrder(
-            remember(progress) { progress.started().map(Resume::OfEpisode) }, HomeRowsData.started?.let(Resume::OfAlbum), stations.map { Resume.OfStation(it.track) },
+            remember(progress, podcasts) { if (podcasts) progress.started().map(Resume::OfEpisode) else emptyList() }, HomeRowsData.started?.let(Resume::OfAlbum), stations.map { Resume.OfStation(it.track) },
         )
         if (list.isNotEmpty()) Column {
             SectionTitle("Reprendre")
