@@ -110,7 +110,9 @@ impl App {
     pub(super) fn resume_section(&mut self, ui: &mut Ui) {
         let album = self.started_album().map(Resume::Album);
         let stations = onair::my_stations().iter().map(|s| Resume::Station(s.track())).collect();
-        let items = home_rows::resume_order(onair::started().into_iter().map(Resume::Episode).collect(), album, stations);
+        // Réglage éteint : aucun podcast sur l'accueil, pas même un épisode commencé.
+        let episodes = if home_rows::podcasts_shown() { onair::started() } else { Vec::new() };
+        let items = home_rows::resume_order(episodes.into_iter().map(Resume::Episode).collect(), album, stations);
         if items.is_empty() {
             return;
         }

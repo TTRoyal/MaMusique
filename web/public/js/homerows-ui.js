@@ -43,6 +43,9 @@ export function forget() { settings.set('releases', null); releases = []; albums
 /** Les playlists des raccourcis, après « Titres likés ». */
 export const shortcuts = (playlists) => heardFirst(playlists, heardPlaylists(log.tastes().listens, player.state.playlist)).slice(0, 7);
 
+/** Réglage éteint : aucun podcast sur l'accueil, pas même un épisode commencé. */
+const podcastsOn = () => settings.get(PODCASTS, false);
+
 /* ---------- Reprendre ---------- */
 
 /** L'album commencé et la place du titre à jouer. Ses titres sont lus une fois, puis la page est redessinée. */
@@ -70,7 +73,7 @@ const cardOf = {
 
 export function resume(ctx) {
   ctx.resume = resumeOrder(
-    onair.started().map((p) => ({ kind: 'episode', p })), album(), log.stations().map((s) => ({ kind: 'station', t: onair.stationTrack(s) })),
+    podcastsOn() ? onair.started().map((p) => ({ kind: 'episode', p })) : [], album(), log.stations().map((s) => ({ kind: 'station', t: onair.stationTrack(s) })),
   );
   if (!ctx.resume.length) return '';
   return section('Reprendre', html`<ul class="shelf goon">${ctx.resume.map((x, i) => {
@@ -95,7 +98,7 @@ function askShows() {
 }
 
 export function podcasts() {
-  if (!settings.get(PODCASTS, false)) return '';
+  if (!podcastsOn()) return '';
   askShows();
   const list = homeShows(log.shows(), shows.list);
   return list.length > 0 && section('Podcasts', wide() ? html`<div style="--card:170px">${shelf(list.map(showCard))}</div>` : shelf(list.map(showCard)), html`<a href="#/podcasts">Tout voir</a>`);
